@@ -65,6 +65,11 @@ impl Session {
             follow(wanted, |run| switch_workers(host.clone(), run)).await;
             Ok(())
         });
+        #[cfg(feature = "launcher")]
+        Backend::global(cx).run_logged(cx, "follow what everybody has", |host| async move {
+            host.follow_features_of_all().await;
+            Ok(())
+        });
         let mut session = Self {
             account: Loadable::Idle,
             workers,

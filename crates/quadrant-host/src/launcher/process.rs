@@ -3,8 +3,9 @@
 
 use std::ffi::OsString;
 
+use quadrant_core::launcher::command::is_quadrants;
 use serde::{Deserialize, Serialize};
-use sysinfo::{Pid, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System};
+use sysinfo::{Pid, Process as Sys, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System};
 
 use super::Stop;
 
@@ -44,6 +45,30 @@ impl Process {
 
     pub(super) fn is_running(self) -> bool {
         Self::of(self.id).is_some_and(|now| now.started.abs_diff(self.started) <= TOLERANCE)
+    }
+
+    /// The number of the Java in it: itself, or what a wrapper has started.
+    pub(super) fn java(self) -> Option<u32> {
+        let mut system = System::new();
+        system.refresh_processes_specifics(ProcessesToUpdate::All, ProcessRefreshKind::new());
+        let is_java = |process: &Sys| {
+            let name = process.name().to_string_lossy().to_ascii_lowercase();
+            matches!(&*name, "java" | "java.exe" | "javaw.exe")
+        };
+        let mut looked_at = vec![Pid::from_u32(self.id)];
+        let mut next = 0;
+        while let Some(pid) = looked_at.get(next).copied() {
+            next += 1;
+            if system.process(pid).is_some_and(is_java) {
+                return Some(pid.as_u32());
+            }
+            let children = system.processes().iter().filter(|(child, process)| {
+                process.parent() == Some(pid) && !looked_at.contains(child)
+            });
+            let children: Vec<_> = children.map(|(child, _)| *child).collect();
+            looked_at.extend(children);
+        }
+        None
     }
 
     /// Ends it and what it started. It has to be a process that
@@ -148,7 +173,7 @@ enum Kept {
 /// own libraries first, with which the game doesn't start.
 fn for_the_game(name: &OsString, value: &OsString, app_image: Option<&str>) -> Kept {
     let name = name.to_string_lossy();
-    if name.to_ascii_uppercase().starts_with("QUADRANT_") || name == "ETERNAL_API_TOKEN" {
+    if is_quadrants(&name) {
         return Kept::Not;
     }
     let Some(app_image) = app_image.filter(|folder| folder.len() > 1) else {

@@ -5,12 +5,12 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
 };
 use gpui_component::{Icon, h_flex, v_flex};
 use quadrant_core::{
     models::{LocalModpack, ModLoader, ModType, stated_version},
-    providers::{FileQuery, ProjectFile, ReleaseType},
+    providers::{FileQuery, ProjectFile},
 };
 
 use super::ModInstallView;
@@ -19,7 +19,10 @@ use crate::{
     backend::Backend,
     i18n::{compact_count, describe, t, t_with},
     loadable::Loadable,
-    pages::installed_content::model::{format_date, format_size},
+    pages::{
+        installed_content::model::{format_date, format_size},
+        mod_ui,
+    },
     snackbar::{self, SnackbarKind},
     theme::{self, Colors, Tone},
     widgets,
@@ -70,7 +73,7 @@ impl Files {
 }
 
 /// Whether `file` says it is for another version or loader than `modpack`'s.
-pub(super) fn misfits(file: &ProjectFile, modpack: &LocalModpack) -> bool {
+fn misfits(file: &ProjectFile, modpack: &LocalModpack) -> bool {
     let loader = modpack.mod_loader;
     let runs = |made_for: &ModLoader| {
         // Quilt runs Fabric's mods.
@@ -83,6 +86,121 @@ pub(super) fn misfits(file: &ProjectFile, modpack: &LocalModpack) -> bool {
             && !file.minecraft_versions.iter().any(|it| it == version)
     });
     other_loader || other_version
+}
+
+/// Says so when `file` isn't for `modpack`.
+pub fn misfit_note(file: &ProjectFile, modpack: &LocalModpack) -> Option<SharedString> {
+    misfits(file, modpack).then(|| {
+        t_with(
+            "fileMisfit",
+            &[
+                ("modpack", &modpack.name),
+                ("loader", &modpack.mod_loader.to_string()),
+                ("version", &modpack.version),
+            ],
+        )
+    })
+}
+
+/// `file` among others to pick from. `is_there` says that it is the one the mod
+/// has now.
+pub fn file_row(index: usize, file: &ProjectFile, picked: bool, is_there: bool) -> widgets::Glow {
+    let p = theme::palette();
+    let loaders = file.loaders.iter().map(ToString::to_string);
+    let made_for: Vec<String> = loaders.chain(file.minecraft_versions.clone()).collect();
+    let facts = [
+        format_date(file.published.timestamp_millis()),
+        Some(format_size(file.size)),
+    ];
+    let facts: Vec<String> = facts.into_iter().flatten().collect();
+    let row = h_flex()
+        .id(("file", index))
+        .debug_selector(|| format!("file-{}", file.id))
+        .w_full()
+        .min_w_0()
+        .p_3()
+        .gap_3()
+        .items_center()
+        .rounded(theme::radius_tile())
+        .border_2()
+        .border_color(if picked {
+            p.primary.into()
+        } else {
+            gpui::transparent_black()
+        })
+        .map(theme::card);
+    widgets::glow(row, Colors::new(p.card, p.card_hover, p.text))
+        .still(!file.distributable)
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_0p5()
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_sm()
+                                .font_weight(FontWeight::EXTRA_BOLD)
+                                .child(file.name.clone()),
+                        )
+                        .children(
+                            mod_ui::release_badge(file.release_type).map(|badge| badge.flex_none()),
+                        )
+                        .when(is_there, |this| {
+                            this.child(
+                                widgets::badge(
+                                    t("installed"),
+                                    Some(MdIcon::Check),
+                                    p.modrinth_pill_fill,
+                                    p.modrinth_pill_text,
+                                )
+                                .flex_none(),
+                            )
+                        }),
+                )
+                .children([file.file_name.clone(), made_for.join(", ")].map(|line| {
+                    div()
+                        .truncate()
+                        .text_xs()
+                        .text_color(p.text_muted)
+                        .child(line)
+                }))
+                .child(
+                    h_flex()
+                        .gap_1()
+                        .text_xs()
+                        .text_color(p.text_muted)
+                        .child(facts.join(" · "))
+                        .child("·")
+                        .child(Icon::new(MdIcon::Download).size_3p5())
+                        .child(compact_count(file.download_count)),
+                )
+                .when(!file.distributable, |this| {
+                    this.child(
+                        div()
+                            .text_xs()
+                            .text_color(p.text_subtle)
+                            .child(t("thirdPartyDownloadDisabled")),
+                    )
+                }),
+        )
+        .when(picked, |this| {
+            this.child(
+                Icon::new(MdIcon::Check)
+                    .size_5()
+                    .flex_none()
+                    .text_color(p.primary),
+            )
+        })
+        .map(|row| match file.distributable {
+            true => row.cursor_pointer(),
+            false => row.opacity(0.6),
+        })
 }
 
 impl ModInstallView {
@@ -151,6 +269,12 @@ impl ModInstallView {
             });
         })
         .detach();
+        cx.notify();
+    }
+
+    fn pick_file(&mut self, file: Option<Arc<ProjectFile>>, cx: &mut Context<Self>) {
+        self.files.pick(file);
+        self.plan_again(cx);
         cx.notify();
     }
 
@@ -230,7 +354,7 @@ impl ModInstallView {
                     .child(widgets::circular_progress("files-progress"))
                     .into_any_element();
             }
-            Loadable::Failed(error) => return div().child(error.clone()).into_any_element(),
+            Loadable::Failed(error) => return widgets::note(error.clone()).into_any_element(),
             Loadable::Ready(files) => files,
         };
         let more = match self.files.rest {
@@ -285,113 +409,20 @@ impl ModInstallView {
         file: &Arc<ProjectFile>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let p = theme::palette();
         let picked = self
             .files
             .picked()
             .is_some_and(|picked| picked.id == file.id);
-        let release = match file.release_type {
-            ReleaseType::Release => None,
-            ReleaseType::Beta => Some("releaseBeta"),
-            ReleaseType::Alpha => Some("releaseAlpha"),
-        };
-        let loaders = file.loaders.iter().map(ToString::to_string);
-        let made_for: Vec<String> = loaders.chain(file.minecraft_versions.clone()).collect();
-        let facts = [
-            format_date(file.published.timestamp_millis()),
-            Some(format_size(file.size)),
-        ];
-        let facts: Vec<String> = facts.into_iter().flatten().collect();
-        let row = h_flex()
-            .id(("file", index))
-            .debug_selector(|| format!("file-{}", file.id))
-            .w_full()
-            .min_w_0()
-            .p_3()
-            .gap_3()
-            .items_center()
-            .rounded(theme::radius_tile())
-            .border_2()
-            .border_color(if picked {
-                p.primary.into()
-            } else {
-                gpui::transparent_black()
-            })
-            .map(theme::card);
-        let row = widgets::glow(row, Colors::new(p.card, p.card_hover, p.text))
-            .still(!file.distributable)
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_0p5()
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_sm()
-                                    .font_weight(FontWeight::EXTRA_BOLD)
-                                    .child(file.name.clone()),
-                            )
-                            .children(release.map(|key| {
-                                widgets::badge(
-                                    t(key),
-                                    None,
-                                    p.curseforge_pill_fill,
-                                    p.curseforge_pill_text,
-                                )
-                                .flex_none()
-                            })),
-                    )
-                    .children([file.file_name.clone(), made_for.join(", ")].map(|line| {
-                        div()
-                            .truncate()
-                            .text_xs()
-                            .text_color(p.text_muted)
-                            .child(line)
-                    }))
-                    .child(
-                        h_flex()
-                            .gap_1()
-                            .text_xs()
-                            .text_color(p.text_muted)
-                            .child(facts.join(" · "))
-                            .child("·")
-                            .child(Icon::new(MdIcon::Download).size_3p5())
-                            .child(compact_count(file.download_count)),
-                    )
-                    .when(!file.distributable, |this| {
-                        this.child(
-                            div()
-                                .text_xs()
-                                .text_color(p.text_subtle)
-                                .child(t("thirdPartyDownloadDisabled")),
-                        )
-                    }),
-            )
-            .when(picked, |this| {
-                this.child(
-                    Icon::new(MdIcon::Check)
-                        .size_5()
-                        .flex_none()
-                        .text_color(p.primary),
-                )
-            });
+        let row = file_row(index, file, picked, false);
         if !file.distributable {
-            return row.opacity(0.6).into_any_element();
+            return row.into_any_element();
         }
         let file = file.clone();
-        row.cursor_pointer()
-            .on_click(cx.listener(move |this, _, _, cx| {
-                // Pressed again, it goes back to the newest.
-                this.files.pick((!picked).then(|| file.clone()));
-                cx.notify();
-            }))
-            .into_any_element()
+        row.on_click(cx.listener(move |this, _, _, cx| {
+            // Pressed again, it goes back to the newest.
+            this.pick_file((!picked).then(|| file.clone()), cx);
+        }))
+        .into_any_element()
     }
 
     /// The picked file, with the way back to the newest one.
@@ -406,8 +437,7 @@ impl ModInstallView {
         )
         .tooltip(t("useNewestFile"))
         .on_click(cx.listener(|this, _, _, cx| {
-            this.files.pick(None);
-            cx.notify();
+            this.pick_file(None, cx);
         }));
         Some(
             h_flex()
@@ -428,20 +458,11 @@ impl ModInstallView {
     }
 
     /// Says so when the picked file isn't for the picked modpack.
-    pub(super) fn misfit_note(&self, cx: &App) -> Option<gpui::SharedString> {
+    pub(super) fn misfit_note(&self, cx: &App) -> Option<SharedString> {
         let modpack = self
             .selected_modpack(cx)
             .filter(|_| self.item.mod_type == ModType::Mod)?;
-        misfits(self.files.picked()?, &modpack).then(|| {
-            t_with(
-                "fileMisfit",
-                &[
-                    ("modpack", &modpack.name),
-                    ("loader", &modpack.mod_loader.to_string()),
-                    ("version", &modpack.version),
-                ],
-            )
-        })
+        misfit_note(self.files.picked()?, &modpack)
     }
 }
 

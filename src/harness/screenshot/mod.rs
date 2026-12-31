@@ -14,17 +14,36 @@
 mod account;
 mod actions;
 mod camera;
+#[cfg(feature = "launcher")]
+mod entry_tabs;
+mod files;
+#[cfg(feature = "launcher")]
+mod game_settings;
 #[cfg(windows)]
 mod hit_test;
+mod installed_content;
+#[cfg(feature = "launcher")]
+mod list;
+#[cfg(feature = "launcher")]
+mod log_tab;
+#[cfg(feature = "launcher")]
+mod log_text;
+#[cfg(feature = "launcher")]
+mod log_window;
 #[cfg(feature = "launcher")]
 mod minecraft;
 mod modpacks;
 mod mods;
+mod mods_tab;
 mod motion;
 #[cfg(feature = "launcher")]
 mod play;
 mod samples;
 mod settings;
+#[cfg(feature = "launcher")]
+mod sign_in;
+#[cfg(feature = "launcher")]
+mod start;
 mod store;
 mod title_bar;
 
@@ -61,6 +80,11 @@ enum Scene {
     Snackbars,
     /// Search, an install page and the update check of Current modpack.
     Mods,
+    /// The mods of a modpack with everything that is done to them.
+    ModsTab,
+    /// Search for modpacks, the page of one, and the files only the player can
+    /// download.
+    Packs,
     /// The grids that follow the window's width.
     Widths,
     /// A card at work beside idle ones.
@@ -75,11 +99,44 @@ enum Scene {
     /// The settings that change the whole window.
     Prefs,
     Themes,
+    /// The fonts to choose from and what they do to the pages.
+    Fonts,
     InstalledContent,
+    /// Files dropped on the window, what they are, and the export dialog.
+    Files,
     Account,
     /// The Play page and what it opens, with games made for it.
     #[cfg(feature = "launcher")]
     Play,
+    /// What there is to choose for a game, in its entry and in the settings.
+    #[cfg(feature = "launcher")]
+    GameSettings,
+    /// The menu of the arrow beside Play.
+    #[cfg(feature = "launcher")]
+    Start,
+    /// The order, the groups and the icons of the list, with the launcher or
+    /// without.
+    #[cfg(feature = "launcher")]
+    List,
+    /// The lines of a log, searched and selected.
+    #[cfg(feature = "launcher")]
+    Log,
+    /// The Log tab, its dialogs, and a crash wherever it is told of.
+    #[cfg(feature = "launcher")]
+    LogTab,
+    /// The log in a window of its own.
+    #[cfg(feature = "launcher")]
+    LogWindow,
+    /// The worlds, servers and data packs of a game.
+    #[cfg(feature = "launcher")]
+    Worlds,
+    /// The pictures taken in a game.
+    #[cfg(feature = "launcher")]
+    Screenshots,
+    /// What asks the signed-out for a Quadrant ID, once everybody has the
+    /// launcher.
+    #[cfg(feature = "launcher")]
+    SignIn,
     /// Quadrant Sync and Quadrant Share on the list of modpacks.
     Cloud,
     /// Frames from the page transitions.
@@ -92,6 +149,8 @@ enum Scene {
     Pages,
     /// Frames of the mod cards, an install page and the filters, slowed down.
     Cards,
+    /// Frames of one install page over another in a see-through window.
+    Glass,
     /// The title bar's update button.
     #[cfg(feature = "updater")]
     Updater,
@@ -105,6 +164,8 @@ impl Scene {
         Scene::Modpacks,
         Scene::Snackbars,
         Scene::Mods,
+        Scene::ModsTab,
+        Scene::Packs,
         Scene::Widths,
         Scene::Busy,
         Scene::Details,
@@ -113,16 +174,37 @@ impl Scene {
         Scene::Settings,
         Scene::Prefs,
         Scene::Themes,
+        Scene::Fonts,
         Scene::InstalledContent,
+        Scene::Files,
         Scene::Account,
         #[cfg(feature = "launcher")]
         Scene::Play,
+        #[cfg(feature = "launcher")]
+        Scene::GameSettings,
+        #[cfg(feature = "launcher")]
+        Scene::Start,
+        #[cfg(feature = "launcher")]
+        Scene::List,
+        #[cfg(feature = "launcher")]
+        Scene::Log,
+        #[cfg(feature = "launcher")]
+        Scene::LogTab,
+        #[cfg(feature = "launcher")]
+        Scene::LogWindow,
+        #[cfg(feature = "launcher")]
+        Scene::Worlds,
+        #[cfg(feature = "launcher")]
+        Scene::Screenshots,
+        #[cfg(feature = "launcher")]
+        Scene::SignIn,
         Scene::Cloud,
         Scene::Motion,
         Scene::Buttons,
         Scene::Panels,
         Scene::Pages,
         Scene::Cards,
+        Scene::Glass,
         #[cfg(feature = "updater")]
         Scene::Updater,
         Scene::Revalidate,
@@ -134,6 +216,8 @@ impl Scene {
             Scene::Modpacks => "modpacks",
             Scene::Snackbars => "snackbars",
             Scene::Mods => "mods",
+            Scene::ModsTab => "mods-tab",
+            Scene::Packs => "packs",
             Scene::Widths => "widths",
             Scene::Busy => "busy",
             Scene::Details => "details",
@@ -142,16 +226,37 @@ impl Scene {
             Scene::Settings => "settings",
             Scene::Prefs => "prefs",
             Scene::Themes => "themes",
+            Scene::Fonts => "fonts",
             Scene::InstalledContent => "installed-content",
+            Scene::Files => "files",
             Scene::Account => "account",
             #[cfg(feature = "launcher")]
             Scene::Play => "play",
+            #[cfg(feature = "launcher")]
+            Scene::GameSettings => "game-settings",
+            #[cfg(feature = "launcher")]
+            Scene::Start => "start",
+            #[cfg(feature = "launcher")]
+            Scene::List => "list",
+            #[cfg(feature = "launcher")]
+            Scene::Log => "log",
+            #[cfg(feature = "launcher")]
+            Scene::LogTab => "log-tab",
+            #[cfg(feature = "launcher")]
+            Scene::LogWindow => "log-window",
+            #[cfg(feature = "launcher")]
+            Scene::Worlds => "worlds",
+            #[cfg(feature = "launcher")]
+            Scene::Screenshots => "screenshots",
+            #[cfg(feature = "launcher")]
+            Scene::SignIn => "sign-in",
             Scene::Cloud => "cloud",
             Scene::Motion => "motion",
             Scene::Buttons => "buttons",
             Scene::Panels => "panels",
             Scene::Pages => "pages",
             Scene::Cards => "cards",
+            Scene::Glass => "glass",
             #[cfg(feature = "updater")]
             Scene::Updater => "updater",
             Scene::Revalidate => "revalidate",
@@ -160,7 +265,18 @@ impl Scene {
 
     fn needs_launcher(self) -> bool {
         #[cfg(feature = "launcher")]
-        return self == Scene::Play;
+        return matches!(
+            self,
+            Scene::Play
+                | Scene::GameSettings
+                | Scene::Start
+                | Scene::Log
+                | Scene::LogTab
+                | Scene::LogWindow
+                | Scene::Worlds
+                | Scene::Screenshots
+                | Scene::SignIn
+        );
         #[cfg(not(feature = "launcher"))]
         false
     }
@@ -190,6 +306,8 @@ impl Scene {
             Scene::Modpacks => modpacks::list(stage, camera).await,
             Scene::Snackbars => title_bar::snackbars(stage, camera).await,
             Scene::Mods => mods::pages(stage, camera).await,
+            Scene::ModsTab => mods_tab::tab(stage, camera).await,
+            Scene::Packs => mods::packs(stage, camera).await,
             Scene::Widths => mods::widths(stage, camera).await,
             Scene::Busy => mods::busy(stage, camera).await,
             Scene::Details => modpacks::details(stage, camera).await,
@@ -198,16 +316,37 @@ impl Scene {
             Scene::Settings => settings::page(stage, camera).await,
             Scene::Prefs => settings::prefs(stage, camera).await,
             Scene::Themes => settings::themes(stage, camera).await,
-            Scene::InstalledContent => mods::installed_content(stage, camera).await,
+            Scene::Fonts => settings::fonts(stage, camera).await,
+            Scene::InstalledContent => installed_content::page(stage, camera).await,
+            Scene::Files => files::page(stage, camera).await,
             Scene::Account => account::page(stage, camera).await,
             #[cfg(feature = "launcher")]
             Scene::Play => play::page(stage, camera).await,
+            #[cfg(feature = "launcher")]
+            Scene::GameSettings => game_settings::page(stage, camera).await,
+            #[cfg(feature = "launcher")]
+            Scene::Start => start::menus(stage, camera).await,
+            #[cfg(feature = "launcher")]
+            Scene::List => list::arranged(stage, camera).await,
+            #[cfg(feature = "launcher")]
+            Scene::Log => log_text::log(stage, camera).await,
+            #[cfg(feature = "launcher")]
+            Scene::LogTab => log_tab::tab(stage, camera).await,
+            #[cfg(feature = "launcher")]
+            Scene::LogWindow => log_window::window(stage, camera).await,
+            #[cfg(feature = "launcher")]
+            Scene::Worlds => entry_tabs::worlds(stage, camera).await,
+            #[cfg(feature = "launcher")]
+            Scene::Screenshots => entry_tabs::screenshots(stage, camera).await,
+            #[cfg(feature = "launcher")]
+            Scene::SignIn => sign_in::to_play(stage, camera).await,
             Scene::Cloud => account::cloud(stage, camera).await,
             Scene::Motion => motion::transitions(stage, camera).await,
             Scene::Buttons => motion::buttons(stage, camera).await,
             Scene::Panels => motion::panels(stage, camera).await,
             Scene::Pages => motion::pages(stage, camera).await,
             Scene::Cards => motion::cards(stage, camera).await,
+            Scene::Glass => motion::see_through(stage, camera).await,
             #[cfg(feature = "updater")]
             Scene::Updater => title_bar::updater(stage, camera).await,
             Scene::Revalidate => modpacks::revalidate(stage, camera).await,
@@ -229,6 +368,8 @@ fn in_private_session() -> bool {
 /// session the window never shows or takes focus, so the user's clicks can't
 /// reach it.
 pub fn run(dir: PathBuf, cx: &mut App) {
+    #[cfg(feature = "launcher")]
+    crate::fonts::find_log_font(cx);
     let mut options = app::window_options(cx);
     options.show = in_private_session();
     options.focus = options.show;

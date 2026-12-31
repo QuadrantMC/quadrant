@@ -10,6 +10,8 @@ use quadrant_core::{
         secret::{Password, PasswordRefusal},
     },
     events::{GameEnd, HostEvent, InstanceChange, PlayingAs, RunningGame},
+    launcher::java::WrongJava,
+    models::QuickPlay,
 };
 use quadrant_host::{
     launcher::{Launcher, PlayError, PlayOptions, Stop},
@@ -26,6 +28,7 @@ use crate::{
     Ctx,
     minecraft::find_player,
     output::{Report, plain},
+    world::find_world,
 };
 
 #[derive(Debug, Args)]
@@ -52,6 +55,20 @@ pub struct PlayArgs {
     /// on this computer first.
     #[arg(long, conflicts_with_all = ["demo", "password_stdin"])]
     offline: bool,
+    /// Go straight into this world, by its folder or name. Works since
+    /// Minecraft 1.20.
+    #[arg(long, value_name = "WORLD", conflicts_with = "server")]
+    world: Option<String>,
+    /// Join this server straight away.
+    #[arg(long, value_name = "ADDRESS")]
+    server: Option<String>,
+    /// Start with the chosen Java although it can't run the Minecraft version.
+    #[arg(long)]
+    any_java: bool,
+    /// Have Java record what the game does with its time and memory, for JDK
+    /// Mission Control.
+    #[arg(long)]
+    record: bool,
     /// Return when the game has started and leave it running. What it prints
     /// and a command after it are lost then.
     #[arg(long)]
@@ -81,8 +98,20 @@ pub async fn run(args: PlayArgs, ctx: &Ctx) -> Result<Report> {
         })?;
         unlock(ctx, &id, account, password).await?;
     }
+    let straight_into = match (&args.world, &args.server) {
+        (Some(world), _) => Some(QuickPlay::World {
+            folder: find_world(launcher, &id, world).await?,
+        }),
+        (None, Some(address)) => Some(QuickPlay::Server {
+            address: address.clone(),
+        }),
+        (None, None) => None,
+    };
     let options = PlayOptions {
         demo: args.demo,
+        straight_into,
+        any_java: args.any_java,
+        record: args.record,
         player: PlayAs {
             account,
             offline: args.offline,
@@ -96,7 +125,7 @@ pub async fn run(args: PlayArgs, ctx: &Ctx) -> Result<Report> {
             _ = tokio::signal::ctrl_c() => Err(PlayError::Cancelled),
         }
     };
-    let game = started.map_err(|error| in_words(error, args.offline))?;
+    let game = started.map_err(|error| in_words(error, &id, args.offline))?;
     ctx.out.note(describe(&game, args.offline));
     if args.detach {
         let log = launcher.game_folder(&id)?.join("logs").join("latest.log");
@@ -151,13 +180,25 @@ async fn unlock(ctx: &Ctx, id: &str, account: Option<Uuid>, password: Password) 
     Ok(())
 }
 
-pub(super) fn in_words(error: PlayError, chose_offline: bool) -> anyhow::Error {
-    let PlayError::Account(nobody) = error else {
-        return error.into();
+pub(super) fn in_words(error: PlayError, id: &str, chose_offline: bool) -> anyhow::Error {
+    let nobody = match error {
+        PlayError::Account(nobody) => nobody,
+        PlayError::WrongJava(WrongJava {
+            minecraft_version,
+            needed,
+            chosen,
+        }) => {
+            // What was made for 8 breaks on every later one.
+            let later = if needed > 8 { " or later" } else { "" };
+            return anyhow!(
+                "Minecraft {minecraft_version} needs Java {needed}{later}, and Java {chosen} was chosen for it; `quadrantmc instance set {id} --java auto` has Quadrant choose, and --any-java tries it all the same"
+            );
+        }
+        error => return error.into(),
     };
     match nobody.error {
         MinecraftError::AccountGone => anyhow!(
-            "the Minecraft account that was chosen isn't connected; name another with --account, or let the default one play with `quadrantmc instance set ID --account default`"
+            "the Minecraft account that was chosen isn't connected; name another with --account, or let the default one play with `quadrantmc instance set {id} --account default`"
         ),
         MinecraftError::NeverOnline => anyhow!(
             "this account hasn't played on this computer yet; play once without --offline first"

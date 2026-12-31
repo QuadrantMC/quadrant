@@ -17,20 +17,32 @@
 //! another launcher's instance goes without.
 
 mod copying;
+mod data_packs;
+mod duplicate;
 mod follow;
 mod from_prism;
-mod gate;
+pub(crate) mod gate;
 mod hooks;
+mod importing;
+mod logs;
+mod moving;
 mod others;
 mod output;
+mod performance;
 mod play;
 mod process;
 mod record;
 mod run;
+mod screenshots;
+mod servers;
+mod shared_logs;
+mod shortcut;
 mod slot;
 #[cfg(all(test, unix))]
 mod tests;
 mod to_prism;
+mod worlds;
+mod wrong_java;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -40,34 +52,44 @@ use std::{
     time::SystemTime,
 };
 
+use chrono::{DateTime, Utc};
 use quadrant_core::{
     Result,
     error::ErrorCode,
-    events::{InstanceChange, InstanceEvent, RunningGame},
+    events::{InstanceChange, InstanceEvent, LauncherAccess, RunningGame},
     game_dir::StrayMods,
     launcher::{
+        graphics_cards,
         instance::{Instance, InstanceLoader, Instances, LoaderVersion, NewInstance},
         loaders,
         options::InstanceOptions,
         shared::Shared,
-        worlds,
     },
-    models::{InstallProgress, LogLine, ModLoader, stated_version},
+    models::{InstallProgress, LogLine, ModLoader, WhilePlaying, stated_version},
     pack_dir::PackDir,
-    ports::EventSink as _,
+    ports::{EventSink as _, SettingsStore as _},
+    recently_deleted::{DeletedItem, ModpackPlaces},
 };
 use serde::Serialize;
+use tokio::sync::Semaphore;
 
 use crate::{config_store::ConfigStore, events::Events, minecraft::Minecraft};
 
-pub use copying::GiveUp;
 pub use from_prism::{Imported, PrismChoice};
+pub use logs::LAST_RUN;
+pub(crate) use moving::instances;
+pub use performance::Profiler;
 pub use play::{PlayError, PlayOptions};
+pub use quadrant_core::give_up::GiveUp;
+pub use shared_logs::SharedLog;
+pub use shortcut::{AppStart, PLAY, Place};
 pub use slot::Stop;
 pub use to_prism::Exported;
 
 use output::Output;
+use screenshots::THUMBNAILS_AT_ONCE;
 use slot::Job;
+pub(crate) use slot::Slot;
 
 /// What an instance does at the moment.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -106,6 +128,13 @@ impl InstanceInfo {
     }
 }
 
+/// What the user wants of the app while a game runs that it started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AppMeanwhile {
+    pub app: WhilePlaying,
+    pub open_log: bool,
+}
+
 /// Every instance.
 #[derive(Debug, Clone, Default)]
 pub struct InstanceInfos {
@@ -136,12 +165,14 @@ struct Inner {
     watched: Mutex<HashSet<String>>,
     /// The copies of instances that this process makes.
     copies: Mutex<Vec<GiveUp>>,
+    /// The turns of those who want a thumbnail made.
+    thumbnails: Arc<Semaphore>,
     /// Whether what is left of deleted instances was looked for.
     cleaned: Once,
-    /// Whether [`Self::shown`] doesn't depend on the account.
+    /// Whether [`Self::access`] doesn't depend on the account.
     always_shown: bool,
     /// What [`Launcher::decide`] last decided.
-    shown: Mutex<bool>,
+    access: Mutex<LauncherAccess>,
     /// Whether it is about to decide again.
     decides_again: AtomicBool,
 }
@@ -170,9 +201,10 @@ impl Launcher {
                 outputs: Mutex::default(),
                 watched: Mutex::default(),
                 copies: Mutex::default(),
+                thumbnails: Arc::new(Semaphore::new(THUMBNAILS_AT_ONCE)),
                 cleaned: Once::new(),
                 always_shown: gate::names_it(development_features),
-                shown: Mutex::default(),
+                access: Mutex::default(),
                 decides_again: AtomicBool::default(),
             }),
         };
@@ -231,7 +263,8 @@ impl Launcher {
     }
 
     pub fn create(&self, new: NewInstance) -> Result<Instance> {
-        self.inner.instances.create(new)
+        self.require_quadrant_id()?;
+        self.inner.instances.create(new).map(|new| self.as_new(new))
     }
 
     /// Changes what the instance is and how it starts. A game that runs keeps
@@ -240,21 +273,25 @@ impl Launcher {
         self.inner.instances.edit(id, change)
     }
 
-    /// See [`Instances::duplicate`].
-    pub async fn duplicate(&self, id: &str, name: String) -> Result<Instance> {
-        let slot = self.claim(id).await?;
+    /// Deletes an instance for good, which is for one that nobody has used yet.
+    pub async fn erase(&self, id: &str) -> Result<()> {
+        let mut slot = self.claim(id).await?;
+        slot.unlock_file();
+        lock(&self.inner.outputs).remove(id);
         let instances = self.inner.instances.clone();
-        let from = id.to_string();
-        let copy = tokio::task::spawn_blocking(move || {
+        let id = id.to_string();
+        let erased = tokio::task::spawn_blocking(move || {
             let _slot = slot;
-            instances.duplicate(&from, &name)
+            instances.erase(&id)
         });
-        copy.await?
+        erased.await?
     }
 
-    /// Deletes the instance with its worlds, and nothing of a modpack that is
-    /// applied to it.
-    pub async fn delete(&self, id: &str) -> Result<()> {
+    /// Moves the instance with its worlds to what was recently deleted, and
+    /// nothing of a modpack that is applied to it.
+    /// [`QuadrantHost::restore_deleted`](crate::QuadrantHost::restore_deleted)
+    /// brings it back.
+    pub async fn move_to_deleted(&self, id: &str) -> Result<DeletedItem> {
         let mut slot = self.claim(id).await?;
         // Windows doesn't move a folder with an open file in it.
         slot.unlock_file();
@@ -266,6 +303,75 @@ impl Launcher {
             instances.delete(&id)
         });
         deleted.await?
+    }
+
+    pub(crate) fn restore(&self, deleted: &str) -> Result<String> {
+        self.inner.instances.restore(deleted)
+    }
+
+    /// Keeps the game of an instance from starting while something is put back
+    /// into it.
+    pub(crate) async fn claim_if_there(&self, id: &str) -> Result<Slot> {
+        if self.inner.instances.get(id).is_err() {
+            return Err(ErrorCode::DeletedFromMissing.into());
+        }
+        self.claim(id).await
+    }
+
+    /// Applies a modpack that is back to the instances that had it when it was
+    /// `deleted`, unless they are gone, run right now or have other mods since.
+    pub(crate) async fn give_back_modpack(
+        &self,
+        name: &str,
+        places: &ModpackPlaces,
+        deleted: DateTime<Utc>,
+    ) {
+        for id in &places.instances {
+            if let Err(error) = self.give_back_to(id, name, deleted).await {
+                log::warn!("The instance {id:?} didn't get {name:?} back: {error:#}");
+            }
+        }
+        if let Some(id) = &places.bound {
+            let is_free = self.bound_to(name).is_none();
+            if is_free && let Err(error) = self.inner.instances.bind(name, Some(id)) {
+                log::warn!("The modpack {name:?} didn't get its instance back: {error:#}");
+            }
+        }
+        self.give_back_place(name, places.place.clone());
+    }
+
+    async fn give_back_to(&self, id: &str, modpack: &str, deleted: DateTime<Utc>) -> Result<()> {
+        let Inner {
+            instances, config, ..
+        } = &*self.inner;
+        let Ok(instance) = instances.get(id) else {
+            return Ok(());
+        };
+        let _slot = self.claim(id).await?;
+        // Mods that were played with aren't taken away either.
+        let was_played = instance.last_played.is_some_and(|played| played > deleted);
+        let since = match was_played {
+            true => DateTime::UNIX_EPOCH,
+            false => deleted,
+        };
+        let mc_folder = config.minecraft_folder()?;
+        let game_dir = instances.game_dir(id)?;
+        let runs_another = game_dir.applied_pack(&mc_folder).is_some()
+            || game_dir
+                .stray_mods(&mc_folder)
+                .is_some_and(|it| it.is_there)
+            || game_dir.has_mods_since(since);
+        if runs_another {
+            return Ok(());
+        }
+        instances.apply_modpack(id, &mc_folder, modpack)
+    }
+
+    /// The instance that a modpack is always played with.
+    pub(crate) fn bound_to(&self, modpack: &str) -> Option<String> {
+        let instances = self.inner.instances.list().ok()?.instances;
+        let mut bound = instances.iter().filter(|it| it.is_bound_to(modpack));
+        Some(bound.next()?.id().to_string())
     }
 
     /// The folder the game runs in.
@@ -316,6 +422,24 @@ impl Launcher {
         self.new_for_modpack(modpack)
     }
 
+    /// Makes an instance that plays the modpack, as [`Self::apply_modpack`]
+    /// has it, or none when that fails.
+    pub async fn create_with_modpack(
+        &self,
+        new: NewInstance,
+        modpack: &str,
+        take_game: bool,
+    ) -> Result<Instance> {
+        let instance = self.create(new)?;
+        let applied = self.apply_modpack(instance.id(), modpack, take_game);
+        if let Err(error) = applied.await {
+            // Without the modpack it is not what anybody asked for.
+            self.inner.instances.erase(instance.id())?;
+            return Err(error);
+        }
+        Ok(instance)
+    }
+
     /// Makes an instance of the modpack's name for its game, and gives it the
     /// modpack.
     pub fn new_for_modpack(&self, modpack: &str) -> Result<Instance> {
@@ -330,8 +454,7 @@ impl Launcher {
         })?;
         let applied = instances.apply_modpack(instance.id(), &mc_folder, modpack);
         if let Err(error) = applied {
-            // Without the modpack it is not what anybody asked for.
-            instances.delete(instance.id())?;
+            instances.erase(instance.id())?;
             return Err(error);
         }
         Ok(instance)
@@ -355,12 +478,23 @@ impl Launcher {
         self.inner.instances.bind(modpack, id)
     }
 
-    /// The folders of the instance's worlds.
-    pub fn worlds(&self, id: &str) -> Result<Vec<String>> {
-        Ok(worlds::worlds(&self.game_folder(id)?))
+    /// What the app does once the instance's game runs.
+    pub fn while_playing(&self, id: &str) -> Result<AppMeanwhile> {
+        let options = self.inner.instances.get(id)?.options;
+        let options = options.or(&InstanceOptions::defaults(&self.inner.config.entries()?));
+        Ok(AppMeanwhile {
+            app: options.while_playing.unwrap_or_default(),
+            open_log: options.open_log.unwrap_or_default(),
+        })
     }
 
-    /// The newest report of a crash there is, however old.
+    /// The computer's graphics cards. There is a choice when there are several.
+    pub async fn graphics_cards(&self) -> Vec<graphics_cards::Card> {
+        graphics_cards::list().await
+    }
+
+    /// The newest report of a crash there is, however old. [`Self::runs`] has
+    /// all of them.
     pub fn crash_report(&self, id: &str) -> Result<Option<PathBuf>> {
         let folder = self.game_folder(id)?;
         Ok(run::crash_report(&folder, SystemTime::UNIX_EPOCH))
@@ -387,6 +521,16 @@ impl Launcher {
         if is_over {
             self.decide();
         }
+    }
+
+    /// Fails with `InstanceRunning` while a game runs with this modpack.
+    pub(crate) fn require_stopped(&self, modpack: &str) -> Result<()> {
+        for id in self.running_pack(modpack) {
+            if matches!(self.state(&id)?, InstanceState::Running { .. }) {
+                return Err(ErrorCode::InstanceRunning.into());
+            }
+        }
+        Ok(())
     }
 }
 

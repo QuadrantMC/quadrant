@@ -3,11 +3,14 @@ use clap::{Args, Subcommand};
 use futures::future::join_all;
 use quadrant_core::{
     error::ErrorCode,
-    install::{FileChoice, ProjectRef},
+    install::{
+        FileChoice, ProjectRef,
+        plan::{FailedUpdate, InstallPlan, Unavailable, Wish},
+    },
     install_defaults::{InstallChoices, InstallDefaults, install_defaults},
-    models::{InstalledMod, LocalModpack, ModLoader, ModSource, ModType, stated_version},
+    models::{LocalModpack, ModLoader, ModSource, ModType, stated_version},
     providers::{
-        self, FileQuery, Project, ProjectFile, Provider, SearchQuery, SortBy, UpdateCheck,
+        self, DependencyKind, FileQuery, Project, ProjectFile, Provider, SearchQuery, SortBy,
     },
     search::{self, MergedCategory, SearchResult},
     settings,
@@ -16,10 +19,13 @@ use serde::Serialize;
 
 use crate::{
     Ctx, args,
+    changelog::{self, ChangelogArgs},
     content::check_location,
     i18n,
-    modpack::{Update, find_modpack, install_update, project_of},
+    modpack::{find_modpack, mod_count},
     output::{Report, table},
+    pack_mods::{self, PackModCommand},
+    updates::release_mark,
 };
 
 #[derive(Debug, Subcommand)]
@@ -28,26 +34,18 @@ pub enum ModCommand {
     Search(SearchArgs),
     /// Show a mod's details.
     Info(ModRef),
-    /// List a mod's dependencies.
-    Deps(ModRef),
+    /// List what a mod's file needs, goes well with and doesn't work with.
+    Deps(DepsArgs),
     /// List a mod's files, the newest first, for `mod install --file-id`.
     Files(FilesArgs),
     /// List a mod's authors and their profile pages.
     Owners(ModRef),
     /// Install a mod, resource pack or shader pack.
     Install(InstallArgs),
-    /// Remove a mod from a modpack.
-    Remove {
-        modpack: String,
-        /// Project id (or Modrinth slug).
-        id: String,
-    },
-    /// Update one mod of a modpack to its newest compatible file.
-    Update {
-        modpack: String,
-        /// Project id (or Modrinth slug).
-        id: String,
-    },
+    #[command(flatten)]
+    InPack(PackModCommand),
+    /// Show what a file changes, or everything since the one a modpack has.
+    Changelog(ChangelogArgs),
     /// List the categories `mod search --category` accepts.
     Categories {
         /// Only this provider's categories [default: every enabled provider]
@@ -66,6 +64,21 @@ pub struct ModRef {
     /// curseforge (cf) or modrinth (mr)
     #[arg(long, value_parser = args::source)]
     source: ModSource,
+}
+
+#[derive(Debug, Args)]
+pub struct DepsArgs {
+    #[command(flatten)]
+    mod_: ModRef,
+    /// The newest file for this Minecraft version.
+    #[arg(long)]
+    version: Option<String>,
+    /// The newest file for this mod loader.
+    #[arg(long, value_parser = args::loader)]
+    loader: Option<ModLoader>,
+    /// This file [default: the newest one]
+    #[arg(long, conflicts_with_all = ["version", "loader"])]
+    file_id: Option<String>,
 }
 
 #[derive(Debug, Args)]
@@ -142,30 +155,22 @@ pub struct InstallArgs {
     /// [default: the Minecraft folder and Prism instances linked to the modpack]
     #[arg(long)]
     pub location: Option<String>,
-    /// Also install the mod's dependencies. Modrinth lists optional
-    /// dependencies too, so this can install mods that aren't required.
+    /// Also install the mods it needs that the modpack doesn't have.
     #[arg(long)]
     pub with_deps: bool,
+    /// Say what a mod brings along and doesn't work with, and install nothing.
+    #[arg(long)]
+    pub dry_run: bool,
 }
 
 pub async fn run(command: ModCommand, ctx: &Ctx) -> Result<Report> {
-    let host = &ctx.host;
     match command {
         ModCommand::Search(search) => search_mods(ctx, search).await,
         ModCommand::Info(ModRef { id, source }) => {
             let mod_ = source.provider()?.project(&id).await?;
             Report::new(&mod_, describe_mod)
         }
-        ModCommand::Deps(ModRef { id, source }) => {
-            let deps = source.provider()?.dependencies(&id).await?;
-            Report::new(&deps, |deps| {
-                if deps.is_empty() {
-                    "No dependencies.".to_string()
-                } else {
-                    mod_table(deps)
-                }
-            })
-        }
+        ModCommand::Deps(asked) => dependencies(asked).await,
         ModCommand::Files(FilesArgs {
             mod_: ModRef { id, source },
             version,
@@ -203,14 +208,9 @@ pub async fn run(command: ModCommand, ctx: &Ctx) -> Result<Report> {
                 table(&rows)
             })
         }
-        ModCommand::Install(install_args) => install(ctx, install_args).await,
-        ModCommand::Remove { modpack, id } => {
-            let pack = find_modpack(host, &modpack).await?;
-            let mod_id = find_mod(&pack, &id).map_or(&id, |mod_| &mod_.id);
-            host.delete_mod(modpack.clone(), mod_id.clone()).await?;
-            Ok(Report::message(format!("Removed {id} from {modpack}.")))
-        }
-        ModCommand::Update { modpack, id } => update(ctx, &modpack, &id).await,
+        ModCommand::Install(asked) => install(ctx, asked).await,
+        ModCommand::InPack(command) => pack_mods::run(command, ctx).await,
+        ModCommand::Changelog(asked) => changelog::run(asked, ctx).await,
         ModCommand::Categories { source, mod_type } => {
             let providers = providers(ctx, source.as_slice())?;
             let categories = categories(mod_type, &providers).await?;
@@ -241,6 +241,39 @@ struct Owner {
     url: String,
 }
 
+async fn dependencies(asked: DepsArgs) -> Result<Report> {
+    let ModRef { id, source } = asked.mod_;
+    let query = FileQuery {
+        minecraft: asked.version,
+        loader: asked.loader,
+        offset: 0,
+    };
+    let provider = source.provider()?;
+    let related = provider.related(&id, asked.file_id.as_deref(), query);
+    Report::new(&related.await?, |dependencies| {
+        if dependencies.is_empty() {
+            return "No dependencies.".to_string();
+        }
+        let rows: Vec<[String; 4]> = dependencies
+            .iter()
+            .map(|dependency| {
+                let kind = match dependency.kind {
+                    DependencyKind::Required => "required",
+                    DependencyKind::Optional => "optional",
+                    DependencyKind::Incompatible => "incompatible",
+                };
+                [
+                    dependency.project.name.clone(),
+                    args::source_name(&dependency.project.source).to_string(),
+                    dependency.project.id.clone(),
+                    kind.to_string(),
+                ]
+            })
+            .collect();
+        table(&rows)
+    })
+}
+
 /// What `mod install` did, including the choices it filled in.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -252,7 +285,9 @@ struct Installed {
     modpack: Option<String>,
     minecraft_version: String,
     mod_loader: ModLoader,
+    /// The mods that came along because others need them.
     dependencies: Vec<String>,
+    /// Those that couldn't.
     failed_dependencies: Vec<String>,
 }
 
@@ -380,10 +415,13 @@ pub async fn install(ctx: &Ctx, request: InstallArgs) -> Result<Report> {
     let host = &ctx.host;
     let provider = request.source.provider()?;
     let mod_ = provider.project(&request.id).await?;
-    if matches!(
-        mod_.mod_type,
-        ModType::Unknown | ModType::Modpack | ModType::DataPack
-    ) {
+    if mod_.mod_type == ModType::Modpack {
+        bail!(
+            "{} is a modpack; `quadrantmc modpack install` installs it",
+            mod_.name
+        );
+    }
+    if matches!(mod_.mod_type, ModType::Unknown | ModType::DataPack) {
         bail!(
             "Quadrant can't install {} projects; only mods, resource packs and shader packs",
             mod_.mod_type.modrinth_name()
@@ -422,8 +460,12 @@ pub async fn install(ctx: &Ctx, request: InstallArgs) -> Result<Report> {
     if version.is_empty() {
         bail!("no Minecraft version to install for; pass --version");
     }
-    if mod_.mod_type == ModType::Mod && modpack.is_none() {
+    let is_mod = mod_.mod_type == ModType::Mod;
+    if is_mod && modpack.is_none() {
         bail!("mods are installed into a modpack; create one or pass --modpack");
+    }
+    if request.dry_run && !is_mod {
+        bail!("--dry-run is about mods; a pack brings nothing along");
     }
 
     remember_choices(ctx, &request, &modpacks)?;
@@ -441,59 +483,43 @@ pub async fn install(ctx: &Ctx, request: InstallArgs) -> Result<Report> {
         (Some(modpack), _) => format!("Installing into {modpack} ({version})."),
         (None, _) => format!("Installing for Minecraft {version}."),
     });
-    let _progress = ctx.out.track_progress(host);
-    let newest = FileChoice::Newest {
-        minecraft: version.clone(),
-        loader,
-        // `--source` says where from.
-        record: None,
+    let project = ProjectRef {
+        provider,
+        id: mod_.id.clone(),
     };
-    let install = async |project: &Project, file: FileChoice| {
-        let id = project.id.clone();
-        host.install(
-            &ProjectRef { provider, id },
-            file,
-            project.mod_type,
-            modpack.as_deref(),
-            request.location.as_deref(),
-        )
-        .await
+    let file = match request.file_id {
+        Some(file_id) => FileChoice::Exact(file_id),
+        None => FileChoice::Newest {
+            minecraft: version.clone(),
+            loader,
+            // `--source` says where from.
+            record: None,
+        },
     };
-    let file = request.file_id.clone().map(FileChoice::Exact);
-    install(&mod_, file.unwrap_or(newest.clone())).await?;
-
-    let mut dependencies = Vec::new();
-    let mut failed_dependencies = Vec::new();
-    if request.with_deps {
-        let installed_mods = match &modpack {
-            Some(name) => find_modpack(host, name).await?.mods,
-            None => Vec::new(),
-        };
-        for dep in provider.dependencies(&mod_.id).await? {
-            if dep.installed_in(&installed_mods).is_some() {
-                continue;
+    let plan = match &modpack {
+        Some(modpack) if is_mod && (request.with_deps || request.dry_run) => {
+            let wishes = [Wish { project, file }];
+            if request.dry_run {
+                let plan = host.plan_install(modpack, &wishes).await?;
+                return Report::new(&plan, describe_plan);
             }
-            match install(&dep, newest.clone()).await {
-                Ok(()) => dependencies.push(dep.name),
-                Err(error) => {
-                    ctx.out.warn(format!(
-                        "Couldn't install the dependency {} ({}): {}",
-                        dep.name,
-                        dep.id,
-                        i18n::describe(error)
-                    ));
-                    failed_dependencies.push(dep.name);
-                }
-            }
+            let _progress = ctx.out.track_progress(host);
+            Some(host.install_with_needed(modpack, &wishes).await?)
         }
-    }
-    let failure = (!failed_dependencies.is_empty()).then(|| {
-        anyhow!(
-            "couldn't install {} of the dependencies: {}",
-            failed_dependencies.len(),
-            failed_dependencies.join(", ")
-        )
-    });
+        _ => {
+            let _progress = ctx.out.track_progress(host);
+            let location = request.location.as_deref();
+            host.install(&project, file, mod_.mod_type, modpack.as_deref(), location)
+                .await?;
+            None
+        }
+    };
+    let failure = plan.as_ref().and_then(|plan| explain_installed(ctx, plan));
+    let names = |plan: &InstallPlan| {
+        plan.came_along()
+            .map(|it| it.details.name.clone())
+            .collect()
+    };
 
     let installed = Installed {
         id: mod_.id,
@@ -503,8 +529,10 @@ pub async fn install(ctx: &Ctx, request: InstallArgs) -> Result<Report> {
         modpack,
         minecraft_version: version,
         mod_loader: loader,
-        dependencies,
-        failed_dependencies,
+        dependencies: plan.as_ref().map_or_else(Vec::new, names),
+        failed_dependencies: plan.map_or_else(Vec::new, |plan| {
+            plan.missing.into_iter().map(|it| it.name).collect()
+        }),
     };
     Ok(Report::new(&installed, |installed| {
         let target = match &installed.modpack {
@@ -575,56 +603,105 @@ fn warn_if_installed(ctx: &Ctx, mod_: &Project, modpack: &LocalModpack) {
     }
 }
 
-/// The mod of `modpack` with this project id or, as `mod install` takes one too,
-/// this Modrinth slug.
-fn find_mod<'a>(modpack: &'a LocalModpack, id: &str) -> Option<&'a InstalledMod> {
-    let wanted = InstalledMod::minimal(id.to_string(), ModSource::Modrinth, String::new());
-    modpack.mods.iter().find(|mod_| mod_.is_same_mod(&wanted))
-}
-
-async fn update(ctx: &Ctx, modpack_name: &str, id: &str) -> Result<Report> {
-    let host = &ctx.host;
-    let modpack = find_modpack(host, modpack_name).await?;
-    let installed =
-        find_mod(&modpack, id).ok_or_else(|| anyhow!("{modpack_name} has no mod with id {id}"))?;
-    let check =
-        providers::check_update(installed, modpack.version.clone(), modpack.mod_loader).await?;
-    let file = match check {
-        UpdateCheck::Available(file) => file,
-        UpdateCheck::UpToDate => {
-            return Ok(Report::message(format!(
-                "{} is up to date.",
-                installed.name
-            )));
-        }
-        UpdateCheck::Barred => bail!(ErrorCode::ThirdPartyDownloadDisabled),
-    };
-    let project = project_of(installed).await?;
-
-    let _progress = ctx.out.track_progress(host);
-    install_update(host, &project, file.clone(), &modpack.name).await?;
-    let update = Update {
-        project,
-        new_version: Some(file.clone()),
-    };
-    Report::new(&update, |update| {
-        format!("Updated {} to {}.", update.project.name, file.file_name)
+/// Says what an install did besides what was asked for. Returns the failure to
+/// end with when an update or something that is needed couldn't be installed.
+pub fn explain_installed(ctx: &Ctx, plan: &InstallPlan) -> Option<anyhow::Error> {
+    for line in notes(plan) {
+        ctx.out.note(line);
+    }
+    for missing in &plan.missing {
+        ctx.out.warn(missing_text(missing));
+    }
+    for update in &plan.failed {
+        ctx.out.warn(failed_text(update));
+    }
+    if !plan.failed.is_empty() {
+        let names: Vec<_> = plan.failed.iter().map(|it| it.name.as_str()).collect();
+        let count = mod_count(names.len());
+        return Some(anyhow!("couldn't update {count}: {}", names.join(", ")));
+    }
+    let missing: Vec<_> = plan.missing.iter().map(|it| it.name.as_str()).collect();
+    (!missing.is_empty()).then(|| {
+        anyhow!(
+            "couldn't install {} of the dependencies: {}",
+            missing.len(),
+            missing.join(", ")
+        )
     })
 }
 
-fn mod_table(mods: &[Project]) -> String {
-    let rows: Vec<[String; 4]> = mods
+/// What an install brings along, turns on and doesn't work with.
+fn notes(plan: &InstallPlan) -> Vec<String> {
+    let came = plan.came_along().map(|file| {
+        let mark = file
+            .listed
+            .as_ref()
+            .map_or("", |listed| release_mark(listed.release_type));
+        format!(
+            "{}{mark} comes along. {} needs it.",
+            file.details.name,
+            file.needed_by.join(", ")
+        )
+    });
+    let turned_on = plan.turned_on.iter().map(|it| {
+        format!(
+            "{} is turned on. {} needs it.",
+            it.name,
+            it.because_of.join(", ")
+        )
+    });
+    let clashes = plan
+        .clashes
         .iter()
-        .map(|mod_| {
-            [
-                mod_.name.clone(),
-                args::source_name(&mod_.source).to_string(),
-                mod_.id.clone(),
-                format!("{} downloads", mod_.download_count),
-            ]
-        })
-        .collect();
-    table(&rows)
+        .map(|clash| format!("{} doesn't work with {}.", clash.name, clash.with));
+    came.chain(turned_on).chain(clashes).collect()
+}
+
+fn missing_text(missing: &Unavailable) -> String {
+    format!(
+        "Couldn't get {}, which {} needs: {}",
+        missing.name,
+        missing.needed_by.join(", "),
+        i18n::describe(anyhow!(missing.reason.clone()))
+    )
+}
+
+fn failed_text(update: &FailedUpdate) -> String {
+    format!(
+        "Couldn't update {}: {}",
+        update.name,
+        i18n::describe(anyhow!(update.reason.clone()))
+    )
+}
+
+fn describe_plan(plan: &InstallPlan) -> String {
+    let files = plan
+        .files
+        .iter()
+        .filter(|file| file.needed_by.is_empty())
+        .map(|file| match &file.listed {
+            Some(listed) => format!(
+                "Installs {}{}.",
+                listed.file_name,
+                release_mark(listed.release_type)
+            ),
+            None => format!("Installs {}.", file.details.name),
+        });
+    let names = |projects: &[Project]| {
+        let names: Vec<_> = projects.iter().map(|it| it.name.as_str()).collect();
+        names.join(", ")
+    };
+    let present = (!plan.present.is_empty())
+        .then(|| format!("In the modpack already: {}.", names(&plan.present)));
+    let optional =
+        (!plan.optional.is_empty()).then(|| format!("Optional: {}.", names(&plan.optional)));
+    files
+        .chain(notes(plan))
+        .chain(plan.missing.iter().map(missing_text))
+        .chain(present)
+        .chain(optional)
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn result_table(results: &[SearchResult]) -> String {
@@ -656,7 +733,7 @@ fn file_table(files: &[ProjectFile]) -> String {
             let loaders: Vec<_> = file.loaders.iter().map(ToString::to_string).collect();
             [
                 file.id.clone(),
-                file.file_name.clone(),
+                file.file_name.clone() + release_mark(file.release_type),
                 file.minecraft_versions.join(", "),
                 loaders.join(", "),
                 file.published.format("%Y-%m-%d").to_string(),
@@ -689,7 +766,10 @@ fn describe_mod(mod_: &Project) -> String {
 
 #[cfg(test)]
 mod tests {
+    use quadrant_core::models::InstalledMod;
+
     use super::*;
+    use crate::pack_mods::Picked;
 
     #[tokio::test]
     async fn a_pack_without_a_version_is_searched_for_with_any() {
@@ -740,10 +820,13 @@ mod tests {
             host.register_mod(entry, "Pack".to_string()).await.unwrap();
         }
 
-        let remove = ModCommand::Remove {
-            modpack: "Pack".to_string(),
-            id: "sodium".to_string(),
-        };
+        let remove = ModCommand::InPack(PackModCommand::Remove {
+            picked: Picked {
+                modpack: "Pack".to_string(),
+                ids: vec!["sodium".to_string()],
+            },
+            with_dependents: false,
+        });
         run(remove, &ctx).await.unwrap();
 
         let left = find_modpack(host, "Pack").await.unwrap().mods;

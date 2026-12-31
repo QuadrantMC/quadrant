@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use anyhow::Result;
 
 use super::{Camera, Stage, mods::search_resource_packs};
@@ -10,7 +12,7 @@ use crate::{
 };
 
 /// Tall enough to show all of Settings.
-const FULL_HEIGHT: f32 = 2300.;
+const FULL_HEIGHT: f32 = 3400.;
 
 pub async fn page(stage: &Stage, camera: &Camera) -> Result<()> {
     stage.show(Route::Settings)?;
@@ -18,6 +20,9 @@ pub async fn page(stage: &Stage, camera: &Camera) -> Result<()> {
     stage.resize_height(FULL_HEIGHT)?;
     camera.take(stage, "settings-full.png").await
 }
+
+/// As unlike the app's own as a font gets.
+pub const ODD_FONT: &str = "Papyrus";
 
 /// Shows `prefs` without saving them.
 pub fn apply(stage: &Stage, prefs: Prefs) -> Result<()> {
@@ -32,6 +37,7 @@ pub async fn prefs(stage: &Stage, camera: &Camera) -> Result<()> {
     let base = stage.update(|_, cx| Prefs::global(cx).clone())?;
     let in_locale = |locale| Prefs {
         locale,
+        chosen_locale: Some(locale),
         ..base.clone()
     };
     let at_scale = |ui_scale| Prefs {
@@ -81,6 +87,57 @@ pub async fn themes(stage: &Stage, camera: &Camera) -> Result<()> {
         stage.modpacks(|page, window, cx| page.open_create_dialog(window, cx))?;
         camera.take(stage, &name("dialog")).await?;
         stage.close_dialogs().await?;
+    }
+    apply(stage, base)
+}
+
+/// Tall enough for the settings down to the fonts' lists.
+const FONTS_HEIGHT: f32 = 1150.;
+
+/// The pickers of the fonts, and pages in a font that is odd, in one that
+/// can't write the language, and in one that is gone.
+pub async fn fonts(stage: &Stage, camera: &Camera) -> Result<()> {
+    let base = stage.update(|_, cx| Prefs::global(cx).clone())?;
+    let fonts = stage.settings(|page, _, _| page.fonts_view())?;
+    // The resize back to the usual window has to land first.
+    stage.timer(Duration::from_secs(1)).await;
+    stage.resize_height(FONTS_HEIGHT)?;
+    camera.take(stage, "fonts/settings.png").await?;
+    stage.update(|window, cx| fonts.update(cx, |fonts, cx| fonts.preview_font(window, cx)))?;
+    stage.press_keys("enter")?;
+    camera.take(stage, "fonts/list.png").await?;
+    stage.press_keys("s e r i f")?;
+    camera.take(stage, "fonts/list-searched.png").await?;
+    stage.press_keys("escape")?;
+    #[cfg(feature = "launcher")]
+    if stage.update(|_, cx| crate::launcher::is_shown(cx))? {
+        stage.update(|window, cx| {
+            fonts.update(cx, |fonts, cx| fonts.preview_log_font(window, cx))
+        })?;
+        stage.press_keys("enter")?;
+        camera.take(stage, "fonts/log-list.png").await?;
+        stage.press_keys("escape")?;
+    }
+    let written_in = |font: &str, locale| Prefs {
+        font: Some(font.into()),
+        locale,
+        ..base.clone()
+    };
+    for (name, prefs) in [
+        ("odd", written_in(ODD_FONT, Locale::English)),
+        ("odd-uk", written_in(ODD_FONT, Locale::Ukrainian)),
+        ("odd-tr", written_in(ODD_FONT, Locale::Turkish)),
+        ("gone", written_in("Uninstalled Sans", Locale::English)),
+    ] {
+        apply(stage, prefs)?;
+        stage.show(Route::Settings)?;
+        camera
+            .take(stage, &format!("fonts/settings-{name}.png"))
+            .await?;
+        stage.show(Route::Modpacks)?;
+        camera
+            .take(stage, &format!("fonts/modpacks-{name}.png"))
+            .await?;
     }
     apply(stage, base)
 }

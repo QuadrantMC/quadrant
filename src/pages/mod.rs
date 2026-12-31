@@ -1,21 +1,27 @@
 use gpui::{AnyView, App, AppContext as _, Entity, SharedString, Window};
 
 mod account;
+pub mod add_files;
 mod current_modpack;
+mod entry_icon;
+pub mod entry_tabs;
+pub mod export;
 mod install_location;
 mod installed_content;
 #[cfg(feature = "launcher")]
 mod instances;
 mod mod_cards;
 mod mod_grid;
-mod mod_install;
+pub mod mod_install;
 mod mod_ui;
 mod mod_uploads;
 mod modpack_view;
 mod modpacks;
 mod pack_ui;
+pub mod recently_deleted;
 pub mod search;
 mod settings;
+mod target;
 
 pub use account::AccountPage;
 #[cfg(feature = "launcher")]
@@ -26,16 +32,21 @@ pub use current_modpack::{ChooseModpack, CurrentModpackPage};
 pub use install_location::is_pack;
 pub use installed_content::InstalledContentPage;
 #[cfg(feature = "launcher")]
-pub use instances::last_played;
+pub use instances::{last_played, time_played};
 #[cfg(all(feature = "launcher", feature = "screenshot"))]
-pub use instances::{Tab as InstanceTab, prism_import::PrismImport};
+pub use instances::{preview_cards, prism_import::PrismImport};
 #[cfg(feature = "screenshot")]
 pub use mod_install::OpenedFrom;
+#[cfg(all(feature = "launcher", feature = "screenshot"))]
+pub use modpacks::ListDialog;
+#[cfg(feature = "launcher")]
+pub use modpacks::Tab as EntryTab;
 pub use modpacks::{ModpacksPage, is_installing};
 #[cfg(feature = "launcher")]
 pub use pack_ui::muted;
 pub use search::SearchPage;
 pub use settings::SettingsPage;
+pub use target::Target;
 
 use crate::route::Route;
 
@@ -60,7 +71,9 @@ impl Page {
                 Self::CurrentModpack(cx.new(|cx| CurrentModpackPage::new(window, cx)))
             }
             Route::Search => Self::Search(cx.new(|cx| SearchPage::new(window, cx))),
-            Route::InstalledContent => Self::InstalledContent(cx.new(InstalledContentPage::new)),
+            Route::InstalledContent => {
+                Self::InstalledContent(cx.new(|cx| InstalledContentPage::new(window, cx)))
+            }
             Route::Account => Self::Account(cx.new(AccountPage::new)),
             Route::Settings => Self::Settings(cx.new(|cx| SettingsPage::new(window, cx))),
         }
@@ -88,6 +101,17 @@ impl Page {
         }
     }
 
+    /// What files that are dropped on the page are for.
+    pub fn target(&self, cx: &mut App) -> Option<Target> {
+        match self {
+            Self::Modpacks(page) => page.update(cx, |page, cx| page.target(cx)),
+            Self::CurrentModpack(_) => Target::applied(cx),
+            Self::Search(_) | Self::InstalledContent(_) | Self::Account(_) | Self::Settings(_) => {
+                None
+            }
+        }
+    }
+
     /// Closes the content the page shows of its own, which back does before it
     /// leaves the page; false when there is none.
     pub fn back(&self, cx: &mut App) -> bool {
@@ -95,17 +119,22 @@ impl Page {
             Self::Modpacks(page) => page.update(cx, |page, cx| page.back(cx)),
             Self::Search(page) => page.update(cx, |page, cx| page.back(cx)),
             Self::Account(page) => page.update(cx, |page, cx| page.back(cx)),
-            Self::CurrentModpack(_) | Self::InstalledContent(_) | Self::Settings(_) => false,
+            Self::InstalledContent(page) => page.update(cx, |page, cx| page.back(cx)),
+            Self::CurrentModpack(page) => page.update(cx, |page, cx| page.back(cx)),
+            Self::Settings(_) => false,
         }
     }
 
-    /// Focuses the page's modpack search box, when it has one
+    /// Focuses the box that searches what the page lists, when it has one
     /// (`Ctrl/Cmd+F`).
     pub fn focus_search(&self, window: &mut Window, cx: &mut App) {
         match self {
             Self::Modpacks(page) => page.update(cx, |page, cx| page.focus_search(window, cx)),
             Self::CurrentModpack(page) => page.update(cx, |page, cx| page.focus_search(window, cx)),
-            Self::Search(_) | Self::InstalledContent(_) | Self::Account(_) | Self::Settings(_) => {}
+            Self::InstalledContent(page) => {
+                page.update(cx, |page, cx| page.focus_search(window, cx))
+            }
+            Self::Search(_) | Self::Account(_) | Self::Settings(_) => {}
         }
     }
 

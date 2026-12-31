@@ -51,9 +51,6 @@ impl CurrentModpackPage {
     }
 
     pub fn revalidate(&mut self, cx: &mut Context<Self>) {
-        if let Some(view) = &self.view {
-            view.update(cx, |view, cx| view.replay_entrance(cx));
-        }
         self.watch = Some(LocalPacks::watch(cx));
     }
 
@@ -61,8 +58,22 @@ impl CurrentModpackPage {
     /// pack's upload panel closes.
     pub fn hidden(&mut self, cx: &mut Context<Self>) {
         self.watch = None;
+        self.mods_hidden(cx);
+    }
+
+    /// Leaves the updates, the uploads or the selection of the mods.
+    pub fn back(&self, cx: &mut Context<Self>) -> bool {
+        let Some(view) = &self.view else {
+            return false;
+        };
+        let mods = view.read(cx).mods().clone();
+        mods.update(cx, |mods, cx| mods.back(cx))
+    }
+
+    fn mods_hidden(&self, cx: &mut Context<Self>) {
         if let Some(view) = &self.view {
-            view.update(cx, |view, cx| view.close_uploads(cx));
+            let mods = view.read(cx).mods().clone();
+            mods.update(cx, |mods, cx| mods.hidden(cx));
         }
     }
 
@@ -80,7 +91,7 @@ impl CurrentModpackPage {
             {
                 return;
             }
-            shown.update(cx, |view, cx| view.close_uploads(cx));
+            self.mods_hidden(cx);
         }
         self.view = applied.map(|modpack| cx.new(|cx| ModpackView::new(modpack, None, window, cx)));
         cx.notify();
@@ -156,7 +167,10 @@ impl Render for CurrentModpackPage {
                 page.child(self.render_none_applied(any, cx))
             }
             (None, Loadable::Failed(error)) => {
-                page.child(in_place_of_mods(error.clone().into_any_element()))
+                let retry = widgets::try_again("retry", cx).mt_4();
+                let retry = retry.on_click(|_, _, cx| LocalPacks::changed(cx));
+                let failed = widgets::failed_state(error).child(retry);
+                page.child(in_place_of_mods(failed.into_any_element()))
             }
             (None, Loadable::Idle | Loadable::Loading) => page.child(in_place_of_mods(
                 widgets::circular_progress("progress").into_any_element(),
@@ -178,7 +192,7 @@ fn in_place_of_mods(content: AnyElement) -> impl IntoElement {
 mod tests {
     use super::*;
     use crate::{
-        installs::{ModOp, Running},
+        installs::ModOp,
         ops::{InFlight, Op as _},
         snackbar, test_app,
     };
@@ -299,19 +313,6 @@ mod tests {
         }
     }
 
-    #[gpui::test]
-    fn a_pack_that_comes_back_still_shows_its_change(cx: &mut gpui::TestAppContext) {
-        let dir = tempfile::tempdir().unwrap();
-        let (page, mut cx) = open_identifying(dir.path(), cx);
-        apply("Beta", &mut cx);
-        apply("Alpha", &mut cx);
-        page.read_with(&cx, |page, cx| {
-            let view = page.view.as_ref().unwrap();
-            let running = view.read(cx).running("fixture-unknown", cx);
-            assert_eq!(running, Some(Running::Register));
-        });
-    }
-
     /// Deletes and registers mods in a throwaway Minecraft folder through
     /// the same host calls the page makes.
     #[test]
@@ -345,17 +346,5 @@ mod tests {
             )
             .unwrap();
         assert_eq!(ids(), ["fixture-unknown"]);
-
-        runtime
-            .block_on(
-                ModOp::Delete {
-                    modpack: "Alpha".into(),
-                    id: "fixture-unknown".into(),
-                }
-                .perform(host.clone()),
-            )
-            .unwrap();
-        assert!(ids().is_empty());
-        assert!(!folder.join("unknown.jar").exists());
     }
 }

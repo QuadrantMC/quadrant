@@ -9,7 +9,10 @@ use gpui::{
     prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{Icon, h_flex, v_flex};
-use quadrant_core::{models::ModSource, providers::Project};
+use quadrant_core::{
+    models::ModSource,
+    providers::{DependencyKind, FileQuery, Project},
+};
 
 use super::{InstallViewEvent, ModInstallView, OpenInstall, OpenedFrom};
 use crate::{
@@ -52,10 +55,13 @@ impl ModInstallView {
         let asked = id.clone();
         let task = Backend::global(cx).run(cx, move |_| async move {
             let provider = source.provider()?;
-            Ok(futures::join!(
+            let related = provider.related(&id, None, FileQuery::default());
+            let (owners, mut related) = futures::join!(
                 or_none("owners", provider.owners(&id)),
-                or_none("dependencies", provider.dependencies(&id)),
-            ))
+                or_none("dependencies", related),
+            );
+            related.retain(|it| it.kind != DependencyKind::Incompatible);
+            Ok((owners, related))
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -68,7 +74,7 @@ impl ModInstallView {
                         owners,
                         deps: deps
                             .into_iter()
-                            .map(|dep| ModCard::new(dep, Offer::Install))
+                            .map(|dep| ModCard::new(dep.project, Offer::Install))
                             .collect(),
                     }
                 }));
@@ -226,6 +232,34 @@ impl ModInstallView {
             })
     }
 
+    fn open_dependency(&self, card: &ModCard, cx: &mut Context<Self>) {
+        cx.emit(InstallViewEvent::Open(OpenInstall {
+            item: card.project.clone(),
+            twin: card.twin.clone(),
+            keeps_source: false,
+            target: self.explicit_target.clone(),
+            location: self.opener_location.clone(),
+            wanted: Default::default(),
+            from: OpenedFrom::Card(CardId::of(card.project.id.clone(), cx)),
+        }))
+    }
+
+    /// Opens the first dependency out of its card, and answers whether there
+    /// is one.
+    #[cfg(feature = "screenshot")]
+    pub fn open_first_dependency(&self, cx: &mut Context<Self>) -> bool {
+        let first = match &self.details {
+            Loadable::Ready(details) => details.deps.first(),
+            _ => None,
+        };
+        if let Some(card) = first {
+            self.open_dependency(card, cx);
+        }
+        first.is_some()
+    }
+
+    /// The mods it names, while it goes into no modpack that could have them or
+    /// lack them.
     pub(super) fn render_deps(
         &self,
         window_width: Pixels,
@@ -234,21 +268,11 @@ impl ModInstallView {
         let Loadable::Ready(Details { deps, .. }) = &self.details else {
             return None;
         };
-        if deps.is_empty() {
+        if deps.is_empty() || self.goes_into_pack(cx) {
             return None;
         }
         let on_press: OnCardPress<Self> = Rc::new(|this, press, card, _, cx| match press {
-            CardPress::Primary(_) | CardPress::Open => {
-                cx.emit(InstallViewEvent::Open(OpenInstall {
-                    item: card.project.clone(),
-                    twin: card.twin.clone(),
-                    keeps_source: false,
-                    target: this.explicit_target.clone(),
-                    location: this.opener_location.clone(),
-                    from: OpenedFrom::Card(CardId::of(card.project.id.clone(), cx)),
-                }))
-            }
-            CardPress::Delete | CardPress::Select => {}
+            CardPress::Primary(_) | CardPress::Open => this.open_dependency(card, cx),
         });
         let cards: Vec<_> = deps
             .iter()

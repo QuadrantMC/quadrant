@@ -1,5 +1,6 @@
-//! A modpack's folder, and the only code that reads or writes the two files
-//! Quadrant keeps in it: the manifest and the link to its cloud copy.
+//! A modpack's folder, and the only code that reads or writes the three files
+//! Quadrant keeps in it: the manifest, the link to its cloud copy and the
+//! [`rules`] for single mods, which stay on this computer.
 
 use crate::{
     Result,
@@ -18,13 +19,24 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub(crate) mod rules;
+
 pub(crate) const MANIFEST: &str = "modConfigV2.json";
 /// The manifest of packs last saved before `modConfigV2.json`.
-const LEGACY_MANIFEST: &str = "modConfig.json";
+pub(crate) const LEGACY_MANIFEST: &str = "modConfig.json";
 pub(crate) const SYNC_INFO: &str = "quadrantSync.json";
 /// What the folder of a pack that is being imported is called at first, which
 /// is no pack yet.
 pub(crate) const IMPORTING: &str = ".quadrant-import-";
+
+/// Whether `name` is of a file that only Quadrant writes in a pack's folder, or
+/// of a hidden one, so none that an archive may bring.
+pub(crate) fn is_own_file(name: &str) -> bool {
+    name.starts_with('.')
+        || [MANIFEST, LEGACY_MANIFEST, SYNC_INFO]
+            .iter()
+            .any(|own| own.eq_ignore_ascii_case(name))
+}
 
 /// Held for every change to a pack, so that no change starts from a state
 /// another one has since replaced: the process-wide mutex, then an advisory
@@ -233,19 +245,21 @@ impl PackDir {
     ) -> Result<()> {
         let folder = self.path();
         let replaces_legacy = self.has_legacy_manifest();
-        write_file_atomically(
-            folder.join(MANIFEST),
-            serde_json::to_string_pretty(&InstalledModpack {
-                mod_config_version: "2".to_string(),
-                quadrant_version: quadrant_version(),
-                name: self.name.clone(),
-                ..manifest
-            })?,
-        )?;
+        write_file_atomically(folder.join(MANIFEST), self.manifest_text(manifest)?)?;
         if replaces_legacy {
             let _ = std::fs::remove_file(folder.join(LEGACY_MANIFEST));
         }
         Ok(())
+    }
+
+    /// What the file of a manifest holds.
+    pub(crate) fn manifest_text(&self, manifest: InstalledModpack) -> Result<String> {
+        Ok(serde_json::to_string_pretty(&InstalledModpack {
+            mod_config_version: "2".to_string(),
+            quadrant_version: quadrant_version(),
+            name: self.name.clone(),
+            ..manifest
+        })?)
     }
 
     /// When the pack was last synced and with which cloud pack. Nothing else

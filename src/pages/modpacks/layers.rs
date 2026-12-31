@@ -1,19 +1,35 @@
-//! How a pack's mods, or how an instance is played, come over the list and go
-//! back into it.
+//! How a pack's mods, or the page of an entry, come over the list and go back
+//! into it.
 
 use gpui::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Window,
-    div, prelude::FluentBuilder as _,
+    AnyElement, Context, InteractiveElement as _, IntoElement, MouseDownEvent, ParentElement as _,
+    Render, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 
 use super::{ModpacksPage, View};
 use crate::{
-    motion::{FADE, GROW, PART},
+    motion::{self, FADE, GROW, PART},
     theme,
 };
 
 impl Render for ModpacksPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let layers = self.layers(window, cx);
+        div()
+            .size_full()
+            .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                if this.opened_by_press && event.click_count > 1 {
+                    cx.stop_propagation();
+                } else {
+                    this.opened_by_press = false;
+                }
+            }))
+            .child(layers)
+    }
+}
+
+impl ModpacksPage {
+    fn layers(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         for modpack in self.sync_conflicts.drain(..) {
             let page = cx.entity();
             window.defer(cx, move |window, cx| {
@@ -59,6 +75,10 @@ impl Render for ModpacksPage {
         let layer = || div().absolute().inset_0();
         // Hides what is under. Without a color that could, that fades instead.
         let cover = theme::page_cover();
+        let beneath = match self.flight {
+            Some(_) => motion::beneath(share),
+            None => 1. - share.min(1.),
+        };
         let covers = layer()
             .occlude()
             .when_some(cover, |this, cover| this.bg(cover));
@@ -77,7 +97,7 @@ impl Render for ModpacksPage {
             .relative()
             .child(
                 layer()
-                    .when(cover.is_none(), |this| this.opacity(1. - share.min(1.)))
+                    .when(cover.is_none(), |this| this.opacity(beneath))
                     .child(under),
             )
             .child(FADE.at(share).reachable(!to_list).apply(covers))

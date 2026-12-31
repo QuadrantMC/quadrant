@@ -10,22 +10,26 @@ use std::{
 };
 
 use anyhow::{Context as _, anyhow};
-use chrono::Utc;
+use chrono::{Local, Utc};
 use quadrant_core::{
     account::minecraft::MinecraftError,
     error::ErrorCode,
     events::{InstanceChange, PlayingAs, RunningGame, RunningLoader},
     launcher::{
-        command::{self, GameCommand, Start},
+        command::{self, GameCommand, Named, Start},
         files::Check,
         graphics::{self, Graphics},
+        graphics_cards,
         install::install_java,
         instance::Instance,
-        java,
+        java::{self, WrongJava},
         loaders::{self, InstalledGame},
         options::StartOptions,
+        recording::Recording,
+        servers,
+        worlds::world_path,
     },
-    models::{GraphicsChoice, InstallProgress, LogLevel},
+    models::{GraphicsChoice, InstallProgress, LogLevel, QuickPlay},
     ports::SettingsStore as _,
 };
 use tokio::process::{Child, Command};
@@ -39,6 +43,7 @@ use super::{
     record::Record,
     run::Running,
     slot::Slot,
+    wrong_java,
 };
 use crate::minecraft::{NoPlayer, PlayAs, Player};
 
@@ -47,12 +52,21 @@ use crate::minecraft::{NoPlayer, PlayAs, Player};
 pub struct PlayOptions {
     /// Starts the demo that the game itself limits, which takes no account.
     pub demo: bool,
+    /// Goes straight into this world or server, this one time, instead of what
+    /// the instance says. Opening a world works since Minecraft 1.20. An older
+    /// one starts at its title screen.
+    pub straight_into: Option<QuickPlay>,
+    /// Starts it with a Java that can't run its version, too.
+    pub any_java: bool,
+    /// Has Java record what the game does. See [`Launcher::recordings`].
+    pub record: bool,
     /// Who plays this once. Without an account in it the instance's own plays,
     /// or else the default one.
     pub player: PlayAs,
 }
 
-/// Why no game started. Each program has its own words for the first three.
+/// Why no game started. Each program has its own words for all but
+/// the last.
 #[derive(Debug)]
 pub enum PlayError {
     /// There is no Minecraft session. With `PasswordRequired`,
@@ -64,6 +78,11 @@ pub enum PlayError {
     Cancelled,
     /// The command before the game failed, with this exit code if it has one.
     PreLaunch(Option<i32>),
+    /// The user chose a Java that can't run the version. Nothing was
+    /// downloaded. [`JavaChoice::Automatic`](quadrant_core::models::JavaChoice)
+    /// solves it, and with [`PlayOptions::any_java`] or after
+    /// [`Launcher::accept_java`] the game starts all the same.
+    WrongJava(WrongJava),
     Failed(anyhow::Error),
 }
 
@@ -79,6 +98,14 @@ impl fmt::Display for PlayError {
                 )
             }
             Self::PreLaunch(None) => f.write_str("the command before the game was ended"),
+            Self::WrongJava(WrongJava {
+                minecraft_version,
+                needed,
+                chosen,
+            }) => write!(
+                f,
+                "Minecraft {minecraft_version} needs Java {needed} and can't run with Java {chosen}"
+            ),
             Self::Failed(error) => write!(f, "{error:#}"),
         }
     }
@@ -118,9 +145,10 @@ impl Launcher {
     /// before it. Returns when the game's process runs, which goes on by
     /// itself. Dropping the future or [`Self::stop`] cancels all of it.
     ///
-    /// The Minecraft account is looked at first, so that nothing is downloaded
-    /// for somebody who can't play.
+    /// The Quadrant ID and the Minecraft account are looked at first, so that
+    /// nothing is downloaded for somebody who can't play.
     pub async fn play(&self, id: &str, options: PlayOptions) -> Result<RunningGame> {
+        self.require_quadrant_id()?;
         let mut slot = self.claim(id).await?;
         self.now_installing(&mut slot)?;
         let job = slot.job.clone();
@@ -142,6 +170,7 @@ impl Launcher {
     /// Installs what the instance needs without starting it. [`Check::Full`]
     /// also replaces files that something has changed.
     pub async fn install(&self, id: &str, check: Check) -> Result<()> {
+        self.require_quadrant_id()?;
         let mut slot = self.claim(id).await?;
         self.now_installing(&mut slot)?;
         let job = slot.job.clone();
@@ -166,7 +195,7 @@ impl Launcher {
         Ok(())
     }
 
-    async fn start(&self, slot: &Slot, options: &PlayOptions) -> Result<Running> {
+    async fn start(&self, slot: &Slot, play: &PlayOptions) -> Result<Running> {
         let id = &slot.id;
         let instances = &self.inner.instances;
         let instance = instances.get(id)?;
@@ -179,20 +208,33 @@ impl Launcher {
             // into it.
             return Err(PlayError::Failed(ErrorCode::InstanceModpackMissing.into()));
         }
-        let PlayOptions { demo, player: who } = options;
+        let game_folder = self.game_folder(id)?;
+        match &play.straight_into {
+            Some(QuickPlay::World { folder }) => drop(world_path(&game_folder, folder)?),
+            Some(QuickPlay::Server { address }) => servers::check_address(address)?,
+            None => {}
+        }
+        let mut options = instance.options.resolve(&self.inner.config.entries()?)?;
+        options.quick_play = play.straight_into.clone().or(options.quick_play);
         let who = PlayAs {
-            account: who.account.or(instance.account),
-            ..*who
+            account: play.player.account.or(instance.account),
+            ..play.player
         };
-        let options = instance.options.resolve(&self.inner.config.entries()?)?;
-        let mut player = match demo {
+        let mut player = match play.demo {
             true => None,
             false => Some(self.player(who).await?),
         };
 
-        let prepared = self
+        if !play.any_java
+            && let Some(wrong) = self.wrong_java(&instance, &options.java).await?
+        {
+            return Err(PlayError::WrongJava(wrong));
+        }
+
+        let mut prepared = self
             .prepare(slot, &instance, &options, Check::Quick)
             .await?;
+        graphics_cards::choose(options.graphics_card, &mut prepared.graphics.env).await;
         // A download can outlast a session.
         if let Some(Player::Online(session)) = &player
             && !session.is_fresh()
@@ -204,8 +246,13 @@ impl Launcher {
             player = Some(self.player(same).await?);
         }
         let Prepared { game, graphics, .. } = &prepared;
-        let game_folder = self.game_folder(id)?;
         game.game.assets.place(&game_folder).await?;
+        let run_folder = instances.run_folder(id)?;
+        let recording = play.record.then(|| {
+            let name = Local::now().format("%Y-%m-%d_%H-%M-%S").to_string();
+            Recording::prepare(&graphics.java, &run_folder, &name)
+        });
+        let recording = recording.transpose()?;
         let command = GameCommand::new(&Start {
             shared: &self.inner.shared,
             game: &game.game,
@@ -217,19 +264,31 @@ impl Launcher {
                 Some(Player::Offline(profile)) => command::Player::Offline(profile),
                 None => command::Player::Demo,
             },
+            instance: Named {
+                name: &instance.name,
+                id,
+                folder: &instances.folder(id)?,
+            },
             game_folder: &game_folder,
+            recording: recording.as_ref(),
         })?;
 
-        let run_folder = instances.run_folder(id)?;
         let output = Arc::new(Output::create(&run_folder)?);
         lock(&self.inner.outputs).insert(id.clone(), output.clone());
         let (lines, following) = Lines::follow(self.clone(), id.clone(), output);
         for warning in warnings(&info, &options, &prepared) {
             lines.note(LogLevel::Warning, warning).await;
         }
-        let java = &graphics.java.program;
-        let hooks = Hooks::new(&instance, &instances.folder(id)?, &game_folder, java);
-        let ended = hooks.run(&options.pre_launch, &options, &lines).await?;
+        let leftovers = java::leftovers();
+        if !leftovers.is_empty() {
+            let text = format!(
+                "The game doesn't get what this computer has set for Java: {}",
+                leftovers.join(", ")
+            );
+            lines.note(LogLevel::Info, text).await;
+        }
+        let hooks = Hooks::new(&command, &options.env);
+        let ended = hooks.run(&options.pre_launch, Vec::new(), &lines).await?;
         if ended != Some(0) {
             return Err(PlayError::PreLaunch(ended));
         }
@@ -276,6 +335,7 @@ impl Launcher {
             command: Arc::new(command),
             options,
             hooks,
+            recording,
             lines,
             following,
         })
@@ -306,7 +366,8 @@ impl Launcher {
             self.tell(&slot.id, InstanceChange::Installing(progress));
         };
         let (minecraft, loader) = (&instance.minecraft_version, instance.loader.as_ref());
-        let game = loaders::install(shared, minecraft, loader, check, &report).await?;
+        let vendor = options.java.vendor();
+        let game = loaders::install(shared, minecraft, loader, vendor, check, &report).await?;
         let java = install_java(
             shared,
             &options.java,
@@ -401,12 +462,12 @@ fn warnings(info: &InstanceInfo, options: &StartOptions, prepared: &Prepared) ->
             loader.version
         ));
     }
-    if !version.java.accepts(graphics.java.major) {
-        warnings.push(format!(
-            "Minecraft {} is made for Java {} and may not work with Java {}",
-            version.minecraft, version.java.major, graphics.java.major
-        ));
-    }
+    warnings.extend(wrong_java::warning(
+        &version.minecraft,
+        &version.java,
+        &options.java,
+        graphics.java.major,
+    ));
     if options.graphics == GraphicsChoice::Zink
         && let Some(problem) = graphics::zink_problem(&game.game.platform)
     {
@@ -427,6 +488,7 @@ fn spawn(command: &GameCommand) -> quadrant_core::Result<Child> {
     let mut process = Command::new(&command.program);
     on_its_own(&mut process);
     outlives_its_reader(&mut process);
+    java::forget_leftovers(process.as_std_mut());
     process
         .args(&command.arguments)
         .envs(

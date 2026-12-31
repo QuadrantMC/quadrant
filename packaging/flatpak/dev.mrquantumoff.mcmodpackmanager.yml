@@ -12,13 +12,19 @@ rename-icon: quadrant_next
 finish-args:
   - --share=ipc
   - --socket=wayland
-  - --socket=fallback-x11
+  # Minecraft runs in here, and many versions only know X11, on Wayland too.
+  - --socket=x11
+  - --socket=pulseaudio
   - --share=network
   - --device=dri
+  # Controllers.
+  - --device=input
   - --filesystem=home
   - --talk-name=org.freedesktop.secrets
   - --talk-name=org.freedesktop.Notifications
   - --talk-name=org.kde.StatusNotifierWatcher
+  # Which graphics cards there are, and how a game gets the fast one.
+  - --system-talk-name=net.hadess.SwitcherooControl
   # The user's cursor theme.
   - --env=XCURSOR_PATH=/run/host/user-share/icons:/run/host/share/icons
 

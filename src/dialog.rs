@@ -1,8 +1,9 @@
-//! The app's dialogs: a heading, a body, and a confirm button beside Cancel.
+//! The app's dialogs: a heading, a body, and Cancel before a confirm button, in
+//! the middle of the window and no larger than they have to be.
 //!
 //! The keyboard works alike in all of them. Enter confirms, from a text field
 //! too, unless the focused control takes it: Cancel cancels, a select opens.
-//! Escape, the cross and a press outside the dialog cancel.
+//! Escape and a press outside the dialog cancel.
 //!
 //! An [`Ask`] owns its frame and its keyboard. [`Ask::open_form`] is for one that
 //! stays open while what it asked for runs.
@@ -10,18 +11,21 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    App, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, px, rems,
+    App, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Rems,
+    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{
     WindowExt as _,
-    dialog::{DialogFooter, DialogId},
+    dialog::{Dialog, DialogFooter, DialogId},
+    scroll::{Scrollbar, ScrollbarMode},
+    v_flex,
 };
 
 use crate::{
     i18n::t,
     launcher,
-    theme::{self, Tone},
+    theme::{self, Tone, mix},
     widgets,
 };
 
@@ -35,37 +39,77 @@ pub enum Ready {
     Working,
 }
 
+/// What the confirm button says now.
+type Confirm = Box<dyn Fn(&App) -> SharedString>;
+type Notes = Box<dyn Fn(&App) -> Vec<Div>>;
 type OnCancel = Box<dyn FnOnce(&mut Window, &mut App)>;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Plain,
+    Destructive,
+    /// Only closes.
+    Reading,
+}
 
 /// A dialog to open: what it asks and what its confirm button says.
 pub struct Ask {
     title: SharedString,
-    confirm: SharedString,
-    destructive: bool,
+    confirm: Confirm,
+    kind: Kind,
     of_launcher: bool,
+    notes: Notes,
     /// Taken by the first answer: until the next frame a second press still
     /// reaches the closed dialog, and must not close the one that followed.
     on_cancel: Rc<Cell<Option<OnCancel>>>,
 }
 
 impl Ask {
-    /// With a green confirm button at the start of its row.
+    /// With a green confirm button.
     pub fn new(title: impl Into<SharedString>, confirm: impl Into<SharedString>) -> Self {
+        let confirm = confirm.into();
         Self {
             title: title.into(),
-            confirm: confirm.into(),
-            destructive: false,
+            confirm: Box::new(move |_| confirm.clone()),
+            kind: Kind::Plain,
             of_launcher: false,
+            notes: Box::new(|_| Vec::new()),
             on_cancel: Rc::new(Cell::new(Some(Box::new(|_, _| {})))),
         }
     }
 
-    /// Before an action that can't be undone: with a red confirm button that
-    /// shares the row with Cancel.
+    /// Before an action that can't be undone: with a red confirm button.
     pub fn destructive(title: impl Into<SharedString>, confirm: impl Into<SharedString>) -> Self {
         Self {
-            destructive: true,
+            kind: Kind::Destructive,
             ..Self::new(title, confirm)
+        }
+    }
+
+    /// Over something to look at, which asks nothing: with only a button that
+    /// closes it.
+    pub fn reading(title: impl Into<SharedString>) -> Self {
+        Self {
+            kind: Kind::Reading,
+            ..Self::new(title, t("close"))
+        }
+    }
+
+    /// Shows `body` in a dialog for [`Self::reading`].
+    pub fn show<B: IntoElement>(
+        title: impl Into<SharedString>,
+        body: impl Fn(&mut Window, &mut App) -> B + 'static,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        Self::reading(title).open(body, |_, _| {}, window, cx)
+    }
+
+    /// With a confirm button that says how much it would do.
+    pub fn confirm_with(self, confirm: impl Fn(&App) -> SharedString + 'static) -> Self {
+        Self {
+            confirm: Box::new(confirm),
+            ..self
         }
     }
 
@@ -85,6 +129,14 @@ impl Ask {
         }
     }
 
+    /// What to know before answering, on a strip with the buttons.
+    pub fn notes(self, notes: impl Fn(&App) -> Vec<Div> + 'static) -> Self {
+        Self {
+            notes: Box::new(notes),
+            ..self
+        }
+    }
+
     /// Opens the dialog around `body`. Confirming closes it before
     /// `on_confirm` runs, which may open the next one.
     pub fn open<B: IntoElement>(
@@ -96,7 +148,8 @@ impl Ask {
     ) {
         let on_confirm = Cell::new(Some(on_confirm));
         let on_cancel = self.on_cancel.clone();
-        self.open_form(
+        self.open_as(
+            QUESTION,
             body,
             |_| Ready::Yes,
             move |id, window, cx| {
@@ -113,9 +166,21 @@ impl Ask {
 
     /// Opens a dialog that can only be confirmed while it is `ready`, and
     /// that then stays open until `on_confirm`, or what it starts, closes the
-    /// one it is given.
+    /// one it is given. While that works, a press outside doesn't cancel it.
     pub fn open_form<B: IntoElement>(
         self,
+        body: impl Fn(&mut Window, &mut App) -> B + 'static,
+        ready: impl Fn(&App) -> Ready + 'static,
+        on_confirm: impl Fn(DialogId, &mut Window, &mut App) + 'static,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.open_as(FORM, body, ready, on_confirm, window, cx)
+    }
+
+    fn open_as<B: IntoElement>(
+        self,
+        wide: Rems,
         body: impl Fn(&mut Window, &mut App) -> B + 'static,
         ready: impl Fn(&App) -> Ready + 'static,
         on_confirm: impl Fn(DialogId, &mut Window, &mut App) + 'static,
@@ -150,40 +215,69 @@ impl Ask {
         let opened = window.open_dialog(cx, move |dialog, window, cx| {
             // Lives as long as the dialog.
             let _ = &end;
-            let tone = if self.destructive {
-                Tone::Alert
-            } else {
-                Tone::Positive
+            let tone = match self.kind {
+                Kind::Plain => Tone::Positive,
+                Kind::Destructive => Tone::Alert,
+                Kind::Reading => Tone::Control,
             };
             let ready = ready(cx);
             let (entered, pressed) = (confirm.clone(), confirm.clone());
             let (dismissed, cancelled) = (on_cancel.clone(), on_cancel.clone());
-            let confirm_button =
-                widgets::pill_button("confirm", tone, self.confirm.clone(), None, cx)
-                    .debug_selector(|| "confirm".into())
-                    .loading(ready == Ready::Working)
-                    .map(widgets::disabled_when(ready != Ready::Yes))
-                    .on_click(move |_, window, cx| pressed(window, cx));
-            let cancel_button = widgets::cancel_button("cancel", t("cancel"), cx)
+            let confirm_button = widgets::dialog_button("confirm", tone, (self.confirm)(cx), cx)
+                .debug_selector(|| "confirm".into())
+                .loading(ready == Ready::Working)
+                .map(widgets::disabled_when(ready != Ready::Yes))
+                .on_click(move |_, window, cx| pressed(window, cx));
+            let cancels = self.kind != Kind::Reading;
+            let cancel_button = widgets::dialog_button("cancel", Tone::Control, t("cancel"), cx)
                 .debug_selector(|| "cancel".into())
+                // Stands first but is reached last: the dialog opens on its
+                // first stop, where Enter has to confirm.
+                .tab_index(1)
                 .on_click(move |_, window, cx| {
                     if let Some(on_cancel) = cancelled.take() {
                         window.close_dialog(cx);
                         on_cancel(window, cx);
                     }
                 });
-            let footer = DialogFooter::new().flex_wrap();
-            dialog
-                .bg(theme::palette().surface)
-                .border_0()
-                .p_8()
-                .w(width(window))
+            let buttons = DialogFooter::new()
+                .flex_wrap()
+                .children(cancels.then_some(cancel_button))
+                .child(confirm_button);
+            // A long list of files must not push the buttons out of a small window.
+            let room = window.viewport_size().height * 0.4;
+            let notes = (self.notes)(cx);
+            let notes = (!notes.is_empty()).then(|| {
+                let notes = v_flex()
+                    .id("dialog-notes")
+                    .debug_selector(|| "dialog-notes".into())
+                    .max_h(room)
+                    .overflow_y_scroll()
+                    .gap_2p5()
+                    .children(notes);
+                v_flex()
+                    .mx(rems(-PADDING))
+                    .mb(rems(-PADDING))
+                    .px(rems(PADDING))
+                    .pt_3p5()
+                    .pb_4()
+                    .gap_4()
+                    .rounded_b(theme::radius(CORNERS))
+                    .bg(theme::strip())
+                    .child(notes)
+            });
+            let footer = match notes {
+                Some(notes) => notes.child(buttons).into_any_element(),
+                None => buttons.into_any_element(),
+            };
+            frame(dialog, wide, window)
+                .overlay_closable(ready != Ready::Working)
                 .title(
                     widgets::heading(self.title.clone())
-                        .text_xl()
-                        .font_weight(FontWeight::BLACK),
+                        .text_lg()
+                        .font_weight(FontWeight::BOLD),
                 )
-                .child(body(window, cx))
+                .child(div().min_w_0().pt_1().text_sm().child(body(window, cx)))
                 // `true` would close the dialog and go on to `on_close`.
                 .on_ok(move |_, window, cx| {
                     entered(window, cx);
@@ -194,20 +288,23 @@ impl Ask {
                         on_cancel(window, cx);
                     }
                 })
-                .footer(if self.destructive {
-                    footer
-                        .w_full()
-                        .child(confirm_button.flex_1())
-                        .child(cancel_button.flex_1())
-                } else {
-                    footer
-                        .justify_start()
-                        .child(confirm_button)
-                        .child(cancel_button)
-                })
+                .footer(footer)
         });
         id.set(Some(opened));
     }
+}
+
+/// What every dialog is drawn on, at most `wide`.
+pub fn frame(dialog: Dialog, wide: Rems, window: &Window) -> Dialog {
+    let p = theme::palette();
+    dialog
+        .centered()
+        .close_button(false)
+        .bg(p.surface)
+        .border_color(mix(p.surface, p.text, 0.16))
+        .rounded(theme::radius(CORNERS))
+        .p(rems(PADDING))
+        .w(width(wide, window))
 }
 
 /// A body that is one text.
@@ -216,10 +313,54 @@ pub fn text(message: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) 
     move |_, _| div().min_w_0().child(message.clone())
 }
 
-/// A width that scales with the UI scale and stays inside the window.
-fn width(window: &Window) -> Pixels {
+/// Around what a dialog holds, in rems.
+pub const PADDING: f32 = 1.25;
+/// How round it is, in rems.
+const CORNERS: f32 = 1.25;
+
+/// How wide a question is.
+const QUESTION: Rems = rems(27.);
+/// How wide a dialog with something to fill in or to choose from is.
+const FORM: Rems = rems(31.);
+/// How high a body can be before the heading and the buttons leave the window.
+pub fn room(window: &Window) -> Pixels {
     let rem = window.rem_size();
-    (rems(35.) * rem).min((window.viewport_size().width - rems(2.) * rem).max(px(0.)))
+    let room = window.viewport_size().height - rems(12.75).to_pixels(rem);
+    room.max(rems(6.).to_pixels(rem))
+}
+
+/// `parts` in `room`, with a scrollbar beside them that stays when that is too
+/// little: the dialog's own shows only while it scrolls, and a body that is cut
+/// off between two parts looks like all of it.
+pub fn scrolling<E: IntoElement>(
+    id: &'static str,
+    scroll: &ScrollHandle,
+    room: Pixels,
+    parts: impl IntoIterator<Item = E>,
+) -> Div {
+    let gutter = rems(0.75);
+    let bar = Scrollbar::vertical(scroll)
+        .mode(ScrollbarMode::Always)
+        .viewport_from_layout();
+    div()
+        .relative()
+        .mx(-gutter)
+        .child(
+            div()
+                .id(id)
+                .max_h(room)
+                .px(gutter)
+                .track_scroll(scroll)
+                .overflow_y_scroll()
+                .children(parts),
+        )
+        .child(div().absolute().inset_0().child(bar))
+}
+
+/// A width that scales with the UI scale and stays inside the window.
+fn width(width: Rems, window: &Window) -> Pixels {
+    let rem = window.rem_size();
+    (width * rem).min((window.viewport_size().width - rems(2.) * rem).max(px(0.)))
 }
 
 #[cfg(test)]
@@ -318,13 +459,6 @@ mod tests {
                 cx.run_until_parked();
             };
             assert_eq!(answers(&outside), ["cancelled"]);
-            let cross = |cx: &mut VisualTestContext| {
-                let dialog = cx.debug_bounds("dialog-0").unwrap();
-                let at = dialog.top_right() + gpui::point(px(-35.), px(35.));
-                cx.simulate_click(at, Modifiers::default());
-                cx.run_until_parked();
-            };
-            assert_eq!(answers(&cross), ["cancelled"]);
         }
     }
 
@@ -405,6 +539,11 @@ mod tests {
             assert_eq!(answers.borrow().len(), confirmed, "{ready:?}");
             assert!(is_open(&mut cx), "{ready:?}");
         }
+        let size = cx.update(|window, _| window.viewport_size());
+        let outside = gpui::point(size.width - px(10.), size.height - px(10.));
+        cx.simulate_click(outside, Modifiers::default());
+        cx.run_until_parked();
+        assert!(is_open(&mut cx), "a stray press ended what it does");
         press("escape", &mut cx);
         assert_eq!(*answers.borrow(), ["confirmed", "cancelled"]);
         assert!(!is_open(&mut cx));

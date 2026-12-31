@@ -1,21 +1,22 @@
-use std::collections::HashSet;
-
-use chrono::prelude::*;
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::json;
 
 use crate::{
     Result,
-    error::{ErrorCode, is_not_found},
+    error::is_not_found,
     http::{Api, List},
-    models::{ModLoader, ModSource, ModType, UniversalModFile},
+    models::{ModLoader, ModSource, ModType},
 };
 
-use super::{
-    FilePage, FileQuery, Project, ProjectFile, ReleaseType, SearchCategory, SearchQuery, SortBy,
-    check_provider_id,
-    files::{FILES_PER_PAGE, known_loaders},
-};
+use super::{Project, SearchCategory, SearchQuery, SortBy, check_provider_id};
+
+mod files;
+
+pub(super) use files::{ModFile, changelog, file_id_in, release, releases};
+
+mod named;
+
+pub(super) use named::named_files;
 
 pub(super) const API: Api = Api {
     base: "https://api.curseforge.com",
@@ -52,7 +53,6 @@ struct Record {
     logo: Option<Image>,
     screenshots: Option<List<Image>>,
     authors: Option<List<Author>>,
-    latest_files: Option<List<LatestFile>>,
 }
 
 #[derive(Deserialize)]
@@ -71,22 +71,6 @@ struct Image {
 #[derive(Deserialize)]
 struct Author {
     name: String,
-}
-
-#[derive(Deserialize)]
-struct LatestFile {
-    dependencies: Option<List<Dependency>>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Dependency {
-    mod_id: u64,
-    relation_type: u8,
-}
-
-impl Dependency {
-    const REQUIRED: u8 = 3;
 }
 
 impl From<Record> for Project {
@@ -117,53 +101,6 @@ impl From<Record> for Project {
             distributable: record.allow_mod_distribution.unwrap_or(true),
         }
     }
-}
-
-#[derive(Clone, Deserialize, Debug)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct ModFile {
-    id: u64,
-    pub mod_id: u64,
-    pub is_available: bool,
-    file_name: String,
-    hashes: Vec<Hash>,
-    file_date: DateTime<Utc>,
-    file_length: u64,
-    download_url: Option<String>,
-}
-
-impl ModFile {
-    /// CurseForge returns a null `downloadUrl` when the author opted out of
-    /// third-party distribution.
-    pub fn url(&self) -> Option<&str> {
-        self.download_url
-            .as_deref()
-            .filter(|url| !url.trim().is_empty())
-    }
-
-    pub fn sha1(&self) -> Option<&str> {
-        let sha1 = self.hashes.iter().find(|hash| hash.algo == 1)?;
-        Some(&sha1.value)
-    }
-}
-
-impl From<ModFile> for UniversalModFile {
-    fn from(file: ModFile) -> Self {
-        Self {
-            id: Some(file.id.to_string()),
-            download_url: file.url().unwrap_or_default().to_string(),
-            sha1: file.sha1().unwrap_or_default().to_string(),
-            sha512: None,
-            size: file.file_length,
-            file_name: file.file_name,
-        }
-    }
-}
-
-#[derive(Clone, Deserialize, Debug)]
-struct Hash {
-    value: String,
-    algo: u8,
 }
 
 /// The page of the project called `slug`.
@@ -206,26 +143,6 @@ pub(super) async fn owners(id: &str) -> Result<Vec<String>> {
 fn author_names(authors: Option<List<Author>>) -> Vec<String> {
     let authors = authors.into_iter().flatten();
     authors.map(|author| author.name).collect()
-}
-
-pub(super) async fn dependencies(id: &str) -> Result<Vec<Project>> {
-    // Every file names its own dependencies, so most come up once per file.
-    let mut seen = HashSet::new();
-    let ids: Vec<u64> = lookup(id)
-        .await?
-        .latest_files
-        .into_iter()
-        .flatten()
-        .flat_map(|file| file.dependencies.into_iter().flatten())
-        .filter(|dependency| dependency.relation_type == Dependency::REQUIRED)
-        .map(|dependency| dependency.mod_id)
-        .filter(|id| seen.insert(*id))
-        .collect();
-
-    let mut records: Vec<Record> = projects(&ids).await?;
-    // CurseForge answers in an order of its own.
-    records.sort_by_key(|record| ids.iter().position(|id| *id == record.id));
-    Ok(records.into_iter().map(Project::from).collect())
 }
 
 pub(super) async fn search(query: SearchQuery) -> Result<Vec<Project>> {
@@ -306,110 +223,19 @@ pub(super) async fn categories(mod_type: ModType) -> Result<Vec<SearchCategory>>
         .collect())
 }
 
-pub(super) async fn latest_file(
-    id: &str,
-    minecraft_version: String,
-    mod_loader: ModLoader,
-    mod_type: ModType,
-) -> Result<Option<UniversalModFile>> {
-    let mut query = vec![("gameVersion", minecraft_version)];
-    if mod_type == ModType::Mod && mod_loader != ModLoader::Unknown {
-        let Some(curseforge_id) = mod_loader.curseforge_id() else {
-            return Ok(None);
-        };
-        query.push(("modLoaderType", curseforge_id.to_string()));
-    }
-    let path = format!("/v1/mods/{}/files", check_provider_id(id, true)?);
-    let files: Answer<List<ModFile>> = API.get(&path, &query).await?;
-    let mut files = files.data.0;
-    files.sort_by_key(|file| std::cmp::Reverse(file.file_date));
-    // An author can bar third-party downloads per file, so take the
-    // newest file that has a URL. With none, keep the newest so the
-    // caller reports why it cannot be installed.
-    let newest = files
-        .iter()
-        .find(|file| file.url().is_some())
-        .or(files.first());
-    Ok(Some(newest.ok_or(ErrorCode::NoVersion)?.clone().into()))
-}
-
-pub(super) async fn file(id: &str, file_id: &str) -> Result<UniversalModFile> {
-    let (id, file_id) = (
-        check_provider_id(id, true)?,
-        check_provider_id(file_id, true)?,
-    );
-    let file: Answer<ModFile> = API
-        .get(&format!("/v1/mods/{id}/files/{file_id}"), &[])
-        .await?;
-    Ok(file.data.into())
-}
-
-/// A file as the list of them has it, with what someone picks one by.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ListedFile {
-    #[serde(flatten)]
-    file: ModFile,
-    display_name: Option<String>,
-    release_type: Option<u8>,
-    download_count: Option<i64>,
-    /// Minecraft versions, loaders, sides and Java versions, all in one list.
-    game_versions: Option<List<String>>,
-}
-
-impl From<ListedFile> for ProjectFile {
-    fn from(listed: ListedFile) -> Self {
-        let tags = listed.game_versions.map(|tags| tags.0).unwrap_or_default();
-        let file = listed.file;
-        Self {
-            id: file.id.to_string(),
-            name: listed
-                .display_name
-                .unwrap_or_else(|| file.file_name.clone()),
-            distributable: file.url().is_some(),
-            loaders: known_loaders(&tags),
-            minecraft_versions: tags
-                .into_iter()
-                .filter(|tag| tag.starts_with(|first: char| first.is_ascii_digit()))
-                .collect(),
-            release_type: match listed.release_type {
-                Some(2) => ReleaseType::Beta,
-                Some(3) => ReleaseType::Alpha,
-                _ => ReleaseType::Release,
-            },
-            published: file.file_date,
-            download_count: listed.download_count.unwrap_or_default(),
-            size: file.file_length,
-            file_name: file.file_name,
-        }
-    }
-}
-
-pub(super) async fn files(id: &str, query: FileQuery) -> Result<FilePage> {
-    let mut params = vec![
-        ("index", query.offset.to_string()),
-        ("pageSize", FILES_PER_PAGE.to_string()),
-    ];
-    if let Some(version) = query.minecraft {
-        params.push(("gameVersion", version));
-    }
-    if let Some(loader) = query.loader.filter(|it| *it != ModLoader::Unknown) {
-        let Some(loader) = loader.curseforge_id() else {
-            return Ok(FilePage::new(Vec::new(), query.offset, 0));
-        };
-        params.push(("modLoaderType", loader.to_string()));
-    }
-    let path = format!("/v1/mods/{}/files", check_provider_id(id, true)?);
-    let found: Answer<List<ListedFile>> = API.get(&path, &params).await?;
-    let listed = found.data.0.len();
-    let mut files: Vec<ProjectFile> = found
-        .data
-        .into_iter()
-        .filter(|listed| listed.file.is_available)
-        .map(ProjectFile::from)
-        .collect();
-    files.sort_by_key(|file| std::cmp::Reverse(file.published));
-    Ok(FilePage::new(files, query.offset, listed))
+/// Those of the projects that CurseForge has and Quadrant can install.
+pub(super) async fn projects_with(ids: &[String]) -> Result<Vec<Project>> {
+    let ids: Vec<u64> = ids.iter().filter_map(|id| id.parse().ok()).collect();
+    let records: Vec<Record> = projects(&ids).await?;
+    let projects = records.into_iter().map(Project::from);
+    Ok(projects
+        .filter(|project| {
+            matches!(
+                project.mod_type,
+                ModType::Mod | ModType::ResourcePack | ModType::ShaderPack
+            )
+        })
+        .collect())
 }
 
 /// Those of the projects that CurseForge knows, in one request.
@@ -429,6 +255,7 @@ pub(super) async fn projects<T: DeserializeOwned>(ids: &[u64]) -> Result<Vec<T>>
 #[cfg(all(test, feature = "curseforge"))]
 mod tests {
     use super::*;
+    use crate::providers::{DependencyKind, FileQuery, FileTarget, Provider, Release, ReleaseType};
 
     use crate::models::InstalledMod;
     use crate::test_support::ProviderServer;
@@ -447,21 +274,30 @@ mod tests {
         }
     }
 
+    fn forge() -> FileTarget {
+        FileTarget {
+            minecraft: Some("1.20.1".to_string()),
+            loader: ModLoader::Forge,
+            mod_type: ModType::Mod,
+            prereleases: false,
+        }
+    }
+
     fn shown<T: std::fmt::Debug>(result: Result<T>) -> String {
         crate::error::user_facing(result.unwrap_err()).to_string()
     }
 
     /// What each request about project 42 and a search are shown as.
     async fn every_failure() -> Vec<String> {
-        let latest = latest_file("42", "1.20.1".to_string(), ModLoader::Forge, ModType::Mod);
+        let forge = forge();
+        let latest = Provider::CurseForge.newest("42", &forge);
         vec![
             shown(project("42").await),
             shown(owners("42").await),
-            shown(dependencies("42").await),
             shown(search(search_for("jei")).await),
             shown(categories(ModType::Mod).await),
             shown(latest.await),
-            shown(file("42", "1").await),
+            shown(release("42", "1").await),
         ]
     }
 
@@ -562,52 +398,6 @@ mod tests {
         super::project("42").await.unwrap();
 
         project.assert_calls(1);
-    }
-
-    #[tokio::test]
-    async fn dependencies_are_asked_for_once_and_together() {
-        let server = ProviderServer::start().await;
-        let file = |required: &[u32]| {
-            let mut dependencies: Vec<_> = required
-                .iter()
-                .map(|id| json!({ "modId": id, "relationType": 3 }))
-                .collect();
-            dependencies.push(json!({ "modId": 5, "relationType": 2 }));
-            json!({ "dependencies": dependencies })
-        };
-        server.mock(|when, then| {
-            when.method(GET).path("/v1/mods/42");
-            then.status(200).json_body(json!({ "data": {
-                "id": 42,
-                "name": "Root",
-                "slug": "root",
-                "latestFiles": [file(&[8, 7]), file(&[7, 8]), file(&[7, 9])],
-            }}));
-        });
-        let library = |id: u32| {
-            json!({
-                "id": id,
-                "name": format!("Library {id}"),
-                "slug": format!("library-{id}"),
-                "allowModDistribution": id != 8,
-            })
-        };
-        // It leaves out a project it no longer has.
-        let batch = server.mock(|when, then| {
-            when.method(POST)
-                .path("/v1/mods")
-                .json_body(json!({ "modIds": [8, 7, 9] }));
-            then.status(200)
-                .json_body(json!({ "data": [library(7), library(8)] }));
-        });
-
-        let dependencies = super::dependencies("42").await.unwrap();
-        batch.assert_calls(1);
-        let shown: Vec<_> = dependencies
-            .iter()
-            .map(|each| (each.id.as_str(), each.distributable))
-            .collect();
-        assert_eq!(shown, [("8", false), ("7", true)]);
     }
 
     #[tokio::test]
@@ -719,10 +509,11 @@ mod tests {
             }));
         });
 
-        let file = latest_file("77", "1.20.1".to_string(), ModLoader::Forge, ModType::Mod)
+        let file = Provider::CurseForge
+            .newest("77", &forge())
             .await
             .unwrap()
-            .unwrap();
+            .file;
 
         files.assert();
         assert_eq!(file.id.as_deref(), Some("2"));
@@ -762,12 +553,15 @@ mod tests {
             }));
         });
 
-        let latest = |id| latest_file(id, "1.20.1".to_string(), ModLoader::Forge, ModType::Mod);
-        let file = latest("78").await.unwrap().unwrap();
+        let latest = async |id| {
+            let newest = Provider::CurseForge.newest(id, &forge()).await;
+            newest.unwrap().file
+        };
+        let file = latest("78").await;
         assert_eq!(file.id.as_deref(), Some("1"));
         assert!(!file.is_barred());
         // Nothing downloadable: keep the file so the caller can say why.
-        let file = latest("79").await.unwrap().unwrap();
+        let file = latest("79").await;
         assert_eq!(file.id.as_deref(), Some("3"));
         assert!(file.is_barred());
     }
@@ -787,6 +581,14 @@ mod tests {
                 "fileLength": 1,
                 "downloadUrl": null
             }]}));
+        });
+        server.mock(|when, then| {
+            when.method(GET).path("/v1/mods/79/files/1002");
+            then.status(200).json_body(json!({ "data": {
+                "id": 1002, "modId": 79, "isAvailable": true, "fileName": "2.jar", "hashes": [],
+                "fileDate": "2024-05-01T00:00:00Z", "fileLength": 1,
+                "downloadUrl": "https://edge.forgecdn.net/files/1/2/2.jar"
+            }}));
         });
         let installed = InstalledMod::minimal(
             "79".to_string(),
@@ -819,14 +621,34 @@ mod tests {
                     "hashes": [{ "value": "pinned", "algo": 1 }],
                     "fileDate": "2024-03-01T00:00:00+00:00",
                     "fileLength": 3,
-                    "downloadUrl": "https://example.invalid/pinned.jar"
+                    "downloadUrl": "https://example.invalid/pinned.jar",
+                    "dependencies": [
+                        { "modId": 7, "relationType": 3 },
+                        { "modId": 8, "relationType": 2 },
+                        { "modId": 9, "relationType": 5 },
+                        { "modId": 10, "relationType": 1 }
+                    ]
                 }
             }));
         });
 
-        let file = file("77", "999").await.unwrap();
+        let Release {
+            file, dependencies, ..
+        } = release("77", "999").await.unwrap();
 
         file_lookup.assert();
+        let named: Vec<_> = dependencies
+            .iter()
+            .map(|it| (it.project_id.as_str(), it.kind))
+            .collect();
+        assert_eq!(
+            named,
+            [
+                ("7", DependencyKind::Required),
+                ("8", DependencyKind::Optional),
+                ("9", DependencyKind::Incompatible)
+            ]
+        );
         assert_eq!(file.id.as_deref(), Some("999"));
         assert_eq!(file.file_name, "pinned.jar");
     }
@@ -886,7 +708,7 @@ mod tests {
                 offset,
                 ..FileQuery::default()
             };
-            files("42", query)
+            Provider::CurseForge.files("42", query)
         };
         let first = list(0).await.unwrap();
         // One of them was withdrawn.
@@ -902,6 +724,7 @@ mod tests {
             loader: Some(ModLoader::Babric),
             ..FileQuery::default()
         };
-        assert!(files("42", babric).await.unwrap().files.is_empty());
+        let found = Provider::CurseForge.files("42", babric);
+        assert!(found.await.unwrap().files.is_empty());
     }
 }

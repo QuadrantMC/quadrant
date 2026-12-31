@@ -10,6 +10,10 @@
 //! checked, which is why this does not go through the `zip` crate. That crate
 //! refuses archives Java opens.
 
+pub(crate) mod about;
+pub(crate) mod inner;
+pub(crate) mod ranges;
+
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;

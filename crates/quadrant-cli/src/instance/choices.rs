@@ -10,7 +10,10 @@ use quadrant_core::{
         loaders,
         options::InstanceOptions,
     },
-    models::{EnvVar, GameWindow, GraphicsChoice, JavaChoice, JavaVendor, ModLoader, QuickPlay},
+    models::{
+        EnvVar, GameWindow, GraphicsCard, GraphicsChoice, JavaChoice, JavaVendor, ModLoader,
+        QuickPlay,
+    },
 };
 
 const LOADER_HELP: &str = "none, fabric, forge, neoforge, quilt, legacy-fabric, ornithe or babric";
@@ -91,13 +94,15 @@ pub enum Named {
     Window,
     QuickPlay,
     Graphics,
+    GraphicsCard,
 }
 
 #[derive(Debug, Args, Default)]
 #[command(next_help_heading = "How it starts [default: what the settings say]")]
 pub struct Choices {
-    /// auto, a major version such as 21, one of a vendor such as zulu-21,
-    /// semeru-21, temurin-21 or mojang-21, or the path of a Java
+    /// auto, or zulu-auto to prefer a vendor, a major version such as 21, one
+    /// of a vendor such as zulu-21, semeru-21, temurin-21 or mojang-21, or the
+    /// path of a Java
     #[arg(long, value_name = "JAVA")]
     java: Option<String>,
     /// In MB.
@@ -136,6 +141,9 @@ pub struct Choices {
     /// default, or zink for OpenGL on Vulkan
     #[arg(long, value_parser = graphics)]
     graphics: Option<GraphicsChoice>,
+    /// default, or fast for the fast one of a computer that has two
+    #[arg(long, value_parser = graphics_card)]
+    graphics_card: Option<GraphicsCard>,
     /// Follow the settings again for these options.
     #[arg(long, value_name = "OPTION", value_delimiter = ',')]
     unset: Vec<Named>,
@@ -165,9 +173,18 @@ fn graphics(raw: &str) -> Result<GraphicsChoice, String> {
     }
 }
 
+fn graphics_card(raw: &str) -> Result<GraphicsCard, String> {
+    match raw {
+        "default" => Ok(GraphicsCard::Automatic),
+        "fast" => Ok(GraphicsCard::Fast),
+        _ => Err("expected default or fast".to_string()),
+    }
+}
+
 fn java(raw: &str) -> Result<JavaChoice> {
-    if matches!(raw, "auto" | "automatic") {
-        return Ok(JavaChoice::Automatic);
+    let is_automatic = |raw| matches!(raw, "auto" | "automatic");
+    if is_automatic(raw) {
+        return Ok(JavaChoice::default());
     }
     let (vendor, major) = match raw.split_once('-') {
         Some((id, major)) => {
@@ -176,6 +193,9 @@ fn java(raw: &str) -> Result<JavaChoice> {
         }
         None => (Some(JavaVendor::default()), raw),
     };
+    if vendor.is_some() && is_automatic(major) {
+        return Ok(JavaChoice::Automatic { vendor });
+    }
     if let Some((vendor, major)) = vendor.zip(major.parse().ok()) {
         return Ok(JavaChoice::Managed { vendor, major });
     }
@@ -207,6 +227,7 @@ impl Choices {
                 Named::Window => options.window = None,
                 Named::QuickPlay => options.quick_play = None,
                 Named::Graphics => options.graphics = None,
+                Named::GraphicsCard => options.graphics_card = None,
             }
         }
         if let Some(raw) = &self.java {
@@ -252,6 +273,7 @@ impl Choices {
         choose(&mut options.window, &self.window);
         choose(&mut options.quick_play, &quick_play);
         choose(&mut options.graphics, &self.graphics);
+        choose(&mut options.graphics_card, &self.graphics_card);
         options.check()
     }
 }
@@ -267,9 +289,12 @@ mod tests {
         for vendor in JavaVendor::ALL {
             let raw = format!("{}-17", vendor.id());
             assert_eq!(java(&raw).unwrap(), managed(vendor, 17));
+            let vendor = Some(vendor);
+            let raw = raw.replace("17", "auto");
+            assert_eq!(java(&raw).unwrap(), JavaChoice::Automatic { vendor });
         }
-        assert_eq!(java("auto").unwrap(), JavaChoice::Automatic);
-        for raw in ["oracle-21", "zulu", "zulu-x"] {
+        assert_eq!(java("auto").unwrap(), JavaChoice::default());
+        for raw in ["oracle-21", "oracle-auto", "zulu", "zulu-x"] {
             assert!(java(raw).is_err(), "{raw}");
         }
     }

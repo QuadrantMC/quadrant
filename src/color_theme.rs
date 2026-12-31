@@ -204,6 +204,9 @@ pub fn parse(
     let mut palette = base.palette;
     let mut given = Vec::new();
     for (key, value) in colors {
+        if theme::RETIRED.iter().any(|name| camel_case(name) == key) {
+            continue;
+        }
         let field = Palette::FIELDS
             .iter()
             .copied()
@@ -639,6 +642,21 @@ mod tests {
     }
 
     #[test]
+    fn colors_that_are_no_longer_drawn_are_still_taken() {
+        let of = |colors: &str| {
+            let json = format!(r##"{{ "name": "Mine", "colors": {{ "{colors}": "#ff0000" }} }}"##);
+            parse(
+                ThemeId::custom("mine"),
+                &json,
+                built_in_look,
+                fonts::bundled,
+            )
+        };
+        assert_eq!(of("warningBoxFill").unwrap().look, Look::QUADRANT);
+        assert!(of("warningBoxes").is_err());
+    }
+
+    #[test]
     fn a_theme_says_how_the_desktop_shows_through() {
         let background = |keys: &str| {
             let json = format!(r##"{{ "name": "Glass"{keys} }}"##);
@@ -1004,6 +1022,26 @@ mod tests {
                 check(&format!("muted on {place}"), p.text_muted, back, 4.5);
                 check(&format!("subtle on {place}"), p.text_subtle, back, 3.);
             }
+            for (place, box_fill) in [
+                ("panel", p.surface),
+                ("card", on(p.surface, theme.look.palette.card)),
+            ] {
+                let strip = on(box_fill, theme::strip_of(&theme.look.palette));
+                check(&format!("text on a {place}'s strip"), p.text, strip, 7.);
+                check(
+                    &format!("muted on a {place}'s strip"),
+                    p.text_muted,
+                    strip,
+                    4.5,
+                );
+                check(
+                    &format!("icon on a {place}'s strip"),
+                    p.warning_text,
+                    strip,
+                    3.,
+                );
+                check(&format!("{place}'s strip"), strip, box_fill, 1.1);
+            }
             for (what, label, fill) in [
                 ("badge", p.text_badge, p.control),
                 ("neutral", p.on_neutral, p.neutral),
@@ -1037,11 +1075,6 @@ mod tests {
                 ("caution", p.on_accent, p.caution),
                 ("chip", p.chip_remove_text, p.chip_remove),
                 ("warning", p.warning_text, on(p.card, p.warning_fill)),
-                (
-                    "failure",
-                    p.warning_box_text,
-                    on(p.page, p.warning_box_fill),
-                ),
                 (
                     "curseforge",
                     p.curseforge_pill_text,

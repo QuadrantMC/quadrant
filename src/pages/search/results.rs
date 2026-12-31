@@ -43,7 +43,7 @@ use crate::{
     },
     prefs::Prefs,
     theme::{self, Colors, Tone},
-    widgets::{self, Choice},
+    widgets::{self, Choice, Joins},
 };
 
 /// What the providers answered, and the one the settings prefer.
@@ -105,7 +105,7 @@ impl SearchResults {
                 }
             }),
             cx.subscribe(&ops, |this, _, ended: &Ended<ModOp>, cx| {
-                if let (ModOp::Install(request), Ok(())) = (&ended.op, &ended.result)
+                if let (ModOp::Install(request), Ok(_)) = (&ended.op, &ended.result)
                     && !request.is_update()
                 {
                     this.retire(request, cx);
@@ -165,6 +165,19 @@ impl SearchResults {
             searching: Task::ready(()),
             _subscriptions: subscriptions,
         }
+    }
+
+    #[cfg(all(test, feature = "launcher"))]
+    pub fn searched(&self) -> String {
+        self.submitted.clone()
+    }
+
+    /// Searches for `text`, once the filters are there to do it with.
+    #[cfg(feature = "launcher")]
+    pub fn look_for(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.query
+            .update(cx, |query, cx| query.set_value(text, window, cx));
+        self.search(cx);
     }
 
     /// Brings the cards on screen in again, as each time the page is shown.
@@ -304,7 +317,6 @@ impl SearchResults {
                     cx.emit(CardOpened { card, id });
                 }
             }
-            CardPress::Primary(Primary::Update) | CardPress::Delete | CardPress::Select => {}
         }
     }
 
@@ -511,14 +523,8 @@ impl Render for SearchResults {
         let missing_note = (!missing.is_empty()).then(|| {
             let sources: Vec<_> = missing.iter().map(|provider| provider.label()).collect();
             let sources = [("sources", &*sources.join(", "))];
-            div()
+            widgets::note(t_with("resultsMissingFrom", &sources))
                 .debug_selector(|| "missing-sources".into())
-                .flex_none()
-                .mb_3p5()
-                .child(widgets::warning_note(t_with(
-                    "resultsMissingFrom",
-                    &sources,
-                )))
         });
 
         let body = if !any_source {
@@ -536,14 +542,13 @@ impl Render for SearchResults {
                     .justify_center()
                     .child(widgets::circular_progress("progress"))
                     .into_any_element(),
-                Loadable::Failed(error) => div()
-                    .p_4()
-                    .rounded(theme::radius_card())
-                    .bg(theme::palette().destructive_hover)
-                    .text_color(theme::palette().on_danger)
-                    .font_weight(FontWeight::BOLD)
-                    .child(error.clone())
-                    .into_any_element(),
+                Loadable::Failed(error) => {
+                    let (icon, label) = (Some(MdIcon::Refresh), t("tryAgain"));
+                    let retry = widgets::small_pill_button("retry", Tone::Control, label, icon, cx)
+                        .mt_4()
+                        .on_click(cx.listener(|this, _, _, cx| this.search(cx)));
+                    widgets::failed_state(error).child(retry).into_any_element()
+                }
                 Loadable::Ready(found) if found.shown.is_empty() => empty_state(
                     MdIcon::Search,
                     t("noResultsTitle"),
@@ -571,22 +576,35 @@ impl Render for SearchResults {
             .h_full()
             .child(header)
             .children(chip_row)
-            .children(missing_note)
             .child(
                 widgets::panel()
                     .relative()
+                    .flex()
+                    .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .child(
-                        div()
-                            .id("results-scroll")
-                            .size_full()
-                            .track_scroll(&self.scroll)
-                            .overflow_y_scroll()
-                            .p(RESULTS_PADDING)
-                            .child(body),
+                    .children(
+                        widgets::strip(missing_note, Joins::Top(theme::radius_panel().into()))
+                            .map(|strip| strip.px_5()),
                     )
-                    .vertical_scrollbar(&self.scroll)
+                    .child(
+                        // Beside the results alone, as it is as high as they are.
+                        div()
+                            .relative()
+                            .w_full()
+                            .flex_1()
+                            .min_h_0()
+                            .child(
+                                div()
+                                    .id("results-scroll")
+                                    .size_full()
+                                    .track_scroll(&self.scroll)
+                                    .overflow_y_scroll()
+                                    .p(RESULTS_PADDING)
+                                    .child(body),
+                            )
+                            .vertical_scrollbar(&self.scroll),
+                    )
                     .child(self.width.element(cx.entity_id(), result_columns)),
             )
     }
@@ -654,7 +672,7 @@ pub mod tests {
         installs::Running,
         pages::{
             SearchPage,
-            installed_content::model::{Control, SectionFiles},
+            installed_content::model::SectionFiles,
             mod_install::ModInstallView,
             mod_ui::Offer,
             search::{
@@ -799,7 +817,10 @@ pub mod tests {
             cx.update(|_, cx| {
                 InFlight::<ModOp>::global(cx).update(cx, |_, cx| {
                     let op = ModOp::Install(request);
-                    cx.emit(Ended { op, result: Ok(()) })
+                    cx.emit(Ended {
+                        op,
+                        result: Ok(None),
+                    })
                 });
             });
             assert_eq!(page.read_with(&cx, first_card).finished, taken);
@@ -848,14 +869,11 @@ pub mod tests {
             page.results
                 .update(cx, |results, cx| results.retire(&done, cx));
             assert!(first_card(page, cx).finished);
-            let delete = ContentOp::Delete {
-                control: Control::Selection,
-                groups: vec![SectionFiles::of(
-                    "minecraft",
-                    ModType::ShaderPack,
-                    &["Complementary.zip"],
-                )],
-            };
+            let delete = ContentOp::Delete(vec![SectionFiles::of(
+                "minecraft",
+                ModType::ShaderPack,
+                &["Complementary.zip"],
+            )]);
             InFlight::start(delete, cx);
         });
         test_app::wait_for(&mut cx, "the download button", |cx| {

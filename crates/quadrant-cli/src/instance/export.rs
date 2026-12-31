@@ -10,7 +10,7 @@ use quadrant_core::{
 };
 use quadrant_host::launcher::GiveUp;
 
-use super::find;
+use super::{find, until_given_up};
 use crate::{
     Ctx,
     output::{Report, confirm},
@@ -112,19 +112,7 @@ pub async fn run(args: ExportArgs, ctx: &Ctx) -> Result<Report> {
         let _progress = ctx.out.track_progress(&ctx.host);
         let give_up = GiveUp::default();
         let export = launcher.export_to_prism(&id, parts, to.clone(), give_up.clone());
-        tokio::pin!(export);
-        tokio::select! {
-            exported = &mut export => exported?,
-            _ = tokio::signal::ctrl_c() => {
-                // It deletes what it has written so far.
-                give_up.now();
-                match export.await {
-                    // It was too late for that.
-                    Ok(exported) => exported,
-                    Err(_) => bail!("Cancelled"),
-                }
-            }
-        }
+        until_given_up(export, &give_up).await?
     };
     if let Some(loader) = exported.missing_loader {
         ctx.out.warn(format!(

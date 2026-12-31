@@ -31,17 +31,6 @@ impl SearchPage {
 
 #[cfg(feature = "screenshot")]
 impl SearchPage {
-    pub fn select_content(
-        &mut self,
-        content: crate::pages::search::logic::ContentType,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.filters.update(cx, |filters, cx| {
-            filters.select_content(content, window, cx)
-        });
-    }
-
     pub fn pick_target(
         &mut self,
         name: Option<String>,
@@ -58,10 +47,19 @@ impl SearchPage {
     }
 
     /// Lists the files on the install page on top.
+    #[cfg(feature = "screenshot")]
     pub fn show_files(&mut self, cx: &mut Context<Self>) {
         if let Some(page) = self.install_pages.read(cx).top(cx).cloned() {
             page.update(cx, |page, cx| page.show_files(cx));
         }
+    }
+
+    /// See [`ModInstallView::open_first_dependency`], for the page on top.
+    ///
+    /// [`ModInstallView::open_first_dependency`]: crate::pages::mod_install::ModInstallView::open_first_dependency
+    pub fn open_first_dependency(&mut self, cx: &mut Context<Self>) -> bool {
+        let top = self.install_pages.read(cx).top(cx).cloned();
+        top.is_some_and(|page| page.update(cx, |page, cx| page.open_first_dependency(cx)))
     }
 
     /// Shows the first result as installing at `progress` percent, or no

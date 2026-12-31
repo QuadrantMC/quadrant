@@ -74,20 +74,6 @@ impl LogReader {
     }
 }
 
-/// A line that [`LogReader`] made earlier, read from where it was kept. Only the
-/// first line of a message says what level it has.
-pub fn kept(line: &str) -> LogLine {
-    let level = || {
-        let (thread, _) = line.strip_prefix('[')?.split_once("]: ")?;
-        let (_, level) = thread.split_once("] [")?.1.rsplit_once('/')?;
-        Some(LogLevel::parse(level))
-    };
-    LogLine {
-        level: level(),
-        text: line.to_string(),
-    }
-}
-
 fn printed(line: &str) -> LogLine {
     LogLine {
         level: None,
@@ -193,16 +179,6 @@ in two]]></log4j:Message>
                 .iter()
                 .all(|line| line.0 == Some(LogLevel::Error))
         );
-    }
-
-    #[test]
-    fn a_kept_line_still_has_its_level() {
-        let level = |line| kept(line).level;
-        assert_eq!(level("[00:00:00] [main/WARN]: a"), Some(LogLevel::Warning));
-        assert_eq!(level("[00:00:00] [IO/1/ERROR]: a"), Some(LogLevel::Error));
-        for line in ["", "\tat a.b(C.java:1)", "[main] a: b", "[a]: [b/WARN]"] {
-            assert_eq!(level(line), None, "{line}");
-        }
     }
 
     #[test]

@@ -3,6 +3,7 @@
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 
+use super::Release;
 use crate::models::ModLoader;
 
 /// How finished its author calls a file.
@@ -22,6 +23,8 @@ pub struct ProjectFile {
     /// it by.
     pub id: String,
     pub name: String,
+    /// What its author numbers it, or its name when there is no number.
+    pub version: String,
     pub file_name: String,
     pub minecraft_versions: Vec<String>,
     /// Those Quadrant knows; a resource or shader pack may name others.
@@ -49,8 +52,8 @@ pub struct FileQuery {
 
 /// A part of a project's files, the newest first.
 #[derive(Clone, Debug, PartialEq)]
-pub struct FilePage {
-    pub files: Vec<ProjectFile>,
+pub struct FilePage<File = ProjectFile> {
+    pub files: Vec<File>,
     /// The offset of the files after these, when there may be any.
     pub next: Option<u32>,
 }
@@ -58,12 +61,21 @@ pub struct FilePage {
 /// The files asked for at a time, the most CurseForge gives.
 pub(super) const FILES_PER_PAGE: u32 = 50;
 
-impl FilePage {
+impl<File> FilePage<File> {
     /// The page at `offset`, on which the provider listed `listed` files.
-    pub(super) fn new(files: Vec<ProjectFile>, offset: u32, listed: usize) -> Self {
+    pub(super) fn new(files: Vec<File>, offset: u32, listed: usize) -> Self {
         Self {
             files,
             next: (listed >= FILES_PER_PAGE as usize).then(|| offset + FILES_PER_PAGE),
+        }
+    }
+}
+
+impl FilePage<Release> {
+    pub(super) fn listed(self) -> FilePage {
+        FilePage {
+            files: self.files.into_iter().map(|file| file.listed).collect(),
+            next: self.next,
         }
     }
 }

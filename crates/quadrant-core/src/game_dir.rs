@@ -4,10 +4,13 @@
 use crate::{
     Result,
     error::ErrorCode,
+    fs::folders::create_link,
     models::ModType,
     pack_dir::{PackDir, PacksLock},
 };
 use std::path::{Path, PathBuf};
+#[cfg(feature = "launcher")]
+use std::time::SystemTime;
 
 /// Name prefix of the folder a real `mods` directory is set aside under.
 const MODS_BACKUP_PREFIX: &str = "mods-backup-";
@@ -142,6 +145,21 @@ impl GameDir {
         self.mods().is_symlink()
     }
 
+    /// Whether there are mods, or a pack that has none on purpose. A link to a
+    /// pack that is gone is nothing, and so is the empty folder a loader makes.
+    pub(crate) fn has_mods(&self) -> bool {
+        let mods = std::fs::read_dir(self.mods());
+        mods.is_ok_and(|mut mods| self.is_linked() || mods.next().is_some())
+    }
+
+    /// Whether somebody has put mods into the game's own folder since `when`.
+    /// What came back when a modpack left is from before.
+    #[cfg(feature = "launcher")]
+    pub fn has_mods_since(&self, when: chrono::DateTime<chrono::Utc>) -> bool {
+        let changed = self.mods().metadata().and_then(|mods| mods.modified());
+        self.has_mods() && changed.map_or(true, |changed| changed > SystemTime::from(when))
+    }
+
     /// Makes `mods` a link to the pack. A real folder there is set aside, and
     /// put back when linking fails.
     pub(crate) fn link(&self, _lock: &PacksLock, pack: &PackDir) -> Result<()> {
@@ -203,28 +221,6 @@ impl GameDir {
     fn mods(&self) -> PathBuf {
         self.root.join("mods")
     }
-}
-
-#[cfg(target_os = "windows")]
-fn create_link(target: &Path, link: &Path) -> std::io::Result<()> {
-    std::os::windows::fs::symlink_dir(target, link)
-}
-
-#[cfg(not(target_os = "windows"))]
-fn create_link(target: &Path, link: &Path) -> std::io::Result<()> {
-    std::os::unix::fs::symlink(target, link)
-}
-
-/// Makes `to` a link to `target`, for a folder or a file as the link `from` is.
-#[cfg(feature = "launcher")]
-pub(crate) fn copy_link(from: &Path, target: &Path, to: &Path) -> std::io::Result<()> {
-    #[cfg(target_os = "windows")]
-    if !from.is_dir() {
-        return std::os::windows::fs::symlink_file(target, to);
-    }
-    #[cfg(not(target_os = "windows"))]
-    let _ = from;
-    create_link(target, to)
 }
 
 /// Removes a link and leaves what it points at. Windows keeps links to folders

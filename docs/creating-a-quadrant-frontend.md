@@ -276,6 +276,7 @@ Important keys:
 - `curseforge`
 - `modrinth`
 - `showUnupgradeableMods`
+- `modPrereleases`
 - `autoQuadrantSync`
 - `syncSettings`
 - `collectUserData`

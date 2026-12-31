@@ -18,7 +18,7 @@ use std::{
 use quadrant_core::{
     Result,
     launcher::{
-        command::{GameCommand, Player, Start},
+        command::{GameCommand, Named, Player, Start},
         files::Check,
         install::{Installed, install_java, install_version},
         instance::{InstanceLoader, LoaderVersion},
@@ -51,7 +51,8 @@ async fn install(minecraft: &str, kind: ModLoader, version: LoaderVersion) -> In
         }
     };
     let wanted = InstanceLoader { kind, version };
-    let installed = loaders::install(&shared, minecraft, Some(&wanted), Check::Quick, &report)
+    let wanted = Some(&wanted);
+    let installed = loaders::install(&shared, minecraft, wanted, None, Check::Quick, &report)
         .await
         .unwrap_or_else(|error| panic!("{kind:?} for {minecraft}: {error:?}"));
     let loader = installed.loader.as_ref().unwrap();
@@ -122,7 +123,13 @@ async fn command(game: &Installed, options: &StartOptions, folder: &Path) -> Res
         env: &[],
         options,
         player: Player::Demo,
+        instance: Named {
+            name: "A",
+            id: "a",
+            folder,
+        },
         game_folder: folder,
+        recording: None,
     })
 }
 

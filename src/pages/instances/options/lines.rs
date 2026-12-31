@@ -1,11 +1,13 @@
 //! Arguments and commands, which are typed as on a command line.
 
-use gpui::{Context, Div, Entity, ParentElement as _, Styled as _, Subscription, Window};
-use gpui_component::{input::InputState, v_flex};
+use gpui::{
+    Context, Div, Entity, ParentElement as _, SharedString, Styled as _, Subscription, Window, div,
+};
+use gpui_component::{h_flex, input::InputState, v_flex};
 use quadrant_core::launcher::options::{InstanceOptions, split_arguments};
 
 use super::{OptionsForm, input, show};
-use crate::{i18n::t, instances::Group, pages::instances::ui};
+use crate::{i18n::t, instances::Group, pages::instances::ui, theme};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Line {
@@ -100,6 +102,7 @@ impl OptionsForm {
         cx.notify();
     }
 
+    /// A line on its own, since arguments are often many.
     fn render_line(&self, line: Line, cx: &Context<Self>) -> Div {
         let field = self.lines.field(line);
         let is_wrong = split_arguments(&field.read(cx).value()).is_err();
@@ -118,12 +121,59 @@ impl OptionsForm {
             .child(self.render_line(Line::GameArgs, cx))
     }
 
+    fn render_command(&self, line: Line, cx: &Context<Self>) -> Div {
+        let field = self.lines.field(line);
+        let is_wrong = split_arguments(&field.read(cx).value()).is_err();
+        let name = line.label();
+        let hint = ui::hint(t(&format!("{name}Hint")));
+        let control = ui::wide(ui::text(name, t(name), field));
+        v_flex()
+            .gap_2()
+            .child(ui::row(t(name), Some(hint), control))
+            .children(is_wrong.then(|| ui::problem(t("errorInvalidArguments"))))
+    }
+
     pub(super) fn render_commands(&self, cx: &Context<Self>) -> Div {
+        let names = v_flex()
+            .gap_2()
+            .child(names(t("commandsHint"), &NAMES))
+            .child(names(t("commandsHintAfter"), &NAMES_AFTER));
         v_flex()
             .gap_4()
-            .child(self.render_line(Line::Wrapper, cx))
-            .child(self.render_line(Line::PreLaunch, cx))
-            .child(self.render_line(Line::PostExit, cx))
-            .child(ui::hint(t("commandsHint")))
+            .child(self.render_command(Line::PreLaunch, cx))
+            .child(self.render_command(Line::Wrapper, cx))
+            .child(self.render_command(Line::PostExit, cx))
+            .child(names)
     }
+}
+
+/// What a command can say in place of what only the start knows.
+const NAMES: [&str; 6] = [
+    "$INST_NAME",
+    "$INST_ID",
+    "$INST_DIR",
+    "$INST_MC_DIR",
+    "$INST_JAVA",
+    "$INST_JAVA_ARGS",
+];
+const NAMES_AFTER: [&str; 2] = ["$INST_EXIT_CODE", "$INST_PLAYED"];
+
+fn names(about: SharedString, names: &[&'static str]) -> Div {
+    let p = theme::palette();
+    let names = names.iter().map(|name| {
+        div()
+            .px_1p5()
+            .rounded(theme::radius(0.25))
+            .bg(theme::strip())
+            .text_color(p.text)
+            .child(*name)
+    });
+    h_flex()
+        .flex_wrap()
+        .gap_x_2()
+        .gap_y_1()
+        .text_sm()
+        .text_color(p.text_muted)
+        .child(about)
+        .children(names)
 }

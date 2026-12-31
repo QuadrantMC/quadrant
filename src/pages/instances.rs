@@ -1,31 +1,33 @@
-//! The parts of an entry that are about its game: the page of an instance
-//! (`details`), the dialogs that make one (`create`) and choose which one a
-//! modpack is played with (`choose`), and the entries of its menu (`menu`). How
-//! it starts is in the `options`, which the Settings page has too, for what every
-//! instance follows.
+//! The parts of an entry that are about its game: the tab of its page with how
+//! it starts (`game_page`), whose its worlds are (`whose`), the dialogs that make an instance (`create`) and choose which
+//! one a modpack is played with (`choose`), and the entries of its menu
+//! (`menu`). The `options` are on the Settings page too, for what every instance
+//! follows.
 //!
 //! The instances and what is done to them are in [`crate::instances`].
 
 mod choose;
 mod create;
 pub mod defaults;
-mod details;
 mod dialogs;
-mod export;
 mod game;
-mod log_view;
+mod game_page;
 pub mod menu;
 mod options;
+mod performance;
+mod player;
 pub mod prism_import;
 #[cfg(test)]
 mod tests;
-mod ui;
+pub mod ui;
+mod whose;
 
-pub use choose::open as choose_worlds;
+pub use choose::{is_changing as is_changing_worlds, open as choose_worlds};
 pub use create::open as create;
-#[cfg(any(test, feature = "screenshot"))]
-pub use details::Tab;
-pub use details::{Back, Details};
-pub use ui::last_played;
 #[cfg(feature = "screenshot")]
-pub use {dialogs::delete, export::open as export};
+pub use dialogs::delete;
+pub use game_page::GamePage;
+#[cfg(feature = "screenshot")]
+pub use options::preview_cards;
+pub use ui::{last_played, time_played};
+pub use whose::Whose;

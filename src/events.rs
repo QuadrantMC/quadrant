@@ -5,10 +5,8 @@ use std::time::Duration;
 
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Task};
 use quadrant_core::events::{HostEvent, ModpackSyncWarning, Progress};
-use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::{broadcast::error::RecvError, mpsc, oneshot};
 
-#[cfg(feature = "launcher")]
-use crate::instances::Instances;
 use crate::{
     backend::Backend,
     i18n::t_with,
@@ -16,11 +14,15 @@ use crate::{
     snackbar::{self, Message, Snack, SnackbarKind},
     taskbar::{self, Job},
 };
+#[cfg(feature = "launcher")]
+use crate::{instances::Instances, while_playing};
 
 /// Emits every event of the host, and [`SettingsChanged`]. Views subscribe to
 /// it, so that nothing else receives from the host.
 pub struct HostEvents {
     settling: Task<()>,
+    /// Those who want to know when nothing is left to receive.
+    waiting: mpsc::UnboundedSender<oneshot::Sender<()>>,
 }
 
 /// Settings sync stored other settings, and is done with it: a pull reports
@@ -44,14 +46,24 @@ impl Global for GlobalHostEvents {}
 /// Starts receiving. Views may follow the events from here on.
 pub fn install(cx: &mut App) {
     let mut received = Backend::global(cx).subscribe_events();
+    let (waiting, mut waits) = mpsc::unbounded_channel::<oneshot::Sender<()>>();
     let events = cx.new(|_| HostEvents {
         settling: Task::ready(()),
+        waiting,
     });
     cx.set_global(GlobalHostEvents(events.clone()));
     launcher::follow_host(cx);
     cx.spawn(async move |cx| {
         loop {
-            match received.recv().await {
+            let event = tokio::select! {
+                biased;
+                event = received.recv() => event,
+                Some(waiting) = waits.recv() => {
+                    let _ = waiting.send(());
+                    continue;
+                }
+            };
+            match event {
                 Ok(event) => events.update(cx, |events, cx| events.receive(event, cx)),
                 Err(RecvError::Lagged(missed)) => {
                     log::warn!("Missed {missed} host events");
@@ -67,6 +79,18 @@ pub fn install(cx: &mut App) {
 impl HostEvents {
     pub fn global(cx: &App) -> Entity<Self> {
         cx.global::<GlobalHostEvents>().0.clone()
+    }
+
+    /// Ends once the views have everything that was reported before this. What a
+    /// change reported on its way would otherwise undo what they show at its end.
+    pub fn received(cx: &App) -> impl Future<Output = ()> + use<> {
+        let (done, received) = oneshot::channel();
+        if let Some(events) = cx.try_global::<GlobalHostEvents>() {
+            let _ = events.0.read(cx).waiting.send(done);
+        }
+        async {
+            let _ = received.await;
+        }
     }
 
     fn receive(&mut self, event: HostEvent, cx: &mut Context<Self>) {
@@ -115,7 +139,10 @@ fn show(event: &HostEvent, cx: &mut App) {
         | HostEvent::AccountChanged
         | HostEvent::SyncedModpacksChanged { .. } => {}
         #[cfg(feature = "launcher")]
-        HostEvent::Instance(event) => Instances::heard(event, cx),
+        HostEvent::Instance(event) => {
+            Instances::heard(event, cx);
+            while_playing::heard(event, cx);
+        }
         // The Settings page shows whose turn it is.
         #[cfg(feature = "launcher")]
         HostEvent::PrismImport(event) => taskbar::progress(cx, Job::Import, event.progress()),

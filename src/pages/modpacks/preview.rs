@@ -23,15 +23,28 @@ impl ModpacksPage {
     }
 }
 
+#[cfg(all(feature = "launcher", feature = "screenshot"))]
+pub use pictures::Dialog;
+
 #[cfg(feature = "screenshot")]
 mod pictures {
-    use std::path::PathBuf;
+    use std::sync::Arc;
 
-    use gpui::{Context, Window};
-    use quadrant_core::account::quadrant_sync::SyncedModpack;
+    use gpui::{App, Context, Entity, Window};
+    use quadrant_core::{account::quadrant_sync::SyncedModpack, models::LocalModpack};
 
-    use super::super::{ModpacksPage, Op, Shown, details::Origin, install, review::Review};
-    use crate::{mod_catalog::ModCatalog, ops::InFlight};
+    use super::super::{
+        ModpacksPage, Op, Shown, details::Origin, duplicate, groups, install, look, review::Review,
+    };
+    use crate::{mod_catalog::ModCatalog, ops::InFlight, pages::entry_tabs::mods::ModsTab};
+
+    #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
+    #[derive(Clone, Copy)]
+    pub enum Dialog {
+        Look,
+        Group,
+        Duplicate,
+    }
 
     impl ModpacksPage {
         /// Shows `records` as the account's Quadrant Sync packs. The answer to a
@@ -39,6 +52,11 @@ mod pictures {
         pub fn preview_synced(&mut self, records: Vec<SyncedModpack>, cx: &mut Context<Self>) {
             let cloud = self.list.read(cx).cloud.clone();
             cloud.update(cx, |cloud, cx| cloud.preview(records, cx));
+        }
+
+        /// The mods of the open modpack.
+        pub fn mods(&self, cx: &App) -> Option<Entity<ModsTab>> {
+            self.view.mods(cx)
         }
 
         /// Unfolds or folds the Quadrant Sync panel of the open Details.
@@ -91,13 +109,32 @@ mod pictures {
             install::confirm(op, &synced.name, review, window, cx);
         }
 
-        /// Shows `name` as exporting, or nothing running with `None`. Nothing is
-        /// exported.
-        pub fn preview_exporting(&mut self, name: Option<&str>, cx: &mut Context<Self>) {
-            let op = name.map(|name| Op::Export {
-                name: name.to_string(),
-                to: PathBuf::new(),
-            });
+        /// Opens the dialog about `modpack` that `what` names.
+        pub fn preview_dialog(
+            &mut self,
+            what: Dialog,
+            modpack: Arc<LocalModpack>,
+            window: &mut Window,
+            cx: &mut Context<Self>,
+        ) {
+            let of = look::Of::Pack(modpack);
+            match what {
+                Dialog::Look => look::open(of, window, cx),
+                Dialog::Group => groups::choose(of.key(), window, cx),
+                Dialog::Duplicate => duplicate::open(of, window, cx),
+            }
+        }
+
+        /// Deletes the modpack `name` as its menu does, without asking.
+        #[cfg(feature = "launcher")]
+        pub fn preview_deletion(&mut self, name: &str, cx: &mut Context<Self>) {
+            InFlight::start(Op::Delete(name.to_string()), cx);
+        }
+
+        /// Shows `name` as being shared, or nothing running with `None`. Nothing
+        /// is shared.
+        pub fn preview_sharing(&mut self, name: Option<&str>, cx: &mut Context<Self>) {
+            let op = name.map(|name| Op::Share(name.to_string()));
             InFlight::global(cx).update(cx, |ops, cx| ops.preview(op, cx));
         }
 
@@ -106,44 +143,63 @@ mod pictures {
         pub fn preview_prism_menu(&mut self, modpack: Option<&str>, cx: &mut Context<Self>) {
             let modpack = modpack.map(|name| Shown::Local(name.to_string()));
             let prism = self.list.read(cx).cards.prism.clone();
-            prism.update(cx, |menus, cx| menus.set_open(modpack, cx));
+            prism.update(cx, |menus, cx| match modpack {
+                #[cfg(feature = "launcher")]
+                Some(modpack) => menus.preview(modpack, Vec::new(), cx),
+                modpack => menus.set_open(modpack, cx),
+            });
         }
     }
 }
 
 #[cfg(all(feature = "launcher", feature = "screenshot"))]
 mod play {
-    use gpui::{Context, Window};
-    use quadrant_core::{install::import::PackedModpack, models::InstalledModpack};
+    use gpui::{App, Context, Entity, Window};
+    use quadrant_core::launcher::destinations::Destination;
     use quadrant_host::launcher::InstanceInfo;
 
-    use super::super::{ModpacksPage, import, menu, op::Packed};
-    use crate::pages::instances;
+    use super::super::{ModpacksPage, View, list::Shown, menu};
+    use crate::pages::{
+        Target, export,
+        instances::{self, GamePage},
+    };
 
     impl ModpacksPage {
+        /// Opens the arrow's menu of the modpack, or else of the instance.
+        pub fn preview_start_menu(
+            &mut self,
+            pack: Option<&str>,
+            instance: &str,
+            destinations: Vec<Destination>,
+            cx: &mut Context<Self>,
+        ) {
+            let shown = match pack {
+                Some(pack) => Shown::Local(pack.to_string()),
+                None => Shown::Own(instance.to_string()),
+            };
+            let prism = self.list.read(cx).cards.prism.clone();
+            prism.update(cx, |menus, cx| menus.preview(shown, destinations, cx));
+        }
+
         pub fn preview_minecraft_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
             instances::create(window, cx);
         }
 
-        /// Asks about importing `manifest`, `unlisted` of whose files it doesn't
-        /// name. Nothing is imported.
-        pub fn preview_import(
-            &mut self,
-            manifest: InstalledModpack,
-            unlisted: usize,
-            window: &mut Window,
-            cx: &mut Context<Self>,
-        ) {
-            let packed = Packed {
-                file: Default::default(),
-                modpack: PackedModpack {
-                    manifest,
-                    unlisted,
-                    size: 0,
-                },
-                own_uploads: Default::default(),
+        /// Unfolds or folds the launch options of the open entry.
+        pub fn toggle_launch_options(&mut self, cx: &mut Context<Self>) {
+            if let View::Entry { view, .. } = &self.view
+                && let Some(settings) = view.read(cx).settings()
+            {
+                settings.update(cx, |settings, cx| settings.toggle_launch_options(cx));
+            }
+        }
+
+        /// The settings of the open entry, once they are shown.
+        pub fn game_settings(&self, cx: &App) -> Option<Entity<GamePage>> {
+            let View::Entry { view, .. } = &self.view else {
+                return None;
             };
-            import::ask(packed, window, cx);
+            view.read(cx).settings()
         }
 
         pub fn preview_change(&mut self, pack: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -177,7 +233,7 @@ mod play {
             window: &mut Window,
             cx: &mut Context<Self>,
         ) {
-            instances::export(&info.instance, window, cx);
+            export::open(Target::of_instance(info.instance.id(), cx), window, cx);
         }
     }
 }

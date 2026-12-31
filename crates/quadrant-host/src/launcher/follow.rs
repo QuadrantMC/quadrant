@@ -5,9 +5,17 @@
 //! The modpack has its new name by then, or is gone. So as for Prism's
 //! instances, what can't follow is only logged.
 
-use quadrant_core::{Result, launcher::places, ports::SettingsStore as _, settings::PACK_PLACES};
+use quadrant_core::{
+    Result,
+    entries::EntryKey,
+    launcher::{instance::Instance, places},
+    ports::SettingsStore as _,
+    settings::PACK_PLACES,
+};
+use serde_json::Value;
 
 use super::{Launcher, instance_name};
+use crate::entries;
 
 impl Launcher {
     /// The instances with this modpack, for [`Self::follow_modpack`].
@@ -77,16 +85,43 @@ impl Launcher {
             places::follow(values, modpack, to);
         })
     }
+
+    /// Where the modpack was last played or applied, while it is deleted.
+    pub(crate) fn kept_place(&self, modpack: &str) -> Option<Value> {
+        places::kept(&self.inner.config.entries().ok()?, modpack)
+    }
+
+    pub(super) fn give_back_place(&self, modpack: &str, place: Option<Value>) {
+        // The one of a modpack that is gone was forgotten with it.
+        if place.is_none() {
+            return;
+        }
+        let given = self
+            .inner
+            .config
+            .edit(|values| places::give(values, modpack, place));
+        if let Err(error) = given {
+            log::warn!("The modpack {modpack:?} didn't get its place back: {error:#}");
+        }
+    }
+
+    /// Forgets what an instance that is gone had under the id of this new one.
+    pub(super) fn as_new(&self, instance: Instance) -> Instance {
+        entries::is_new(&self.inner.config, &EntryKey::own(instance.id()));
+        instance
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use quadrant_core::{
         launcher::places::{Place, choose, read},
         models::ModLoader,
-        ports::SettingsStore as _,
     };
 
+    use super::*;
     use crate::testing::{Folders, PACK};
 
     #[tokio::test]
@@ -118,8 +153,15 @@ mod tests {
             assert_eq!(places().keys().collect::<Vec<_>>(), ["again"]);
             assert_eq!(places()["again"].place, place);
 
-            host.delete_modpack("again".to_string()).await.unwrap();
+            let deleted = host.move_modpack_to_deleted("again").unwrap();
             assert!(places().is_empty());
+            // Another one has its name when it is back.
+            host.create_modpack("again".into(), "1.21.1".into(), ModLoader::Fabric)
+                .await
+                .unwrap();
+            let back = host.restore_deleted(&deleted.id).await.unwrap();
+            assert_eq!(places().keys().collect::<Vec<_>>(), [&back]);
+            assert_eq!(places()[&back].place, place);
         }
     }
 
@@ -159,5 +201,65 @@ mod tests {
         assert_eq!(name(running.id()), "short");
         host.delete_modpack("short".to_string()).await.unwrap();
         assert_eq!(name(running.id()), "short", "its worlds are still there");
+    }
+
+    /// Deletes the modpack of an instance, does `meanwhile` to the instance's
+    /// folder of mods, puts the modpack back and returns what the instance runs.
+    async fn put_back(own_mods: bool, meanwhile: impl AsyncFnOnce(&Launcher, &Path)) -> bool {
+        let folders = Folders::new();
+        folders.write_pack(&[]);
+        let host = folders.host();
+        let launcher = host.launcher();
+        let id = launcher.new_for_modpack(PACK).unwrap().id().to_string();
+        let mods = launcher.game_folder(&id).unwrap().join("mods");
+        if own_mods {
+            launcher.detach_modpack(&id).await.unwrap();
+            std::fs::write(mods.join("old.jar"), "").unwrap();
+            launcher.apply_modpack(&id, PACK, false).await.unwrap();
+        }
+        // The clock of the files is a little behind.
+        let wait = || tokio::time::sleep(std::time::Duration::from_millis(50));
+        wait().await;
+        let deleted = host.move_modpack_to_deleted(PACK).unwrap();
+        assert_eq!(mods.join("old.jar").exists(), own_mods);
+        wait().await;
+        meanwhile(launcher, &mods).await;
+        host.restore_deleted(&deleted.id).await.unwrap();
+        launcher.get(&id).unwrap().modpack.is_some()
+    }
+
+    #[tokio::test]
+    async fn a_modpack_that_is_back_takes_no_mods_away() {
+        assert!(put_back(false, async |_, _| {}).await);
+        // Those it had before the modpack are set aside again.
+        assert!(put_back(true, async |_, _| {}).await);
+        let add = async |_: &Launcher, mods: &Path| {
+            std::fs::write(mods.join("new.jar"), "").unwrap();
+        };
+        assert!(!put_back(false, add).await);
+        assert!(!put_back(true, add).await);
+        let play = async |launcher: &Launcher, _: &Path| {
+            let id = launcher.list().unwrap().instances[0]
+                .instance
+                .id()
+                .to_string();
+            let played = |it: &mut Instance| it.last_played = Some(chrono::Utc::now());
+            launcher.edit(&id, played).unwrap();
+        };
+        assert!(put_back(false, play).await);
+        assert!(!put_back(true, play).await);
+    }
+
+    #[tokio::test]
+    async fn a_modpack_that_is_back_leaves_a_running_game_alone() {
+        let slot = std::cell::RefCell::new(None);
+        let run = async |launcher: &Launcher, _: &Path| {
+            let id = launcher.list().unwrap().instances[0]
+                .instance
+                .id()
+                .to_string();
+            *slot.borrow_mut() = Some(launcher.claim(&id).await.unwrap());
+        };
+        assert!(!put_back(false, run).await);
     }
 }

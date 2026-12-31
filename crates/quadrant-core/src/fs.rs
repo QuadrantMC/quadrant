@@ -1,5 +1,10 @@
 //! Files on disk whatever is in them: locking and writing them, their hashes,
-//! and the names they can have.
+//! and the names they can have. Whole folders are in [`folders`].
+
+pub(crate) mod folders;
+// Only instances are copied with it.
+#[cfg_attr(not(feature = "launcher"), expect(dead_code))]
+pub(crate) mod tree;
 
 use std::{
     io::{Read, Write},
@@ -169,7 +174,7 @@ pub(crate) fn is_single_path_component(name: &str) -> bool {
 }
 
 /// Whether some platform can't have `c` in a file or folder name.
-pub(crate) fn is_refused_in_names(c: char) -> bool {
+pub fn is_refused_in_names(c: char) -> bool {
     c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
 }
 
@@ -192,7 +197,7 @@ pub fn file_name_for(name: &str, ending: &str) -> String {
 /// aliasing another one. Windows strips a trailing dot or space (`Survival.`
 /// opens `Survival`), maps reserved device stems (`NUL.jar`) to devices, and
 /// reads `x.jar:s` as an alternate data stream.
-pub(crate) fn is_portable_file_name(name: &str) -> bool {
+pub fn is_portable_file_name(name: &str) -> bool {
     if !is_single_path_component(name) || name.len() > 255 {
         return false;
     }

@@ -2,12 +2,12 @@
 
 use gpui::{
     App, Context, Div, Entity, InteractiveElement as _, ParentElement as _, Styled as _,
-    Subscription, Window, div, prelude::FluentBuilder as _, rems,
+    Subscription, Window, prelude::FluentBuilder as _,
 };
 use gpui_component::{h_flex, input::InputState, v_flex};
 use quadrant_core::models::{GameWindow, QuickPlay};
 
-use super::{OptionsForm, Subject, input, show};
+use super::{OptionsForm, Subject, input, on_pick, show};
 use crate::{
     backend::Backend,
     i18n::t,
@@ -24,7 +24,7 @@ enum Kind {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Goal {
+pub(super) enum Goal {
     TitleScreen,
     World,
     Server,
@@ -34,7 +34,7 @@ pub struct WindowFields {
     kind: Picker<Kind>,
     width: Entity<InputState>,
     height: Entity<InputState>,
-    goal: Picker<Goal>,
+    pub(super) goal: Picker<Goal>,
     /// Chosen, though it may lack its world or server.
     chosen_goal: Goal,
     world: Picker<String>,
@@ -42,17 +42,6 @@ pub struct WindowFields {
     worlds: Vec<String>,
     server: Entity<InputState>,
     _events: [Subscription; 3],
-}
-
-/// Has `form` do `then` with what is picked.
-fn on_pick<V: 'static>(
-    cx: &mut Context<OptionsForm>,
-    then: impl Fn(&mut OptionsForm, V, &mut Context<OptionsForm>) + 'static,
-) -> impl Fn(V, &mut App) + 'static {
-    let form = cx.weak_entity();
-    move |value, cx| {
-        let _ = form.update(cx, |form, cx| then(form, value, cx));
-    }
 }
 
 /// What can be read as a side of the game's window.
@@ -173,19 +162,21 @@ impl OptionsForm {
                 ("window-height", "windowHeight", &self.window.height),
             ];
             let is_wrong = sides.iter().any(|(_, _, input)| side(input, cx).is_none());
-            let sides =
-                sides.map(|(name, label, input)| ui::text_field(name, label, input).w(rems(9.)));
+            let [width, height] = sides
+                .map(|(name, label, input)| ui::text(name, t(label), input).flex_1().min_w_0());
+            let sides = h_flex().gap_2().child(width).child("×").child(height);
             v_flex()
                 .gap_2()
-                .child(h_flex().flex_wrap().gap_4().children(sides))
+                .child(ui::row(t("windowSides"), None, ui::wide(sides)))
                 .when(is_wrong, |this| {
                     this.child(ui::problem(t("windowSizeWrong")))
                 })
         });
         let picker = self.window.kind.field();
+        let picker = ui::wide(picker.debug_selector(|| "window-kind".into()));
         v_flex()
-            .gap_4()
-            .child(picker.debug_selector(|| "window-kind".into()))
+            .gap_3()
+            .child(ui::row(t("windowShape"), None, picker))
             .children(sizes)
     }
 
@@ -220,8 +211,13 @@ impl OptionsForm {
         self.change(Group::QuickPlay, |options| options.quick_play = server, cx);
     }
 
-    pub(super) fn render_quick_play(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let more = match self.window.chosen_goal {
+    /// What the picked goal still needs.
+    pub(super) fn render_quick_play(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        match self.window.chosen_goal {
             Goal::TitleScreen => None,
             Goal::World => {
                 let chosen = match &self.own.quick_play {
@@ -232,39 +228,29 @@ impl OptionsForm {
                 if !chosen.is_empty() && !worlds.contains(&chosen) {
                     worlds.push(chosen.clone());
                 }
-                let is_empty = worlds.is_empty();
+                if worlds.is_empty() {
+                    return Some(ui::hint(t("noWorldsYet")));
+                }
                 let choices = worlds
                     .into_iter()
                     .map(|world| Choice::new(world.clone(), world))
                     .collect();
                 self.window.world.offer(choices, &chosen, window, cx);
-                Some(if is_empty {
-                    ui::hint(t("quickPlayNoWorlds"))
-                } else {
-                    let picker = self.window.world.field();
-                    ui::field(t("quickPlayWorldName"), picker)
-                        .child(ui::hint(t("quickPlayWorldHint")))
-                })
+                let hint = ui::hint(t("quickPlayWorldHint"));
+                let picker = ui::wide(self.window.world.field());
+                Some(ui::row(t("quickPlayWorldName"), Some(hint), picker))
             }
             Goal::Server => {
                 let address = self.window.server.read(cx).value();
                 let is_wrong = !is_address(address.trim());
-                Some(
-                    ui::text_field("server", "quickPlayAddress", &self.window.server).child(
-                        if is_wrong {
-                            ui::problem(t("quickPlayAddressWrong"))
-                        } else {
-                            ui::hint(t("quickPlayServerHint"))
-                        },
-                    ),
-                )
+                let label = t("quickPlayAddress");
+                let field = ui::text("server", label.clone(), &self.window.server);
+                let hint = ui::hint(t("quickPlayServerHint"));
+                let wrong = is_wrong.then(|| ui::problem(t("quickPlayAddressWrong")));
+                let row = ui::row(label, Some(hint), ui::wide(field));
+                Some(v_flex().gap_2().child(row).children(wrong))
             }
-        };
-        let picker = self.window.goal.field();
-        v_flex()
-            .gap_4()
-            .child(picker.debug_selector(|| "quick-play".into()))
-            .children(more.map(|more| div().child(more)))
+        }
     }
 }
 

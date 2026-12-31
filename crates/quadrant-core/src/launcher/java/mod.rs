@@ -9,7 +9,9 @@
 mod adoptium;
 mod archive;
 mod check;
+mod fit;
 mod installed;
+mod leftovers;
 mod mojang;
 mod zulu;
 
@@ -33,7 +35,9 @@ use crate::{
 use adoptium::Publisher;
 
 pub use check::{check, program_at};
+pub use fit::{WrongJava, misfit};
 pub use installed::find_installed;
+pub use leftovers::{forget_leftovers, leftovers};
 
 /// A Java that can start the game.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -105,14 +109,16 @@ pub async fn install(
     check: Check,
     report: OnTransfer<'_>,
 ) -> Result<Java> {
-    let (vendor, major) = match choice {
-        JavaChoice::Automatic => (None, required.major),
-        JavaChoice::Managed { vendor, major } => (Some(*vendor), *major),
+    let (found, major) = match choice {
+        JavaChoice::Automatic { vendor } => {
+            let found = find_automatic(shared, *vendor, required, platform).await;
+            (found, required.major)
+        }
+        JavaChoice::Managed { vendor, major } => {
+            let found = find_of(shared, *vendor, *major, platform).await;
+            (found, *major)
+        }
         JavaChoice::Path { path } => return self::check::check(Path::new(path)).await,
-    };
-    let found = match vendor {
-        None => find_automatic(shared, required, platform).await,
-        Some(vendor) => find_of(shared, vendor, major, platform).await,
     };
     let installed = match found {
         Ok(Some(Found::Archive(build))) => {
@@ -128,12 +134,18 @@ pub async fn install(
         Ok(java) => return Ok(java),
         Err(error) => error,
     };
-    let installed = installed_builds(shared, platform);
-    match installed
-        .into_iter()
-        .filter(|java| java.major == major)
-        .find(|java| vendor.is_none_or(|vendor| java.vendor.as_deref() == Some(vendor.name())))
-    {
+    let mut installed = installed_builds(shared, platform);
+    installed.retain(|java| java.major == major);
+    let chosen = choice.vendor().and_then(|vendor| {
+        let is_theirs = |java: &Java| java.vendor.as_deref() == Some(vendor.name());
+        installed.iter().position(is_theirs)
+    });
+    let stand_in = match (chosen, choice) {
+        (Some(chosen), _) => Some(installed.swap_remove(chosen)),
+        (None, JavaChoice::Managed { .. }) => None,
+        (None, _) => installed.into_iter().next(),
+    };
+    match stand_in {
         Some(java) if crate::error::is_temporary(&error) => {
             log::warn!("Using the installed Java {}: {error:#}", java.version);
             Ok(java)
@@ -147,36 +159,58 @@ enum Found {
     Mojang(mojang::Build),
 }
 
-/// The build that suits a version best.
+/// Whom to ask for the build that suits a version best, with `preferred` first.
+/// What breaks on newer builds gets Mojang's old ones all the same.
+fn automatic_order(preferred: Option<JavaVendor>, wants_old_builds: bool) -> Vec<JavaVendor> {
+    use JavaVendor::{Mojang, Temurin, Zulu};
+    let mut order = Vec::new();
+    let first = wants_old_builds.then_some(Mojang).into_iter();
+    for vendor in first.chain(preferred).chain([Temurin, Mojang, Zulu]) {
+        if !order.contains(&vendor) {
+            order.push(vendor);
+        }
+    }
+    order
+}
+
+/// The build that suits a version best, `preferred`'s where they have one and
+/// can be asked.
 async fn find_automatic(
     shared: &Shared,
+    preferred: Option<JavaVendor>,
     required: &JavaRequirement,
     platform: &Platform,
 ) -> Result<Option<Found>> {
-    use JavaVendor::{Mojang, Temurin, Zulu};
     let major = required.major;
-    let order = match required.wants_old_builds {
-        true => [Mojang, Temurin, Zulu],
-        false => [Temurin, Mojang, Zulu],
-    };
-    for vendor in order {
+    let mut unanswered = None;
+    for vendor in automatic_order(preferred, required.wants_old_builds) {
         let found = match vendor {
-            Mojang => mojang::find(shared, required, platform)
-                .await?
-                .map(Found::Mojang),
-            vendor => find_of(shared, vendor, major, platform).await?,
+            JavaVendor::Mojang => mojang::find(shared, required, platform)
+                .await
+                .map(|build| build.map(Found::Mojang)),
+            vendor => find_of(shared, vendor, major, platform).await,
         };
-        if found.is_some() {
-            return Ok(found);
+        match found {
+            Ok(None) => {}
+            Err(error) if Some(vendor) == preferred && crate::error::is_temporary(&error) => {
+                log::warn!("Couldn't ask {}: {error:#}", vendor.name());
+                unanswered = Some(error);
+            }
+            found => return found,
         }
+    }
+    if let Some(error) = unanswered {
+        return Err(error);
     }
     // Everything since Java 9 runs on a later one too, and those with support
     // for years are the ones that are always there.
     let later = [17, 21, 25].into_iter();
     for later in later.filter(|later| major > 8 && *later > major) {
-        let found = find_of(shared, Temurin, later, platform).await?;
-        if found.is_some() {
-            return Ok(found);
+        for vendor in preferred.into_iter().chain([JavaVendor::Temurin]) {
+            let found = find_of(shared, vendor, later, platform).await?;
+            if found.is_some() {
+                return Ok(found);
+            }
         }
     }
     Ok(None)
@@ -244,6 +278,15 @@ pub async fn available(shared: &Shared, platform: &Platform) -> Vec<(JavaVendor,
         })
         .filter(|(_, majors)| !majors.is_empty())
         .collect()
+}
+
+/// Whose builds can be preferred on `platform`.
+pub fn vendors(platform: &Platform) -> Vec<JavaVendor> {
+    // Mojang's aren't known before they are listed.
+    let has_some = |vendor: &JavaVendor| {
+        *vendor == JavaVendor::Mojang || !offered(*vendor, platform).is_empty()
+    };
+    JavaVendor::ALL.into_iter().filter(has_some).collect()
 }
 
 /// The major versions with support for years that `vendor` builds for
@@ -407,6 +450,35 @@ mod tests {
         assert_eq!(delete_replaced(&shared, &[]), 1);
         assert_eq!(versions(), ["21.0.13"]);
         assert!(build.join("21.0.99").exists());
+    }
+
+    #[test]
+    fn the_preferred_vendor_is_asked_first_except_for_old_builds() {
+        use JavaVendor::{Mojang, Semeru, Temurin, Zulu};
+        for (preferred, wants_old, order) in [
+            (None, false, &[Temurin, Mojang, Zulu][..]),
+            (Some(Temurin), false, &[Temurin, Mojang, Zulu]),
+            (Some(Mojang), false, &[Mojang, Temurin, Zulu]),
+            (Some(Semeru), false, &[Semeru, Temurin, Mojang, Zulu]),
+            (None, true, &[Mojang, Temurin, Zulu]),
+            (Some(Zulu), true, &[Mojang, Zulu, Temurin]),
+        ] {
+            let asked = automatic_order(preferred, wants_old);
+            assert_eq!(asked, order, "{preferred:?} {wants_old}");
+        }
+    }
+
+    #[test]
+    fn a_choice_from_before_there_were_vendors_is_still_read() {
+        let read = |choice| serde_json::from_str::<JavaChoice>(choice).unwrap();
+        let written = |choice: &JavaChoice| serde_json::to_string(choice).unwrap();
+        let plain = r#"{"kind":"automatic"}"#;
+        assert_eq!(read(plain), JavaChoice::default());
+        assert_eq!(written(&JavaChoice::default()), plain);
+        let zulu = JavaChoice::Automatic {
+            vendor: Some(JavaVendor::Zulu),
+        };
+        assert_eq!(read(&written(&zulu)), zulu);
     }
 
     #[test]

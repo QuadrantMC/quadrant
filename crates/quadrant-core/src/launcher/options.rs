@@ -6,7 +6,9 @@ use serde::{Deserialize, Serialize};
 use crate::{
     Result,
     error::ErrorCode,
-    models::{EnvVar, GameWindow, GraphicsChoice, JavaChoice, QuickPlay},
+    models::{
+        EnvVar, GameWindow, GraphicsCard, GraphicsChoice, JavaChoice, QuickPlay, WhilePlaying,
+    },
     settings::{self, Values},
 };
 
@@ -42,6 +44,13 @@ pub struct InstanceOptions {
     pub quick_play: Option<QuickPlay>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub graphics: Option<GraphicsChoice>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub graphics_card: Option<GraphicsCard>,
+    /// What the app does, as does the next one. The CLI looks at neither.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub while_playing: Option<WhilePlaying>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub open_log: Option<bool>,
 }
 
 /// What the game is really started with.
@@ -61,6 +70,7 @@ pub struct StartOptions {
     pub window: GameWindow,
     pub quick_play: Option<QuickPlay>,
     pub graphics: GraphicsChoice,
+    pub graphics_card: GraphicsCard,
 }
 
 impl InstanceOptions {
@@ -80,6 +90,9 @@ impl InstanceOptions {
             window: Some(settings::LAUNCHER_WINDOW.read(values)),
             quick_play: None,
             graphics: Some(settings::LAUNCHER_GRAPHICS.read(values)),
+            graphics_card: Some(settings::LAUNCHER_GRAPHICS_CARD.read(values)),
+            while_playing: Some(settings::LAUNCHER_WHILE_PLAYING.read(values)),
+            open_log: Some(settings::LAUNCHER_OPEN_LOG.read(values)),
         }
     }
 
@@ -97,6 +110,9 @@ impl InstanceOptions {
         settings::LAUNCHER_POST_EXIT.write(values, self.post_exit.unwrap_or_default());
         settings::LAUNCHER_WINDOW.write(values, self.window.unwrap_or_default());
         settings::LAUNCHER_GRAPHICS.write(values, self.graphics.unwrap_or_default());
+        settings::LAUNCHER_GRAPHICS_CARD.write(values, self.graphics_card.unwrap_or_default());
+        settings::LAUNCHER_WHILE_PLAYING.write(values, self.while_playing.unwrap_or_default());
+        settings::LAUNCHER_OPEN_LOG.write(values, self.open_log.unwrap_or_default());
     }
 
     /// These options, and those of `others` for what isn't chosen.
@@ -115,6 +131,9 @@ impl InstanceOptions {
             window: self.window.or(others.window),
             quick_play: self.quick_play.or(others.quick_play),
             graphics: self.graphics.or(others.graphics),
+            graphics_card: self.graphics_card.or(others.graphics_card),
+            while_playing: self.while_playing.or(others.while_playing),
+            open_log: self.open_log.or(others.open_log),
         }
     }
 
@@ -153,6 +172,9 @@ impl InstanceOptions {
             graphics: chosen
                 .graphics
                 .unwrap_or_else(|| settings::LAUNCHER_GRAPHICS.read(values)),
+            graphics_card: chosen
+                .graphics_card
+                .unwrap_or_else(|| settings::LAUNCHER_GRAPHICS_CARD.read(values)),
         })
     }
 
@@ -253,7 +275,7 @@ mod tests {
         assert_eq!(followed.jvm_args, ["-Da=1", "-Db=2"]);
         assert_eq!(followed.graphics, GraphicsChoice::Zink);
         assert_eq!(followed.env.len(), 1);
-        assert_eq!(followed.java, JavaChoice::Automatic);
+        assert_eq!(followed.java, JavaChoice::default());
 
         let own = InstanceOptions {
             min_memory: Some(4096),
@@ -289,6 +311,9 @@ mod tests {
             window: Some(GameWindow::Fullscreen),
             quick_play: None,
             graphics: Some(GraphicsChoice::Zink),
+            graphics_card: Some(GraphicsCard::Fast),
+            while_playing: Some(WhilePlaying::Tray),
+            open_log: Some(true),
         };
         let mut values = Values::new();
         options.clone().save_as_defaults(&mut values);

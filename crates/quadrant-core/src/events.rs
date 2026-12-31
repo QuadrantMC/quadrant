@@ -130,9 +130,31 @@ pub enum HostEvent {
     /// Whoever asked for the import knows how it ends.
     #[cfg(feature = "launcher")]
     PrismImport(ImportProgress),
-    /// From now on the launcher is shown, or hidden.
+    /// How much of the launcher there is from now on.
     #[cfg(feature = "launcher")]
-    LauncherShown(bool),
+    LauncherShown(LauncherAccess),
+}
+
+/// How much of the launcher this user has.
+#[cfg(feature = "launcher")]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum LauncherAccess {
+    /// Quadrant looks and acts as if it had none.
+    #[default]
+    Hidden,
+    /// Everybody has it, but nobody is signed in. All of it can be seen, and
+    /// what is there already can be looked at and tidied up. Playing and making
+    /// an instance need a Quadrant ID.
+    NeedsQuadrantId,
+    Shown,
+}
+
+#[cfg(feature = "launcher")]
+impl LauncherAccess {
+    /// Whether there is anything of it to see.
+    pub fn is_shown(self) -> bool {
+        self != Self::Hidden
+    }
 }
 
 #[cfg(test)]

@@ -159,8 +159,16 @@ impl App {
         (app, status)
     }
 
-    /// Has the server answer something else for the connection.
-    fn now_serve(&self, mut status: Mock<'static>, account: Value) {
+    /// Has the server answer something else for the connection, once the page
+    /// has read what it answered so far.
+    #[track_caller]
+    fn now_serve(&mut self, mut status: Mock<'static>, account: Value) {
+        self.wait("the reading", |app| {
+            app.page.read_with(&app.cx, |page, cx| {
+                let section = page.minecraft.as_ref();
+                section.is_none_or(|(_, section)| section.read(cx).reading.is_ready())
+            })
+        });
         status.delete();
         serve(self.token, GET, API, 200, account);
     }
@@ -189,10 +197,7 @@ impl App {
 
     #[track_caller]
     pub fn click(&mut self, part: &'static str) {
-        self.wait_shown(part);
-        let at = self.cx.debug_bounds(part).expect(part).center();
-        self.cx.simulate_click(at, Default::default());
-        self.cx.run_until_parked();
+        test_app::click(&mut self.cx, part);
     }
 
     #[track_caller]
@@ -1104,6 +1109,10 @@ fn an_account_without_a_name_has_sentences_of_its_own() {
 #[gpui::test]
 fn signing_in_to_another_account_starts_over(cx: &mut TestAppContext) {
     let _ports = test_app::browser_ports();
+    // Another program may have one.
+    let is_free = |port: &u16| std::net::TcpListener::bind(("127.0.0.1", *port)).is_ok();
+    let port = quadrant_host::sign_in::PORTS.into_iter().find(is_free);
+    let port = port.expect("a free port");
     let (mut app, _) = App::open("first", (200, on(Value::Null)), cx);
     app.serve_microsoft("first", notch());
     app.wait_shown("minecraft-connect");
@@ -1119,11 +1128,7 @@ fn signing_in_to_another_account_starts_over(cx: &mut TestAppContext) {
     });
     app.wait_shown("minecraft-connect");
     // The wait for the first one's browser is over too.
-    app.wait("the port", |_| {
-        quadrant_host::sign_in::PORTS
-            .take(1)
-            .all(|port| std::net::TcpListener::bind(("127.0.0.1", port)).is_ok())
-    });
+    app.wait("the port", |_| is_free(&port));
 }
 
 #[gpui::test]

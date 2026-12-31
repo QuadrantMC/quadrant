@@ -5,7 +5,7 @@
 //! What a card has only while the launcher is shown is in `entry_cards`, with
 //! the cards of what has no modpack.
 
-use std::{cell::RefCell, collections::HashSet, rc::Rc, sync::Arc};
+use std::{cell::RefCell, collections::HashSet, fmt, rc::Rc, sync::Arc};
 
 use gpui::accesskit::Role;
 use gpui::{
@@ -17,6 +17,7 @@ use gpui::{
 use gpui_component::{Icon, h_flex, v_flex};
 use quadrant_core::{
     account::quadrant_sync::Modpack,
+    entries::{EntryKey, icons::EntryIcon},
     models::{CloudLink, InstalledModpack, LocalModpack, NO_VERSION},
 };
 
@@ -29,23 +30,61 @@ use super::{
     prism::PrismMenus,
     sync_panel::unreadable_cloud,
 };
+#[cfg(feature = "launcher")]
+use super::{entry::Tab, list::Shown};
 use crate::{
     assets::MdIcon,
     i18n::{t, t_with},
     motion::{self, CardId},
     ops::{InFlight, op_button, start},
-    pages::pack_ui::{self, Badge, changeable, facts, local_facts, muted, unreadable_notice},
+    pages::{
+        entry_icon::{Size, beside, entry_icon, icon_of},
+        pack_ui::{self, Badge, changeable, facts, local_facts, muted, unreadable_notice},
+    },
     theme::{self, Colors, Tone},
-    widgets::{self, Button, Glow},
+    widgets::{self, Button, Glow, Inside},
 };
 
-/// A pack's Details, or how an instance is played, were asked for.
+/// What a press on the list opens: a pack's mods, or a tab of an entry's page.
 pub enum OpenMods {
     Local(Arc<LocalModpack>),
     Cloud(Rc<InstalledModpack>, CloudLink),
-    /// The instance with this id.
     #[cfg(feature = "launcher")]
-    Instance(String),
+    Entry(Shown, Tab),
+}
+
+/// Where the buttons of an entry are, which the tests call them after.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum At {
+    /// In the row of the entry at this place in the list.
+    Row(usize),
+    /// On the large card.
+    OnTop(usize),
+    /// On the entry's own page.
+    #[cfg(feature = "launcher")]
+    Page,
+}
+
+impl At {
+    /// What a button has that is not for something the user should do. The
+    /// header of a page is as light as such a button on a card.
+    pub fn quiet(self) -> Tone {
+        match self {
+            Self::Row(_) | Self::OnTop(_) => Tone::Neutral,
+            #[cfg(feature = "launcher")]
+            Self::Page => Tone::Control,
+        }
+    }
+}
+
+impl fmt::Display for At {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Self::Row(place) | Self::OnTop(place) => place.fmt(f),
+            #[cfg(feature = "launcher")]
+            Self::Page => f.write_str("open"),
+        }
+    }
 }
 
 /// What the card of a modpack says and does that depends on whether the
@@ -57,6 +96,8 @@ pub(super) struct Parts {
     /// The button that plays it or puts it where it is played. The large card
     /// has none while the launcher is hidden.
     pub main: Option<AnyElement>,
+    /// The button for how its game starts, if the large card has one.
+    pub settings: Option<AnyElement>,
     /// What its game or the install of it does.
     pub activity: Option<AnyElement>,
 }
@@ -68,6 +109,9 @@ pub struct Cards {
     /// The cards that were on screen in the last frame that drew the list.
     /// `None` until it is drawn again after other views covered it.
     drawn: Rc<RefCell<Option<HashSet<CardId>>>>,
+    /// Says on the large card why its game crashed.
+    #[cfg(feature = "launcher")]
+    pub(super) crash: super::entry_cards::LastCrash,
 }
 
 impl Cards {
@@ -77,6 +121,8 @@ impl Cards {
             cloud,
             installer,
             drawn: Rc::default(),
+            #[cfg(feature = "launcher")]
+            crash: Default::default(),
         }
     }
 
@@ -154,7 +200,8 @@ impl Cards {
         cloud: Option<&CloudPack>,
         cx: &mut Context<ModpackList>,
     ) -> AnyElement {
-        let parts = self.parts(place, modpack, true, cx);
+        let at = At::OnTop(place);
+        let parts = self.parts(at, modpack, cx);
         let is_shown = parts.main.is_some();
         let mods = {
             let modpack = modpack.clone();
@@ -192,55 +239,57 @@ impl Cards {
             .then(|| Badge::Applied.element())
             .into_iter()
             .chain(cloud.map(|cloud| sync_badge(modpack, cloud)));
+        let about = pack_ui::about(&modpack.name, parts.facts, badges, parts.lines);
+        let key = EntryKey::pack(&modpack.name);
+        let icon = entry_icon(&key, &modpack.name, Size::Large, cx);
         let card = large_card()
-            .child(pack_ui::about(
-                &modpack.name,
-                parts.facts,
-                badges,
-                parts.lines,
-            ))
+            .child(beside(icon, about, Size::Large))
             .children(self.download(modpack, cx))
-            .children(notices(modpack, cloud))
             .children(parts.activity.map(|line| div().pt_3().child(line)))
             .child(
                 large_buttons()
                     .children(parts.main)
                     .child(mods)
+                    .children(parts.settings)
                     .children(self.newer_copy(place, modpack, cloud, cx))
                     .children(self.first_sync(place, modpack, cloud, cx))
                     .children(runs_in)
                     .child(share)
                     .children(stop)
-                    .child(self.local_menu(place, modpack, cloud, true, cx)),
-            );
+                    .child(self.local_menu(at, modpack, cloud, cx)),
+            )
+            .children(large_notes(notices(modpack, cloud)));
+        let open = modpack.clone();
+        let card = opens(card.id("large-card"), &modpack.name, cx, move || {
+            OpenMods::Local(open.clone())
+        });
         outlined(if is_shown { "on-top" } else { "applied-pack" }, card)
     }
 
-    fn parts(
-        &self,
-        place: usize,
-        modpack: &Arc<LocalModpack>,
-        large: bool,
-        cx: &mut Context<ModpackList>,
-    ) -> Parts {
+    fn parts(&self, at: At, modpack: &Arc<LocalModpack>, cx: &mut Context<ModpackList>) -> Parts {
         #[cfg(feature = "launcher")]
         if crate::launcher::is_shown(cx) {
-            return self.shown_parts(place, modpack, large, cx);
+            return self.shown_parts(at, modpack, cx);
         }
+        let row = match at {
+            At::Row(place) => Some(place),
+            _ => None,
+        };
         let prism = self.prism.read(cx);
         let line = match prism.running(&modpack.name) {
-            Some(instances) if large => Some(t_with(
+            Some(instances) if row.is_none() => Some(t_with(
                 "runsInMinecraftAndPrism",
                 &[("instances", &instances)],
             )),
-            None if large => Some(t("runsInMinecraft")),
+            None if row.is_none() => Some(t("runsInMinecraft")),
             _ => prism.applied_line(&modpack.name),
         };
-        let main = (!large).then(|| self.apply(place, modpack, cx).into_any_element());
+        let main = row.map(|place| self.apply(place, modpack, cx).into_any_element());
         Parts {
             facts: local_facts(modpack),
             lines: line.into_iter().collect(),
             main,
+            settings: None,
             activity: None,
         }
     }
@@ -257,15 +306,17 @@ impl Cards {
         {
             return self.arriving(place, modpack, cloud, download, cx);
         }
-        let parts = self.parts(place, modpack, false, cx);
+        let at = At::Row(place);
+        let parts = self.parts(at, modpack, cx);
         let buttons = buttons()
             .children(self.newer_copy(place, modpack, cloud, cx))
             .children(self.first_sync(place, modpack, cloud, cx))
             .children(parts.main)
-            .child(self.local_menu(place, modpack, cloud, false, cx));
+            .child(self.local_menu(at, modpack, cloud, cx));
         let badge = cloud.map(|cloud| sync_badge(modpack, cloud));
         let about =
             about(&modpack.name, badge, parts.facts).children(parts.lines.into_iter().map(muted));
+        let about = with_icon(&EntryKey::pack(&modpack.name), &modpack.name, about, cx);
         let open = modpack.clone();
         pack_row(place, id("pack", &modpack.name), about, buttons)
             .map(|row| {
@@ -275,7 +326,7 @@ impl Cards {
             })
             .children(self.download(modpack, cx))
             .children(parts.activity)
-            .children(notices(modpack, cloud))
+            .children(row_notes(notices(modpack, cloud)))
             .into_any_element()
     }
 
@@ -311,6 +362,7 @@ impl Cards {
         let facts = cloud.map(cloud_facts).or(shared).unwrap_or_default();
         let badge = cloud.map(|_| widgets::synced_badge(t("badgeSynced")));
         let about = about(&modpack.name, badge, facts);
+        let about = with_icon(&EntryKey::pack(&modpack.name), &modpack.name, about, cx);
         let row = pack_row(place, id("pack", &modpack.name), about, buttons());
         let open = cloud.and_then(|cloud| {
             let manifest = cloud.manifest.as_ref().ok()?.clone();
@@ -462,8 +514,11 @@ impl Cards {
             .child(self.cloud_menu(place, pack, cx));
         let open = manifest.cloned().map(|modpack| (modpack, record.link()));
         let about = about(&record.name, Some(badge), facts);
+        // It has none of its own before it is on this computer.
+        let icon = icon_of(&EntryIcon::default(), &record.name, Size::Row, cx);
+        let about = beside(icon, about, Size::Row);
         let row = pack_row(place, id("cloud", &record.modpack_id), about, buttons)
-            .children(unreadable_cloud(pack));
+            .children(row_notes(unreadable_cloud(pack)));
         match open {
             Some((modpack, link)) => opens(row, &record.name, cx, move || {
                 OpenMods::Cloud(modpack.clone(), link.clone())
@@ -481,21 +536,28 @@ pub(super) fn large_card() -> Div {
     v_flex()
         .p_5()
         .gap_1()
-        .rounded((theme::radius_card().to_pixels(theme::rem()) - OUTLINE).max(px(0.)))
+        .rounded(large_corners())
         .map(theme::card)
+}
+
+/// Those of the line around it, less its width.
+fn large_corners() -> Pixels {
+    (theme::radius_card().to_pixels(theme::rem()) - OUTLINE).max(px(0.))
 }
 
 /// The buttons of a large card.
 pub(super) fn large_buttons() -> Div {
-    h_flex().flex_wrap().pt_3().gap_2()
+    buttons().pt_3()
 }
 
 /// The large `card` with the line around it, which doesn't cover the edges that
 /// a theme gives the card.
-pub(super) fn outlined(name: &'static str, card: Div) -> AnyElement {
+pub(super) fn outlined(name: &'static str, card: impl IntoElement) -> AnyElement {
     div()
         .debug_selector(move || name.into())
+        // No wider than the panel, however long its words are.
         .grid()
+        .grid_cols(1)
         .rounded(theme::radius_card())
         .border(OUTLINE)
         .border_color(theme::palette().positive)
@@ -537,7 +599,7 @@ fn is_newer(cloud: &CloudPack, modpack: &LocalModpack) -> bool {
     synced.is_some_and(|synced| cloud.record.synced_at().timestamp() > synced.timestamp())
 }
 
-fn sync_badge(modpack: &LocalModpack, cloud: &CloudPack) -> Div {
+pub(super) fn sync_badge(modpack: &LocalModpack, cloud: &CloudPack) -> Div {
     if !is_newer(cloud, modpack) {
         return widgets::synced_badge(t("badgeSynced"));
     }
@@ -561,9 +623,7 @@ fn pack_row(place: usize, id: SharedString, about: Div, buttons: Div) -> Statefu
 pub(super) fn row(id: SharedString, about: Div, buttons: Div) -> Stateful<Div> {
     v_flex()
         .id(id)
-        .py_3()
-        .pl_5()
-        .pr_3()
+        .p_3()
         .gap_2()
         .rounded(theme::radius_card())
         .map(theme::card)
@@ -579,7 +639,8 @@ pub(super) fn row(id: SharedString, about: Div, buttons: Div) -> Stateful<Div> {
         )
 }
 
-/// Has a press on `row`, or Enter on it, open the Details of the pack `name`.
+/// Has a press on `row`, or on the large card, or Enter on it, open the Details
+/// of the pack `name`.
 pub(super) fn opens(
     row: Stateful<Div>,
     name: &str,
@@ -602,7 +663,7 @@ pub(super) fn opens(
         }))
 }
 
-/// A row's buttons. A press between them isn't one on the row.
+/// The buttons of a row or a card. A press between them isn't one on it.
 pub(super) fn buttons() -> Div {
     h_flex()
         .flex_wrap()
@@ -626,11 +687,24 @@ pub(super) fn about(name: &str, badge: Option<Div>, facts: String) -> Div {
     v_flex().child(heading).child(muted(facts))
 }
 
+/// `about` beside the icon of the entry `key` in its row.
+pub(super) fn with_icon(key: &EntryKey, name: &str, about: Div, cx: &mut App) -> Div {
+    beside(entry_icon(key, name, Size::Row, cx), about, Size::Row)
+}
+
 /// Why `modpack` can't be changed, or its copy in Quadrant Sync can't be
 /// installed.
-fn notices(modpack: &LocalModpack, cloud: Option<&CloudPack>) -> Vec<AnyElement> {
-    let local = unreadable_notice(modpack).map(IntoElement::into_any_element);
+fn notices(modpack: &LocalModpack, cloud: Option<&CloudPack>) -> impl Iterator<Item = Div> {
     let cloud = cloud.and_then(unreadable_cloud);
-    let cloud = cloud.map(IntoElement::into_any_element);
-    local.into_iter().chain(cloud).collect()
+    unreadable_notice(modpack).into_iter().chain(cloud)
+}
+
+/// `notes` across the bottom of a [`row`].
+pub(super) fn row_notes(notes: impl IntoIterator<Item = Div>) -> Option<Div> {
+    Some(widgets::strip_below(notes, Inside::all(0.75), theme::radius_card())?.mt_1())
+}
+
+/// `notes` across the bottom of a [`large_card`].
+fn large_notes(notes: impl IntoIterator<Item = Div>) -> Option<Div> {
+    Some(widgets::strip_below(notes, Inside::all(1.25), large_corners())?.mt_4())
 }

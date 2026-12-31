@@ -4,7 +4,7 @@ Quadrant is built with [GPUI](https://www.gpui.rs) and [gpui-component](https://
 
 Its backend is the `quadrant-host` crate. It has taken over the Tauri app's identity: the data folder (`<data dir>/dev.mrquantumoff.mcmodpackmanager`), the bundle identifier, the binary name, the installers and the update feed. So it installs over the Tauri app and keeps its settings, modpacks and account.
 
-Every page works: Apply (with Quadrant Share, and Quadrant Sync once signed in), Current modpack, Search and mod install, Installed content, Account and Settings. The title bar's bell opens the notifications panel, and closing the window hides it in the tray (see "Tray").
+Every page works: Apply (with Quadrant Share, and Quadrant Sync once signed in), Current modpack, Search and mod install, Resource packs and shaders, Account and Settings. The title bar's bell opens the notifications panel, and closing the window hides it in the tray (see "Tray").
 
 On the Current modpack page, Update looks for newer versions of the pack's mods and lists the ones that have one. Each can be updated on its own. Update all opens one dialog with a tick for each mod, then updates the ticked ones four at a time. It goes on when one fails, and says at the end how many were updated, or which weren't and why. An updated mod leaves the list, and after the last one the page shows all the mods again, as Back to the mods does at any time.
 
@@ -95,7 +95,9 @@ Instead of files, `text` and `heading` can each name 1 to 8 families that may be
 { "name": "Windows", "fonts": { "text": { "installed": ["Segoe UI Variable Text", "Segoe UI"] } } }
 ```
 
-The files are TrueType or OpenType fonts (`.ttf`, `.otf`) of at most 10 MB, not collections (`.ttc`), web fonts (`.woff2`) or variable fonts. Quadrant draws every letter once before it uses them, and refuses a font with one that is too large (32 times the font size) or too complex. A file that was changed shows when Settings loads again. A heading with a letter its font lacks is drawn in the text font as a whole, and a letter the text font lacks comes from one the system has. `src/fonts.rs` does this.
+The files are TrueType or OpenType fonts (`.ttf`, `.otf`) of at most 10 MB, not collections (`.ttc`), web fonts (`.woff2`) or variable fonts. Quadrant draws every letter once before it uses them, and refuses a font with one that is too large (32 times the font size) or too complex. A file that was changed shows when Settings loads again. A heading with a letter its font lacks is drawn in the text font as a whole, and a letter the text font lacks comes from Inter on Linux, and from a font the system has elsewhere or when Inter lacks it too. `src/fonts.rs` does this.
+
+"Font" in Settings puts an installed family in place of both fonts of whatever theme is shown (the setting `font`). "Log font" (`logFont`) is what logs are in, by default the system's monospace font: on Linux the fixed-width font set in Plasma or GNOME, which the settings portal tells, else what `fc-match monospace` answers; on Windows Cascadia Mono or Consolas; on macOS SF Mono or Menlo. It is looked for once, in the background, at the start (`src/fonts/monospace.rs`). gpui draws a family it doesn't know in a proportional font, so a family is only used after a look whether it is here. Both settings stay on this computer, and one that names a font that isn't installed is kept and ignored.
 
 `animations` says how a theme moves. The times are in milliseconds, 0 to 1000, and 0 turns that kind of animation off. What is left out comes from the theme it extends; these are Quadrant's:
 
@@ -115,13 +117,23 @@ Only the window's own background turns see-through; panels, cards and text keep 
 
 ## Tray
 
-Closing the window keeps Quadrant running in the tray, Quadrant ID's background work included; a left click on the icon brings the window back, and its menu has Show/Hide and Quit. The window comes back as it was, searches and half-filled forms included. On Linux the icon is a StatusNotifierItem (KDE, and GNOME with the AppIndicator extension), and since Wayland can't hide a window, `src/platform/hideable.rs` destroys the system's window and opens another behind the same GPUI window. Where no tray is available, closing quits. Screenshot, perf and `QUADRANT_NATIVE_BACKGROUND` runs never add the icon.
+Closing the window keeps Quadrant running in the tray, Quadrant ID's background work included; a left click on the icon brings the window back, and its menu has Show/Hide and Quit. The window comes back as it was, searches and half-filled forms included. On Linux the icon is a StatusNotifierItem (KDE, and GNOME with the AppIndicator extension), and since Wayland can't hide a window, `src/platform/hideable.rs` destroys the system's window and opens another behind the same GPUI window. Where no tray is available, closing quits. Screenshot, perf and `QUADRANT_NATIVE_BACKGROUND` runs never add the icon. Only the main window waits there: a game's log in a window of its own stays open, and quitting closes it.
+
+While a game runs that this Quadrant started, quitting asks first, since the log, the notice of a crash and the command after the game are lost with it (`src/while_playing.rs`). The user can also have Quadrant wait in the tray or quit by itself once a game runs, and open the game's log. While the log has a window it waits in the tray instead of quitting. It doesn't quit while another game or a download goes on, and never in the Flatpak: each of its starts has process numbers of its own, so the next Quadrant couldn't find the game.
 
 ## Single instance and links
 
 One app runs per data folder, and this app and a Tauri app still installed count as one: both claim the same socket through quadrant-host's `single_instance`. A second launch of either hands its links to the running one over a local socket (a named pipe on Windows) and exits; the running one comes back from the tray, unminimized, centred (Windows only: gpui can't move a window on macOS, and Wayland leaves it to the compositor) and in front, then opens them. The socket's name hashes the home folder and the data folder, so a `--data-dir` sandbox runs beside the real app. Screenshot and perf runs don't take part. An app that starts its successor (an update) lets go of the socket first, and the successor, marked by `QUADRANT_LAUNCH=handoff`, waits to take it over rather than handing its links back.
 
-The links it opens (`crates/quadrant-core/src/links.rs`, with its tests): `modrinth://mod/<slug>` (also `resourcepack` and `shader`, and a wrapped `modrinth://https://modrinth.com/...`), `curseforge://install?addonId=<id>[&fileId=<id>]` and `quadrantnext://modrinth|curseforge?modId=<id>[&fileId=<id>]` open the mod's install page on Search, installing that file when there is a `fileId`; `quadrantnext://modpack?code=<code>` and `https://usequadrant.dev/modpack/<code>` open the Quadrant Share import on Apply; `quadrantnext://modpack?name=<name>` shows the mods of the modpack of that name on this computer; `quadrantnext://login` finishes a Quadrant ID sign-in whose state matches. They arrive as arguments at launch, from a second launch, and on macOS through the system's open events. The packages register the three schemes: the NSIS setup under `HKCU\Software\Classes`, the .app's `CFBundleURLTypes`, and the desktop file's `x-scheme-handler` MIME types. To try one without registering anything, pass it to a sandboxed run: `cargo run -- modrinth://mod/sodium --data-dir ... --mc-folder ...`.
+The links it opens (`crates/quadrant-core/src/links.rs`, with its tests): `modrinth://mod/<slug>` (also `resourcepack` and `shader`, and a wrapped `modrinth://https://modrinth.com/...`), `curseforge://install?addonId=<id>[&fileId=<id>]` and `quadrantnext://modrinth|curseforge?modId=<id>[&fileId=<id>]` open the mod's install page on Search, installing that file when there is a `fileId`; `quadrantnext://modpack?code=<code>` and `https://usequadrant.dev/modpack/<code>` open the Quadrant Share import on the first page, Apply or Play; `quadrantnext://modpack?name=<name>` shows the mods of the modpack of that name on this computer; `quadrantnext://login` finishes a Quadrant ID sign-in whose state matches. They arrive as arguments at launch, from a second launch, and on macOS through the system's open events. The packages register the three schemes: the NSIS setup under `HKCU\Software\Classes`, the .app's `CFBundleURLTypes`, and the desktop file's `x-scheme-handler` MIME types. To try one without registering anything, pass it to a sandboxed run: `cargo run -- modrinth://mod/sodium --data-dir ... --mc-folder ...`.
+
+A shortcut to a game starts the app with `--play <instance>`, and one to a modpack with `--modpack <name>` after it, since modpacks can share an instance. That is no link, so no website can use it, and it is refused together with links. A running app gets it as a message of its own kind. While the launcher is hidden it only opens the app.
+
+## Proxy
+
+quadrant-core's `proxy` decides for the whole process how each connection goes out, and `http::client_builder` is the only place a client is made, the image client and the updater's included; the notifications' socket asks `proxy::route` too. `system`, the default, takes the proxy of the system's settings on Windows and macOS and the usual variables (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY`) everywhere; GNOME's and KDE's own settings aren't read. A change counts for new connections, and one that is open serves to its end. Addresses of this computer are always reached directly, which the browser sign-in needs. If the proxy can't be reached, nothing goes past it.
+
+The setting `proxy` has no password: that is in the keyring, together with the proxy and the name it is for, and no other proxy gets it. Neither is ever synced. Minecraft doesn't use the proxy, since Java and the game's own network code each have ideas of their own about it.
 
 ## KRunner
 
@@ -133,34 +145,35 @@ To try it from a build, put both files under a scratch folder's `krunner/dbusplu
 
 ## Rollouts
 
-A release can contain a feature that only some accounts see. The first is `launcher`: the Instances page, Play, the Minecraft accounts, their settings and `quadrantmc`'s `minecraft` and `instance`. Who has it is set on Quadrant ID's admin page, through groups, and the account that the API answers with names it in `features`. Names that a build doesn't know are ignored. This decides what Quadrant shows and is no security barrier: anybody can build Quadrant with it shown.
+A release can contain a feature that only some accounts see. The first is `launcher`: the Play page, which is the Apply page without it, playing, the Minecraft accounts, their settings and `quadrantmc`'s `minecraft`, `instance`, `world`, `server`, `screenshot` and `datapack`. Who has it is set on Quadrant ID's admin page, through groups and for a share of everybody, and the account that the API answers with names it in `features`. What everybody has, `GET /api/v3/features` says without a sign-in. Names that a build doesn't know are ignored. This decides what Quadrant shows and is no security barrier: anybody can build Quadrant with it shown.
 
-`crates/quadrant-host/src/launcher/gate.rs` decides whether the launcher is shown, for the app (`src/launcher.rs`), `quadrantmc` and the host itself:
+`crates/quadrant-host/src/launcher/gate.rs` decides what there is of the launcher (`LauncherAccess`: `Hidden`, `NeedsQuadrantId` or `Shown`), for the app (`src/launcher.rs`), `quadrantmc` and the host itself:
 
-- It is shown to an account that has it, and while a game or an install of an instance is under way, whichever Quadrant process started it. So taking it back hides it at once, except from somebody who plays: then it goes when the game ends. When another process is done, the app notices within seconds, also while signed out. Whether one has started something it looks every 5 minutes, while somebody is signed in.
-- Signed out, or before a server said anything, it is hidden.
-- Hidden, Quadrant looks and acts as a build without the feature. It contacts none of the launcher's servers and doesn't ask for `minecraft:access` when signing in. Instances stay on the disk, and are back when it is shown again. A modpack that is renamed or deleted still takes them along.
+- It is shown to an account that has it, and while a game or an install of an instance is under way, whichever Quadrant process started it. So taking it back hides it at once, except from somebody who plays: then it goes when the game ends. When another process is done, the app notices within seconds, also while signed out. Whether one has started something it looks every 5 minutes.
+- Signed out, it is hidden until everybody has it. Then it is there but needs a Quadrant ID: the host refuses to play, install and make instances, a demo too (`ErrorCode::QuadrantIdNeeded`), and the app asks people to sign in where Play would be. What people already have stays theirs: worlds, folders, logs, export, delete and stopping a game work. Once somebody signs in, only what their account has counts, and giving it to fewer than everybody hides it from the signed-out again.
+- Before a server said anything, it is hidden.
+- Hidden, Quadrant looks and acts as a build without the feature. It contacts none of the launcher's servers. Only the sign-in is the same for everybody: it always asks for `minecraft:access`, so that nobody has to sign in a second time when they get the launcher. Instances stay on the disk, and are back when it is shown again. A modpack that is renamed or deleted still takes them along.
 
-The last answer is in `config.json` (`accountFeatures`) with the sign-in it was for, and is never synced. A start begins with it, also without a network, and signing out or another sign-in forgets it.
+The last answer is in `config.json` with the sign-in it was for, and is never synced: `accountFeatures` for the account, `featuresOfAll` for everybody. A start begins with it, also without a network. Signing out or another sign-in forgets the account's.
 
-A change arrives without a restart, within an hour while Quadrant runs. The app asks for the account when it starts, after each sign-in, whenever the Account page is opened and each time the access token is renewed, which is every 45 minutes with the tokens of today. The host asks by itself when the last answer is 55 minutes old, and looks at that every 5 minutes. To see a change at once, open the Account page. `quadrantmc` asks before a command of the launcher if the last answer is that old or said no.
+A change arrives without a restart, within an hour while Quadrant runs. The app asks for the account when it starts, after each sign-in, whenever the Account page is opened and each time the access token is renewed, which is every 45 minutes with the tokens of today. The host asks by itself when the last answer is 55 minutes old, and looks at that every 5 minutes. Signed out, the host asks what everybody has when the app starts, when somebody signs out, and as often as for an account. To see a change at once, open the Account page. `quadrantmc` asks before a command of the launcher if the last answer is that old or said no.
 
-A debug build shows a feature whatever the server says with its name in `QUADRANT_FEATURES`, which takes several separated by commas: `QUADRANT_FEATURES=launcher cargo run -- --data-dir ...`. A release build ignores it. Tests set `QuadrantHostOptions::features` instead. `scripts/screenshots-linux.sh` takes the pictures of what a release shows at first, and with `QUADRANT_FEATURES=launcher` those with the launcher.
+A debug build shows a feature whatever the server says with its name in `QUADRANT_FEATURES`, which takes several separated by commas: `QUADRANT_FEATURES=launcher cargo run -- --data-dir ...`. A release build ignores it. Tests set `QuadrantHostOptions::features` instead. `scripts/screenshots-linux.sh` takes the pictures of what a release shows at first, and with `QUADRANT_FEATURES=launcher` those with the launcher. What the signed-out see once everybody has it is the scene `sign-in` among them, and `test_app::open_to_everybody` in a test.
 
-### Before the launcher is opened to anybody
+### Before a build with the launcher is released
 
-With it shown, the app asks Quadrant ID for the scope `minecraft:access`, and the API refuses a sign-in that asks for a scope its client may not have. So before the first account gets it:
+Its sign-in asks Quadrant ID for the scope `minecraft:access`, and the API refuses a sign-in that asks for a scope its client may not have. All of this is done for Quadrant's own server. For another one, before anybody signs in to it:
 
-1. Apply the API's SQL for `quadrant_minecraft_accounts` and for the rollouts by hand.
+1. Run the API's migrations with `cargo migration up`.
 2. Deploy the API with `MINECRAFT_TOKEN_KEYS`, and with `http://localhost:4000` to `4005` among the redirect URIs of its Entra app.
 3. Deploy the website, whose admin pages offer the scope and the rollouts only from then on.
-4. As an administrator, add `minecraft:access` to the allowed scopes of the Quadrant client. An account that gets the launcher before this step stays signed in, but the sign-in that connecting Minecraft needs is refused.
+4. As an administrator, add `minecraft:access` to the allowed scopes of the Quadrant client. Before this step nobody can sign in, whether they have the launcher or not.
 
-Whoever was signed in when they got it has a token without the scope, and so has everyone after their first sign-in, since Quadrant only learns from it that they have the launcher. Everything else works for them, and the card of the Minecraft accounts asks them to sign in once more (`MinecraftError::SignInAgain`).
+Whoever signed in with a version up to 27.1.1-preview.6 may have a token without the scope. Everything else works for them, and the card of the Minecraft accounts asks them to sign in once more (`MinecraftError::SignInAgain`).
 
 ## Minecraft accounts
 
-Only while the launcher is shown (see "Rollouts"). Signed in to Quadrant ID, the Account page has a "Minecraft accounts" card (`src/pages/account/minecraft.rs`). It isn't there while signed out, or when the server has Minecraft accounts turned off or is from before them. While they are off, connections that exist are still shown and can be disconnected, and nothing else. Someone whose sign-in is from before they had the launcher is asked to sign in again instead, unless it is off.
+Only while the launcher is shown (see "Rollouts"). Signed in to Quadrant ID, the Account page has a "Minecraft accounts" card (`src/pages/account/minecraft.rs`). It isn't there while signed out, or when the server has Minecraft accounts turned off or is from before them. While they are off, connections that exist are still shown and can be disconnected, and nothing else. Someone whose sign-in is from before Quadrant asked for the scope is asked to sign in again instead, unless it is off.
 
 Connect opens Microsoft's sign-in in the browser and waits for it for up to five minutes. Cancel, signing out or another Quadrant ID ends the wait; a Quadrant ID that can't be reached for a moment doesn't. The dialog before it offers a Minecraft password, off unless chosen, and then also "Ask for the password every time on this computer", which takes effect once the connection is made and counts for every account. A password under 8 characters gets a note and is accepted.
 
@@ -227,15 +240,51 @@ Only while the launcher is shown (see "Rollouts"). An instance is `instances/<id
 | `runtimes` | the Javas from Adoptium, Azul, IBM and Mojang |
 | `mesa` | Mesa for Windows, and the copies of Java it is put into |
 
-Everything there can be downloaded again. "Repair" in an instance's menu (`quadrantmc instance install ID --repair`) compares every file it needs with its hash and replaces what differs. A start only checks that files are there with the right size. Loaders and versions of Mesa that no instance needs any more are deleted after an install.
+Everything there can be downloaded again. "Repair" in an entry's menu (`quadrantmc instance install ID --repair`) compares every file it needs with its hash and replaces what differs. A start only checks that files are there with the right size. Loaders and versions of Mesa that no instance needs any more are deleted after an install.
 
 `run/game.json` names the game that runs by its process id and start time, and `run/lock` keeps two Quadrants from installing or starting the same instance. `run/installing` is locked from the press of the button until the game runs or the install is over. The game doesn't end with Quadrant: the next Quadrant, the app or `quadrantmc`, finds it by that file, shows it as running, can stop it, and counts its play time up to the last line of the game's own `latest.log`. What the game prints after Quadrant closed, its exit code and the post-exit command are lost.
 
 `run/output.log` has what the last game printed, without the access token and at most 8 MB, and `output.old.log` what came before. Stopping a game asks it to save and end, and ends it by force after 20 seconds.
 
-The app shows them on the Instances page, the first in the rail (`src/pages/instances.rs`), and a modpack's card has a Play button, which starts the instance the modpack is bound to. For a modpack without one, a dialog asks for an existing or a new instance (`src/pages/instances/choose.rs`). Each group of options, such as Java or the window, follows the settings until the instance gets its own; the settings themselves are under "How Minecraft starts" on the Settings page. Without a usable Minecraft account, Play leads to the Account page or offers the demo, and an account locked with a password asks for it first. Deleting an instance names the worlds that are lost with it.
+The game's own logs and crash reports are read where the game leaves them (`launcher/logs` in quadrant-core), at most 25 MB of each. `launcher/crash` finds out why a game crashed: `signs.rs` has a pattern for each thing that the game, a mod loader or Java says about itself, with such a line as its test, and `suspects.rs` follows the stack trace to the jars in the `mods` folder. A new pattern goes there. What the app says of a crash and offers to do about it, on the Log tab, on the instance and as a message, is `src/game_crash`. `launcher/share` takes out what is private and puts a log on mclo.gs. `shared-logs.json` in the data folder has the token of each log that was shared, without which nobody can delete it again, so an instance's end leaves it alone.
 
-An instance has a modpack as every game folder does: its `mods` is a link to the modpack's folder. If the modpack moves to another Minecraft version or loader, the instance keeps its own, since worlds don't survive every change, and its page and the modpack's Play button offer to follow. An instance can be bound to several modpacks (`boundModpacks` in its file), and a modpack to one instance; Play gives the instance the modpack if it has another one. An instance that has the modpack's name gets its new one when the modpack is renamed, and one with a name of its own keeps it. If the modpack is deleted, an instance with a loader doesn't start until it gets another one or its own mods.
+The Log tab (`src/pages/entry_tabs/log.rs`) can open in a window of its own (`src/log_window.rs`), one for each game, to keep beside the game. It is the same view in the frame that the main window has too (`src/app/frame.rs`). It closes when the game is deleted, the launcher is hidden or the user signs out. A page or a link still opens in the main window (`app::go_to`), and a message shows in the window that was used last.
+
+The app has one list of what can be played, on the first page in the rail (`src/pages/modpacks.rs`), which is called Play then and Apply while the launcher is hidden. The user sees no instances there, only entries (`src/instances/entries.rs`): each modpack, together with the instance it is played with, and each instance that no modpack is played with, which is a Minecraft without mods or what is left of a deleted modpack. The first press on a modpack's Play button makes an instance for it. The arrow of that button lists the other ways to start the game (see "Starting") and where else the modpack can go, the Minecraft folder or an instance of Prism Launcher. The button then does that again (`packPlaces` in config.json, `launcher::places` in quadrant-core), and the menu offers to play in Quadrant instead. There Quadrant also keeps when each modpack was last played, since an instance that modpacks share only knows when it was. What is deleted stays in Recently deleted for 30 days.
+
+The list has an order, groups that fold and an icon for each entry, on the Apply page too. They are the settings `entryOrder`, `entryGroups` and `entryIcons`, which stay on this computer (`entries` in quadrant-core has the rules, and `src/arrangement.rs` what the app shows of them). An entry is `pack:<name>` or `own:<instance id>` there. A picture of the user's own is copied into `icons` in the data folder, scaled down, and goes once nothing shows it any more. Otherwise it is the one the modpack has on the website it is from, or one drawn from the name (`src/pages/entry_icon.rs`).
+
+An entry's page (`src/pages/modpacks/entry.rs`) has the modpack's mods, the worlds, the game settings and the log on tabs. With "Change" beside "Worlds and settings" a modpack gets those of another entry, or new ones of its own (`src/pages/instances/choose.rs`). Each group of options, such as Java or the window, follows the settings until the instance gets its own; the settings themselves are under "How Minecraft starts" on the Settings page. Both are drawn by one form (`src/pages/instances/options.rs`), and so is "Find out what is slow", which in the settings only has where the profilers are (`performance.rs`). An entry can also have a Minecraft account of its own. If that one is disconnected, the entry says so and doesn't start until another is chosen. Without a usable Minecraft account, Play leads to the Account page or offers the demo, and an account locked with a password asks for it first. Deleting an instance names the worlds that go to Recently deleted with it.
+
+An instance has a modpack as every game folder does: its `mods` is a link to the modpack's folder. If the modpack moves to another Minecraft version or loader, the instance keeps its own, since worlds don't survive every change, and the entry's page and its Play button offer to follow. An instance can be bound to several modpacks (`boundModpacks` in its file), and a modpack to one instance; Play gives the instance the modpack if it has another one. A modpack that is bound to none is played with an instance that has it, so one whose instance is deleted while another has it, such as a copy, gets a new one instead of the other's worlds, unless none can be made for it. An instance that has the modpack's name gets its new one when the modpack is renamed, and one with a name of its own keeps it. If the modpack is deleted, its instance stays in the list as an entry of its own, with its own mods back. If the modpack's folder went in another way, an instance with a loader doesn't start until it gets its own mods back on its page.
+
+The folder `instances` can be moved, on the Settings page or with `quadrantmc instance folder`. `instancesFolder` in the settings then says where it is, and every process looks there again before it does something with an instance. Moving takes every instance's `run/lock`, so it is refused while anything goes on. On the same drive the instances are renamed, and `.moving.json` lists what was done, so that the next Quadrant can undo a move that was cut short. To another drive they are copied to `.partial` and compared, then the setting changes, and only then the old folder becomes `instances-old-1`, which the user deletes. If the drive isn't there, Quadrant says so and doesn't start a new folder.
+
+### Starting
+
+A command, a wrapper and the arguments can use `$INST_NAME` and the like (`launcher/command/variables.rs`). They are filled in after the line was split into arguments, so a name with spaces or quotes stays one argument, and a shell in `sh -c` gets the text as it was typed and reads the variable itself. The access token isn't among them.
+
+`JAVA_TOOL_OPTIONS`, `_JAVA_OPTIONS` and other variables that something else has set for Java don't reach the game or the installers of loaders (`launcher/java/leftovers.rs`); the log names those there were. The instance's own variables do.
+
+On a computer with two graphics cards, the fast one can be chosen. On Linux, switcheroo-control says over D-Bus which cards there are and with which variables a program gets one. Without it, Quadrant reads the cards from `/sys/class/drm` and uses `DRI_PRIME`, or NVIDIA's variables while its driver is loaded. Windows keeps such a choice per program in the registry. It would count for every program that runs with the same Java and stay behind after a crash, so it isn't offered there, nor on macOS, which switches by itself.
+
+A start can be recorded with Java's Flight Recorder. The events that hold the command line, the environment and the system's properties are off, and the access token is blanked in the finished file. If that fails, the log warns not to pass the file on.
+
+`PlayOptions::straight_into` is a world or a server for one start only. The option of the instance stays as it is. Versions with Quick Play (1.20) get its arguments, older ones `--server` and `--port`, and a world can't be opened by itself before 1.20.
+
+The menu beside Play (`src/pages/modpacks/starts.rs`) starts a game in another way once: with another account, offline, recorded, or straight into one of the two worlds and two servers that `launcher::destinations` names first. The pin beside an account is the only thing there that lasts, since it changes the account of the instance. The menu opens once the worlds and servers are read, so that nothing moves in it. The accounts in it are those of the store `instances::Players`, which falls back to the ones who have played on this computer while the server can't be asked. While the game runs, the menu has the profilers whose path is set, and nothing else that starts something. In streamer mode an account is a number there and wherever else the app says who plays.
+
+### Worlds, servers and screenshots
+
+`launcher/worlds`, `servers` and `screenshots` in quadrant-core read and change what is in an instance's game folder. `launcher/nbt.rs` reads `level.dat` and `servers.dat` with limits on size and depth, and writes back what it doesn't know. A change holds the instance's slot in the host, so the game can't start meanwhile, and none is made while it runs. For a world, Minecraft's own `session.lock` is taken too, which notices a game that another launcher started. A copy or an import is complete before it gets its name.
+
+Servers are asked how they are only when somebody wants to know it, through `servers::ping::ping`, with five seconds of patience and their SRV record. A server's text and picture are from anybody.
+
+Small pictures of screenshots, 480 pixels at the longer side, are in `thumbnails` in Quadrant's cache folder. Two are made at once at most, and those older than 60 days are deleted when the app starts.
+
+The app shows them in two tabs of a game's page, each a view of its own in `src/pages/entry_tabs`: `worlds` with the data packs of a world, and `screenshots`. Servers are asked once per visit, those on screen only. Deleting a world, a data pack or a screenshot puts it into Recently deleted, and the snackbar offers Undo. Removing a server can't be undone, so that asks first. The search for data packs asks the providers for this Minecraft version.
+
+GPUI puts only text on the clipboard of Linux, so `src/platform/clipboard.rs` copies pictures there with the crate `arboard`. It uses the Wayland protocol for clipboard managers where the desktop offers it, and X11 otherwise.
 
 ### Copies of Prism Launcher's instances
 
@@ -250,7 +299,7 @@ Under the Prism Launcher folder on the Settings page, "Import from Prism Launche
 
 ### Exports for Prism Launcher
 
-"Export for Prism Launcher" in an instance's menu asks what to export and writes a zip archive that Prism Launcher's "Add Instance" imports (`src/pages/instances/export.rs`, `launcher::to_prism` in quadrant-core). `quadrantmc instance export` does the same. What there is to pick, with its size, comes from `launcher::export_parts`, which knows nothing of Prism Launcher's format.
+"Export" in an entry's menu asks for which program and writes a file that it imports (`src/pages/export.rs`, with the part for Prism Launcher in `src/pages/export/prism.rs`, and `launcher::to_prism` in quadrant-core). `quadrantmc instance export` does the same for Prism Launcher. What there is to pick for it, with its size, comes from `export_parts`, which knows nothing of Prism Launcher's format.
 
 - The name, the Minecraft version and the loader are always in it. A loader that shall be the latest is written as the version the instance starts with. Prism Launcher can't install Legacy Fabric, Ornithe and Babric itself, so their version file goes along as a patch.
 - Prism Launcher's server can lack the newest Forge or NeoForge, and an instance with a version that isn't there doesn't start. So an instance on the latest or the recommended version gets the newest that is there. An exact version stays, and the user is told to choose another one in Prism Launcher.
@@ -277,7 +326,7 @@ These loaders that Quadrant knows from mod sites can't be chosen for an instance
 
 ### Java
 
-"Automatic" takes the major version that the Minecraft version asks for: Adoptium's Temurin, or else Mojang's build, or else Azul's Zulu. Forge for Minecraft 1.13 to 1.16.5 gets Mojang's first, since most of its versions break on Java 8u321 and later. One can also choose a vendor and a major version: Temurin, Zulu, IBM's Semeru or Mojang's. Those come from that vendor only. A path is used as it is.
+"Automatic" takes the major version that the Minecraft version asks for: Adoptium's Temurin, or else Mojang's build, or else Azul's Zulu. Forge for Minecraft 1.13 to 1.16.5 gets Mojang's first, since most of its versions break on Java 8u321 and later. A preferred vendor is asked before the others, after Mojang for those versions of Forge, and its Java runs the installers of loaders too. One can also choose a vendor and a major version: Temurin, Zulu, IBM's Semeru or Mojang's. Those come from that vendor only. A path is used as it is.
 
 Which versions are offered for each system is a table in `launcher/java/mod.rs`, except for Mojang's, which are listed. A version that isn't in it can still be named with `quadrantmc instance set --java zulu-20`.
 
@@ -286,6 +335,46 @@ Which versions are offered for each system is a table in `launcher/java/mod.rs`,
 Zink draws the game's OpenGL through Vulkan. On Linux it is part of the system's Mesa and turned on with variables for the game. On Windows, Quadrant downloads Mesa and puts it beside a copy of Java, because Windows looks there for `opengl32.dll` first. macOS and Windows on ARM have no Mesa to use. Minecraft 26 and later would use Vulkan by themselves, so with Zink they are started with OpenGL chosen for them.
 
 To see whether it is used, look at the renderer in F3 or in the log: it starts with `zink Vulkan`.
+
+## A modpack's mods
+
+A mod that is turned off keeps its place in the modpack, and its file gets `.disabled` after its name, as other launchers do it. That counts on this computer only. Sync keeps the mod for the others, share codes and exports leave it out unless asked not to, and an update of it stays off.
+
+What was decided about single mods, no updates or betas always or never, is in `.quadrantPack.json` in the modpack's folder and is never synced.
+
+Which file is installed is one rule for installs, updates and the CLI: the newest release for the version and loader. Betas and alphas count too when the setting `modPrereleases` or the mod's own choice says so, or while there is no release, and are marked. An update is only a file its provider published after the installed one.
+
+Installing a mod plans first. What its file needs comes along without a question, also from the other provider, as far as the modpack doesn't have it; what the modpack has turned off is turned on. The install page shows this, with what goes well with the mod to tick and what it doesn't work with. Of several updates, those that can't be had are left out and named, and the others are installed. Before a mod is turned off or deleted, the modpack's jars say which others need it.
+
+### Files from this computer
+
+Files can be dropped anywhere on the window or picked with `Ctrl+O` (`Cmd+O` on a Mac). They go to the modpack or instance whose page is open, and where none is, the user picks one. `src/pages/add_files.rs` asks and `local_files` in quadrant-core adds.
+
+- What a file is comes from what is in it (`identify`). Its name says nothing: a world, a resource pack and a modpack are all `.zip`.
+- One mod that Modrinth or CurseForge has and that fits is added at once. Everything else is listed first, with what each file becomes. One that doesn't fit the modpack, or that would be there twice, starts unticked.
+- A modpack and an instance exported from Prism Launcher become a new one, whatever page is open.
+- Worlds and data packs need an instance that isn't running. While the launcher is hidden they are only named.
+- An open dialog keeps files out, except for the one that lists what an imported modpack misses, which takes them itself.
+
+### Exports
+
+`src/pages/export.rs` asks what a modpack or an instance is exported for. For Modrinth and CurseForge, `pack_export::plan` in quadrant-core says beforehand which files can be links. A file that only the other site has can't be one, and whoever publishes a copy needs its author's permission, so it stays out unless the user puts it in. A site that doesn't answer fails the plan, since the export would have copies of what could be links.
+
+There is one export at a time. What was at the place it writes to stays until the new file is whole.
+
+## What was deleted
+
+A deleted modpack, resource pack, shader, instance, world, screenshot or data pack is moved into `.quadrant-deleted`, which is in the Minecraft folder, in Prism Launcher's folder of instances, and in `instances` in the data folder. That is always the same drive, so it takes a moment however large it is. `<id>.json` says what it was and where, and the folder `<id>` has it. `crates/quadrant-core/src/recently_deleted.rs` does this, and the host's `recently_deleted.rs` looks through all of them.
+
+When the app starts it deletes for good what was there for 30 days, and with less than 2 GB free on the drive also the oldest of the rest, except for the last hour's. What was in an instance goes with the instance. Mods in a modpack and files replaced by an update aren't kept.
+
+The app lists all of it in a dialog, which `pages::recently_deleted::open` shows over any page. Whoever moves something there says so with `recently_deleted::offer_undo`, a snackbar with an Undo button. Views that list what can come back follow `InFlight<recently_deleted::Op>`.
+
+## Loose packs
+
+No manifest lists resource packs, shaders and data packs. `loose.rs` in quadrant-core finds out by their hashes what they are, when somebody asks, and looks for newer files with the rule that mods have: a release before any prerelease, and never something older. What was decided about one, a lock or its prereleases, is in `.quadrantPack.json` beside the packs, in the form that modpacks have for their mods (`rules.rs`). A pack that is off has the ending `.disabled`, and of an unzipped one its `pack.mcmeta` or `shaders` has it, because the game takes any folder for a pack. After an update, `content/game_settings.rs` writes the new name into `options.txt` and into the settings of Iris, Oculus and OptiFine.
+
+The page Resource packs and shaders asks the websites only when the user checks for updates, because every file is hashed for that. It keeps the answers until the app closes, each for as long as its file has the same size and time (`pages/installed_content/known.rs`).
 
 ## Taskbar progress
 
@@ -318,6 +407,14 @@ The icons in `packaging/icons` are Quadrant's. `build.rs` embeds `icon.ico` and 
 The Tauri app's updater installs these packages with a plain `dpkg -i` or `rpm -U`, which installs no new dependencies. So the deb and the rpm require only what the Tauri app's already did, and carry `libxkbcommon`, `libxkbcommon-x11` and `libxcb-xkb` in `/usr/lib/quadrant`, which `build.rs` puts on the binary's RPATH. Three scripts check the takeover against the Tauri app's real release: `scripts/takeover-linux.sh` (deb, rpm and AppImage, in Docker), `scripts/takeover-windows.ps1` (needs a machine that never had Quadrant) and `scripts/takeover-macos.sh`. `.github/workflows/takeover.yml` runs all three, and the Windows self-update test, on pull requests that touch packaging.
 
 The NSIS uninstaller removes the app, its Start menu entry and its uninstall entry. Like Tauri's, it keeps `HKCU\Software\MrQuantumOFF (Demir Yerli)\Quadrant`, the install folder it offers next time, which the Tauri app's setup wrote too. The setup also puts the install folder on the user's PATH for `quadrantmc`, as the Tauri app's did, and the uninstaller takes it off.
+
+The Flatpak's permissions, for Flathub's review (`packaging/flatpak`): the game is a child of Quadrant and runs in its sandbox.
+
+- `--socket=x11`: many versions of Minecraft only open their window on X11. `fallback-x11` gives none in a Wayland session, so those games wouldn't start.
+- `--socket=pulseaudio`: the game's sound.
+- `--device=input`: controllers, which mods read from `/dev/input`.
+- `--system-talk-name=net.hadess.SwitcherooControl`: which graphics cards there are, and how a program gets the fast one.
+- `--filesystem=home`: the user's Minecraft folder and Prism Launcher's instances.
 
 ## Releasing
 

@@ -16,6 +16,7 @@ use quadrant_core::{
     launcher::{
         instance::{Instance, InstanceLoader, LoaderVersion, NewInstance},
         options::InstanceOptions,
+        places::Place,
     },
     models::{
         EnvVar, GameWindow, GraphicsChoice, InstallProgress, JavaChoice, JavaVendor, LogLevel,
@@ -27,11 +28,7 @@ use quadrant_host::{
     launcher::{InstanceInfo, InstanceInfos, InstanceState, PackGame},
 };
 
-use super::{
-    Camera, NETWORK_SETTLE, Stage, WINDOW,
-    samples::{self, ALPHA_PACK},
-    settings::apply,
-};
+use super::{Camera, NETWORK_SETTLE, Stage, WINDOW, samples::ALPHA_PACK, settings::apply};
 use crate::{
     backend::Backend,
     color_theme,
@@ -39,22 +36,21 @@ use crate::{
     harness::stage::BETA_PACK,
     i18n::Locale,
     instances::{Instances, play},
-    pages::{InstanceTab as Tab, PrismImport},
+    pages::{EntryTab as Tab, PrismImport},
     prefs::Prefs,
     route::Route,
 };
 
-const TABS: [(Tab, &str); 6] = [
-    (Tab::Overview, "overview"),
-    (Tab::Version, "version"),
-    (Tab::Java, "java"),
-    (Tab::LaunchOptions, "launch-options"),
-    (Tab::Graphics, "graphics"),
+const TABS: [(Tab, &str); 5] = [
+    (Tab::Mods, "mods"),
+    (Tab::Worlds, "worlds"),
+    (Tab::Screenshots, "screenshots"),
+    (Tab::GameSettings, "game-settings"),
     (Tab::Log, "log"),
 ];
 
 /// The smallest window there can be.
-const SMALLEST: Size<Pixels> = size(px(800.), px(500.));
+pub const SMALLEST: Size<Pixels> = size(px(800.), px(500.));
 
 /// The button in the list's toolbar that makes something new, from the right.
 const NEW: Point<Pixels> = point(px(151.), px(129.));
@@ -63,14 +59,14 @@ const NEW: Point<Pixels> = point(px(151.), px(129.));
 const BESIDE: Point<Pixels> = point(px(93.), px(250.));
 
 /// The menu of the entry on top, from the left.
-const MORE_ON_TOP: Point<Pixels> = point(px(411.), px(376.));
+const MORE_ON_TOP: Point<Pixels> = point(px(557.), px(375.));
 
 /// The menu of the entry after it, from the right.
-const MORE: Point<Pixels> = point(px(102.), px(525.));
+const MORE: Point<Pixels> = point(px(102.), px(485.));
 
 /// How far the list is scrolled for the menus of the entries, which the
 /// smallest window doesn't show otherwise.
-const SCROLLED: f32 = 200.;
+const SCROLLED: f32 = 100.;
 
 pub async fn page(stage: &Stage, camera: &Camera) -> Result<()> {
     camera.take(stage, "play-new.png").await?;
@@ -85,6 +81,7 @@ pub async fn page(stage: &Stage, camera: &Camera) -> Result<()> {
     for (window, suffix) in [(WINDOW, ""), (SMALLEST, "-small")] {
         stage.resize(window)?;
         list(stage, camera, &made, suffix).await?;
+        entries(stage, camera, &made, suffix).await?;
     }
     stage.resize(WINDOW)?;
     details(stage, camera, &made, "").await?;
@@ -94,7 +91,7 @@ pub async fn page(stage: &Stage, camera: &Camera) -> Result<()> {
     let ids: Vec<_> = ids.map(str::to_string).collect();
     on_host(stage, |host| async move {
         for id in ids {
-            host.launcher().delete(&id).await?;
+            host.launcher().erase(&id).await?;
         }
         Ok(())
     })
@@ -146,11 +143,6 @@ async fn list(stage: &Stage, camera: &Camera, made: &InstanceInfos, suffix: &str
     let worlds = &made.instances[0];
     stage.modpacks(|page, window, cx| page.preview_delete(worlds, Some(ALPHA_PACK), window, cx))?;
     camera.take(stage, &picture("-delete-worlds")).await?;
-    stage.close_dialogs().await?;
-    let packed = samples::synced().swap_remove(0);
-    let packed = packed.to_installed(&packed.name)?;
-    stage.modpacks(|page, window, cx| page.preview_import(packed, 2, window, cx))?;
-    camera.take(stage, &picture("-import")).await?;
     stage.close_dialogs().await
 }
 
@@ -185,42 +177,75 @@ async fn looks(stage: &Stage, camera: &Camera, made: &InstanceInfos) -> Result<(
             .take(stage, &format!("play-minecraft-{name}.png"))
             .await?;
         stage.close_dialogs().await?;
+        entries(stage, camera, made, &format!("-{name}")).await?;
         details(stage, camera, made, &format!("-{name}")).await?;
     }
     stage.resize(WINDOW)?;
     apply(stage, base)
 }
 
-/// The tabs of the first instance and the dialogs about it.
-async fn details(stage: &Stage, camera: &Camera, made: &InstanceInfos, suffix: &str) -> Result<()> {
-    let first = &made.instances[0];
-    let id = first.instance.id().to_string();
-    stage.modpacks(|page, window, cx| page.open_instance(id.clone(), window, cx))?;
-    stage.timer(NETWORK_SETTLE).await;
+/// The pages of entries: a modpack with each of its tabs, and a Minecraft
+/// without mods.
+async fn entries(stage: &Stage, camera: &Camera, made: &InstanceInfos, suffix: &str) -> Result<()> {
+    let id = |place: usize| made.instances[place].instance.id().to_string();
+    let open = |id: String, tab| {
+        stage.modpacks(move |page, window, cx| page.open_instance(id, tab, window, cx))
+    };
     for (tab, name) in TABS {
-        stage.modpacks(|page, _, cx| page.preview_tab(tab, cx))?;
-        if matches!(tab, Tab::Log) {
-            print_log(stage, &id)?;
+        open(id(0), tab)?;
+        if tab == Tab::GameSettings {
+            stage.timer(NETWORK_SETTLE).await;
         }
-        let picture = |part| format!("instance-{name}{suffix}{part}.png");
+        if tab == Tab::Log {
+            print_log(stage, &id(0))?;
+        }
+        let picture = |part| format!("entry-{name}{suffix}{part}.png");
         camera.take(stage, &picture("")).await?;
-        if matches!(tab, Tab::Java | Tab::LaunchOptions) {
+        if tab == Tab::GameSettings {
             let small = stage.update(|window, _| window.viewport_size())?;
-            stage.resize(size(small.width, px(1500.)))?;
+            stage.modpacks(|page, _, cx| page.toggle_launch_options(cx))?;
+            stage.resize(size(small.width, px(3200.)))?;
             camera.take(stage, &picture("-all")).await?;
+            stage.modpacks(|page, _, cx| page.toggle_launch_options(cx))?;
             stage.resize(small)?;
         }
     }
-    let forge = made.instances[1].instance.id().to_string();
-    stage.modpacks(|page, window, cx| {
-        page.open_instance(forge, window, cx);
-        page.preview_tab(Tab::Version, cx);
-    })?;
-    stage.timer(NETWORK_SETTLE).await;
-    camera
-        .take(stage, &format!("instance-forge{suffix}.png"))
-        .await?;
-    stage.modpacks(|page, window, cx| page.open_instance(id.clone(), window, cx))?;
+    let go = |place| {
+        stage.update(|_, cx| {
+            let instances = Instances::global(cx);
+            instances.update(cx, |instances, cx| {
+                instances.choose_place(ALPHA_PACK, place, cx)
+            })
+        })
+    };
+    go(Place::Minecraft)?;
+    open(id(0), Tab::Mods)?;
+    let picture = format!("entry-applied{suffix}.png");
+    camera.take(stage, &picture).await?;
+    go(Place::Quadrant)?;
+    open(id(3), Tab::Worlds)?;
+    let picture = format!("entry-own{suffix}.png");
+    camera.take(stage, &picture).await?;
+    // The first one, had its modpack moved on.
+    let mut moved = made.clone();
+    moved.instances[0].made_for = Some(PackGame {
+        minecraft_version: "1.20.1".into(),
+        loader: Some(ModLoader::Fabric),
+    });
+    preview(stage, moved)?;
+    open(id(0), Tab::Mods)?;
+    let picture = |part| format!("entry-moved{suffix}{part}.png");
+    camera.take(stage, &picture("")).await?;
+    stage.wheel(-SCROLLED)?;
+    camera.take(stage, &picture("-scrolled")).await?;
+    show_states(stage, made)?;
+    stage.modpacks(|page, _, cx| page.back(cx))?;
+    stage.settle_frames().await
+}
+
+/// The dialogs about an instance, and the settings.
+async fn details(stage: &Stage, camera: &Camera, made: &InstanceInfos, suffix: &str) -> Result<()> {
+    let first = &made.instances[0];
     stage.modpacks(|page, window, cx| page.preview_delete(first, None, window, cx))?;
     camera
         .take(stage, &format!("instance-delete{suffix}.png"))
@@ -234,24 +259,18 @@ async fn details(stage: &Stage, camera: &Camera, made: &InstanceInfos, suffix: &
     stage.close_dialogs().await?;
     let other = made.instances[3].instance.id().to_string();
     stage.update(|window, cx| {
-        play::no_player(&MinecraftError::NotConnected.into(), other, window, cx)
+        play::no_player(
+            &MinecraftError::NotConnected.into(),
+            other,
+            Default::default(),
+            window,
+            cx,
+        )
     })?;
     camera
         .take(stage, &format!("instance-play{suffix}.png"))
         .await?;
     stage.close_dialogs().await?;
-    // The same instance, had its modpack moved on.
-    let mut moved = made.clone();
-    moved.instances[0].made_for = Some(PackGame {
-        minecraft_version: "1.20.1".into(),
-        loader: Some(ModLoader::Fabric),
-    });
-    preview(stage, moved)?;
-    stage.modpacks(|page, _, cx| page.preview_tab(Tab::Overview, cx))?;
-    camera
-        .take(stage, &format!("instance-moved{suffix}.png"))
-        .await?;
-    show_states(stage, made)?;
     stage.settings(|page, window, cx| page.preview_launcher_defaults(window, cx))?;
     let small = stage.update(|window, _| window.viewport_size())?;
     stage.resize(size(small.width, px(4400.)))?;
@@ -296,7 +315,7 @@ async fn prism_import(stage: &Stage, camera: &Camera, suffix: &str) -> Result<()
     stage.resize(small)
 }
 
-async fn on_host<T: Send + 'static, Fut>(
+pub(super) async fn on_host<T: Send + 'static, Fut>(
     stage: &Stage,
     f: impl FnOnce(QuadrantHost) -> Fut + Send + 'static,
 ) -> Result<T>
@@ -307,7 +326,7 @@ where
     task.await
 }
 
-async fn make(host: &QuadrantHost) -> Result<InstanceInfos> {
+pub async fn make(host: &QuadrantHost) -> Result<InstanceInfos> {
     let launcher = host.launcher();
     let latest = |kind| {
         Some(InstanceLoader {
@@ -351,11 +370,7 @@ async fn make(host: &QuadrantHost) -> Result<InstanceInfos> {
     let infos = launcher.list()?;
     let first = infos.instances.first().context("none was made")?;
     let id = first.instance.id().to_string();
-    let saves = launcher.game_folder(&id)?.join("saves");
-    for world in ["New World", "Creative test", "Hardcore, day 812"] {
-        std::fs::create_dir_all(saves.join(world))?;
-        std::fs::write(saves.join(world).join("level.dat"), "world")?;
-    }
+    super::entry_tabs::fill(&launcher.game_folder(&id)?)?;
     launcher.edit(&id, |instance| {
         instance.options = InstanceOptions {
             java: Some(JavaChoice::Managed {
@@ -384,7 +399,7 @@ async fn make(host: &QuadrantHost) -> Result<InstanceInfos> {
 }
 
 /// The instances with something to show on every card.
-fn show_states(stage: &Stage, made: &InstanceInfos) -> Result<()> {
+pub fn show_states(stage: &Stage, made: &InstanceInfos) -> Result<()> {
     let states = [
         InstanceState::Idle,
         InstanceState::Installing {

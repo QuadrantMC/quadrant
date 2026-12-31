@@ -11,7 +11,7 @@ use crate::{
         java::program_at,
         options::{InstanceOptions, split_arguments},
     },
-    models::{GameWindow, GraphicsChoice, JavaChoice, QuickPlay},
+    models::{GameWindow, GraphicsCard, GraphicsChoice, JavaChoice, QuickPlay},
     prism::config::Config,
 };
 
@@ -73,8 +73,10 @@ fn write_settings(config: &mut Config, options: &InstanceOptions, parts: &BTreeS
     let keys = ["LaunchMaximized", "MinecraftWinWidth", "MinecraftWinHeight"];
     write_group(config, "OverrideWindow", keys.into_iter().zip(window));
     let zink = options.graphics == Some(GraphicsChoice::Zink);
-    let zink = zink.then(|| "true".to_string());
-    write_group(config, "OverridePerformance", [("UseZink", zink)]);
+    let fast_card = options.graphics_card == Some(GraphicsCard::Fast);
+    let performance = [("UseZink", zink), ("UseDiscreteGpu", fast_card)];
+    let performance = performance.map(|(key, is_on)| (key, is_on.then(|| "true".to_string())));
+    write_group(config, "OverridePerformance", performance);
     let target = match &options.quick_play {
         Some(QuickPlay::Server { address }) => Some(("JoinServerOnLaunchAddress", address)),
         // Without the world there is nowhere to go.
@@ -245,6 +247,8 @@ mod tests {
                 folder: "Home".into(),
             }),
             graphics: Some(GraphicsChoice::Zink),
+            graphics_card: Some(GraphicsCard::Fast),
+            ..InstanceOptions::default()
         }
     }
 
@@ -267,6 +271,7 @@ mod tests {
             ("MinecraftWinHeight", "720"),
             ("OverridePerformance", "true"),
             ("UseZink", "true"),
+            ("UseDiscreteGpu", "true"),
             ("JoinServerOnLaunch", "true"),
             ("JoinWorldOnLaunch", "Home"),
         ] {

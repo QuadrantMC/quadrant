@@ -1,7 +1,5 @@
 use std::collections::{HashMap, HashSet};
 
-use anyhow::anyhow;
-use chrono::prelude::*;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -9,16 +7,21 @@ use crate::{
     Result,
     error::{ErrorCode, is_not_found},
     http::{Api, List},
-    models::{InstalledMod, ModLoader, ModSource, ModType, UniversalModFile},
+    models::{InstalledMod, ModSource, ModType},
 };
 
 use super::{
     IdentifiedMod, Project, SearchCategory, SearchQuery, SortBy, UnknownJar, check_provider_id,
 };
 
-mod listing;
+mod published;
+mod versions;
 
-pub(super) use listing::files;
+pub(super) use published::published;
+use versions::Version;
+pub(super) use versions::{
+    changelog, data_packs, file_id_in, published_with_hash, release, releases,
+};
 
 pub(super) const API: Api = Api {
     base: "https://api.modrinth.com",
@@ -98,13 +101,13 @@ impl Record {
         }
     }
 
-    /// The project as something Quadrant can install, which a modpack or a
-    /// plugin isn't.
+    /// The project as something Quadrant can install, which a plugin isn't.
     fn into_installable(self) -> Result<Project> {
         let mod_type = match self.project_type.as_str() {
             "mod" => ModType::Mod,
             "resourcepack" => ModType::ResourcePack,
             "shader" => ModType::ShaderPack,
+            "modpack" => ModType::Modpack,
             _ => return Err(ErrorCode::UnsupportedDownload.into()),
         };
         Ok(self.into_project(mod_type))
@@ -243,69 +246,22 @@ pub(super) async fn owners(id: &str) -> Result<Vec<String>> {
         .collect())
 }
 
-pub(super) async fn dependencies(id: &str) -> Result<Vec<Project>> {
-    #[derive(Deserialize)]
-    struct Dependencies {
-        projects: List<Record>,
-    }
-
-    let id = check_provider_id(id, false)?;
-    let path = format!("/v2/project/{id}/dependencies");
-    let dependencies: Dependencies = API.get(&path, &[]).await?;
-    // One of a type Quadrant can't install is left out instead of failing
-    // the whole list.
-    Ok(dependencies
-        .projects
-        .into_iter()
-        .filter_map(|record| record.into_installable().ok())
-        .collect())
-}
-
-#[derive(Deserialize)]
-struct Version {
-    project_id: String,
-    date_published: DateTime<Utc>,
-    files: List<File>,
-}
-
-impl Version {
-    fn main_file(self) -> Option<UniversalModFile> {
-        let files = self.files.0;
-        let primary = files.iter().find(|file| file.primary);
-        primary.or(files.first()).cloned().map(Into::into)
-    }
-}
-
-#[derive(Deserialize, Clone)]
-struct Hashes {
-    sha512: String,
-    sha1: String,
-}
-
-#[derive(Deserialize, Clone)]
-struct File {
-    hashes: Hashes,
-    url: String,
-    filename: String,
-    primary: bool,
-    size: u64,
-}
-
-impl From<File> for UniversalModFile {
-    fn from(value: File) -> Self {
-        Self {
-            id: None,
-            file_name: value.filename,
-            download_url: value.url,
-            sha1: value.hashes.sha1,
-            sha512: Some(value.hashes.sha512).filter(|hash| !hash.is_empty()),
-            size: value.size,
-        }
-    }
-}
-
 /// Project ids asked for at a time, so the URL stays short enough for servers.
 const PROJECTS_PER_REQUEST: usize = 100;
+
+/// Those of the projects that Modrinth has and Quadrant can install.
+pub(super) async fn projects(ids: &[String]) -> Result<Vec<Project>> {
+    let mut found = Vec::new();
+    for ids in ids.chunks(PROJECTS_PER_REQUEST) {
+        let query = [("ids", serde_json::to_string(ids)?)];
+        let records: List<Record> = API.get("/v2/projects", &query).await?;
+        let installable = records
+            .into_iter()
+            .filter_map(|record| record.into_installable().ok());
+        found.extend(installable);
+    }
+    Ok(found)
+}
 
 /// Which of `project_ids` anyone can still open. The others were never
 /// approved, were withdrawn, or were taken down by the moderators.
@@ -336,38 +292,21 @@ async fn public_projects(project_ids: &HashSet<&str>) -> Result<HashSet<String>>
     Ok(public)
 }
 
-pub(super) async fn latest_file(
-    id: &str,
-    minecraft_version: String,
-    mod_loader: ModLoader,
-    mod_type: ModType,
-) -> Result<Option<UniversalModFile>> {
-    let id = check_provider_id(id, false)?;
-    let mut query = vec![("game_versions", format!("[\"{}\"]", minecraft_version))];
-    if mod_type == ModType::Mod
-        && let Some(loader_slug) = mod_loader.modrinth_slug()
-    {
-        query.push(("loaders", format!("[\"{}\"]", loader_slug)));
-    }
-    let versions: List<Version> = API
-        .get(&format!("/v2/project/{id}/version"), &query)
+/// The versions of public projects that have a file with one of these SHA-1s.
+async fn public_versions(hashes: &[&str]) -> Result<HashMap<String, Version>> {
+    let mut versions: HashMap<String, Version> = API
+        .post(
+            "/v2/version_files",
+            &json!({ "hashes": hashes, "algorithm": "sha1" }),
+        )
         .await?;
-    let newest = versions
-        .into_iter()
-        .min_by_key(|version| std::cmp::Reverse(version.date_published))
-        .ok_or(ErrorCode::NoVersion)?;
-    Ok(newest.main_file())
-}
-
-pub(super) async fn file(id: &str, version_id: &str) -> Result<UniversalModFile> {
-    let version_id = check_provider_id(version_id, false)?;
-    let version: Version = API.get(&format!("/v2/version/{version_id}"), &[]).await?;
-    // The project may have been asked for by its slug.
-    if version.project_id != id && version.project_id != project(id).await?.id {
-        return Err(anyhow!("Modrinth's version {version_id} isn't one of {id}")
-            .context(ErrorCode::NotFound));
-    }
-    Ok(version.main_file().ok_or(ErrorCode::NoVersion)?)
+    let project_ids: HashSet<&str> = versions
+        .values()
+        .map(|version| version.project_id.as_str())
+        .collect();
+    let public = public_projects(&project_ids).await?;
+    versions.retain(|_, version| public.contains(&version.project_id));
+    Ok(versions)
 }
 
 /// Looks every jar up in one `POST /v2/version_files` by its SHA-1, and ignores
@@ -375,33 +314,14 @@ pub(super) async fn file(id: &str, version_id: &str) -> Result<UniversalModFile>
 pub(super) async fn identify(jars: &[UnknownJar]) -> Result<Vec<IdentifiedMod>> {
     log::info!("Identifying {} file(s) on Modrinth", jars.len());
     let hashes: Vec<&str> = jars.iter().map(|jar| jar.sha1.as_str()).collect();
-    let versions: HashMap<String, Version> = API
-        .post(
-            "/v2/version_files",
-            &json!({ "hashes": hashes, "algorithm": "sha1" }),
-        )
-        .await?;
-
-    let project_ids: HashSet<&str> = versions
-        .values()
-        .map(|version| version.project_id.as_str())
-        .collect();
-    let public = public_projects(&project_ids).await?;
+    let versions = public_versions(&hashes).await?;
 
     let mut mods = Vec::new();
     for jar in jars {
-        let Some(identifier) = versions
-            .get(&jar.sha1)
-            .filter(|version| public.contains(&version.project_id))
-        else {
+        let Some(identifier) = versions.get(&jar.sha1) else {
             continue;
         };
-        let Some(file) = identifier
-            .files
-            .0
-            .iter()
-            .find(|file| file.hashes.sha1 == jar.sha1)
-        else {
+        let Some(file) = identifier.file_with(&jar.sha1) else {
             continue;
         };
         mods.push(IdentifiedMod {
@@ -414,6 +334,8 @@ pub(super) async fn identify(jars: &[UnknownJar]) -> Result<Vec<IdentifiedMod>> 
                 )
             },
             file_name: jar.file_name.clone(),
+            published: Some(identifier.date_published),
+            version: identifier.number().map(str::to_string),
         });
     }
 
@@ -425,6 +347,7 @@ mod tests {
     use super::*;
     use crate::{
         models::{InstalledModpack, ModLoader},
+        providers::{FileTarget, Provider},
         test_support::ProviderServer,
     };
     use httpmock::prelude::*;
@@ -461,6 +384,15 @@ mod tests {
         .unwrap();
     }
 
+    fn fabric() -> FileTarget {
+        FileTarget {
+            minecraft: Some("1.20.1".to_string()),
+            loader: ModLoader::Fabric,
+            mod_type: ModType::Mod,
+            prereleases: false,
+        }
+    }
+
     fn shown<T: std::fmt::Debug>(result: Result<T>) -> String {
         crate::error::user_facing(result.unwrap_err()).to_string()
     }
@@ -474,8 +406,7 @@ mod tests {
         });
         assert_eq!(shown(project("gone").await), "errorNotFound");
         assert_eq!(shown(owners("gone").await), "errorNotFound");
-        assert_eq!(shown(dependencies("gone").await), "errorNotFound");
-        assert_eq!(shown(file("gone", "version").await), "errorNotFound");
+        assert_eq!(shown(release("gone", "version").await), "errorNotFound");
     }
 
     // Its errors are JSON, which once passed for an answer with nothing in it.
@@ -488,16 +419,11 @@ mod tests {
                 "description": "You are being rate-limited."
             }));
         });
-        let latest = latest_file(
-            "sodium",
-            "1.20.1".to_string(),
-            ModLoader::Fabric,
-            ModType::Mod,
-        );
+        let fabric = fabric();
+        let latest = Provider::Modrinth.newest("sodium", &fabric);
         for shown in [
             shown(project("sodium").await),
             shown(owners("sodium").await),
-            shown(dependencies("sodium").await),
             shown(search(search_for("sodium")).await),
             shown(categories(ModType::Mod).await),
             shown(crate::providers::get_versions().await.map(|_| ())),
@@ -611,6 +537,7 @@ mod tests {
                     "primary": true,
                     "size": 12
                 }],
+                "id": "version",
                 "project_id": project,
                 "date_published": "2024-01-01T00:00:00Z"
             })
@@ -635,6 +562,7 @@ mod tests {
                         "primary": true,
                         "size": 12
                     }],
+                    "id": "version",
                     "project_id": "demo-project",
                     "date_published": "2024-01-01T00:00:00Z"
                 },
@@ -659,34 +587,6 @@ mod tests {
             identified[0].installed_mod.sha512.as_deref(),
             Some(crate::fs::sha512_hex(b"modrinth-jar").as_str())
         );
-    }
-
-    #[tokio::test]
-    async fn get_mod_deps_modrinth_reads_projects_from_one_response() {
-        let server = ProviderServer::start().await;
-        let dependencies = server.mock(|when, then| {
-            when.method(GET).path("/v2/project/root/dependencies");
-            then.status(200).json_body(json!({
-                "projects": [
-                    { "id": "lib", "title": "Lib", "slug": "lib", "project_type": "mod" },
-                    { "id": "pack", "title": "Pack", "slug": "pack", "project_type": "modpack" }
-                ],
-                "versions": []
-            }));
-        });
-        let project_lookup = server.mock(|when, then| {
-            when.method(GET).path_includes("/v2/project/lib");
-            then.status(500);
-        });
-
-        let deps = super::dependencies("root").await.unwrap();
-
-        dependencies.assert_calls(1);
-        project_lookup.assert_calls(0);
-        assert_eq!(deps.len(), 1);
-        assert_eq!(deps[0].id, "lib");
-        assert_eq!(deps[0].name, "Lib");
-        assert!(deps[0].distributable);
     }
 
     #[tokio::test]
@@ -788,6 +688,7 @@ mod tests {
                 .query_param("loaders", "[\"fabric\"]");
             then.status(200).json_body(json!([
                 {
+                    "id": "version",
                     "project_id": "demo",
                     "date_published": "2024-01-01T00:00:00Z",
                     "files": [{
@@ -799,6 +700,7 @@ mod tests {
                     }]
                 },
                 {
+                    "id": "version",
                     "project_id": "demo",
                     "date_published": "2024-06-01T00:00:00Z",
                     "files": [
@@ -821,15 +723,11 @@ mod tests {
             ]));
         });
 
-        let file = latest_file(
-            "demo-mod",
-            "1.20.1".to_string(),
-            ModLoader::Fabric,
-            ModType::Mod,
-        )
-        .await
-        .unwrap()
-        .unwrap();
+        let file = Provider::Modrinth
+            .newest("demo-mod", &fabric())
+            .await
+            .unwrap()
+            .file;
 
         versions.assert();
         assert_eq!(file.file_name, "new.jar");
@@ -845,14 +743,10 @@ mod tests {
             then.status(200).json_body(json!([]));
         });
 
-        let error = latest_file(
-            "empty-mod",
-            "1.20.1".to_string(),
-            ModLoader::Fabric,
-            ModType::Mod,
-        )
-        .await
-        .unwrap_err();
+        let error = Provider::Modrinth
+            .newest("empty-mod", &fabric())
+            .await
+            .unwrap_err();
         assert!(error.to_string().contains("noVersion"));
     }
 

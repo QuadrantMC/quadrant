@@ -3,9 +3,13 @@
 
 mod choices;
 mod details;
-mod files;
+pub mod files;
 mod form;
 mod last_used;
+pub mod missing;
+mod needed;
+mod pack;
+mod pack_op;
 mod source;
 mod transition;
 
@@ -24,11 +28,16 @@ use gpui_component::{
 use quadrant_core::{
     install::FileChoice,
     models::{LocalModpack, ModLoader, ModType},
-    providers::Project,
+    providers::{FileQuery, Project},
 };
 
-pub use self::last_used::{LastUsed, remember};
-use self::{choices::Choices, details::Details, files::Files, transition::Transition};
+use self::{
+    choices::Choices, details::Details, files::Files, needed::Needed, transition::Transition,
+};
+pub use self::{
+    last_used::{LastUsed, remember},
+    pack::PackInstallView,
+};
 use crate::{
     i18n::t,
     installs::{InstallRequest, Installs, ModOp, Progress},
@@ -59,6 +68,9 @@ pub struct OpenInstall {
     pub target: Option<String>,
     /// The content location the opener picked for a pack.
     pub location: Option<String>,
+    /// The Minecraft version and loader the opener looked for. A modpack's page
+    /// picks a version that is made for them.
+    pub wanted: FileQuery,
     pub from: OpenedFrom,
 }
 
@@ -90,6 +102,7 @@ pub struct ModInstallView {
     /// opener picked.
     keeps_source: bool,
     files: Files,
+    needed: Needed,
     explicit_target: Option<String>,
     /// The file a link named, which the page then installs.
     file_id: Option<String>,
@@ -154,7 +167,7 @@ impl ModInstallView {
                 };
                 let version: &String = version;
                 remember(cx, LastUsed::Version(Some(version)));
-                this.list_files(cx);
+                this.target_changed(cx);
                 cx.notify();
             }),
             cx.subscribe(&loader, |this, _, event: &SelectEvent<_>, cx| {
@@ -162,12 +175,14 @@ impl ModInstallView {
                     return;
                 };
                 remember(cx, LastUsed::Loader(Some(*loader)));
-                this.list_files(cx);
+                this.target_changed(cx);
                 cx.notify();
             }),
             cx.subscribe_in(&modpack, window, Self::modpack_picked),
             cx.observe_in(&packs, window, |this, _, window, cx| {
                 this.offer(window, cx);
+                this.drop_installed_extras(cx);
+                this.keep_plan(cx);
                 cx.notify();
             }),
             cx.observe_in(&versions, window, |this, _, window, cx| {
@@ -183,6 +198,7 @@ impl ModInstallView {
             twin: what.twin,
             keeps_source: what.keeps_source,
             files: Files::new(),
+            needed: Needed::new(),
             explicit_target: what.target,
             file_id: match what.from {
                 OpenedFrom::Link { file_id } => file_id,
@@ -226,6 +242,11 @@ impl ModInstallView {
     /// Whether the page is still on its way out of its card.
     pub fn growing(&self) -> bool {
         self.transition.growing()
+    }
+
+    /// See [`Transition::beneath`].
+    pub fn beneath(&mut self, cx: &App) -> f32 {
+        self.transition.beneath(cx)
     }
 
     /// Leaves the page: one that grew out of a card first shrinks back into it,
@@ -324,8 +345,17 @@ impl ModInstallView {
                 .read(cx)
                 .selected(cx)
                 .filter(|_| is_pack(self.item.mod_type)),
+            extras: self.extra_wishes(cx),
             one_of_many: false,
+            is_quick: false,
         })
+    }
+
+    /// Asks again for what depends on the picked version, loader, modpack and
+    /// provider.
+    fn target_changed(&mut self, cx: &mut Context<Self>) {
+        self.list_files(cx);
+        self.plan_again(cx);
     }
 
     /// Whether the pickers are filled.
@@ -392,6 +422,7 @@ impl Render for ModInstallView {
                             .gap_3()
                             .child(details)
                             .children(self.render_files(cx))
+                            .children(self.render_needed(cx))
                             .children(self.render_deps(window_width, cx)),
                     )
                     .child(
@@ -411,6 +442,25 @@ pub mod tests {
     use super::*;
     use crate::pages::search::logic::tests::{modpack, result};
 
+    /// What `ask` gets from the host.
+    pub fn from_host<T: Send + 'static, F>(
+        cx: &mut gpui::VisualTestContext,
+        ask: impl FnOnce(quadrant_host::QuadrantHost) -> F,
+    ) -> T
+    where
+        F: Future<Output = anyhow::Result<T>> + Send + 'static,
+    {
+        let task = cx.update(|_, cx| crate::backend::Backend::global(cx).run(cx, ask));
+        let answer = std::rc::Rc::new(std::cell::RefCell::new(None));
+        cx.update(|_, cx| {
+            let answer = answer.clone();
+            cx.spawn(async move |_| *answer.borrow_mut() = Some(task.await))
+                .detach();
+        });
+        crate::test_app::wait_for(cx, "the host", |_| answer.borrow().is_some());
+        answer.take().unwrap().unwrap()
+    }
+
     /// `item`'s page opened by a link that names nothing else.
     pub fn opened(item: Project) -> OpenInstall {
         OpenInstall {
@@ -419,6 +469,7 @@ pub mod tests {
             keeps_source: true,
             target: None,
             location: None,
+            wanted: FileQuery::default(),
             from: OpenedFrom::Link { file_id: None },
         }
     }

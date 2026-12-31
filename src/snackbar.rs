@@ -2,13 +2,16 @@
 //! next and hidden after a timeout or by its clear button. It leaves as it
 //! came, and the next one comes in once it is gone, so that the words of two
 //! are never over each other.
+//!
+//! A game's log has a window of its own, with a snackbar of its own ([`beside`]).
+//! What is said goes to whichever of Quadrant's windows was used last.
 
-use std::time::Duration;
+use std::{rc::Rc, time::Duration};
 
 use gpui::{
     App, AppContext as _, Context, Entity, FontWeight, Global, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, Rgba, SharedString, Styled as _, Window, div,
-    prelude::FluentBuilder as _, rems,
+    IntoElement, ParentElement as _, Render, Rgba, SharedString, Styled as _, WeakEntity, Window,
+    div, prelude::FluentBuilder as _, rems,
 };
 use gpui_component::{Icon, h_flex};
 
@@ -136,10 +139,32 @@ pub struct Snack {
     pub remember: bool,
 }
 
+type Press = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// A button on a snackbar, which sends it away and does something.
+#[derive(Clone)]
+pub struct Action {
+    name: &'static str,
+    label: SharedString,
+    press: Press,
+}
+
+impl Action {
+    /// `name` is also what the locales call it.
+    pub fn new(name: &'static str, press: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        Self {
+            name,
+            label: crate::i18n::t(name),
+            press: Rc::new(press),
+        }
+    }
+}
+
 struct Shown {
     generation: u64,
     kind: SnackbarKind,
     message: Message,
+    actions: Vec<Action>,
 }
 
 /// The window's snackbar. Every `show` starts a new generation, so the timer
@@ -189,13 +214,20 @@ impl Snackbar {
     }
 
     /// Replaces whatever is up and returns the new snackbar's generation.
-    fn replace(&mut self, kind: SnackbarKind, message: Message, cx: &App) -> u64 {
+    fn replace(
+        &mut self,
+        kind: SnackbarKind,
+        message: Message,
+        actions: Vec<Action>,
+        cx: &App,
+    ) -> u64 {
         self.hide(MAKE_WAY, cx);
         self.generation += 1;
         self.shown = Some(Shown {
             generation: self.generation,
             kind,
             message,
+            actions,
         });
         self.generation
     }
@@ -273,6 +305,20 @@ impl Shown {
         )
         .debug_selector(move || format!("snackbar-clear-{generation}"))
         .on_click(cx.listener(move |this, _, _, cx| this.expire(generation, cx)));
+        let actions = self.actions.iter().map(|action| {
+            let press = action.press.clone();
+            let label = action.label.clone();
+            widgets::small_pill_button(action.name, Tone::Scrim, label, None, cx)
+                .debug_selector(|| format!("snackbar-{}", action.name))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.expire(generation, cx);
+                    let press = press.clone();
+                    // It may show a snackbar, and this one is being updated.
+                    window.defer(cx, move |window, cx| press(window, cx));
+                }))
+        });
+        let actions = (!self.actions.is_empty())
+            .then(|| h_flex().flex_wrap().gap_2().occlude().children(actions));
         surface(self.kind)
             .absolute()
             .bottom_8()
@@ -281,26 +327,68 @@ impl Shown {
             .child(
                 h_flex()
                     .gap_3()
-                    .child(content(self.kind, &self.message))
+                    .child(
+                        h_flex()
+                            .flex_wrap()
+                            .min_w_0()
+                            .gap_x_4()
+                            .gap_y_2()
+                            .child(content(self.kind, &self.message))
+                            .children(actions),
+                    )
                     // A click on it isn't one on the page under it as well.
                     .child(div().flex_shrink_0().occlude().child(clear)),
             )
     }
 }
 
-struct GlobalSnackbar(Entity<Snackbar>);
+struct GlobalSnackbar {
+    /// The main window's, which remembers what every other one said too.
+    main: Entity<Snackbar>,
+    /// That of another window, while it was used last.
+    beside: Option<WeakEntity<Snackbar>>,
+}
 
 impl Global for GlobalSnackbar {}
 
 /// Creates the app's snackbar. Call once at startup, before `show` or `view`.
 pub fn install(cx: &mut App) {
     let snackbar = cx.new(|_| Snackbar::new());
-    cx.set_global(GlobalSnackbar(snackbar));
+    cx.set_global(GlobalSnackbar {
+        main: snackbar,
+        beside: None,
+    });
 }
 
 /// The snackbar view, for the root to draw over the page.
 pub fn view(cx: &App) -> Entity<Snackbar> {
-    cx.global::<GlobalSnackbar>().0.clone()
+    cx.global::<GlobalSnackbar>().main.clone()
+}
+
+/// The snackbar of a window beside the main one. It has what is said from the
+/// time the window is used until the main one is ([`speak_in_main`]), or
+/// another.
+#[cfg(feature = "launcher")]
+pub fn beside<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> Entity<Snackbar> {
+    let snackbar = cx.new(|_| Snackbar::new());
+    let speaker = snackbar.downgrade();
+    cx.observe_window_activation(window, move |_, window, cx| {
+        if window.is_window_active() {
+            cx.global_mut::<GlobalSnackbar>().beside = Some(speaker.clone());
+        }
+    })
+    .detach();
+    snackbar
+}
+
+/// Has the main window say what there is to say again, once it is used.
+pub fn speak_in_main<V: 'static>(window: &mut Window, cx: &mut Context<V>) {
+    cx.observe_window_activation(window, |_, window, cx| {
+        if window.is_window_active() {
+            cx.global_mut::<GlobalSnackbar>().beside = None;
+        }
+    })
+    .detach();
 }
 
 /// What the snackbar that is up says.
@@ -336,23 +424,64 @@ pub fn warning(text: SharedString) -> Snack {
     }
 }
 
+/// Says that something was done, with buttons for what the user may want next,
+/// such as to undo it. It stays long enough to decide.
+pub fn offer(
+    cx: &mut App,
+    kind: SnackbarKind,
+    message: impl Into<SharedString>,
+    actions: Vec<Action>,
+) {
+    let snack = Snack {
+        kind,
+        message: Message::Text(message.into()),
+        timeout: Duration::from_millis(10_000),
+        remember: true,
+    };
+    put_up(cx, snack, actions);
+}
+
+/// Only lists `snack` in the notifications panel, for what the user sees anyway.
+#[cfg(feature = "launcher")]
+pub fn remember(cx: &mut App, snack: Snack) {
+    record(cx, snack.kind, snack.message);
+}
+
+fn record(cx: &mut App, kind: SnackbarKind, message: Message) {
+    view(cx).update(cx, |snackbar, cx| {
+        snackbar.history.record(kind, message);
+        cx.notify();
+    });
+}
+
 /// Puts `snack` up in place of the current snackbar until its timeout.
 pub fn present(cx: &mut App, snack: Snack) {
+    put_up(cx, snack, Vec::new());
+}
+
+/// [`present`] with buttons. Give it time enough to press one.
+pub fn put_up(cx: &mut App, snack: Snack, actions: Vec<Action>) {
     let Snack {
         kind,
         message,
         timeout,
         remember,
     } = snack;
-    let snackbar = view(cx);
+    if remember {
+        record(cx, kind, message.clone());
+    }
+    let main = view(cx);
+    let beside = cx.global::<GlobalSnackbar>().beside.clone();
+    let snackbar = match message {
+        // It is told of again and again, and one window is to follow it.
+        Message::Export { .. } => main,
+        Message::Text(_) => beside.and_then(|it| it.upgrade()).unwrap_or(main),
+    };
     let generation = snackbar.update(cx, |snackbar, cx| {
-        if remember {
-            snackbar.history.record(kind, message.clone());
-        }
         cx.notify();
         let is_unwanted = snackbar.is_unwanted(kind, &message);
         let is_new = !snackbar.update_export(kind, &message) && !is_unwanted;
-        is_new.then(|| snackbar.replace(kind, message, cx))
+        is_new.then(|| snackbar.replace(kind, message, actions, cx))
     });
     let Some(generation) = generation else {
         return;
@@ -512,6 +641,31 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_button_on_a_snackbar_does_its_thing_once_and_sends_it_away(cx: &mut TestAppContext) {
+        let (page, cx) = page(cx);
+        let done = Rc::new(std::cell::Cell::new(0));
+        let undo = done.clone();
+        cx.update(|_, cx| {
+            let undo = Action::new("cancel", move |_, cx| {
+                undo.set(undo.get() + 1);
+                show(cx, SnackbarKind::Success, "Back");
+            });
+            offer(cx, SnackbarKind::Deleted, "Gone", vec![undo]);
+        });
+        at_rest(cx);
+        cx.executor().advance_clock(TIMEOUT);
+        cx.run_until_parked();
+        assert_eq!(cx.update(|_, cx| text(cx)), Some("Gone".into()));
+        let button = cx.debug_bounds("snackbar-cancel").unwrap();
+        let clear = cx.debug_bounds("snackbar-clear-1").unwrap();
+        assert!(clear.left() > button.right() && clear.top() < button.bottom());
+        cx.simulate_click(button.center(), Modifiers::default());
+        assert_eq!(cx.update(|_, cx| text(cx)), Some("Back".into()));
+        assert_eq!(done.get(), 1);
+        assert_eq!(page.read_with(cx, |page, _| page.clicks), 0);
+    }
+
+    #[gpui::test]
     fn a_snackbar_is_there_and_gone_at_once_under_reduce_motion(cx: &mut TestAppContext) {
         let (_, cx) = page(cx);
         cx.update(|_, cx| cx.set_reduce_motion(true));
@@ -554,7 +708,7 @@ mod tests {
         let mut snackbar = Snackbar::new();
         let export = |percent| Message::Export { percent };
         let replace = |snackbar: &mut Snackbar, kind, message| {
-            cx.update(|cx| snackbar.replace(kind, message, cx))
+            cx.update(|cx| snackbar.replace(kind, message, Vec::new(), cx))
         };
         let generation = replace(&mut snackbar, SnackbarKind::Neutral, export(10));
         assert!(snackbar.update_export(SnackbarKind::Neutral, &export(40)));

@@ -1,0 +1,224 @@
+//! What the jar of a mod brings and needs, with the jars inside it.
+
+use std::{
+    io::{Read, Seek},
+    path::{Path, PathBuf},
+    sync::{Arc, LazyLock},
+    time::SystemTime,
+};
+
+use crate::{
+    archive::Archive,
+    jar::{
+        about::{About, Format},
+        inner::{Budget, inner_jars},
+    },
+    models::ModLoader,
+};
+
+/// Fabric API has some fifty jars inside.
+const MAX_INNER_JARS: usize = 256;
+const MAX_INNER_BYTES: u64 = 128 * 1024 * 1024;
+const MAX_DEPTH: usize = 3;
+
+/// What the jar of a mod brings and needs, by the ids mods have in jars.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct JarMod {
+    name: Option<String>,
+    pub version: Option<String>,
+    /// Lowercase ids, those of the jars inside it too.
+    pub brings: Vec<String>,
+    pub needs: Vec<Need>,
+}
+
+/// Something a mod needs: one of these ids.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Need(Vec<String>);
+
+impl Need {
+    fn new(ids: Vec<String>) -> Option<Self> {
+        let ids: Vec<_> = ids.into_iter().map(|id| id.to_lowercase()).collect();
+        let is_loaders = ids.iter().any(|id| LOADERS_OWN.contains(&id.as_str()));
+        (!ids.is_empty() && !is_loaders).then_some(Self(ids))
+    }
+
+    pub fn name(&self) -> &str {
+        &self.0[0]
+    }
+}
+
+/// What the game and the loaders bring, which no pack holds a file of.
+const LOADERS_OWN: [&str; 14] = [
+    "minecraft",
+    "java",
+    "mixinextras",
+    "fabricloader",
+    "fabric-loader",
+    "quilt_loader",
+    "forge",
+    "neoforge",
+    "fml",
+    "fmlloader",
+    "javafml",
+    "lowcodefml",
+    "mcp",
+    "mixin",
+];
+
+impl JarMod {
+    pub fn brings(&self, need: &Need) -> bool {
+        need.0.iter().any(|id| self.brings.contains(id))
+    }
+
+    /// What to call it: the name in the pack's list, or else the jar's own.
+    pub fn name_or(&self, listed: &str, fallback: &str) -> String {
+        let own = self.name.as_deref().unwrap_or(fallback);
+        if listed.trim().is_empty() {
+            own
+        } else {
+            listed
+        }
+        .to_string()
+    }
+}
+
+impl From<About> for JarMod {
+    fn from(about: About) -> Self {
+        let ids = about.mods.iter().map(|it| &it.id).chain(&about.provides);
+        Self {
+            brings: ids.map(|id| id.to_lowercase()).collect(),
+            name: about.mods.first().and_then(|it| it.name.clone()),
+            version: about.mods.first().and_then(|it| it.version.clone()),
+            needs: about.needs.into_iter().filter_map(Need::new).collect(),
+        }
+    }
+}
+
+/// What the jar says, remembered until its size or modification time changes.
+/// One that says nothing, or can't be read, brings and needs nothing.
+pub(super) fn read_jar(path: &Path, loader: ModLoader) -> Arc<JarMod> {
+    type Key = (PathBuf, u64, Option<SystemTime>, Format);
+    static JARS: LazyLock<moka::sync::Cache<Key, Arc<JarMod>>> =
+        LazyLock::new(|| moka::sync::Cache::new(4096));
+
+    let Ok(metadata) = std::fs::metadata(path) else {
+        return Arc::default();
+    };
+    let [first, ..] = Format::in_order_for(loader);
+    let key = (
+        path.to_path_buf(),
+        metadata.len(),
+        metadata.modified().ok(),
+        first,
+    );
+    JARS.get_with(key, || match Archive::open(path) {
+        Ok(mut archive) => {
+            let mut budget = Budget {
+                jars: MAX_INNER_JARS,
+                bytes: MAX_INNER_BYTES,
+            };
+            Arc::new(read_archive(&mut archive, loader, &mut budget, 0))
+        }
+        Err(error) => {
+            log::warn!("Can't look into {}: {error:#}", path.display());
+            Arc::default()
+        }
+    })
+}
+
+fn read_archive(
+    archive: &mut Archive<impl Read + Seek>,
+    loader: ModLoader,
+    budget: &mut Budget,
+    depth: usize,
+) -> JarMod {
+    let mut jar = About::read(archive, loader).map_or_else(JarMod::default, JarMod::from);
+    if depth < MAX_DEPTH {
+        for mut inner in inner_jars(archive, budget) {
+            jar.brings
+                .extend(read_archive(&mut inner, loader, budget, depth + 1).brings);
+        }
+    }
+    let mut needs = std::mem::take(&mut jar.needs);
+    needs.retain(|need| !jar.brings(need));
+    jar.needs = needs;
+    jar
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{jar::about::MAX_ABOUT, test_support::zip_of};
+
+    fn read(contents: &[u8], loader: ModLoader) -> Arc<JarMod> {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mod.jar");
+        std::fs::write(&path, contents).unwrap();
+        read_jar(&path, loader)
+    }
+
+    #[test]
+    fn a_jar_brings_what_the_jars_inside_it_bring() {
+        let deepest = zip_of(&[("fabric.mod.json", br#"{"id":"deepest"}"#)]);
+        let inner = zip_of(&[
+            ("fabric.mod.json", br#"{"id":"inner","depends":{"x":"*"}}"#),
+            ("META-INF/jars/deepest.jar", &deepest),
+        ]);
+        let library = zip_of(&[("some/Library.class", b"class")]);
+        let jar = read(
+            &zip_of(&[
+                (
+                    "fabric.mod.json",
+                    br#"{"id":"Outer","name":"Out","provides":["other"],"depends":
+                    {"inner":"*","deepest":"*","other":"*","java":"17","else":"*"}}"#,
+                ),
+                ("META-INF/jars/inner.jar", &inner),
+                ("META-INF/jars/library.jar", &library),
+                ("META-INF/jars/broken.jar", b"no jar"),
+            ]),
+            ModLoader::Fabric,
+        );
+        assert_eq!(jar.brings, ["outer", "other", "inner", "deepest"]);
+        // What an inner one needs is the author's business.
+        assert_eq!(jar.needs.len(), 1);
+        assert_eq!(jar.needs[0].name(), "else");
+        assert_eq!(jar.name_or("", "file.jar"), "Out");
+        assert_eq!(jar.name_or("Listed", "file.jar"), "Listed");
+    }
+
+    #[test]
+    fn a_jar_for_several_loaders_is_read_as_the_packs() {
+        let jar = zip_of(&[
+            ("fabric.mod.json", br#"{"id":"on-fabric"}"#),
+            ("META-INF/mods.toml", b"[[mods]]\nmodId=\"on_forge\""),
+        ]);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mod.jar");
+        std::fs::write(&path, jar).unwrap();
+        let brings = |loader| read_jar(&path, loader).brings.clone();
+        assert_eq!(brings(ModLoader::Fabric), ["on-fabric"]);
+        assert_eq!(brings(ModLoader::NeoForge), ["on_forge"]);
+    }
+
+    #[test]
+    fn what_is_too_large_or_no_jar_says_nothing() {
+        let huge = format!(
+            r#"{{"id":"huge","name":"{}"}}"#,
+            "x".repeat(MAX_ABOUT as usize)
+        );
+        let jar = zip_of(&[("fabric.mod.json", huge.as_bytes())]);
+        assert_eq!(*read(&jar, ModLoader::Fabric), JarMod::default());
+        assert_eq!(*read(b"no jar", ModLoader::Fabric), JarMod::default());
+    }
+
+    #[test]
+    fn another_file_in_its_place_is_read_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mod.jar");
+        for id in ["one", "another"] {
+            let metadata = format!(r#"{{"id":"{id}"}}"#);
+            std::fs::write(&path, zip_of(&[("fabric.mod.json", metadata.as_bytes())])).unwrap();
+            assert_eq!(read_jar(&path, ModLoader::Fabric).brings, [id]);
+        }
+    }
+}

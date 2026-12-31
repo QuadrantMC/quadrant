@@ -3,6 +3,7 @@
 
 mod app;
 mod args;
+mod arrangement;
 mod assets;
 mod autostart;
 mod backend;
@@ -13,6 +14,8 @@ mod deep_link;
 mod dialog;
 mod events;
 mod fonts;
+#[cfg(feature = "launcher")]
+mod game_crash;
 #[cfg(any(feature = "screenshot", feature = "perf"))]
 mod harness;
 mod i18n;
@@ -21,7 +24,11 @@ mod installs;
 mod instances;
 mod launcher;
 mod loadable;
+#[cfg(feature = "launcher")]
+mod local_images;
 mod local_packs;
+#[cfg(feature = "launcher")]
+mod log_window;
 mod minecraft_versions;
 mod mod_catalog;
 mod motion;
@@ -45,6 +52,8 @@ mod tray;
 #[cfg(feature = "updater")]
 mod updater;
 mod web;
+#[cfg(feature = "launcher")]
+mod while_playing;
 mod widgets;
 
 use std::{ffi::OsString, path::PathBuf, process::ExitCode};
@@ -55,7 +64,7 @@ use gpui::{App, Application, WindowHandle};
 use gpui_component::Root;
 use quadrant_host::{
     app_paths::Launch,
-    single_instance::{self, Claim, Serving},
+    single_instance::{self, Claim, Message, Serving},
 };
 
 use crate::{
@@ -89,7 +98,7 @@ fn desktop_id() -> String {
 pub struct SingleInstance {
     pub serving: Serving,
     data_dir: PathBuf,
-    links: UnboundedSender<Vec<String>>,
+    messages: UnboundedSender<Message>,
 }
 
 impl gpui::Global for SingleInstance {}
@@ -98,16 +107,16 @@ impl SingleInstance {
     fn serve(
         primary: single_instance::Primary,
         data_dir: PathBuf,
-        links: UnboundedSender<Vec<String>>,
+        messages: UnboundedSender<Message>,
     ) -> Self {
-        let forward = links.clone();
-        let serving = primary.serve(move |urls| {
-            let _ = forward.unbounded_send(urls);
+        let forward = messages.clone();
+        let serving = primary.serve(move |message| {
+            let _ = forward.unbounded_send(message);
         });
         Self {
             serving,
             data_dir,
-            links,
+            messages,
         }
     }
 
@@ -119,9 +128,9 @@ impl SingleInstance {
         let Some(old) = cx.try_global::<Self>() else {
             return;
         };
-        let (data_dir, links) = (old.data_dir.clone(), old.links.clone());
-        match single_instance::claim(&data_dir, &[], false) {
-            Ok(Claim::Primary(primary)) => cx.set_global(Self::serve(primary, data_dir, links)),
+        let (data_dir, messages) = (old.data_dir.clone(), old.messages.clone());
+        match single_instance::claim(&data_dir, &Message::default(), false) {
+            Ok(Claim::Primary(primary)) => cx.set_global(Self::serve(primary, data_dir, messages)),
             Ok(Claim::Forwarded) => log::warn!("Another instance took the single-instance socket"),
             Err(error) => {
                 log::warn!("Later launches will start instances of their own: {error:#}")
@@ -142,10 +151,10 @@ struct UserRun {
     recovered: bool,
     /// Where later launches reach this one; `None` when the socket failed.
     primary: Option<single_instance::Primary>,
-    /// Links from this launch, from later launches and from macOS's open
-    /// events, in the order they come.
-    links: UnboundedSender<Vec<String>>,
-    inbox: UnboundedReceiver<Vec<String>>,
+    /// What this launch, later launches and macOS's open events ask for, in the
+    /// order it comes.
+    messages: UnboundedSender<Message>,
+    inbox: UnboundedReceiver<Message>,
 }
 
 impl UserRun {
@@ -207,17 +216,18 @@ impl UserRun {
         .detach();
     }
 
-    /// Shows progress on the taskbar and follows links from here on, those of
-    /// this launch first.
+    /// Shows progress on the taskbar and does what launches ask for from here
+    /// on, this one first.
     fn connect(self, window: Option<WindowHandle<Root>>, cx: &mut App) {
         taskbar::install(window, cx);
-        if !self.args.urls.is_empty() {
-            let _ = self.links.unbounded_send(self.args.urls);
+        let asked = self.args.message();
+        if asked != Message::default() {
+            let _ = self.messages.unbounded_send(asked);
         }
         if let Some(primary) = self.primary {
-            cx.set_global(SingleInstance::serve(primary, self.data_dir, self.links));
+            cx.set_global(SingleInstance::serve(primary, self.data_dir, self.messages));
         }
-        app::open_links(self.inbox, window, cx);
+        app::follow_messages(self.inbox, window, cx);
     }
 }
 
@@ -236,7 +246,7 @@ fn launch(raw_args: Vec<OsString>, launched: Launch) -> Result<Option<Launched>>
     // Before the host starts, so a launch handed on leaves the config alone.
     let claim = args.interactive().then(|| {
         let handoff = launched == Launch::Handoff;
-        single_instance::claim(&data_dir, &args.urls, handoff)
+        single_instance::claim(&data_dir, &args.message(), handoff)
     });
     let primary = match claim.transpose() {
         Ok(Some(Claim::Forwarded)) => return Ok(None),
@@ -300,10 +310,10 @@ fn main() -> ExitCode {
     let app = Application::with_platform(platform::current()).with_assets(assets::Assets);
     match args.mode {
         Mode::Interactive => {
-            let (links, inbox) = futures::channel::mpsc::unbounded();
-            let opened = links.clone();
+            let (messages, inbox) = futures::channel::mpsc::unbounded();
+            let opened = messages.clone();
             app.on_open_urls(move |urls| {
-                let _ = opened.unbounded_send(urls);
+                let _ = opened.unbounded_send(Message::Links(urls));
             });
             app.on_reopen(tray::reopen_from_os);
             let user_run = UserRun {
@@ -313,7 +323,7 @@ fn main() -> ExitCode {
                 console,
                 recovered: restarted_at.is_some(),
                 primary,
-                links,
+                messages,
                 inbox,
             };
             run(app, services, |cx| user_run.start(cx));

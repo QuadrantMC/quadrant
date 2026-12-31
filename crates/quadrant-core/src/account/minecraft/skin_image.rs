@@ -335,6 +335,8 @@ impl CapeImage {
 
 #[cfg(test)]
 pub(super) mod tests {
+    use image::DynamicImage;
+
     use super::*;
 
     /// A PNG of these measures whose pixels are what `color` says.
@@ -376,6 +378,36 @@ pub(super) mod tests {
         let mut padded = file;
         padded.resize(MAX_FILE + 1, 0);
         assert!(is_refused(&padded));
+    }
+
+    #[test]
+    fn a_skin_can_have_any_kind_of_pixels() {
+        let skins = [
+            DynamicImage::new_luma8(64, 64),
+            DynamicImage::new_luma_a16(64, 64),
+            DynamicImage::new_rgb8(64, 64),
+            DynamicImage::new_rgba16(64, 64),
+        ];
+        for skin in skins {
+            let mut file = Cursor::new(Vec::new());
+            skin.write_to(&mut file, image::ImageFormat::Png).unwrap();
+            let read = SkinImage::read(file.get_ref()).unwrap();
+            let expected = [0, 0, 0, if skin.color().has_alpha() { 0 } else { 255 }];
+            assert_eq!(read.0.pixel(5, 5), expected);
+        }
+    }
+
+    /// The pixels are the skin's id at the account, so the API has to read the
+    /// same ones.
+    #[test]
+    fn a_color_of_16_bits_is_cut_to_8_as_the_api_does() {
+        let color = image::Rgba([0x12ff, 0x7f80, 0xff00, 0xfeff]);
+        let deep = image::ImageBuffer::from_pixel(64, 64, color);
+        let mut file = Cursor::new(Vec::new());
+        let deep = DynamicImage::ImageRgba16(deep);
+        deep.write_to(&mut file, image::ImageFormat::Png).unwrap();
+        let read = SkinImage::read(file.get_ref()).unwrap();
+        assert_eq!(read.0.pixel(5, 5), [0x12, 0x7f, 0xff, 0xfe]);
     }
 
     #[test]

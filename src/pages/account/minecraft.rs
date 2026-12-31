@@ -44,6 +44,7 @@ use crate::{
     backend::Backend,
     events::HostEvents,
     i18n::{describe, t, t_with},
+    instances::Players,
     loadable::Loadable,
     motion,
     ops::{Ended, InFlight},
@@ -51,21 +52,21 @@ use crate::{
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
     web,
-    widgets::{self, Button},
+    widgets::{self, Button, Inside},
 };
 use dialogs::Reason;
 pub use dialogs::{Whose, unlock};
 pub use op::known_words;
 use op::{Op, Outcome, Remedy};
-use picture::Picture;
+pub use picture::Picture;
 #[cfg(feature = "screenshot")]
-pub use preview::Preview;
+pub use preview::{Preview, sample_head};
 
 /// The card's id for its entrance once the server has answered.
 const CARD: &str = "minecraft-card";
 
 /// Sharp on a screen with twice the pixels too.
-const HEAD_SCALE: u32 = 12;
+pub const HEAD_SCALE: u32 = 12;
 
 /// What the section asks the page for.
 pub enum Asks {
@@ -297,6 +298,7 @@ impl MinecraftSection {
                 Err(_) => {}
             }
         }
+        Players::changed(cx);
         self.refresh(cx);
     }
 
@@ -413,6 +415,7 @@ impl MinecraftSection {
             }
         });
         // Part of it may have worked.
+        Players::changed(cx);
         self.refresh(cx);
     }
 
@@ -539,7 +542,6 @@ impl MinecraftSection {
 
 impl Render for MinecraftSection {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = theme::palette();
         let mut another = None;
         let body = match &self.accounts {
             Loadable::Idle | Loadable::Loading => {
@@ -574,13 +576,10 @@ impl Render for MinecraftSection {
                     .child(self.render_accounts(accounts, *asks_every_time, cx))
             }
         };
-        let note = |text: SharedString| {
-            div()
-                .text_center()
-                .text_sm()
-                .text_color(p.text_danger)
-                .child(text)
-        };
+        let refused = self
+            .refused(None)
+            .map(|refusal| widgets::note(refusal).debug_selector(|| "minecraft-problem".into()));
+        let refresh_failed = self.refresh_failed.clone().map(widgets::note);
         let card = widgets::panel()
             .debug_selector(|| "minecraft-section".into())
             .w_full()
@@ -602,13 +601,12 @@ impl Render for MinecraftSection {
                     )
                     .children(another),
             )
-            .children(self.refused(None).map(|refusal| {
-                div()
-                    .debug_selector(|| "minecraft-problem".into())
-                    .child(widgets::warning_box(refusal))
-            }))
             .child(body)
-            .children(self.refresh_failed.clone().map(note));
+            .children(widgets::strip_below(
+                refused.into_iter().chain(refresh_failed),
+                Inside::all(1.),
+                theme::radius_panel(),
+            ));
         motion::arriving(card, CARD, true, motion::PART)
     }
 }

@@ -1,8 +1,12 @@
 mod account;
 mod args;
+mod changelog;
 mod config;
 mod content;
+#[cfg(feature = "launcher")]
+mod datapack;
 mod deeplink;
+mod deleted;
 mod i18n;
 #[cfg(feature = "launcher")]
 mod instance;
@@ -10,6 +14,7 @@ mod instance;
 mod krunner;
 #[cfg(feature = "launcher")]
 mod launcher;
+mod loose;
 #[cfg(feature = "launcher")]
 mod minecraft;
 mod misc;
@@ -17,10 +22,20 @@ mod modpack;
 mod mods;
 mod notifications;
 mod output;
+mod pack_files;
+mod pack_mods;
 mod prism;
+mod proxy;
+#[cfg(feature = "launcher")]
+mod screenshot;
+#[cfg(feature = "launcher")]
+mod server;
 mod settings;
 mod sync;
+mod updates;
 mod uploads;
+#[cfg(feature = "launcher")]
+mod world;
 
 use std::{path::PathBuf, process::ExitCode};
 
@@ -92,6 +107,9 @@ enum Command {
     /// Link modpacks to Prism Launcher instances.
     #[command(subcommand)]
     Prism(prism::PrismCommand),
+    /// List what was deleted lately, and put it back.
+    #[command(subcommand)]
+    Deleted(deleted::DeletedCommand),
     /// Sign in to Quadrant ID and show the account.
     #[command(subcommand)]
     Account(account::AccountCommand),
@@ -103,6 +121,22 @@ enum Command {
     #[cfg(feature = "launcher")]
     #[command(subcommand, hide = true)]
     Instance(instance::InstanceCommand),
+    /// List, copy, back up and import the worlds of an instance.
+    #[cfg(feature = "launcher")]
+    #[command(subcommand, hide = true)]
+    World(world::WorldCommand),
+    /// Manage the servers of an instance.
+    #[cfg(feature = "launcher")]
+    #[command(subcommand, hide = true)]
+    Server(server::ServerCommand),
+    /// List and delete the screenshots of an instance.
+    #[cfg(feature = "launcher")]
+    #[command(subcommand, hide = true)]
+    Screenshot(screenshot::ScreenshotCommand),
+    /// Manage the data packs of a world.
+    #[cfg(feature = "launcher")]
+    #[command(name = "datapack", subcommand, hide = true)]
+    DataPack(datapack::DataPackCommand),
     /// Read and answer Quadrant ID notifications.
     #[command(subcommand)]
     Notifications(notifications::NotificationsCommand),
@@ -115,6 +149,9 @@ enum Command {
     /// Read and change Quadrant settings.
     #[command(subcommand)]
     Settings(settings::SettingsCommand),
+    /// Choose the proxy that Quadrant's connections go through.
+    #[command(subcommand)]
+    Proxy(proxy::ProxyCommand),
     /// Act on a mod, modpack or sign-in link like the desktop app does.
     Open(deeplink::OpenArgs),
     /// List the Minecraft release versions mods can target.
@@ -264,6 +301,7 @@ async fn dispatch(command: Command, ctx: &Ctx) -> Result<Report> {
         Command::Mod(command) => mods::run(command, ctx).await,
         Command::Content(command) => content::run(command, ctx).await,
         Command::Prism(command) => prism::run(command, ctx).await,
+        Command::Deleted(command) => deleted::run(command, ctx).await,
         Command::Account(command) => account::run(command, ctx).await,
         #[cfg(feature = "launcher")]
         Command::Minecraft(command) => {
@@ -275,10 +313,31 @@ async fn dispatch(command: Command, ctx: &Ctx) -> Result<Report> {
             launcher::require(&ctx.host).await?;
             instance::run(command, ctx).await
         }
+        #[cfg(feature = "launcher")]
+        Command::World(command) => {
+            launcher::require(&ctx.host).await?;
+            world::run(command, ctx).await
+        }
+        #[cfg(feature = "launcher")]
+        Command::Server(command) => {
+            launcher::require(&ctx.host).await?;
+            server::run(command, ctx).await
+        }
+        #[cfg(feature = "launcher")]
+        Command::Screenshot(command) => {
+            launcher::require(&ctx.host).await?;
+            screenshot::run(command, ctx).await
+        }
+        #[cfg(feature = "launcher")]
+        Command::DataPack(command) => {
+            launcher::require(&ctx.host).await?;
+            datapack::run(command, ctx).await
+        }
         Command::Notifications(command) => notifications::run(command, ctx).await,
         Command::Sync(command) => sync::run(command, ctx).await,
         Command::Uploads(command) => uploads::run(command, ctx).await,
         Command::Settings(command) => settings::run(command, ctx).await,
+        Command::Proxy(command) => proxy::run(command, ctx),
         Command::Open(link) => deeplink::open(link, ctx).await,
         Command::Versions => misc::versions().await,
         Command::News => misc::news().await,
@@ -324,7 +383,14 @@ mod tests {
     #[test]
     fn a_build_without_the_launcher_has_no_command_for_it() {
         let command = Cli::command();
-        for name in ["minecraft", "instance"] {
+        for name in [
+            "minecraft",
+            "instance",
+            "world",
+            "server",
+            "screenshot",
+            "datapack",
+        ] {
             let is_there = command.find_subcommand(name).is_some();
             assert_eq!(is_there, cfg!(feature = "launcher"), "{name}");
         }

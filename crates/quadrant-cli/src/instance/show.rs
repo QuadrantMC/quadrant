@@ -5,7 +5,7 @@ use std::path::Path;
 use quadrant_core::{
     account::minecraft::xbox::Profile,
     launcher::instance::{Instance, LoaderVersion},
-    models::{GameWindow, GraphicsChoice, JavaChoice, LogLine, QuickPlay},
+    models::{GameWindow, GraphicsCard, GraphicsChoice, JavaChoice, LogLine, QuickPlay},
 };
 use quadrant_host::launcher::{InstanceInfo, InstanceState};
 use serde_json::{Value, json};
@@ -130,6 +130,7 @@ pub fn one(info: &InstanceInfo, folder: &Path, players: &[Profile]) -> String {
     chosen("window", options.window.map(window));
     chosen("opens", options.quick_play.as_ref().map(quick_play));
     chosen("graphics", options.graphics.map(graphics));
+    chosen("graphics card", options.graphics_card.map(graphics_card));
     table(&rows)
 }
 
@@ -149,7 +150,10 @@ fn modpack(info: &InstanceInfo) -> String {
 
 fn java(java: &JavaChoice) -> String {
     match java {
-        JavaChoice::Automatic => "automatic".to_string(),
+        JavaChoice::Automatic { vendor: None } => "automatic".to_string(),
+        JavaChoice::Automatic {
+            vendor: Some(vendor),
+        } => format!("{}-auto", vendor.id()),
         JavaChoice::Managed { vendor, major } => format!("{}-{major}", vendor.id()),
         JavaChoice::Path { path } => path.clone(),
     }
@@ -174,6 +178,13 @@ fn graphics(graphics: GraphicsChoice) -> String {
     match graphics {
         GraphicsChoice::Default => "default".to_string(),
         GraphicsChoice::Zink => "zink".to_string(),
+    }
+}
+
+fn graphics_card(card: GraphicsCard) -> String {
+    match card {
+        GraphicsCard::Automatic => "default".to_string(),
+        GraphicsCard::Fast => "fast".to_string(),
     }
 }
 

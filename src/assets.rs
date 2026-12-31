@@ -49,6 +49,12 @@ md_icons! {
     Settings => "settings",
     Share => "share",
     Sync => "sync",
+    // Resource packs, and what was recently deleted
+    Lock => "lock",
+    LockOpen => "lock-open",
+    PowerSettingsNew => "power-settings-new",
+    Image => "image",
+    Public => "public",
     // Search and mod pages
     ArrowForward => "arrow-forward",
     ChevronLeft => "chevron-left",
@@ -61,7 +67,6 @@ md_icons! {
     GridView => "grid-view",
     LastPage => "last-page",
     OpenInNew => "open-in-new",
-    PermIdentity => "perm-identity",
     Person => "person",
     Update => "update",
     WbSunny => "wb-sunny",
@@ -80,17 +85,34 @@ md_icons! {
     // Prism Launcher menu
     ViewList => "view-list",
     MoreHoriz => "more-horiz",
-    // Playing
+    // A modpack's mods
+    History => "history",
+    Science => "science",
+    // Instances
     SportsEsports => "sports-esports",
     #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
     PlayArrow => "play-arrow",
     #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
     Stop => "stop",
-    #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
     Build => "build",
+    #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
+    CloudOff => "cloud-off",
+    #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
+    Dns => "dns",
+    #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
+    FiberManualRecord => "fiber-manual-record",
+    #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
+    PushPin => "push-pin",
+    #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
+    OutlinePushPin => "outline-push-pin",
+    #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
+    Speed => "speed",
     // Title bar
     MarkEmailRead => "mark-email-read",
-    #[cfg_attr(not(feature = "updater"), expect(dead_code))]
+    #[cfg_attr(
+        not(any(feature = "updater", feature = "launcher")),
+        expect(dead_code)
+    )]
     InstallDesktop => "install-desktop",
 }
 

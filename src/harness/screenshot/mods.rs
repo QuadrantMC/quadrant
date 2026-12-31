@@ -1,17 +1,21 @@
-//! Search, a mod's install page, Current modpack and Installed content. The
-//! mods come from the live Modrinth API. Nothing here installs: a download
-//! would also land in the host's shared download cache, outside the sandbox.
+//! Search, a mod's install page and Current modpack. The mods come from the live
+//! Modrinth API. Nothing here installs: a download would also land in the host's
+//! shared download cache, outside the sandbox.
 
 use anyhow::{Context as _, Result};
 use gpui::{px, size};
 use quadrant_core::models::{InstalledMod, ModSource};
 
-use super::{Camera, NETWORK_SETTLE, Stage, samples::ALPHA_PACK};
+use super::{
+    Camera, NETWORK_SETTLE, Stage,
+    samples::{ALPHA_PACK, missing_files},
+};
 use crate::{
     backend::Backend,
     harness::stage::BETA_PACK,
     local_packs::LocalPacks,
-    pages::{OpenedFrom, search::logic::ContentType},
+    pages::entry_tabs::mods::Press,
+    pages::{OpenedFrom, mod_install::missing, search::logic::ContentType},
     route::Route,
 };
 
@@ -73,11 +77,12 @@ async fn register_old_mod(stage: &Stage) -> Result<()> {
     stage.update(|_, cx| LocalPacks::changed(cx))
 }
 
-/// The Update button of Current modpack.
-fn toggle_updates(stage: &Stage) -> Result<()> {
-    stage.current_modpack(|page, _, cx| {
+/// Presses something in Current modpack.
+fn press(stage: &Stage, press: Press) -> Result<()> {
+    stage.current_modpack(|page, window, cx| {
         if let Some(view) = page.view() {
-            view.update(cx, |view, cx| view.toggle_updates(cx));
+            let mods = view.read(cx).mods().clone();
+            mods.update(cx, |mods, cx| mods.press(press, window, cx));
         }
     })
 }
@@ -106,19 +111,27 @@ pub async fn pages(stage: &Stage, camera: &Camera) -> Result<()> {
     register_old_mod(stage).await?;
     stage.show(Route::CurrentModpack)?;
     camera.take(stage, "mods/current-modpack.png").await?;
-    toggle_updates(stage)?;
+    press(stage, Press::Updates)?;
     stage.timer(NETWORK_SETTLE).await;
     camera
         .take(stage, "mods/current-modpack-updates.png")
         .await?;
-    stage.current_modpack(|page, window, cx| {
-        if let Some(view) = page.view() {
-            view.update(cx, |view, cx| view.ask_update_all(window, cx));
-        }
-    })?;
-    camera.take(stage, "mods/update-all.png").await?;
-    stage.close_dialogs().await?;
-    toggle_updates(stage)
+    stage.current_modpack(|page, _, cx| {
+        page.back(cx);
+    })
+}
+
+/// Search for modpacks, the page of one, and the dialog for what an imported
+/// modpack misses.
+pub async fn packs(stage: &Stage, camera: &Camera) -> Result<()> {
+    search_for(stage, ContentType::Modpacks, "fabulously optimized").await?;
+    camera.take(stage, "packs/search.png").await?;
+    open_first_result(stage)?;
+    stage.timer(NETWORK_SETTLE).await;
+    camera.take(stage, "packs/install.png").await?;
+    stage.update(|window, cx| missing::open(ALPHA_PACK.into(), missing_files(), window, cx))?;
+    camera.take(stage, "packs/missing.png").await?;
+    stage.close_dialogs().await
 }
 
 /// Search with an installed result, an install page, a modpack's Details and
@@ -154,9 +167,9 @@ pub async fn busy(stage: &Stage, camera: &Camera) -> Result<()> {
     camera.take(stage, "search-installing.png").await?;
     stage.search(|page, _, cx| page.preview_installing(None, cx))?;
 
-    stage.modpacks(|page, _, cx| page.preview_exporting(Some(BETA_PACK), cx))?;
-    camera.take(stage, "modpacks-exporting.png").await?;
-    stage.modpacks(|page, _, cx| page.preview_exporting(None, cx))
+    stage.modpacks(|page, _, cx| page.preview_sharing(Some(BETA_PACK), cx))?;
+    camera.take(stage, "modpacks-sharing.png").await?;
+    stage.modpacks(|page, _, cx| page.preview_sharing(None, cx))
 }
 
 /// The "Install to" picker, on Search and on a pack's install page.
@@ -166,12 +179,4 @@ pub async fn install_to(stage: &Stage, camera: &Camera) -> Result<()> {
     open_first_result(stage)?;
     stage.timer(NETWORK_SETTLE).await;
     camera.take(stage, "prism/mod-install-install-to.png").await
-}
-
-pub async fn installed_content(stage: &Stage, camera: &Camera) -> Result<()> {
-    stage.show(Route::InstalledContent)?;
-    camera.take(stage, "installed-content.png").await?;
-    stage.installed_content(|page, _, cx| page.preview_selection(cx))?;
-    stage.resize_height(1300.)?;
-    camera.take(stage, "installed-content-open.png").await
 }

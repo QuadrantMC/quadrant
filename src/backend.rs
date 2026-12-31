@@ -1,4 +1,4 @@
-use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
+use std::{future::Future, path::PathBuf, pin::Pin, sync::Arc, time::Duration};
 
 use anyhow::ensure;
 use gpui::{
@@ -6,6 +6,8 @@ use gpui::{
     http_client::{AsyncBody, HttpClient, Method, Request, Response, Url, http::HeaderValue},
 };
 use quadrant_core::events::HostEvent;
+#[cfg(feature = "launcher")]
+use quadrant_core::events::LauncherAccess;
 use quadrant_host::QuadrantHost;
 
 use crate::remote_images::is_trusted;
@@ -78,9 +80,15 @@ impl Backend {
         self.host.subscribe_events()
     }
 
+    /// The folder of the pictures that the user chose for icons.
+    pub fn pictures(&self) -> PathBuf {
+        self.host.pictures()
+    }
+
     /// For [`crate::launcher`]. The host has it in memory, so nothing waits.
-    pub fn shows_launcher(&self) -> bool {
-        self.host.shows_launcher()
+    #[cfg(feature = "launcher")]
+    pub fn launcher_access(&self) -> LauncherAccess {
+        self.host.launcher().access()
     }
 
     /// Has the host stop copying instances.
@@ -92,7 +100,7 @@ impl Backend {
     /// The client gpui's `img(url)` downloads remote images with. It runs
     /// each request on this runtime, as `run` does.
     pub fn http_client(&self) -> Arc<dyn HttpClient> {
-        let client = reqwest::Client::builder()
+        let client = quadrant_core::http::client_builder()
             // A CDN's redirect to another host is not followed.
             .redirect(reqwest::redirect::Policy::custom(|attempt| {
                 if is_trusted(attempt.url()) {
@@ -107,10 +115,8 @@ impl Backend {
             .read_timeout(Duration::from_secs(20))
             .timeout(Duration::from_secs(120))
             .build()
-            .unwrap_or_else(|error| {
-                log::warn!("Images load without timeouts: {error}");
-                reqwest::Client::new()
-            });
+            // Any other client would load images past the user's proxy.
+            .expect("the image client's options are fixed");
         Arc::new(ImageFetcher {
             runtime: self.runtime.handle().clone(),
             client,

@@ -134,7 +134,7 @@ impl FiltersPanel {
                             .pb_6()
                             .child(self.render_sources(cx))
                             .child(self.render_content_types(cx))
-                            .child(self.render_target(cx))
+                            .children(self.render_target(cx))
                             .children(self.render_install_to(cx))
                             .child(self.render_version())
                             .children(self.render_loaders(cx))
@@ -177,7 +177,7 @@ impl FiltersPanel {
                     })),
             )
             .when_some(lock, |this, lock| {
-                this.child(div().mt_2p5().child(widgets::warning_note(t_with(
+                this.child(div().mt_2p5().child(widgets::note(t_with(
                     "sourceLockHint",
                     &[("source", lock.label())],
                 ))))
@@ -208,8 +208,11 @@ impl FiltersPanel {
             )
     }
 
-    fn render_target(&self, cx: &App) -> impl IntoElement + use<> {
+    fn render_target(&self, cx: &App) -> Option<impl IntoElement + use<>> {
         let filters = &self.filters;
+        if !filters.content.has_target() {
+            return None;
+        }
         let no_modpacks = self.packs.read(cx).listed().next().is_none();
         let target_hint = if filters.target.is_some() {
             t("installIntoHint")
@@ -222,7 +225,7 @@ impl FiltersPanel {
         } else {
             (p.control, p.text)
         };
-        v_flex()
+        let section = v_flex()
             .mb_6()
             .child(controls::filter_label(t("installInto")))
             .child(
@@ -238,7 +241,8 @@ impl FiltersPanel {
                     .text_color(theme::palette().text_subtle)
                     .text_center()
                     .child(target_hint),
-            )
+            );
+        Some(section)
     }
 
     /// Which location a quick-installed pack goes to, when there is a choice.
@@ -259,7 +263,8 @@ impl FiltersPanel {
             .child(picker(Select::new(&self.version_picker)))
     }
 
-    /// Only mods have a loader, so the section is absent for packs.
+    /// Resource and shader packs have no loader, so the section is absent for
+    /// them.
     fn render_loaders(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let categories = self.categories();
         let filters = &self.filters;

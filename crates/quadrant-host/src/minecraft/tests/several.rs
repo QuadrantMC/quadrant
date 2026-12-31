@@ -102,6 +102,36 @@ async fn nobody_plays_in_the_place_of_an_account_that_is_gone() {
 }
 
 #[tokio::test]
+async fn everybody_who_was_heard_of_is_hidden_from_others() {
+    let (setup, notch, jeb) = Setup::with_two().await;
+    let minecraft = setup.minecraft();
+    let known = |minecraft: &Minecraft| {
+        let players = minecraft.known_players().into_iter();
+        players
+            .map(|(name, id)| (id.to_string(), name))
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let both = [NOTCH, JEB].map(|(id, name)| (id.to_string(), name.to_string()));
+    let both = std::collections::BTreeSet::from(both);
+    assert_eq!(known(minecraft), both);
+    // What they played stays on this computer.
+    minecraft.disconnect(jeb).await.unwrap();
+    assert_eq!(known(minecraft), both);
+
+    // Nor do they have to have played here.
+    let (_folders, other) = other_computer();
+    assert!(known(other.minecraft()).is_empty());
+    other.minecraft().status().await.unwrap();
+    let left = known(other.minecraft());
+    assert_eq!(left.len(), 1);
+    assert!(left.is_subset(&both));
+
+    minecraft.disconnect(notch).await.unwrap();
+    minecraft.forget().unwrap();
+    assert!(known(minecraft).is_empty());
+}
+
+#[tokio::test]
 async fn another_account_under_the_same_connection_isnt_the_chosen_one() {
     let setup = Setup::new();
     connect(setup.minecraft(), None).await.unwrap();

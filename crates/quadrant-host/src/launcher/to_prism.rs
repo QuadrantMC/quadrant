@@ -129,6 +129,10 @@ mod tests {
         let change = |values: &mut _| defaults.save_as_defaults(values);
         host.change_settings(change).unwrap();
 
+        let account = uuid::Uuid::from_u128(7);
+        let named = launcher.edit(&id, |instance| instance.account = Some(account));
+        named.unwrap();
+
         let choices = launcher.export_choices(&id, GiveUp::default()).await;
         let parts = choices.unwrap().parts.into_iter();
         let parts: Vec<_> = parts.map(|choice| (choice.part, choice.bytes)).collect();
@@ -149,6 +153,9 @@ mod tests {
         let config = text(&to, "instance.cfg");
         assert!(config.contains("MaxMemAlloc=3072"), "{config}");
         assert!(!config.contains("JavaPath"), "{config}");
+        let written = config + &text(&to, "mmc-pack.json");
+        let names_it = |id: String| written.contains(&id);
+        assert!(!names_it(account.to_string()) && !names_it(account.simple().to_string()));
         let mut told = Vec::new();
         while let Ok(event) = events.try_recv() {
             if let HostEvent::ExportProgress(progress) = event {
@@ -158,7 +165,7 @@ mod tests {
         assert_eq!((told[0], *told.last().unwrap()), (0, 100));
         assert!(told.is_sorted() && told.len() > 3, "{told:?}");
         // The instance is free again.
-        launcher.delete(&id).await.unwrap();
+        launcher.erase(&id).await.unwrap();
     }
 
     #[tokio::test]

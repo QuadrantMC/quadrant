@@ -274,13 +274,22 @@ pub(crate) fn write_manifest(mc_folder: &Path, manifest: &InstalledModpack) {
 
 /// A zip archive with one stored entry per name.
 pub(crate) fn zip_with(names: &[&str]) -> Vec<u8> {
+    let files: Vec<_> = names
+        .iter()
+        .map(|name| (*name, &[b'q'; 2048][..]))
+        .collect();
+    zip_of(&files)
+}
+
+/// A zip archive of these files, stored.
+pub(crate) fn zip_of(files: &[(&str, &[u8])]) -> Vec<u8> {
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let options = zip::write::SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Stored)
         .last_modified_time(zip::DateTime::default());
-    for name in names {
+    for (name, contents) in files {
         zip.start_file(*name, options).unwrap();
-        zip.write_all(&[b'q'; 2048]).unwrap();
+        zip.write_all(contents).unwrap();
     }
     zip.finish().unwrap().into_inner()
 }

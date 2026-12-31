@@ -1,8 +1,9 @@
 //! What is either on or off.
 
 use gpui::{
-    Div, ElementId, InteractiveElement as _, MouseButton, ParentElement as _, Rems, Rgba,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled, Transformation,
+    App, ClickEvent, Div, ElementId, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, Rems, Rgba, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled, Transformation, Window,
     accesskit::{Role, Toggled},
     div,
     prelude::FluentBuilder as _,
@@ -68,7 +69,24 @@ pub fn tick_row(id: impl Into<ElementId>, label: SharedString, state: Toggled) -
         // A press doesn't move the focus, which would scroll the list.
         .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default());
     let colors = Colors::new(p.control.alpha(0.), p.control, p.text);
-    glow(row, colors).child(checkbox("tick", state == Toggled::True))
+    glow(row, colors).child(match state {
+        Toggled::Mixed => some_checked().into_any_element(),
+        _ => checkbox("tick", state == Toggled::True).into_any_element(),
+    })
+}
+
+/// The checkbox of several of which not all are checked.
+fn some_checked() -> Div {
+    let p = theme::palette();
+    div()
+        .flex_shrink_0()
+        .size_5()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(3. * theme::look().corners))
+        .bg(p.positive)
+        .child(div().w_2p5().h_0p5().bg(p.on_positive))
 }
 
 /// A `w-5 h-5` checkbox, emerald-600 when checked.
@@ -100,25 +118,12 @@ pub fn checkbox(id: impl Into<ElementId>, checked: bool) -> Stateful<Div> {
 
 /// One choice of several, a ring with a dot in it while it is `chosen`. A
 /// screen reader reads `label`, since what it chooses is beside it.
-#[cfg_attr(not(feature = "launcher"), expect(dead_code))]
 pub fn radio(
     id: impl Into<ElementId>,
     chosen: bool,
     label: impl Into<SharedString>,
 ) -> Stateful<Div> {
     let p = theme::palette();
-    let ring = div()
-        .size_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_full()
-        .border_2();
-    let ring = motion::gliding(ring, "chosen", f32::from(chosen), |ring, chosen| {
-        let dot = rems(0.625 * chosen.clamp(0., 1.));
-        ring.border_color(mix(p.text_muted, p.positive, chosen))
-            .child(div().size(dot).rounded_full().bg(p.positive))
-    });
     div()
         .id(id)
         .role(Role::RadioButton)
@@ -136,7 +141,64 @@ pub fn radio(
             this.tab_index(0)
                 .focus_visible(|this| this.bg(p.control_hover))
         })
-        .child(ring)
+        .child(ring(chosen))
+}
+
+/// One choice of several under each other, with a [`radio`] before its `label`
+/// and what it means under that. `press` is for a press on any of it.
+pub fn radio_row(
+    id: impl Into<SharedString>,
+    chosen: bool,
+    label: SharedString,
+    hint: Option<SharedString>,
+    press: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Glow {
+    let p = theme::palette();
+    let id = id.into();
+    let selector = id.to_string();
+    let row = h_flex()
+        .id(id)
+        .debug_selector(move || selector)
+        .role(Role::RadioButton)
+        .aria_label(label.clone())
+        .aria_toggled(chosen.into())
+        .tab_index(0)
+        .focus_visible(|row| row.bg(p.control))
+        .w_full()
+        .flex_shrink_0()
+        .gap_3()
+        .px_2()
+        .py_2()
+        .rounded(theme::radius(0.5))
+        .cursor_pointer()
+        .on_click(press);
+    let hint = hint.map(|hint| div().text_color(p.text_muted).child(hint));
+    glow(row, Colors::new(p.control.alpha(0.), p.control, p.text))
+        .child(div().flex_none().size_5().child(ring(chosen)))
+        .child(
+            div()
+                .min_w_0()
+                .text_sm()
+                .child(div().font_weight(FontWeight::BOLD).child(label))
+                .children(hint),
+        )
+}
+
+/// The ring of a choice, with a dot in it while it is `chosen`.
+fn ring(chosen: bool) -> impl IntoElement {
+    let p = theme::palette();
+    let ring = div()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .border_2();
+    motion::gliding(ring, "chosen", f32::from(chosen), |ring, chosen| {
+        let dot = rems(0.625 * chosen.clamp(0., 1.));
+        ring.border_color(mix(p.text_muted, p.positive, chosen))
+            .child(div().size(dot).rounded_full().bg(p.positive))
+    })
 }
 
 /// The tick of a checkbox that is `checked` so far, growing as it fades in.
@@ -155,7 +217,6 @@ pub fn tick(checked: f32, length: Rems, color: Rgba) -> Option<Icon> {
 mod tests {
     use super::*;
     use crate::test_app::{at_rest, change, frame, stage};
-    use gpui::IntoElement as _;
 
     #[gpui::test]
     fn a_switch_slides_and_a_check_grows_only_as_they_change(cx: &mut gpui::TestAppContext) {

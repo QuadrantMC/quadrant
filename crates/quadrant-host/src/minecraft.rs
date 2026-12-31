@@ -43,6 +43,7 @@ use quadrant_core::{
     error::ErrorCode,
 };
 use serde::Serialize;
+use uuid::Uuid;
 
 use crate::{
     config_store::ConfigStore,
@@ -286,6 +287,13 @@ impl Minecraft {
                 Ok((id, session))
             }
         }
+    }
+
+    /// Everybody this computer knows to have played, for taking them out of a
+    /// text that others get to see.
+    pub(crate) fn known_players(&self) -> Vec<(String, Uuid)> {
+        let players = self.kept.everybody().into_iter();
+        players.map(|player| (player.name, player.uuid)).collect()
     }
 
     /// Finds out whether Microsoft and Minecraft still accept the account, with

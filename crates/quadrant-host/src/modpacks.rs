@@ -1,17 +1,16 @@
 //! What the host does with whole modpacks: the ones in the Minecraft folder,
 //! their copies in the cloud and the links that share them.
 
-use std::{path::PathBuf, time::Duration};
+use std::{ffi::OsString, path::PathBuf, time::Duration};
 
 use quadrant_core::{
     Result,
+    entries::EntryKey,
     error::ErrorCode,
     events::HostEvent,
-    install::{
-        import::{PackedModpack, import_modpack, read_export},
-        modpack::{
-            CloudInstall, Replaced, install_modpack, install_synced_modpack, replaced_by_install,
-        },
+    give_up::GiveUp,
+    install::modpack::{
+        CloudInstall, Replaced, install_modpack, install_synced_modpack, replaced_by_install,
     },
     models::{
         CloudLink, InstalledModpack, LocalModpack, ModLoader, NO_VERSION,
@@ -20,18 +19,19 @@ use quadrant_core::{
     modpacks::{
         FREE_MODPACK, PackSummary, apply_modpack,
         edit::{
-            PackChange, backfill_mod_hashes, create_modpack, delete_modpack, set_modpack_sync_date,
-            update_modpack,
+            PackChange, backfill_mod_hashes, create_modpack, delete_modpack, erase_modpack,
+            set_modpack_sync_date, update_modpack,
         },
         export::export_modpack_to,
         get_modpack, get_modpacks, summarize_modpacks,
     },
     ports::EventSink as _,
     providers::get_versions,
+    recently_deleted::{DeletedItem, ModpackPlaces},
 };
 use tokio::time::timeout;
 
-use crate::{QuadrantHost, config_store::ConfigStore};
+use crate::{QuadrantHost, config_store::ConfigStore, entries};
 
 impl QuadrantHost {
     pub async fn get_modpacks(&self, hide_free: bool) -> Result<Vec<LocalModpack>> {
@@ -54,7 +54,9 @@ impl QuadrantHost {
         version: String,
         mod_loader: ModLoader,
     ) -> Result<()> {
-        create_modpack(&self.get_minecraft_folder()?, &name, &version, mod_loader)
+        create_modpack(&self.get_minecraft_folder()?, &name, &version, mod_loader)?;
+        entries::is_new(&self.inner.config_store, &EntryKey::pack(name));
+        Ok(())
     }
 
     pub async fn update_modpack(
@@ -67,9 +69,16 @@ impl QuadrantHost {
         let modpack = name.clone().unwrap_or_else(|| modpack_source.clone());
         #[cfg(feature = "launcher")]
         let instances = self.inner.launcher.running_pack(&modpack_source);
+        let mc_folder = self.get_minecraft_folder()?;
+        let prism = self.inner.prism.instances_dir_for_maintenance()?;
+        let config = &self.inner.config_store;
+        let (from, to) = (EntryKey::pack(&modpack_source), EntryKey::pack(&modpack));
+        let replaced = entries::kept(config, &to);
+        // First, so that whoever sees the new name sees all it had under the old one.
+        entries::give(config, &to, &entries::kept(config, &from));
         let updated = update_modpack(
-            &self.get_minecraft_folder()?,
-            self.inner.prism.instances_dir_for_maintenance()?.as_deref(),
+            &mc_folder,
+            prism.as_deref(),
             &modpack_source,
             PackChange {
                 name,
@@ -78,32 +87,76 @@ impl QuadrantHost {
             },
         );
         // It can also fail after the rename.
-        #[cfg(feature = "launcher")]
         if modpack != modpack_source && self.is_gone(&modpack_source)? {
+            entries::follow(config, &from, Some(&to));
+            #[cfg(feature = "launcher")]
             let launcher = &self.inner.launcher;
+            #[cfg(feature = "launcher")]
             launcher.follow_modpack(&instances, &modpack_source, Some(&modpack));
+        } else if modpack != modpack_source {
+            entries::give(config, &to, &replaced);
         }
         updated?;
         self.inner.pushes.push_change(&modpack).await;
         Ok(())
     }
 
+    /// [`Self::move_modpack_to_deleted`] for whoever offers no way back.
     pub async fn delete_modpack(&self, name: String) -> Result<()> {
-        #[cfg(feature = "launcher")]
-        let instances = self.inner.launcher.running_pack(&name);
-        delete_modpack(
+        self.move_modpack_to_deleted(&name).map(drop)
+    }
+
+    /// Moves a modpack to what was recently deleted, from where
+    /// [`Self::restore_deleted`] brings it back. Its cloud copy stays.
+    pub fn move_modpack_to_deleted(&self, name: &str) -> Result<DeletedItem> {
+        let (config, key) = (&self.inner.config_store, EntryKey::pack(name));
+        let places = ModpackPlaces {
+            #[cfg(feature = "launcher")]
+            instances: self.inner.launcher.running_pack(name),
+            #[cfg(feature = "launcher")]
+            bound: self.inner.launcher.bound_to(name),
+            #[cfg(feature = "launcher")]
+            place: self.inner.launcher.kept_place(name),
+            entry: entries::kept(config, &key),
+            ..ModpackPlaces::default()
+        };
+        let deleted = delete_modpack(
             &self.get_minecraft_folder()?,
             self.inner.prism.instances_dir_for_maintenance()?.as_deref(),
-            &name,
+            name,
+            places.clone(),
+        )?;
+        entries::follow(config, &key, None);
+        #[cfg(feature = "launcher")]
+        let launcher = &self.inner.launcher;
+        #[cfg(feature = "launcher")]
+        launcher.follow_modpack(&places.instances, name, None);
+        Ok(deleted)
+    }
+
+    /// Deletes the modpack that stands for none, which nobody wants back.
+    fn erase_free_modpack(&self) -> Result<()> {
+        #[cfg(feature = "launcher")]
+        let instances = self.inner.launcher.running_pack(FREE_MODPACK);
+        erase_modpack(
+            &self.get_minecraft_folder()?,
+            self.inner.prism.instances_dir_for_maintenance()?.as_deref(),
+            FREE_MODPACK,
         )?;
         #[cfg(feature = "launcher")]
-        self.inner.launcher.follow_modpack(&instances, &name, None);
+        let launcher = &self.inner.launcher;
+        #[cfg(feature = "launcher")]
+        launcher.follow_modpack(&instances, FREE_MODPACK, None);
         Ok(())
     }
 
-    #[cfg(feature = "launcher")]
     fn is_gone(&self, modpack: &str) -> Result<bool> {
-        Ok(!quadrant_core::models::modpack_path(&self.get_minecraft_folder()?, modpack).is_dir())
+        let folder = quadrant_core::models::modpack_path(&self.get_minecraft_folder()?, modpack);
+        let Some(modpacks) = folder.parent().filter(|_| folder.is_dir()) else {
+            return Ok(true);
+        };
+        let names = modpacks.read_dir()?.map(|entry| Ok(entry?.file_name()));
+        Ok(!is_among(&names.collect::<Result<Vec<_>>>()?, modpack))
     }
 
     pub async fn install_modpack(&self, mod_config: InstalledModpack) -> Result<()> {
@@ -162,31 +215,40 @@ impl QuadrantHost {
         let version = newest.map_or_else(|| NO_VERSION.to_string(), |newest| newest.version);
         // Made anew every time, so one that got mods or is for an old version
         // still clears the mods folder. There is none the first time.
-        let _ = self.delete_modpack(FREE_MODPACK.to_string()).await;
+        let _ = self.erase_free_modpack();
         self.create_modpack(FREE_MODPACK.to_string(), version, ModLoader::Unknown)
             .await?;
         self.frontend_apply_modpack(FREE_MODPACK.to_string())
     }
 
+    /// Exports a modpack without what is turned off.
     pub async fn export_modpack_to(&self, modpack: String, destination: PathBuf) -> Result<()> {
+        self.export_modpack_with(modpack, destination, false).await
+    }
+
+    /// [`Self::export_modpack_to`] with or without what is turned off, which
+    /// stays off in the archive. Dropping the future gives up.
+    pub async fn export_modpack_with(
+        &self,
+        modpack: String,
+        destination: PathBuf,
+        with_off: bool,
+    ) -> Result<()> {
         let mc_folder = self.get_minecraft_folder()?;
         let event_sink = self.inner.events.clone();
+        let give_up = GiveUp::default();
+        let _gives_up = give_up.when_dropped();
         tokio::task::spawn_blocking(move || {
-            export_modpack_to(&mc_folder, &modpack, &destination, &event_sink)
+            export_modpack_to(
+                &mc_folder,
+                &modpack,
+                &destination,
+                with_off,
+                &give_up,
+                &event_sink,
+            )
         })
         .await?
-    }
-
-    /// See [`read_export`].
-    pub async fn read_export(&self, archive: PathBuf) -> Result<PackedModpack> {
-        tokio::task::spawn_blocking(move || read_export(&archive)).await?
-    }
-
-    /// Makes a file that [`Self::export_modpack_to`] wrote the new modpack
-    /// `name`.
-    pub async fn import_modpack(&self, archive: PathBuf, name: String) -> Result<()> {
-        let mc_folder = self.get_minecraft_folder()?;
-        tokio::task::spawn_blocking(move || import_modpack(&mc_folder, &archive, &name)).await?
     }
 
     /// Records the file hashes older manifests lack. Hosts run it in the
@@ -217,12 +279,26 @@ impl QuadrantHost {
         )
     }
 
+    /// Shares a modpack without what is turned off.
     pub async fn share_modpack(
         &self,
         modpack_name: String,
     ) -> Result<QuadrantShareSubmissionResponse> {
-        let modpack = require_modpack(&self.inner.config_store, &modpack_name).await?;
+        self.share_modpack_with(&modpack_name, false).await
+    }
+
+    /// [`Self::share_modpack`] with or without what is turned off. Whoever
+    /// installs it has all of it turned on.
+    pub async fn share_modpack_with(
+        &self,
+        modpack_name: &str,
+        with_off: bool,
+    ) -> Result<QuadrantShareSubmissionResponse> {
+        let mut modpack = require_modpack(&self.inner.config_store, modpack_name).await?;
         modpack.ensure_manifest_readable()?;
+        if !with_off {
+            modpack.leave_out_off();
+        }
         self.share_modpack_raw(modpack.into()).await
     }
 
@@ -248,6 +324,12 @@ impl QuadrantHost {
     }
 }
 
+/// Whether one of the folders `names` is the modpack's. Where the case of a name
+/// doesn't count, a modpack that got another one is also found by the old name.
+fn is_among(names: &[OsString], modpack: &str) -> bool {
+    names.iter().any(|name| name == modpack)
+}
+
 /// The named modpack as the listing shows it, or `ModpackMissing`.
 pub(crate) async fn require_modpack(config: &ConfigStore, name: &str) -> Result<LocalModpack> {
     Ok(get_modpack(&config.minecraft_folder()?, name)
@@ -257,6 +339,7 @@ pub(crate) async fn require_modpack(config: &ConfigStore, name: &str) -> Result<
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use crate::testing::{Fixture, Folders, PACK};
     use httpmock::Method::GET;
     use quadrant_core::{models::modpack_path, modpacks::FREE_MODPACK};
@@ -342,6 +425,60 @@ mod tests {
         assert!(!modpack_path(&folders.mc_folder, "pack").exists());
     }
 
+    #[cfg(all(feature = "launcher", not(target_os = "windows")))]
+    #[tokio::test]
+    async fn a_deleted_modpack_comes_back_to_the_instances_that_had_it() {
+        use quadrant_core::launcher::{instance::NewInstance, options::InstanceOptions};
+
+        let folders = Folders::new();
+        let host = folders.host();
+        folders.write_pack(&[]);
+        for name in ["a", "b", "c"] {
+            let new = NewInstance {
+                name: name.to_string(),
+                minecraft_version: "1.21.1".to_string(),
+                loader: None,
+                options: InstanceOptions::default(),
+            };
+            host.launcher().create(new).unwrap();
+        }
+        let applied = |id: &str| host.launcher().get(id).unwrap().modpack;
+        for id in ["a", "b", "c"] {
+            let mods = host.launcher().game_folder(id).unwrap().join("mods");
+            std::fs::create_dir_all(&mods).unwrap();
+            std::fs::write(mods.join("own.jar"), "jar").unwrap();
+            let apply = host.launcher().apply_modpack(id, "pack", false);
+            apply.await.unwrap();
+        }
+        host.launcher().bind_modpack("pack", Some("a")).unwrap();
+
+        let deleted = host.move_modpack_to_deleted("pack").unwrap();
+        assert_eq!(applied("a"), None);
+        host.create_modpack(
+            "pack".to_string(),
+            "1.21.1".to_string(),
+            quadrant_core::models::ModLoader::Fabric,
+        )
+        .await
+        .unwrap();
+        let apply = host.launcher().apply_modpack("b", "pack", false);
+        apply.await.unwrap();
+        host.launcher().erase("c").await.unwrap();
+
+        let name = host.restore_deleted(&deleted.id).await.unwrap();
+        assert_eq!(name, "pack (2)");
+        assert_eq!(applied("a"), Some(name.clone()));
+        assert_eq!(applied("b").as_deref(), Some("pack"));
+        assert_eq!(host.launcher().for_modpack(&name).unwrap().id(), "a");
+        host.launcher().detach_modpack("a").await.unwrap();
+        let own = host
+            .launcher()
+            .game_folder("a")
+            .unwrap()
+            .join("mods/own.jar");
+        assert!(own.is_file());
+    }
+
     /// Before Quadrant knew Prism, the way to use both was to choose an
     /// instance's folder as the Minecraft folder.
     #[cfg(not(target_os = "windows"))]
@@ -370,6 +507,13 @@ mod tests {
     }
 
     #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn a_modpack_whose_name_got_another_case_is_gone_by_the_old_one() {
+        let names = ["Isles", "Other"].map(OsString::from);
+        assert!(is_among(&names, "Isles"));
+        assert!(!is_among(&names, "isles"));
+    }
+
     #[tokio::test]
     async fn renaming_a_modpack_follows_it_in_every_prism_instance() {
         let folders = Folders::new();

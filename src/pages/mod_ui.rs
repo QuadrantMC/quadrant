@@ -12,10 +12,10 @@ use gpui::{
     IntoElement, ParentElement as _, Rems, SharedString, StatefulInteractiveElement as _, Styled,
     StyledImage as _, Window, div, prelude::FluentBuilder as _, px, rems,
 };
-use gpui_component::{Icon, h_flex, spinner::Spinner, v_flex};
+use gpui_component::{Icon, h_flex, v_flex};
 use quadrant_core::{
-    models::{InstalledMod, LocalModpack, ModSource, ModType, UniversalModFile},
-    providers::Project,
+    models::{InstalledMod, LocalModpack, ModSource, ModType},
+    providers::{Project, ReleaseType},
     search::SearchResult,
 };
 
@@ -92,13 +92,6 @@ pub enum Offer {
     Nothing,
     /// To install it, unless its author bars other apps from that.
     Install,
-    Delete,
-    /// To install the newer file an update check found.
-    Update(UniversalModFile),
-    /// To take it for what an unknown file is, which downloads from here.
-    Select {
-        download_url: String,
-    },
 }
 
 /// The main action a card offers.
@@ -106,8 +99,6 @@ pub enum Offer {
 pub enum Primary {
     /// Already in the target modpack; opens the install page to reinstall.
     Installed,
-    /// Installs the newer file an update check found.
-    Update,
     /// Installs straight away into a target the search is for, otherwise opens
     /// the install page.
     Download,
@@ -116,10 +107,7 @@ pub enum Primary {
 /// The buttons a card shows.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct CardActions {
-    pub delete: bool,
     pub primary: Option<Primary>,
-    /// Picks this mod as what an unknown file is.
-    pub select: bool,
     pub open_web: bool,
 }
 
@@ -127,18 +115,14 @@ pub struct CardActions {
 /// installed since the card appeared, which retires its download button.
 pub fn card_actions(card: &ModCard, installed: bool, finished: bool) -> CardActions {
     let ModCard { project, offer, .. } = card;
-    let can_download =
-        project.distributable && !matches!(project.mod_type, ModType::Modpack | ModType::DataPack);
+    let can_download = project.distributable && project.mod_type != ModType::DataPack;
     let primary = match offer {
         Offer::Install if can_download && installed => Some(Primary::Installed),
         Offer::Install if can_download && !finished => Some(Primary::Download),
-        Offer::Update(_) => Some(Primary::Update),
-        Offer::Install | Offer::Nothing | Offer::Delete | Offer::Select { .. } => None,
+        Offer::Install | Offer::Nothing => None,
     };
     CardActions {
-        delete: matches!(offer, Offer::Delete),
         primary,
-        select: matches!(offer, Offer::Select { .. }),
         open_web: !project.url.trim().is_empty(),
     }
 }
@@ -146,9 +130,7 @@ pub fn card_actions(card: &ModCard, installed: bool, finished: bool) -> CardActi
 /// What a press on a card asks its page to do.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum CardPress {
-    Delete,
     Primary(Primary),
-    Select,
     /// A double click on the card, which opens the install page.
     Open,
 }
@@ -257,22 +239,9 @@ fn mod_card<P: 'static>(
         })
     };
     let mut buttons: Vec<AnyElement> = Vec::new();
-    if actions.delete {
-        buttons.push(
-            card_button(
-                ("delete", index),
-                Tone::Destructive,
-                t("delete"),
-                working_icon(MdIcon::Delete, status.running == Some(Running::Delete)),
-            )
-            .on_click(press(CardPress::Delete))
-            .into_any_element(),
-        );
-    }
     if let Some(primary) = actions.primary {
         let (tone, key, icon) = match primary {
             Primary::Installed => (Tone::Neutral, "installed", MdIcon::Check),
-            Primary::Update => (Tone::Positive, "update", MdIcon::FileDownload),
             Primary::Download => (Tone::Positive, "download", MdIcon::FileDownload),
         };
         let (label, icon) = match status.running {
@@ -287,18 +256,6 @@ fn mod_card<P: 'static>(
             button
                 .on_click(press(CardPress::Primary(primary)))
                 .into_any_element(),
-        );
-    }
-    if actions.select {
-        buttons.push(
-            card_button(
-                ("select", index),
-                Tone::Primary,
-                t("select"),
-                working_icon(MdIcon::Check, status.running == Some(Running::Register)),
-            )
-            .on_click(press(CardPress::Select))
-            .into_any_element(),
         );
     }
     if actions.open_web {
@@ -460,18 +417,6 @@ fn button_icon(icon: MdIcon) -> AnyElement {
     Icon::new(icon).size_5().into_any_element()
 }
 
-/// `icon`, or a spinner in its place while what the button starts runs.
-fn working_icon(icon: MdIcon, running: bool) -> AnyElement {
-    if !running {
-        return button_icon(icon);
-    }
-    h_flex()
-        .size_5()
-        .justify_center()
-        .child(Spinner::new())
-        .into_any_element()
-}
-
 /// An `h-8` action on a mod card, the icon after the label.
 fn card_button(
     id: impl Into<ElementId>,
@@ -500,6 +445,18 @@ fn card_icon_button(id: impl Into<ElementId>, icon: MdIcon, cx: &App) -> Button 
         // the icon out of it at a larger UI scale.
         .p_0()
         .child(Icon::new(icon).size_4())
+}
+
+/// Marks a file its author doesn't call finished.
+pub fn release_badge(kind: ReleaseType) -> Option<Div> {
+    let p = theme::palette();
+    let key = match kind {
+        ReleaseType::Release => return None,
+        ReleaseType::Beta => "releaseBeta",
+        ReleaseType::Alpha => "releaseAlpha",
+    };
+    let (fill, text) = (p.curseforge_pill_fill, p.curseforge_pill_text);
+    Some(widgets::badge(t(key), None, fill, text))
 }
 
 /// A mod's icon, or a gradient tile with the name's first letter, which
@@ -567,6 +524,7 @@ pub mod tests {
         ProjectFile {
             id: id.into(),
             name: format!("File {id}"),
+            version: id.into(),
             file_name: format!("{id}.jar"),
             minecraft_versions: Vec::new(),
             loaders: Vec::new(),
@@ -594,7 +552,6 @@ pub mod tests {
         let actions = card_actions(&card, false, false);
         assert_eq!(actions.primary, Some(Primary::Download));
         assert!(actions.open_web);
-        assert!(!actions.delete);
         assert_eq!(
             card_actions(&card, true, false).primary,
             Some(Primary::Installed)
@@ -608,33 +565,19 @@ pub mod tests {
     }
 
     #[test]
-    fn modpacks_and_installed_mods_are_not_downloadable() {
-        let mut pack = result("Pack", ModSource::Modrinth, 0, "");
-        pack.mod_type = ModType::Modpack;
-        let pack = ModCard::new(pack, Offer::Install);
-        assert_eq!(card_actions(&pack, false, false).primary, None);
+    fn data_packs_and_installed_mods_are_not_downloadable() {
+        let primary_of = |mod_type| {
+            let mut pack = result("Pack", ModSource::Modrinth, 0, "");
+            pack.mod_type = mod_type;
+            card_actions(&ModCard::new(pack, Offer::Install), false, false).primary
+        };
+        assert_eq!(primary_of(ModType::DataPack), None);
+        assert_eq!(primary_of(ModType::Modpack), Some(Primary::Download));
 
         let mut installed = result("Lithium", ModSource::Modrinth, 0, "");
         installed.url = String::new();
-        let actions = card_actions(&ModCard::new(installed, Offer::Delete), false, false);
+        let actions = card_actions(&ModCard::new(installed, Offer::Nothing), false, false);
         assert_eq!(actions.primary, None);
-        assert!(actions.delete);
         assert!(!actions.open_web);
-    }
-
-    #[test]
-    fn an_update_check_result_offers_the_update() {
-        let iris = result("Iris", ModSource::Modrinth, 0, "");
-        let update = Offer::Update(UniversalModFile {
-            id: None,
-            file_name: "iris-2.jar".into(),
-            download_url: "https://cdn.modrinth.com/iris-2.jar".into(),
-            sha1: String::new(),
-            sha512: None,
-            size: 0,
-        });
-        let actions = card_actions(&ModCard::new(iris, update), false, false);
-        assert_eq!(actions.primary, Some(Primary::Update));
-        assert!(!actions.delete);
     }
 }

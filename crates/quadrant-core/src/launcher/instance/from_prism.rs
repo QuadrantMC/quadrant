@@ -10,14 +10,16 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Utc};
 
 use super::{
-    Instance, InstanceLoader, Instances, LoaderVersion, MAX_NAME, NewInstance,
-    folders::{Links, Tree},
-    is_about_the_past,
+    Instance, InstanceLoader, Instances, LoaderVersion, MAX_NAME, NewInstance, folders::Leftover,
 };
 use crate::{
     Result,
+    archive::unpack_prism_instance,
     error::ErrorCode,
+    export_parts::is_about_the_past,
+    fs::tree::{Links, Tree},
     game_dir::GameDir,
+    give_up::GiveUp,
     launcher::options::InstanceOptions,
     models::GameWindow,
     prism::{self, components::Parts, config::ini_value},
@@ -186,6 +188,13 @@ fn has_files(folder: &Path) -> bool {
     std::fs::read_dir(folder).is_ok_and(|mut files| files.next().is_some())
 }
 
+/// An instance of Prism Launcher that was in an archive. Its files are there for
+/// as long as this is kept.
+pub struct UnpackedGame {
+    pub game: PrismGame,
+    _folder: Leftover,
+}
+
 impl Instance {
     /// The folder's name of the Prism Launcher instance it is a copy of.
     pub fn prism_instance(&self) -> Option<&str> {
@@ -194,6 +203,22 @@ impl Instance {
 }
 
 impl Instances {
+    /// Unpacks the instance that somebody exported from Prism Launcher to
+    /// `archive`. This can take a while.
+    pub fn unpack_prism(
+        &self,
+        archive: &Path,
+        mc_folder: &Path,
+        give_up: &GiveUp,
+    ) -> Result<UnpackedGame> {
+        let folder = self.lock()?.hidden_folder()?;
+        let unpacked = unpack_prism_instance(archive, &folder.folder, give_up)?;
+        Ok(UnpackedGame {
+            game: PrismGame::read(&unpacked, mc_folder)?.from_elsewhere(),
+            _folder: folder,
+        })
+    }
+
     /// Makes an instance that is a copy of `game`, which stays as it is.
     /// `copied` hears of the size of each file that was copied, and gives the
     /// import up by failing. This can take a while.
@@ -207,7 +232,7 @@ impl Instances {
         instance.last_played = game.last_played;
         instance.seconds_played = game.seconds_played;
 
-        let partial = self.hidden_folder(&self.lock()?)?;
+        let partial = self.lock()?.hidden_folder()?;
         let to = GameDir::instance(&partial.folder);
         std::fs::create_dir_all(to.root())?;
         game.with_tree(|tree| tree.map_or(Ok(()), |tree| tree.copy(to.root(), copied)))?;
@@ -347,7 +372,7 @@ mod tests {
         };
         assert_eq!(made.options, expected);
 
-        let copy = folders.instances.duplicate(made.id(), "b").unwrap();
+        let copy = folders.instances.duplicate(made.id(), "b", true).unwrap();
         assert_eq!(copy.prism_instance(), None);
     }
 
@@ -544,7 +569,7 @@ mod tests {
 
             let game = PrismGame::read(&folders.prism().join("a"), &mc_folder).unwrap();
             let made = folders.instances.import(&game, &mut |_| Ok(())).unwrap();
-            let copy = folders.instances.duplicate(made.id(), "c").unwrap();
+            let copy = folders.instances.duplicate(made.id(), "c", true).unwrap();
             for id in [made.id(), copy.id()] {
                 let game_dir = folders.instances.game_dir(id).unwrap();
                 assert_eq!(game_dir.applied_pack(&mc_folder).as_deref(), Some("Alpha"));

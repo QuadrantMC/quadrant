@@ -33,9 +33,11 @@ uuid = { workspace = true, optional = true }
 [target.'cfg(target_os = "linux")'.dependencies]
 log = { workspace = true }
 # The version and runtime of the app's; the KRunner service.
-zbus = { version = "5", default-features = false, features = ["async-io"] }
+zbus = { workspace = true }
 
 [dev-dependencies]
+httpmock = { workspace = true }
+quadrant-core = { path = "../quadrant-core", features = ["test-support"] }
 quadrant-host = { path = "../quadrant-host", features = ["test-support"] }
 tempfile = { workspace = true }
 zip = { workspace = true }

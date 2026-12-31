@@ -1,51 +1,45 @@
 //! The commands that the user has run before the game starts and after it ended.
 
-use std::{
-    path::{Path, PathBuf},
-    process::Stdio,
-};
+use std::{path::PathBuf, process::Stdio};
 
 use anyhow::Context as _;
 use quadrant_core::{
     Result,
-    launcher::{instance::Instance, options::StartOptions},
-    models::LogLevel,
+    launcher::command::{GameCommand, Variables},
+    models::{EnvVar, LogLevel},
 };
 use tokio::process::Command;
 
 use super::{output::Lines, process::on_its_own};
 
-/// What the commands learn of the instance, under the names that other
-/// launchers have for it, so that the same scripts work.
+/// What the commands learn of the game, which is what it learns itself.
 pub(super) struct Hooks {
-    variables: Vec<(&'static str, String)>,
+    variables: Variables,
+    /// What the user set for the game.
+    env: Vec<EnvVar>,
     folder: PathBuf,
 }
 
 impl Hooks {
-    /// `folder` is the instance's, and `java` the program that runs its game.
-    pub(super) fn new(instance: &Instance, folder: &Path, game_folder: &Path, java: &Path) -> Self {
-        let text = |path: &Path| path.to_string_lossy().into_owned();
+    pub(super) fn new(command: &GameCommand, env: &[EnvVar]) -> Self {
         Self {
-            variables: vec![
-                ("INST_NAME", instance.name.clone()),
-                ("INST_ID", instance.id().to_string()),
-                ("INST_DIR", text(folder)),
-                ("INST_MC_DIR", text(game_folder)),
-                ("INST_JAVA", text(java)),
-            ],
-            folder: game_folder.to_path_buf(),
+            variables: command.variables.clone(),
+            env: env.to_vec(),
+            folder: command.folder.clone(),
         }
     }
 
-    /// Runs `line` in the game's folder and waits for it. Returns its exit
-    /// code, or `None` when a signal ended it. Dropping the future ends it.
+    /// Runs `line` in the game's folder and waits for it. It gets `more`
+    /// besides what all commands do. Returns its exit code, or `None` when a
+    /// signal ended it. Dropping the future ends it.
     pub(super) async fn run(
         &self,
         line: &[String],
-        options: &StartOptions,
+        more: Vec<(&str, String)>,
         lines: &Lines,
     ) -> Result<Option<i32>> {
+        let variables = self.variables.with(more);
+        let line = variables.fill_command(line, &self.env);
         let Some((program, arguments)) = line.split_first() else {
             return Ok(Some(0));
         };
@@ -56,11 +50,11 @@ impl Hooks {
         on_its_own(&mut command);
         command
             .args(arguments)
-            .envs(self.variables.iter().map(|(name, value)| (name, value)))
             .envs(
-                options
-                    .env
+                variables
+                    .all()
                     .iter()
+                    .chain(&self.env)
                     .map(|variable| (&variable.name, &variable.value)),
             )
             .current_dir(&self.folder)

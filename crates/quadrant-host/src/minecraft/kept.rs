@@ -129,11 +129,26 @@ struct State {
     /// throw away something newer.
     changes: u64,
     sessions: HashMap<ConnectionId, Held>,
+    /// Every player that was heard of since the sign-in, also of a connection
+    /// that is gone or refused by now.
+    heard_of: HashMap<Uuid, String>,
     /// The revision of the envelope that a stored key was last seen to open.
     key_fits: HashMap<ConnectionId, i64>,
     /// Whose the API last said that each connection is. Those that are gone
     /// stay, for [`Kept::named`].
     named: HashMap<ConnectionId, Uuid>,
+}
+
+impl State {
+    /// Forgets the account that was signed in.
+    fn start_over(&mut self) {
+        self.sign_in += 1;
+        self.changes += 1;
+        self.sessions.clear();
+        self.heard_of.clear();
+        self.key_fits.clear();
+        self.named.clear();
+    }
 }
 
 impl Kept {
@@ -172,6 +187,11 @@ impl Kept {
     /// `connections` are all there are.
     pub(super) fn follow(&self, changes: u64, connections: &[Connection]) {
         let mut state = self.state();
+        state.heard_of.extend(
+            connections
+                .iter()
+                .filter_map(|connection| Some((connection.uuid?, connection.name.clone()?))),
+        );
         if state.changes != changes {
             return;
         }
@@ -209,11 +229,7 @@ impl Kept {
     /// What is under way for it keeps nothing afterwards.
     pub(super) fn forget_account(&self) -> quadrant_core::Result<()> {
         let mut state = self.state();
-        state.sign_in += 1;
-        state.changes += 1;
-        state.sessions.clear();
-        state.key_fits.clear();
-        state.named.clear();
+        state.start_over();
         let mut forgotten = Ok(());
         for id in self.known() {
             let deleted =
@@ -242,6 +258,7 @@ impl Kept {
             at: Utc::now(),
         };
         self.keep_player(connection.id, &verified);
+        state.heard_of.insert(verified.uuid, verified.name);
         let held = Held {
             session,
             connected_at: connection.connected_at,
@@ -302,6 +319,17 @@ impl Kept {
             })
         });
         proven.collect()
+    }
+
+    /// Everybody that is known here, whether or not they may play.
+    pub(super) fn everybody(&self) -> Vec<Profile> {
+        let state = self.state();
+        let stored = self.known().into_iter();
+        let stored = stored.filter_map(|id| self.stored_player(id));
+        let stored = stored.map(|player| (player.uuid, player.name));
+        let heard_of = state.heard_of.clone().into_iter();
+        let players = stored.chain(heard_of);
+        players.map(|(uuid, name)| Profile { uuid, name }).collect()
     }
 
     /// Whose the last session of a connection was.
@@ -476,11 +504,7 @@ impl Kept {
             && login != state.login
         {
             state.login = login;
-            state.sign_in += 1;
-            state.changes += 1;
-            state.sessions.clear();
-            state.key_fits.clear();
-            state.named.clear();
+            state.start_over();
         }
         state
     }

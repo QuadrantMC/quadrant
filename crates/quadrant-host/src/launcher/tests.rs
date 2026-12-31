@@ -1,5 +1,8 @@
 //! Whole games, with a script for Java and a stand-in for Mojang.
 
+mod files;
+mod logs;
+
 use std::{fs, os::unix::fs::PermissionsExt as _, time::Duration};
 
 use httpmock::prelude::*;
@@ -7,14 +10,15 @@ use quadrant_core::{
     account::minecraft::{MinecraftError, Protection, skins::Skins},
     error::user_facing,
     events::{GameEnd, HostEvent, PlayingAs},
+    give_up::GiveUp,
     launcher::{files::Check, sources::Sources},
-    models::{EnvVar, InstalledMod, JavaChoice, ModType},
+    models::{EnvVar, InstalledMod, JavaChoice, ModType, QuickPlay},
 };
 use serde_json::json;
 use sha1::{Digest as _, Sha1};
 use tokio::sync::broadcast;
 
-use super::*;
+use super::{gate::FeaturesOf, *};
 use crate::{
     QuadrantHost,
     launcher::slot::Slot,
@@ -22,12 +26,21 @@ use crate::{
     testing::{FakeMinecraft, Fixture, Folders, JEB, NOTCH, PACK, next_event, uuid},
 };
 
+mod starts;
+
+fn demo() -> PlayOptions {
+    PlayOptions {
+        demo: true,
+        ..Default::default()
+    }
+}
+
 /// Answers as a Java does when it is asked, and else plays the game, in the way
 /// that `$PLAY` says.
 const JAVA: &str = r#"#!/bin/sh
 case "$*" in *-XshowSettings*) echo ' java.version = 21.0.5' >&2; exit 0;; esac
 echo "arguments: $*"
-echo "variables: $PLAY $QUADRANT_TEST_LEAK"
+echo "variables: $PLAY $QUADRANT_TEST_LEAK$JAVA_OPTIONS"
 echo "trouble" >&2
 mkdir -p logs; echo log >logs/latest.log
 case "$PLAY" in
@@ -205,13 +218,6 @@ fn launcher(folders: &Folders, base: &str, events: Events, minecraft: Arc<Minecr
     )
 }
 
-fn demo() -> PlayOptions {
-    PlayOptions {
-        demo: true,
-        ..PlayOptions::default()
-    }
-}
-
 fn printed(launcher: &Launcher) -> String {
     let lines = launcher.log("a").unwrap().into_iter();
     lines.map(|line| line.text + "\n").collect()
@@ -226,7 +232,10 @@ fn code<T>(result: Result<T, impl Into<anyhow::Error>>) -> String {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_game_is_installed_played_and_counted() {
-    unsafe { std::env::set_var("QUADRANT_TEST_LEAK", "leaked") };
+    unsafe {
+        std::env::set_var("QUADRANT_TEST_LEAK", "leaked");
+        std::env::set_var("JAVA_OPTIONS", "leaked");
+    }
     let mut games = Games::new();
     games
         .launcher
@@ -262,6 +271,9 @@ async fn a_game_is_installed_played_and_counted() {
         "{text}"
     );
     assert!(!text.contains("leaked"), "{text}");
+    let left_out = text.find("has set for Java: ").map(|at| &text[at..]);
+    let left_out = left_out.and_then(|rest| rest.lines().next()).unwrap();
+    assert!(left_out.contains("JAVA_OPTIONS"), "{text}");
     // Another process reads the same out of the file.
     assert_eq!(printed(&games.other().launcher), text);
 
@@ -277,7 +289,12 @@ async fn what_happens_is_told_in_order() {
     games.demo().await.unwrap();
     games.launcher.over("a").await;
     tokio::time::sleep(Duration::from_millis(50)).await;
-    assert_eq!(games.told(), ["installing", "started", "printed", "ended"]);
+    let told = games.told();
+    // A computer with variables for Java has a line about them first.
+    let is_in_order = told.starts_with(&["installing"])
+        && told.ends_with(&["started", "printed", "ended"])
+        && told.len() <= 5;
+    assert!(is_in_order, "{told:?}");
     games.launcher.install("a", Check::Full).await.unwrap();
     assert_eq!(games.told(), ["installing", "not installing"]);
 }
@@ -338,6 +355,22 @@ async fn a_failed_command_before_the_game_keeps_it_from_starting() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_modpack_is_left_alone_while_its_game_runs() {
+    let mut games = Games::new();
+    let applied = games.launcher.apply_modpack("a", PACK, false).await;
+    applied.unwrap();
+    games.launcher.require_stopped(PACK).unwrap();
+    games.does("wait");
+    games.demo().await.unwrap();
+    games.until_printed("ready").await;
+    let refused = games.launcher.require_stopped(PACK);
+    assert_eq!(code(refused), "errorInstanceRunning");
+    games.launcher.stop("a", Stop::Politely).await.unwrap();
+    games.end().await;
+    games.launcher.require_stopped(PACK).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_instance_does_one_thing_at_a_time_and_is_stopped() {
     let mut games = Games::new();
     games.does("wait");
@@ -347,8 +380,11 @@ async fn an_instance_does_one_thing_at_a_time_and_is_stopped() {
     let busy = "errorInstanceRunning";
     for launcher in [&games.launcher, &games.other().launcher] {
         assert_eq!(code(launcher.play("a", demo()).await), busy);
-        assert_eq!(code(launcher.delete("a").await), busy);
-        assert_eq!(code(launcher.duplicate("a", "b".to_string()).await), busy);
+        assert_eq!(code(launcher.erase("a").await), busy);
+        assert_eq!(
+            code(launcher.duplicate("a", "b".to_string(), true).await),
+            busy
+        );
         assert_eq!(code(launcher.apply_modpack("a", PACK, false).await), busy);
     }
 
@@ -368,8 +404,27 @@ async fn an_instance_does_one_thing_at_a_time_and_is_stopped() {
     asked.await.unwrap().unwrap();
     assert_eq!(games.end().await.exit_code, None);
 
-    games.launcher.delete("a").await.unwrap();
+    games.launcher.erase("a").await.unwrap();
     assert_eq!(code(games.launcher.get("a")), "errorInstanceMissing");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_mods_of_a_modpack_that_is_played_stay_as_they_are() {
+    let mut games = Games::new();
+    games.folders.write_pack(&[] as &[InstalledMod]);
+    let launcher = games.launcher.clone();
+    launcher.apply_modpack("a", PACK, false).await.unwrap();
+    launcher.require_stopped(PACK).unwrap();
+
+    games.does("wait");
+    games.demo().await.unwrap();
+    games.until_printed("ready").await;
+    assert_eq!(code(launcher.require_stopped(PACK)), "errorInstanceRunning");
+    launcher.require_stopped("another").unwrap();
+
+    launcher.stop("a", Stop::Politely).await.unwrap();
+    games.end().await;
+    launcher.require_stopped(PACK).unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -515,6 +570,18 @@ async fn only_the_game_itself_gets_the_access_token() {
     let files = run.map(|file| fs::read_to_string(file.unwrap().path()).unwrap());
     let kept = files.collect::<String>() + &printed(&games.launcher) + &told;
     assert!(!kept.contains(&token), "{kept}");
+
+    // Nor do those who get to read a shared log hear who played.
+    let own = games.launcher.game_folder("a").unwrap().join("logs");
+    let uuid = games.minecraft.known_players()[0].1;
+    fs::write(
+        own.join("old.log"),
+        format!("{name} is {uuid}, or {}", uuid.simple()),
+    )
+    .unwrap();
+    let preview = games.launcher.preview_share("a", "old.log", true).await;
+    let preview = preview.unwrap();
+    assert_eq!(preview.text(), "<player> is <player id>, or <player id>\n");
 
     // The session is only in memory, so after a restart it takes the network.
     fake.cloud().microsoft_down = true;
@@ -748,7 +815,9 @@ async fn a_rollback_waits_for_the_game_that_runs() {
     let hidden = release(&games);
     assert!(!hidden.is_shown());
     let granted = ["launcher".to_string()];
-    hidden.keep_answer(None, 0, &granted, || true).unwrap();
+    hidden
+        .keep_answer(FeaturesOf::Account, None, 0, &granted, || true)
+        .unwrap();
     games.launcher = release(&games);
     assert!(games.launcher.is_shown());
     games.demo().await.unwrap();
@@ -762,7 +831,7 @@ async fn a_rollback_waits_for_the_game_that_runs() {
     assert!(next.is_shown());
 
     next.stop("a", Stop::Politely).await.unwrap();
-    let hidden = |event: &HostEvent| *event == HostEvent::LauncherShown(false);
+    let hidden = |event: &HostEvent| *event == HostEvent::LauncherShown(LauncherAccess::Hidden);
     next_event(&mut games.events, hidden).await;
     next_event(&mut games.events, hidden).await;
     assert!(!games.launcher.is_shown() && !next.is_shown());
@@ -773,6 +842,52 @@ async fn a_rollback_waits_for_the_game_that_runs() {
     games.launcher.stop("a", Stop::ByForce).await.unwrap();
     next_event(&mut games.events, hidden).await;
     assert!(!games.launcher.is_shown());
+}
+
+/// Everybody has it, and nobody is signed in.
+#[tokio::test(flavor = "multi_thread")]
+async fn without_a_quadrant_id_nothing_starts_or_is_made() {
+    let mut games = Games::new();
+    games.does("wait");
+    games.demo().await.unwrap();
+    games.until_printed("ready").await;
+    let all = ["launcher".to_string()];
+    release(&games)
+        .keep_answer(FeaturesOf::All, None, 0, &all, || true)
+        .unwrap();
+    let launcher = release(&games);
+    assert_eq!(launcher.access(), LauncherAccess::NeedsQuadrantId);
+
+    let needs_one = |refused: anyhow::Error| {
+        assert_eq!(user_facing(refused).to_string(), "errorQuadrantIdNeeded");
+    };
+    for options in [demo(), PlayOptions::default()] {
+        needs_one(launcher.play("a", options).await.unwrap_err().into());
+    }
+    let installed = launcher.install("a", Check::Full).await;
+    needs_one(installed.unwrap_err().into());
+    needs_one(launcher.create(games.instance("quick")).unwrap_err());
+    needs_one(launcher.duplicate("a", "b".into(), true).await.unwrap_err());
+    let nowhere = PathBuf::from("nowhere");
+    let give_up = GiveUp::default();
+    let refused = launcher.import_prism(vec!["a".into()], give_up.clone());
+    needs_one(refused.await.unwrap_err());
+    let refused = launcher.import_prism_archive(nowhere.clone(), give_up.clone());
+    needs_one(refused.await.unwrap_err());
+    let refused = launcher.import_prism_folder(nowhere, give_up);
+    needs_one(refused.await.unwrap_err());
+
+    // What is there can still be seen, stopped, changed and deleted.
+    assert_eq!(launcher.list().unwrap().instances.len(), 1);
+    assert!(!launcher.log("a").unwrap().is_empty());
+    launcher.stop("a", Stop::Politely).await.unwrap();
+    games.end().await;
+    assert_eq!(launcher.access(), LauncherAccess::NeedsQuadrantId);
+    assert!(launcher.worlds("a").unwrap().is_empty());
+    launcher
+        .edit("a", |instance| instance.name = "Isles".into())
+        .unwrap();
+    launcher.erase("a").await.unwrap();
 }
 
 /// From the button on, before there is a game or a download to see.
@@ -844,7 +959,7 @@ async fn signed_out_it_goes_when_the_other_process_is_done() {
         app.stop_background_workers().await.unwrap();
         assert!(app.shows_launcher());
         drop(install);
-        let hidden = |event: &HostEvent| *event == HostEvent::LauncherShown(false);
+        let hidden = |event: &HostEvent| *event == HostEvent::LauncherShown(LauncherAccess::Hidden);
         next_event(&mut events, hidden).await;
         assert!(!app.shows_launcher());
     };

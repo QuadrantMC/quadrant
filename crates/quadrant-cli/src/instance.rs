@@ -2,12 +2,15 @@
 
 mod choices;
 mod export;
+mod folder;
+mod logs;
+mod performance;
 mod play;
 mod show;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use anyhow::{Result, bail};
+use anyhow::{Result, anyhow, bail};
 use clap::{Args, Subcommand};
 use quadrant_core::{
     launcher::{
@@ -20,12 +23,14 @@ use quadrant_core::{
         platform::Platform,
     },
     models::ModLoader,
+    settings,
 };
-use quadrant_host::launcher::{Launcher, Stop};
+use quadrant_host::launcher::{AppStart, GiveUp, Launcher, Place, Profiler, Stop};
 use serde_json::json;
 
 use crate::{
     Ctx, args,
+    deleted::way_back,
     minecraft::find_player,
     output::{Report, confirm, table},
 };
@@ -43,7 +48,7 @@ pub enum InstanceCommand {
     Set(Box<SetArgs>),
     /// Copy an instance with its worlds and mods.
     Duplicate { instance: String, name: String },
-    /// Delete an instance with its worlds.
+    /// Delete an instance with its worlds. It can be put back for 30 days.
     Delete {
         instance: String,
         /// Don't ask for confirmation.
@@ -52,6 +57,9 @@ pub enum InstanceCommand {
     },
     /// Export an instance as a zip archive that Prism Launcher imports.
     Export(export::ExportArgs),
+    /// Make an instance of one that was exported from Prism Launcher, or of the
+    /// folder of one.
+    Import { path: PathBuf },
     /// List the Minecraft versions that can be played.
     Versions {
         /// Snapshots and the old alphas and betas too.
@@ -80,6 +88,24 @@ pub enum InstanceCommand {
     },
     /// Play an instance. Prints the game's log until it ends.
     Play(play::PlayArgs),
+    /// Print where the instances are, or move them all to another folder.
+    Folder(folder::FolderArgs),
+    /// List the recordings that `play --record` made of an instance.
+    Recordings { instance: String },
+    /// Open VisualVM or JProfiler on an instance's running game. The settings
+    /// `launcherVisualvm` and `launcherJprofiler` say where they are.
+    Profile {
+        instance: String,
+        #[arg(value_parser = performance::profiler)]
+        with: Profiler,
+    },
+    /// Make a shortcut that plays an instance in the app.
+    Shortcut {
+        instance: String,
+        /// Among the system's programs instead of on the desktop.
+        #[arg(long)]
+        menu: bool,
+    },
     /// Always play a modpack with this instance. It gets the modpack when that
     /// is played.
     Bind { modpack: String, instance: String },
@@ -92,16 +118,24 @@ pub enum InstanceCommand {
         #[arg(long)]
         force: bool,
     },
-    /// Print what the last game of an instance printed.
-    Logs {
+    /// Print the log of an instance's last game, or of an older one.
+    Logs(logs::LogsArgs),
+    /// Say why an instance's game crashed, as far as its log and its crash
+    /// report tell.
+    Crash {
         instance: String,
-        /// Only this many lines from the end.
-        #[arg(long, short = 'n', value_name = "N")]
-        lines: Option<usize>,
-        /// Print the instance's folder instead, where the game's own logs are
-        /// in `logs` and `crash-reports`.
-        #[arg(long)]
-        folder: bool,
+        /// This log or crash report, by its name in `instance logs --list`.
+        #[arg(long, value_name = "NAME")]
+        run: Option<String>,
+    },
+    /// Put a log on mclo.gs, a free site for Minecraft logs, and print the link.
+    ShareLog(logs::ShareArgs),
+    /// List the logs that were shared from this computer.
+    SharedLogs,
+    /// Delete a shared log from mclo.gs.
+    UnshareLog {
+        /// Its link or the end of that.
+        log: String,
     },
 }
 
@@ -165,7 +199,7 @@ pub async fn run(command: InstanceCommand, ctx: &Ctx) -> Result<Report> {
         InstanceCommand::Set(args) => set(*args, ctx).await,
         InstanceCommand::Duplicate { instance, name } => {
             let id = find(launcher, &instance)?;
-            let copy = launcher.duplicate(&id, name).await?;
+            let copy = launcher.duplicate(&id, name, true).await?;
             shown(ctx, copy.id())
         }
         InstanceCommand::Delete { instance, yes } => {
@@ -176,10 +210,13 @@ pub async fn run(command: InstanceCommand, ctx: &Ctx) -> Result<Report> {
                 show::losses(&folder)
             );
             confirm(&question, yes)?;
-            launcher.delete(&id).await?;
-            Ok(Report::message(format!("Deleted {id}.")))
+            let deleted = launcher.move_to_deleted(&id).await?;
+            Report::new(&deleted, |deleted| {
+                format!("Deleted {id}. {}", way_back(deleted))
+            })
         }
         InstanceCommand::Export(args) => export::run(args, ctx).await,
+        InstanceCommand::Import { path } => import(&path, ctx).await,
         InstanceCommand::Versions { all } => versions(launcher, all).await,
         InstanceCommand::Loaders { minecraft, loader } => {
             list_loaders(ctx, &minecraft, loader).await
@@ -193,6 +230,19 @@ pub async fn run(command: InstanceCommand, ctx: &Ctx) -> Result<Report> {
             Ok(Report::message(format!("{id} is ready to play.")))
         }
         InstanceCommand::Play(args) => play::run(args, ctx).await,
+        InstanceCommand::Folder(args) => folder::run(args, ctx).await,
+        InstanceCommand::Recordings { instance } => {
+            performance::recordings(launcher, &find(launcher, &instance)?)
+        }
+        InstanceCommand::Profile { instance, with } => {
+            performance::profile(launcher, &find(launcher, &instance)?, with).await
+        }
+        InstanceCommand::Shortcut { instance, menu } => {
+            let place = if menu { Place::Menu } else { Place::Desktop };
+            let app = app_start(ctx)?;
+            let path = launcher.make_shortcut(&find(launcher, &instance)?, None, place, app)?;
+            Report::new(&path, |path| format!("The shortcut is {}.", path.display()))
+        }
         InstanceCommand::Bind { modpack, instance } => {
             let id = find(launcher, &instance)?;
             launcher.bind_modpack(&modpack, Some(&id))?;
@@ -210,29 +260,61 @@ pub async fn run(command: InstanceCommand, ctx: &Ctx) -> Result<Report> {
             launcher.stop(&id, how).await?;
             Ok(Report::message(format!("{id} doesn't run.")))
         }
-        InstanceCommand::Logs {
-            instance,
-            lines,
-            folder,
-        } => {
-            let id = find(launcher, &instance)?;
-            if folder {
-                let folder = launcher.game_folder(&id)?;
-                return Report::new(&folder, |folder| folder.display().to_string());
-            }
-            let mut log = launcher.log(&id)?;
-            let extra = log.len().saturating_sub(lines.unwrap_or(usize::MAX));
-            log.drain(..extra);
-            Report::new(&log, |log| {
-                let lines: Vec<_> = log.iter().map(show::indented).collect();
-                lines.join("\n")
-            })
+        InstanceCommand::Logs(args) => logs::print(args, launcher).await,
+        InstanceCommand::Crash { instance, run } => logs::crash(&instance, run, launcher).await,
+        InstanceCommand::ShareLog(args) => logs::share(args, ctx).await,
+        InstanceCommand::SharedLogs => logs::shared(launcher),
+        InstanceCommand::UnshareLog { log } => logs::unshare(&log, launcher).await,
+    }
+}
+
+async fn import(path: &Path, ctx: &Ctx) -> Result<Report> {
+    let launcher = ctx.host.launcher();
+    let path = std::path::absolute(path)?;
+    let give_up = GiveUp::default();
+    let made = {
+        let _progress = ctx.out.track_progress(&ctx.host);
+        if path.is_dir() {
+            let import = launcher.import_prism_folder(path, give_up.clone());
+            until_given_up(import, &give_up).await?
+        } else {
+            let import = launcher.import_prism_archive(path, give_up.clone());
+            until_given_up(import, &give_up).await?
+        }
+    };
+    shown(ctx, made.id())
+}
+
+/// What comes of `work`, which Ctrl+C gives up. It deletes what it has written
+/// so far.
+async fn until_given_up<T>(work: impl Future<Output = Result<T>>, give_up: &GiveUp) -> Result<T> {
+    tokio::pin!(work);
+    tokio::select! {
+        done = &mut work => done,
+        _ = tokio::signal::ctrl_c() => {
+            give_up.now();
+            // It can have been too late for that.
+            work.await.or_else(|_| bail!("Cancelled."))
         }
     }
 }
 
+/// The app beside this command, or where one noted itself at its last start.
+fn app_start(ctx: &Ctx) -> Result<AppStart> {
+    let app = format!("quadrant_next{}", std::env::consts::EXE_SUFFIX);
+    let beside = std::env::current_exe()?.with_file_name(app);
+    let known = ctx.host.setting(&settings::APP_PATHS)?;
+    let noted = known.get("quadrant").and_then(|path| path.as_str());
+    let program = [Some(beside), noted.map(PathBuf::from)]
+        .into_iter()
+        .flatten()
+        .find(|program| program.is_file())
+        .ok_or_else(|| anyhow!("the Quadrant app wasn't found; start it once first"))?;
+    AppStart::new(program, &ctx.host)
+}
+
 /// The id of the instance that `named` is the id or the name of.
-fn find(launcher: &Launcher, named: &str) -> Result<String> {
+pub fn find(launcher: &Launcher, named: &str) -> Result<String> {
     let list = launcher.list()?;
     // Not by whether its folder is there: Windows and macOS find that in any
     // case, and an id is compared exactly everywhere else.
@@ -277,22 +359,20 @@ async fn create(args: CreateArgs, ctx: &Ctx) -> Result<Report> {
         (Some(_), _) => "-".to_string(),
         (None, wanted) => minecraft_version(launcher, wanted.as_deref()).await?,
     };
-    let instance = launcher.create(NewInstance {
+    let new = NewInstance {
         name: args.name,
         minecraft_version,
         loader: args.loader.new_loader()?,
         options,
-    })?;
+    };
     let take_game = args.for_modpack.is_some();
-    if let Some(modpack) = args.for_modpack.or(args.modpack) {
-        let applied = launcher
-            .apply_modpack(instance.id(), &modpack, take_game)
-            .await;
-        if let Err(error) = applied {
-            launcher.delete(instance.id()).await?;
-            return Err(error);
+    let instance = match args.for_modpack.or(args.modpack) {
+        Some(modpack) => {
+            let made = launcher.create_with_modpack(new, &modpack, take_game);
+            made.await?
         }
-    }
+        None => launcher.create(new)?,
+    };
     shown(ctx, instance.id())
 }
 

@@ -17,6 +17,7 @@ use crate::{
     jar::is_jar,
     models::{InstalledMod, ModSource, ModType},
     modpacks::edit::register_mod,
+    on_off::find_file,
     pack_dir::PackDir,
     ports::SecretStore,
     unknown_mods::{is_uploadable_name, name_in_pack, upload_blocker},
@@ -98,7 +99,7 @@ pub enum UploadOutcome {
 /// Sending can take far longer than the shared client's read timeout allows,
 /// so uploads get a client without one and a deadline sized to the file.
 static UPLOAD_HTTP_CLIENT: Lazy<reqwest::Client> = Lazy::new(|| {
-    crate::http::client_builder_without_read_timeout()
+    crate::http::client_builder()
         .build()
         .expect("failed to build the upload HTTP client")
 });
@@ -363,7 +364,8 @@ impl<S: SecretStore> AccountClient<S> {
         let mods = pack.manifest()?.map_or_else(Vec::new, |pack| pack.mods);
 
         log::info!("Uploading {file_name} from modpack \"{modpack}\"");
-        let jar = read_jar(pack.path().join(file_name), file_name.to_string()).await?;
+        let file = find_file(&pack.path(), file_name).ok_or(ErrorCode::UploadRejected)?;
+        let jar = read_jar(file.path, file_name.to_string()).await?;
         // A new build saved over an uploaded file takes that entry's place.
         if mods.iter().any(|entry| {
             download_file_name(&entry.download_url).as_deref() == Some(file_name)
@@ -581,6 +583,34 @@ mod tests {
             .await
             .unwrap();
         assert!(unknown.files.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_jar_that_is_off_is_uploaded_under_its_own_name_and_stays_off() {
+        let server = Api::start();
+        mock_uploads(&server, (0, 0), 52428800);
+        let put = server.mock(|when, then| {
+            when.method(PUT).query_param("file_name", FILE_NAME);
+            then.status(201).json_body(upload_json(&server));
+        });
+        let pack = pack_with_jar();
+        let folder = modpack_path(&pack.mc_folder, "alpha");
+        let off = folder.join(format!("{FILE_NAME}.disabled"));
+        std::fs::rename(folder.join(FILE_NAME), &off).unwrap();
+        let unknown = list_unknown_mods(&pack.mc_folder, "alpha", false, false)
+            .await
+            .unwrap();
+        assert_eq!(unknown.files[0].file_name, FILE_NAME);
+        assert!(unknown.files[0].is_off);
+
+        pack.upload(&MemorySecrets::signed_in(), false)
+            .await
+            .unwrap();
+
+        put.assert();
+        assert!(off.is_file());
+        assert!(!pack.has_unknown_mods().await);
+        assert_eq!(pack.manifest().mods[0].id, jar_sha512());
     }
 
     #[tokio::test]

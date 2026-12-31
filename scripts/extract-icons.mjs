@@ -34,6 +34,12 @@ const icons = {
   settings: "MdSettings",
   share: "MdShare",
   sync: "MdSync",
+  // Resource packs, and what was recently deleted
+  lock: "MdLock",
+  "lock-open": "MdLockOpen",
+  "power-settings-new": "MdPowerSettingsNew",
+  image: "MdImage",
+  public: "MdPublic",
   // Search and mod pages
   "arrow-forward": "MdArrowForward",
   "chevron-left": "MdChevronLeft",
@@ -65,11 +71,21 @@ const icons = {
   "more-horiz": "MdMoreHoriz",
   // Prism Launcher menu
   "view-list": "MdViewList",
+  // A modpack's mods
+  history: "MdHistory",
+  lock: "MdLock",
+  science: "MdScience",
   // Instances
   "sports-esports": "MdSportsEsports",
   "play-arrow": "MdPlayArrow",
   stop: "MdStop",
   build: "MdBuild",
+  "cloud-off": "MdCloudOff",
+  dns: "MdDns",
+  "fiber-manual-record": "MdFiberManualRecord",
+  "push-pin": "MdPushPin",
+  "outline-push-pin": "MdOutlinePushPin",
+  speed: "MdSpeed",
   // Title bar
   "mark-email-read": "MdMarkEmailRead",
   "install-desktop": "MdInstallDesktop",

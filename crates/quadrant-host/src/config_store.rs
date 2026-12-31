@@ -67,6 +67,11 @@ impl ConfigStore {
         })
     }
 
+    /// The data folder, where this is kept.
+    pub(crate) fn folder(&self) -> &Path {
+        self.path.parent().unwrap_or(Path::new(""))
+    }
+
     pub(crate) fn minecraft_folder(&self) -> Result<PathBuf> {
         Ok(self.get(&settings::MC_FOLDER)?.into())
     }

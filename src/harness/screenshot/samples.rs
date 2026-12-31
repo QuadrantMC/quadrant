@@ -6,7 +6,8 @@ use quadrant_core::{
         id::AccountInfo,
         quadrant_sync::{ModpackOwner, SyncedModpack},
     },
-    models::{ModLoader, Notification},
+    models::{ModLoader, ModType, Notification},
+    pack_file::missing::MissingFile,
     rss::Article,
 };
 
@@ -60,6 +61,27 @@ pub fn notifications() -> Vec<Notification> {
             false,
         ),
         notification("old", "generic", "Welcome to Quadrant Sync".into(), 1, true),
+    ]
+}
+
+/// Files of a modpack that no provider lets Quadrant download.
+pub fn missing_files() -> Vec<MissingFile> {
+    let file = |name: &str, file_name: &str, page: Option<&str>| MissingFile {
+        key: name.into(),
+        name: name.into(),
+        file_name: file_name.into(),
+        page: page.map(str::to_string),
+        size: 1,
+        sha1: Some("0".repeat(40)),
+        mod_type: ModType::Mod,
+        is_optional: false,
+        folder: Some("mods".into()),
+    };
+    let page = Some("https://www.curseforge.com/minecraft/mc-mods");
+    vec![
+        file("Gravestones", "gravestones-1.21.1-4.2.jar", page),
+        file("Better Torches", "bettertorches-2.0.jar", page),
+        file("own-tweaks.jar", "own-tweaks.jar", None),
     ]
 }
 

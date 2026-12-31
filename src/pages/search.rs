@@ -5,7 +5,7 @@
 
 pub mod controls;
 mod filters;
-mod found;
+pub(super) mod found;
 mod install_stack;
 pub mod logic;
 mod results;
@@ -16,11 +16,16 @@ use gpui::{
     prelude::FluentBuilder as _,
 };
 use gpui_component::{h_flex, v_flex};
-use quadrant_core::{links::ModLink, models::ModType, providers::Project};
+use quadrant_core::{
+    links::ModLink,
+    models::ModType,
+    providers::{FileQuery, Project},
+};
 
 use self::{
     filters::FiltersPanel,
     install_stack::InstallStack,
+    logic::ContentType,
     results::{CardOpened, SearchResults},
 };
 use crate::{
@@ -82,12 +87,32 @@ impl SearchPage {
             .update(cx, |filters, cx| filters.revalidate(window, cx));
     }
 
+    /// Shows the results, for content of this kind from now on.
+    pub fn select_content(
+        &mut self,
+        content: ContentType,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_install_pages(cx);
+        self.filters.update(cx, |filters, cx| {
+            filters.select_content(content, window, cx)
+        });
+    }
+
     /// Once the page is hidden the folders needn't be watched for it, and an
     /// install page that was closing is gone.
     pub fn hidden(&mut self, cx: &mut Context<Self>) {
         self.watch = None;
         self.install_pages
             .update(cx, |pages, cx| pages.drop_closing(cx));
+    }
+
+    /// Shows what there is for the modpack `target`, with no install page open.
+    pub fn search_mods_for(&mut self, target: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_install_pages(cx);
+        self.filters
+            .update(cx, |filters, cx| filters.pick_mods_for(target, window, cx));
     }
 
     /// Opens the install page of `card`'s mod, for the picked modpack and
@@ -110,6 +135,10 @@ impl SearchPage {
             },
             target: filters.filters().target.clone(),
             location: filters.install_location(cx),
+            wanted: match from {
+                OpenedFrom::Link { .. } => FileQuery::default(),
+                OpenedFrom::Card(_) => filters.filters().wanted_files(),
+            },
             from,
         };
         self.install_pages
@@ -138,6 +167,36 @@ impl SearchPage {
         .detach();
     }
 
+    /// Searches for the mod `name`, to install it into the modpack `pack`.
+    #[cfg(feature = "launcher")]
+    pub fn find_for(
+        &mut self,
+        pack: String,
+        name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_install_pages(cx);
+        self.filters
+            .update(cx, |filters, cx| filters.aim_at(pack, window, cx));
+        self.results
+            .update(cx, |results, cx| results.look_for(name, window, cx));
+    }
+
+    /// [`Self::open_link`] to install the mod into the modpack `pack`.
+    #[cfg(feature = "launcher")]
+    pub fn open_link_for(
+        &mut self,
+        pack: String,
+        link: ModLink,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.filters
+            .update(cx, |filters, cx| filters.aim_at(pack, window, cx));
+        self.open_link(link, window, cx);
+    }
+
     /// Opens the install page of what a link turned out to name.
     fn show_linked(
         &mut self,
@@ -162,6 +221,11 @@ impl SearchPage {
         self.install_pages.read(cx).title(cx)
     }
 
+    fn close_install_pages(&mut self, cx: &mut Context<Self>) {
+        self.install_pages
+            .update(cx, |pages, cx| pages.close_all(cx));
+    }
+
     /// See [`InstallStack::back`].
     pub fn back(&mut self, cx: &mut Context<Self>) -> bool {
         self.install_pages.update(cx, |pages, cx| pages.back(cx))
@@ -172,6 +236,8 @@ impl Render for SearchPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pages = self.install_pages.read(cx);
         let (uncovered, grows) = (pages.uncovers(cx), pages.grows(cx));
+        let pages = self.install_pages.clone();
+        let beneath = pages.update(cx, |pages, cx| pages.beneath(cx));
         let share = self.uncovered.toward(uncovered, FADE, window, cx);
         let page = (share > 0. || grows).then(|| {
             let search_bar = self
@@ -193,7 +259,8 @@ impl Render for SearchPage {
                 true => page,
                 false => motion::without_keys(page),
             };
-            FADE.at(share).apply(page)
+            let page = FADE.at(share).apply(page);
+            div().size_full().opacity(beneath).child(page)
         });
         div()
             .size_full()
@@ -235,6 +302,51 @@ mod tests {
         test_app::wait_for(&mut cx, "the link's error", |cx| {
             cx.update(|_, cx| snackbar::text(cx)) == Some(t("errorNotFound"))
         });
+    }
+
+    #[cfg(feature = "launcher")]
+    #[gpui::test]
+    fn a_mod_is_looked_for_into_a_modpack_whatever_was_picked(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let pack = dir.path().join("mc/modpacks/Alpha");
+        std::fs::create_dir_all(&pack).unwrap();
+        let manifest = r#"{"name":"Alpha","version":"1.20.1","modLoader":"Fabric","mods":[]}"#;
+        std::fs::write(pack.join("modConfigV2.json"), manifest).unwrap();
+        let (page, mut cx) = test_app::open(dir.path(), cx, SearchPage::new);
+        let aims = |cx: &mut gpui::VisualTestContext| {
+            page.read_with(cx, |page, cx| {
+                let filters = page.filters.read(cx).filters();
+                (
+                    filters.content,
+                    filters.target.clone(),
+                    filters.version.clone(),
+                )
+            })
+        };
+        let wanted = (
+            logic::ContentType::Mods,
+            Some("Alpha".to_string()),
+            Some("1.20.1".to_string()),
+        );
+        let find = |cx: &mut gpui::VisualTestContext| {
+            page.update_in(cx, |page, window, cx| {
+                page.find_for("Alpha".into(), "Sodium".into(), window, cx);
+            });
+            test_app::wait_for(cx, "the filters", |cx| {
+                let searched = page.read_with(cx, |page, cx| page.results.read(cx).searched());
+                searched == "Sodium" && aims(cx) == wanted
+            });
+        };
+        // The first time the page isn't ready yet.
+        find(&mut cx);
+        page.update_in(&mut cx, |page, window, cx| {
+            page.filters.update(cx, |filters, cx| {
+                filters.select_content(logic::ContentType::Shaders, window, cx);
+                filters.pick_target(None, window, cx);
+            });
+        });
+        assert_eq!(aims(&mut cx).0, logic::ContentType::Shaders);
+        find(&mut cx);
     }
 
     #[gpui::test]
@@ -282,6 +394,21 @@ mod tests {
         // The results take their columns from the width they now have.
         test_app::frame(cx, ms(1));
         assert!(!test_app::frame(cx, ms(1)));
+    }
+
+    #[gpui::test]
+    fn the_mods_for_a_modpack_are_under_no_install_page(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx, _) = with_sodium(dir.path(), cx);
+        page.update_in(&mut cx, |page, window, cx| {
+            for name in ["Iris", "Lithium"] {
+                let mod_ = result(name, ModSource::Online, 10, "2026-01-01");
+                let from = OpenedFrom::Card(Default::default());
+                page.open_details(ModCard::new(mod_, Offer::Install), from, window, cx);
+            }
+            page.search_mods_for("Alpha".into(), window, cx);
+        });
+        assert_eq!(page.read_with(&cx, |page, cx| page.title(cx)), None);
     }
 
     #[gpui::test]

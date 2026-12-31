@@ -6,9 +6,9 @@ use gpui_component::ActiveTheme as _;
 use quadrant_core::events::HostEvent;
 
 use super::{
-    Camera, Stage,
+    Camera, NETWORK_SETTLE, Stage,
     actions::CORNER,
-    mods::{open_first_result, search_resource_packs},
+    mods::{open_first_result, search_for, search_resource_packs},
     samples::{self, ALPHA_PACK},
     title_bar::parts,
 };
@@ -19,10 +19,11 @@ use crate::{
     harness::stage::BETA_PACK,
     local_packs::LocalPacks,
     notifications::Notifications,
+    pages::search::logic::ContentType,
     prefs::Prefs,
     route::Route,
     snackbar::{self, Snack, Snackbar, SnackbarKind},
-    theme::{self, Look, Motion},
+    theme::{self, Background, Look, Motion},
 };
 
 /// Inside the second Search result card in a 1150px wide window with the
@@ -30,11 +31,14 @@ use crate::{
 /// CurseForge's, where a mod that forbids downloads by other apps won't open.
 const SECOND_RESULT: Point<Pixels> = point(px(560.), px(555.));
 
+/// The same in the first card, where the site it comes from doesn't matter.
+const FIRST_RESULT: Point<Pixels> = point(px(560.), px(410.));
+
 /// The Apply button of the second modpack, in a window of the usual size.
 const APPLY: Point<Pixels> = point(px(947.), px(525.));
 
-/// The title of the first section of Installed content, which folds it.
-const RESOURCE_PACKS: Point<Pixels> = point(px(256.), px(340.));
+/// The heading of the first game of Resource packs and shaders, which folds it.
+const FIRST_GAME: Point<Pixels> = point(px(256.), px(244.));
 
 /// The Apply button in the default theme and in one with a bevel: its row and
 /// it as the pointer comes, held down, and as the pointer leaves, which starts
@@ -158,8 +162,8 @@ pub async fn panels(stage: &Stage, camera: &Camera) -> Result<()> {
 /// In the default theme and in one that doesn't bounce, slowed down: a page
 /// coming from below and another from above as the rail's fill glides to it; a
 /// modpack's Details growing out of its card, turned back midway and closing; the
-/// sync panel and a section of Installed content unfolding; and the modpack
-/// that was just applied.
+/// sync panel and the packs of a game unfolding; and the modpack that was just
+/// applied.
 pub async fn pages(stage: &Stage, camera: &Camera) -> Result<()> {
     let base = stage.update(|_, cx| Prefs::global(cx).clone())?;
     let open = |route| move |stage: &Stage| stage.show(route);
@@ -175,11 +179,12 @@ pub async fn pages(stage: &Stage, camera: &Camera) -> Result<()> {
             .await?;
         let up = open(Route::InstalledContent);
         camera.timeline(stage, &name("up"), up, &whole).await?;
-        let unfold = |stage: &Stage| stage.press(RESOURCE_PACKS, 1);
+        let unfold = |stage: &Stage| stage.press(FIRST_GAME, 1);
+        // They are unfolded at first.
+        unfold(stage)?;
         camera
             .timeline(stage, &name("unfold"), unfold, &whole)
             .await?;
-        unfold(stage)?;
 
         stage.show(Route::Modpacks)?;
         camera.take(stage, &name("list-rest.png")).await?;
@@ -277,6 +282,50 @@ pub async fn cards(stage: &Stage, camera: &Camera) -> Result<()> {
             )
             .await?;
     }
+    stage.update(|_, cx| base.apply(cx))
+}
+
+/// Slowed down, where nothing opaque is between two pages, because the desktop
+/// shows through the window: a mod's page growing out of its result, that of its
+/// dependency out of its card there, and both on their way back.
+pub async fn see_through(stage: &Stage, camera: &Camera) -> Result<()> {
+    let base = stage.update(|_, cx| Prefs::global(cx).clone())?;
+    search_for(stage, ContentType::Mods, "mod menu").await?;
+    slowed_down(stage, "quadrant", &base)?;
+    stage.update(|_, cx| {
+        let look = theme::look();
+        let background = Background {
+            opacity: 0.75,
+            ..look.background
+        };
+        let look = Look {
+            background,
+            ..*look
+        };
+        theme::set_look(look, cx.theme().mode, cx);
+    })?;
+    // The results come in anew, slowly too.
+    stage.timer(NETWORK_SETTLE).await;
+    let press = |stage: &Stage| stage.press(FIRST_RESULT, 2);
+    let dependency = |stage: &Stage| {
+        let opened = stage.search(|page, _, cx| page.open_first_dependency(cx))?;
+        ensure!(opened, "the mod needs no other");
+        Ok(())
+    };
+    let back = |stage: &Stage| stage.search(|page, _, cx| page.back(cx)).map(drop);
+    let whole = [300, 700, 1100, 1500, 2500];
+    camera.timeline(stage, "glass/grow", press, &whole).await?;
+    stage.timer(NETWORK_SETTLE).await;
+    camera.take(stage, "glass/rest.png").await?;
+    camera
+        .timeline(stage, "glass/over", dependency, &whole)
+        .await?;
+    stage.timer(NETWORK_SETTLE).await;
+    camera
+        .timeline(stage, "glass/over-back", back, &whole)
+        .await?;
+    stage.timer(NETWORK_SETTLE).await;
+    camera.timeline(stage, "glass/back", back, &whole).await?;
     stage.update(|_, cx| base.apply(cx))
 }
 

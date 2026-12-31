@@ -6,6 +6,7 @@
 //! through [`GameCommand::redact`] before anybody sees or keeps it.
 
 mod names;
+mod variables;
 
 use std::{
     borrow::Cow,
@@ -18,6 +19,7 @@ use super::{
     java::Java,
     options::StartOptions,
     platform::{Arch, Os, Platform, suggested_memory, total_memory},
+    recording::Recording,
     rules::{Feature, Features},
     shared::Shared,
     version::{Argument, Version, arguments_for},
@@ -32,6 +34,7 @@ use crate::{
     models::{EnvVar, GameWindow, GraphicsChoice, QuickPlay},
 };
 use names::Names;
+pub use variables::{Variables, is_quadrants};
 
 /// Who plays.
 #[derive(Debug, Clone, Copy)]
@@ -45,7 +48,7 @@ pub enum Player<'a> {
 }
 
 /// Everything a start of the game follows from.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Start<'a> {
     pub shared: &'a Shared,
     pub game: &'a Installed,
@@ -54,8 +57,18 @@ pub struct Start<'a> {
     pub env: &'a [EnvVar],
     pub options: &'a StartOptions,
     pub player: Player<'a>,
+    pub instance: Named<'a>,
     /// The instance's `minecraft` folder.
     pub game_folder: &'a Path,
+    pub recording: Option<&'a Recording>,
+}
+
+/// What an instance is called, and its own folder.
+#[derive(Debug, Clone, Copy)]
+pub struct Named<'a> {
+    pub name: &'a str,
+    pub id: &'a str,
+    pub folder: &'a Path,
 }
 
 /// A program and what it is started with.
@@ -67,6 +80,8 @@ pub struct GameCommand {
     /// On top of the environment that Quadrant runs in.
     pub env: Vec<EnvVar>,
     pub folder: PathBuf,
+    /// What the commands around the game get too. They are in [`Self::env`].
+    pub variables: Variables,
     token: Option<Secret>,
 }
 
@@ -122,8 +137,10 @@ impl GameCommand {
             return Err(ErrorCode::DemoUnavailable.into());
         }
         let names = Names::new(start);
-
         let mut arguments = memory(version, options, &game.platform);
+        let variables = variables(start, &arguments);
+        let own_arguments = variables.fill(&options.jvm_args);
+
         arguments.extend(java_arguments(version, &game.platform, &names));
         if let (Some(config), Some(path)) = (&version.log_config, &game.log_config) {
             let argument = config.argument.replace("${path}", &path.to_string_lossy());
@@ -131,16 +148,17 @@ impl GameCommand {
         }
         // Only Log4j 2.10 and later look at it. See `log_config`.
         arguments.push("-Dlog4j2.formatMsgNoLookups=true".to_string());
-        arguments.extend(options.jvm_args.iter().cloned());
+        arguments.extend(start.recording.map(Recording::argument));
+        arguments.extend(own_arguments);
         arguments.push(version.main_class.clone());
         arguments.extend(game_arguments(start, &names, is_modern));
-        arguments.extend(options.game_args.iter().cloned());
+        arguments.extend(variables.fill(&options.game_args));
 
         let mut env = Vec::new();
         if game.platform.os == Os::Windows && length(&arguments) > MAX_WINDOWS {
             env.extend(take_classpath(&mut arguments));
         }
-        env.extend(start.env.iter().cloned());
+        env.extend(start.env.iter().chain(variables.all()).cloned());
         env.retain(|variable: &EnvVar| {
             let overridden = |own: &EnvVar| own.name.eq_ignore_ascii_case(&variable.name);
             !options.env.iter().any(overridden)
@@ -148,7 +166,8 @@ impl GameCommand {
         env.extend(options.env.iter().cloned());
 
         let mut program = start.java.program.clone();
-        if let Some((wrapper, wrapper_arguments)) = options.wrapper.split_first() {
+        let wrapper = variables.fill_command(&options.wrapper, &options.env);
+        if let Some((wrapper, wrapper_arguments)) = wrapper.split_first() {
             let java = program.to_string_lossy().into_owned();
             let before = wrapper_arguments.iter().cloned().chain([java]);
             arguments = before.chain(arguments).collect();
@@ -159,11 +178,17 @@ impl GameCommand {
             arguments,
             env,
             folder: start.game_folder.to_path_buf(),
+            variables,
             token: match start.player {
                 Player::Online(session) => Some(session.access_token.clone()),
                 _ => None,
             },
         })
+    }
+
+    /// See [`Recording::hide`].
+    pub fn hide_token_in(&self, recording: &Recording) -> Result<bool> {
+        recording.hide(self.token.as_ref().map(Secret::expose))
     }
 
     /// `text` without the player's access token.
@@ -175,6 +200,22 @@ impl GameCommand {
             _ => text.into(),
         }
     }
+}
+
+/// `memory` are the arguments for Java that say how much it gets.
+fn variables(start: &Start<'_>, memory: &[String]) -> Variables {
+    let text = |path: &Path| path.to_string_lossy().into_owned();
+    let Named { name, id, folder } = start.instance;
+    let known = Variables::new(vec![
+        ("INST_NAME", name.to_string()),
+        ("INST_ID", id.to_string()),
+        ("INST_DIR", text(folder)),
+        ("INST_MC_DIR", text(start.game_folder)),
+        ("INST_JAVA", text(&start.java.program)),
+    ]);
+    let own = known.fill(&start.options.jvm_args);
+    let arguments: Vec<_> = memory.iter().chain(&own).map(String::as_str).collect();
+    known.with(vec![("INST_JAVA_ARGS", arguments.join(" "))])
 }
 
 fn memory(version: &Version, options: &StartOptions, platform: &Platform) -> Vec<String> {

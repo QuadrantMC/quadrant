@@ -1,6 +1,6 @@
 //! The settings that change how the whole window looks: the language, the
-//! UI scale, the color theme, round or rounded-square mod icons and the OS
-//! title bar.
+//! UI scale, the color theme, the fonts, round or rounded-square mod icons and
+//! the OS title bar.
 //!
 //! [`Prefs`] is a gpui global read from the config before the window opens.
 //! Setters apply a change at once and save it in the background; a reload
@@ -46,7 +46,10 @@ pub fn clamp_ui_scale(scale: Option<f64>) -> u32 {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Prefs {
+    /// The one strings are shown in.
     pub locale: Locale,
+    /// The one that was chosen. `None` follows the system.
+    pub chosen_locale: Option<Locale>,
     /// Percent, within [`MIN_UI_SCALE`]..=[`MAX_UI_SCALE`].
     pub ui_scale: u32,
     /// Round mod icons; rounded squares when off.
@@ -57,6 +60,11 @@ pub struct Prefs {
     pub streamer_mode: bool,
     /// As saved, which may name a theme this machine doesn't have.
     pub color_theme: ThemeId,
+    /// The family in place of the theme's, as saved: it may not be installed.
+    pub font: Option<String>,
+    /// The family of logs, as saved. `None` is the system's monospace one.
+    #[cfg(feature = "launcher")]
+    pub log_font: Option<String>,
 }
 
 impl Default for Prefs {
@@ -73,8 +81,10 @@ impl Prefs {
     }
 
     fn among(values: &Values) -> Self {
+        let chosen = settings::LOCALE.read(values);
         Self {
-            locale: Locale::parse(settings::LOCALE.read(values).as_deref()),
+            locale: Locale::parse(chosen.as_deref()),
+            chosen_locale: chosen.map(|code| Locale::parse(Some(&code))),
             ui_scale: clamp_ui_scale(settings::UI_SCALE.read(values).as_f64()),
             clip_icons: settings::CLIP_ICONS.read(values),
             native_decorations: settings::NATIVE_DECORATIONS.read(values),
@@ -82,6 +92,9 @@ impl Prefs {
             color_theme: settings::COLOR_THEME
                 .read(values)
                 .map_or_else(ThemeId::default, ThemeId::new),
+            font: settings::FONT.read(values),
+            #[cfg(feature = "launcher")]
+            log_font: settings::LOG_FONT.read(values),
         }
     }
 
@@ -118,7 +131,11 @@ impl Prefs {
         if old.as_ref().map(|old| old.ui_scale) != Some(self.ui_scale) {
             theme::set_ui_scale(self.ui_scale, cx);
         }
-        show_color_theme(&self.color_theme, cx);
+        self.show_look(cx);
+        #[cfg(feature = "launcher")]
+        if old.as_ref().map(|old| &old.log_font) != Some(&self.log_font) {
+            fonts::choose_log_font(self.log_font.clone(), cx);
+        }
         // Only Linux can swap a window's decorations once it is open; elsewhere
         // the next window, at the next start, has them.
         #[cfg(target_os = "linux")]
@@ -138,6 +155,25 @@ impl Prefs {
         }
     }
 
+    /// Switches to the color theme as [`Themes`] has it now, in the chosen font,
+    /// unless it shows already; a rescan can change a theme's colors without
+    /// changing its id.
+    pub fn show_look(&self, cx: &mut App) {
+        let wanted = Themes::global(cx).resolve(&self.color_theme);
+        let (mut look, mode) = (wanted.look, wanted.mode);
+        let chosen = self.font.as_ref();
+        if let Some(font) = chosen.and_then(|family| fonts::chosen(family, cx)) {
+            (look.fonts.text, look.fonts.heading) = (font, font);
+        }
+        for set in [&mut look.fonts.text, &mut look.fonts.heading] {
+            *set = fonts::load(set, cx);
+        }
+        look.background = look.background.on_a_system(backdrop::has_mica());
+        if *theme::look() != look || gpui_component::Theme::global(cx).mode != mode {
+            theme::set_look(look, mode, cx);
+        }
+    }
+
     /// Re-reads the config, after something other than these setters
     /// changed it.
     pub fn reload(cx: &mut App) {
@@ -145,13 +181,19 @@ impl Prefs {
         run_exchange(cx);
     }
 
-    pub fn set_locale(locale: Locale, cx: &mut App) {
+    /// Shows `chosen`, or the system's language again.
+    pub fn set_locale(chosen: Option<Locale>, cx: &mut App) {
         Self {
-            locale,
+            locale: chosen.unwrap_or_else(|| Locale::parse(None)),
+            chosen_locale: chosen,
             ..Self::global(cx).clone()
         }
         .apply(cx);
-        save(cx, &settings::LOCALE, Some(locale.code().to_string()));
+        save(
+            cx,
+            &settings::LOCALE,
+            chosen.map(|locale| locale.code().to_string()),
+        );
     }
 
     /// Clamps, applies and saves the UI scale.
@@ -175,25 +217,32 @@ impl Prefs {
         save(cx, &settings::COLOR_THEME, Some(saved));
     }
 
+    /// Writes the app in `font`, or in the theme's fonts again.
+    pub fn set_font(font: Option<String>, cx: &mut App) {
+        Self {
+            font: font.clone(),
+            ..Self::global(cx).clone()
+        }
+        .apply(cx);
+        save(cx, &settings::FONT, font);
+    }
+
+    /// Writes logs in `font`, or in the system's monospace one again.
+    #[cfg(feature = "launcher")]
+    pub fn set_log_font(font: Option<String>, cx: &mut App) {
+        Self {
+            log_font: font.clone(),
+            ..Self::global(cx).clone()
+        }
+        .apply(cx);
+        save(cx, &settings::LOG_FONT, font);
+    }
+
     /// One [`UI_SCALE_STEP`] up for a positive `direction`, down for a
     /// negative one.
     pub fn zoom(direction: i64, cx: &mut App) {
         let scale = i64::from(Self::global(cx).ui_scale);
         Self::set_ui_scale(scale + direction * i64::from(UI_SCALE_STEP), cx);
-    }
-}
-
-/// Switches to `id`'s theme as [`Themes`] has it now, unless it shows
-/// already; a rescan can change a theme's colors without changing its id.
-pub fn show_color_theme(id: &ThemeId, cx: &mut App) {
-    let wanted = Themes::global(cx).resolve(id);
-    let (mut look, mode) = (wanted.look, wanted.mode);
-    for set in [&mut look.fonts.text, &mut look.fonts.heading] {
-        *set = fonts::load(set, cx);
-    }
-    look.background = look.background.on_a_system(backdrop::has_mica());
-    if *theme::look() != look || gpui_component::Theme::global(cx).mode != mode {
-        theme::set_look(look, mode, cx);
     }
 }
 
@@ -206,6 +255,9 @@ pub fn window_decorations(prefs: &Prefs) -> gpui::WindowDecorations {
     }
 }
 
+/// Writes a setting, or takes it out.
+type Save = Box<dyn FnOnce(&mut Values) + Send>;
+
 /// What the config and the window still have to tell each other. One request
 /// runs at a time, so a burst of zoom steps can't be saved out of order, and
 /// an answer that something newer overtook is asked for again instead of
@@ -213,7 +265,7 @@ pub fn window_decorations(prefs: &Prefs) -> gpui::WindowDecorations {
 #[derive(Default)]
 struct Exchange {
     /// Settings waiting to be written.
-    unsaved: Values,
+    unsaved: Vec<Save>,
     /// The config changed since it was last read.
     stale: bool,
     running: bool,
@@ -228,8 +280,9 @@ impl Exchange {
     }
 }
 
-fn save<T: SettingValue>(cx: &mut App, setting: &Setting<T>, value: T) {
-    setting.write(&mut cx.default_global::<Exchange>().unsaved, value);
+fn save<T: SettingValue + Send>(cx: &mut App, setting: &'static Setting<T>, value: T) {
+    let unsaved = &mut cx.default_global::<Exchange>().unsaved;
+    unsaved.push(Box::new(move |values| setting.write(values, value)));
     run_exchange(cx);
 }
 
@@ -265,7 +318,11 @@ fn next_request(cx: &mut App) -> Option<Task<Result<Option<Prefs>>>> {
     let unsaved = std::mem::take(&mut exchange.unsaved);
     let stale = std::mem::take(&mut exchange.stale);
     Some(Backend::global(cx).run(cx, move |host| async move {
-        if let Err(error) = host.change_settings(|values| values.extend(unsaved)) {
+        if let Err(error) = host.change_settings(|values| {
+            for save in unsaved {
+                save(values);
+            }
+        }) {
             log::warn!("Failed to save a setting: {error:#}");
         }
         Ok(stale.then(|| Prefs::read(&host)))
@@ -307,15 +364,22 @@ mod tests {
         host.set_config_value("streamerMode", true.into()).unwrap();
         host.set_config_value("nativeDecorations", true.into())
             .unwrap();
+        host.set_config_value("font", "Comic Neue".into()).unwrap();
+        #[cfg(feature = "launcher")]
+        host.set_config_value("logFont", "Hack".into()).unwrap();
         assert_eq!(
             Prefs::read(&host),
             Prefs {
                 locale: Locale::Ukrainian,
+                chosen_locale: Some(Locale::Ukrainian),
                 ui_scale: 130,
                 clip_icons: false,
                 native_decorations: true,
                 streamer_mode: true,
                 color_theme: ThemeId::default(),
+                font: Some("Comic Neue".into()),
+                #[cfg(feature = "launcher")]
+                log_font: Some("Hack".into()),
             }
         );
         host.set_config_value("uiScale", "big".into()).unwrap();
@@ -394,6 +458,63 @@ mod tests {
         assert_ne!(launcher, theme::Fonts::QUADRANT);
         assert_eq!(families("quadrant"), theme::Fonts::QUADRANT);
         assert_eq!(families("launcher"), launcher);
+    }
+
+    #[gpui::test]
+    fn the_systems_language_is_saved_as_no_choice(cx: &mut TestAppContext) {
+        let temp = tempfile::tempdir().unwrap();
+        let (host, mut cx) = open(temp.path(), cx);
+        for chosen in [Some(Locale::parse(None)), None] {
+            cx.update(|_, cx| Prefs::set_locale(chosen, cx));
+            test_app::wait_for(&mut cx, "the language to be saved", |_| {
+                Prefs::read(&host).chosen_locale == chosen
+            });
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_chosen_font_is_in_place_of_every_themes() {
+        let mut cx = test_app::with_real_text();
+        let temp = tempfile::tempdir().unwrap();
+        let (host, mut cx) = open(temp.path(), &mut cx);
+        let families = |theme: &str, cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                Prefs::set_color_theme(ThemeId::new(theme.to_string()), cx);
+                let fonts = theme::look().fonts;
+                assert_eq!(
+                    gpui_component::Theme::global(cx).font_family,
+                    fonts.text.family()
+                );
+                (fonts.text.family(), fonts.heading.family())
+            })
+        };
+        let launcher = families("launcher", &mut cx);
+        assert_ne!(launcher.0, "Inter");
+        let choose = |font: Option<&str>, cx: &mut VisualTestContext| {
+            cx.update(|_, cx| Prefs::set_font(font.map(Into::into), cx));
+        };
+
+        choose(Some("Inter"), &mut cx);
+        for theme in ["quadrant", "launcher"] {
+            assert_eq!(families(theme, &mut cx), ("Inter", "Inter"), "{theme}");
+        }
+
+        choose(Some("No Such Font"), &mut cx);
+        assert_eq!(
+            families("launcher", &mut cx),
+            launcher,
+            "it isn't installed"
+        );
+        test_app::wait_for(&mut cx, "the font to be saved", |_| {
+            Prefs::read(&host).font.as_deref() == Some("No Such Font")
+        });
+
+        choose(None, &mut cx);
+        assert_eq!(families("launcher", &mut cx), launcher);
+        test_app::wait_for(&mut cx, "the font to be forgotten", |_| {
+            Prefs::read(&host).font.is_none()
+        });
     }
 
     #[gpui::test(iterations = 20)]

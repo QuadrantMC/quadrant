@@ -35,7 +35,7 @@
 - **Modpacks**: create, apply, clear, import and export modpacks for Forge, Fabric and other loaders.
 - **Search and install**: browse mods, resource packs and shaders from Modrinth and CurseForge, with dependencies installed alongside.
 - **Updates**: update the mods in a modpack from Modrinth and CurseForge, one by one or all at once.
-- **Installed content**: view, copy and delete the resource packs and shaders in your Minecraft folder.
+- **Resource packs and shaders**: see those of all your games in one list, update them, turn them off, copy them to another game, and put back what you deleted.
 - **Quadrant ID**: share modpacks with friends via Quadrant Share, back them up and collaborate on them with Quadrant Sync, and sync your settings across devices.
 - **Prism Launcher**: apply modpacks to Prism Launcher instances.
 - **`quadrantmc` CLI**: everything above from a terminal, installed alongside the app. See [docs/cli.md](docs/cli.md).

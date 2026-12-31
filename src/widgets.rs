@@ -17,6 +17,9 @@ mod badge;
 mod button;
 mod empty;
 mod heading;
+#[cfg(feature = "launcher")]
+mod log_text;
+mod notice;
 mod panel;
 mod picker;
 mod progress;
@@ -24,14 +27,19 @@ mod toggle;
 
 pub use badge::{badge, synced_badge};
 pub use button::{
-    Button, Glow, Round, block_button, cancel_button, colored, disabled_when, filled, filled_light,
-    glow, panel_button, pill_button, round_button, search_button, small_pill_button, wide_button,
+    Button, Glow, Round, block_button, cancel_button, colored, dialog_button, disabled_when,
+    filled, filled_light, glow, panel_button, pill_button, round_button, search_button,
+    small_pill_button, wide_button,
 };
 pub use empty::empty_state;
 pub use heading::heading;
-pub use panel::{fold_arrow, panel, warning_box, warning_note};
+#[cfg(feature = "launcher")]
+pub use log_text::LogText;
+pub use notice::{
+    Inside, Joins, failed_state, note, note_of_names, note_with, strip, strip_above, strip_below,
+    try_again,
+};
+pub use panel::{fold_arrow, panel};
 pub use picker::{Choice, Picker};
 pub use progress::{circular_progress, progress_bar, spinner};
-#[cfg(feature = "launcher")]
-pub use toggle::radio;
-pub use toggle::{checkbox, setting_switch, tick, tick_row};
+pub use toggle::{checkbox, radio, radio_row, setting_switch, tick, tick_row};

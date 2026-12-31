@@ -1,5 +1,5 @@
 //! The app's strings (`locales/`, in i18next's JSON format) and how one is
-//! picked: the chosen language first, then English, then the key itself.
+//! picked: the language in use first, then English, then the key itself.
 
 use std::sync::{
     LazyLock,
@@ -7,6 +7,7 @@ use std::sync::{
 };
 
 use gpui::SharedString;
+use quadrant_core::language;
 use serde_json::{Map, Value};
 
 type Strings = LazyLock<Map<String, Value>>;
@@ -49,12 +50,10 @@ impl Locale {
         }
     }
 
-    /// The language a `locale` setting names. A regional code (`tr-TR`) falls
-    /// back to its language and an unknown one to English, which is also what
-    /// an unset setting means.
+    /// The language to show while `code` is the `locale` setting, which is the
+    /// system's while that is unset.
     pub fn parse(code: Option<&str>) -> Self {
-        let code = code.unwrap_or_default();
-        let language = code.split(['-', '_']).next().unwrap_or_default();
+        let language = language::for_setting(code);
         Self::ALL
             .into_iter()
             .find(|locale| locale.code() == language)
@@ -291,8 +290,8 @@ pub mod tests {
     fn picks_the_plural_form() {
         in_locale(Locale::English, || {
             assert_eq!(
-                t_count("installedContentSelected", 1, &[]),
-                "1 pack selected"
+                t_count("installedContentDeletedCount", 1, &[]),
+                "Deleted 1 pack"
             );
             assert_eq!(
                 t_count("installedContentCopied", 3, &[("name", "Prism")]),
@@ -314,8 +313,8 @@ pub mod tests {
         );
         in_locale(Locale::Ukrainian, || {
             assert_eq!(
-                t_count("installedContentSelected", 3, &[]),
-                lookup_in(Locale::Ukrainian, "installedContentSelected_few")
+                t_count("installedContentDeletedCount", 3, &[]),
+                lookup_in(Locale::Ukrainian, "installedContentDeletedCount_few")
                     .unwrap()
                     .replace("{{count}}", "3")
             );
@@ -355,6 +354,26 @@ pub mod tests {
                 })
                 .collect();
             assert!(missing.is_empty(), "{locale:?} lacks {missing:?}");
+        }
+    }
+
+    /// Only Prism Launcher has instances. What Quadrant plays has a name of its
+    /// own, or is a modpack.
+    #[test]
+    fn only_prism_launcher_has_instances() {
+        for (locale, word) in [
+            (Locale::English, "instance"),
+            (Locale::Ukrainian, "інстанс"),
+            (Locale::Turkish, "instance"),
+        ] {
+            let keys = ENGLISH.keys().filter(|key| {
+                let text = lookup_in(locale, key).unwrap_or_default();
+                let text = text.replace("{{instances}}", "").to_lowercase();
+                let of_prism = key.starts_with("prism") || key.starts_with("errorPrism");
+                text.contains(word) && !of_prism
+            });
+            let keys: Vec<_> = keys.collect();
+            assert!(keys.is_empty(), "{locale:?}: {keys:?}");
         }
     }
 

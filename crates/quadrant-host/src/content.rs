@@ -1,27 +1,45 @@
 //! Installed resource packs and shader packs, wherever a game directory keeps
 //! them.
+//!
+//! Whatever changes one of Quadrant's own instances holds it meanwhile, and
+//! fails while its game runs. Whether another launcher's game does can't be
+//! known.
 
 use std::path::PathBuf;
 
 use quadrant_core::{
     Result,
     content::{
-        ContentLocation, ContentLocationKind, LocationRef, MINECRAFT_LOCATION_ID, content_location,
-        content_location_header, copy_content_files, delete_content_files, parse_location_id,
-        prism_location_id,
+        ContentLocation, ContentLocationKind, LocationRef, MINECRAFT_LOCATION_ID,
+        check_content_updates, content_location, content_location_header, copy_content_files,
+        delete_content_files, parse_location_id, prism_location_id, set_content_rules,
+        switch_content_files, update_content_file,
     },
     error::ErrorCode,
     game_dir::{ContentKind, GameDir},
     install::InstallTarget,
-    models::ModType,
+    loose::{LooseFile, LooseFiles},
+    models::{InstalledModpack, ModLoader, ModSource, ModType, stated_version},
     pack_dir::PackDir,
     prism,
+    recently_deleted::{DeletedFrom, DeletedItem},
+    rules::Rules,
 };
 
 #[cfg(feature = "launcher")]
-use {crate::launcher::Launcher, quadrant_core::content::instance_location_id};
+use {
+    crate::launcher::{Launcher, Slot},
+    quadrant_core::content::instance_location_id,
+};
 
-use crate::{config_store::ConfigStore, prism::PrismLauncher};
+use crate::{QuadrantHost, config_store::ConfigStore, prism::PrismLauncher};
+
+/// Ends with whatever was done to a game folder.
+#[derive(Default)]
+struct Held {
+    #[cfg(feature = "launcher")]
+    _slot: Option<Slot>,
+}
 
 /// How a game directory is turned into a listing entry, which is either with
 /// its installed files or without reading them.
@@ -58,12 +76,20 @@ impl InstalledContent {
         } else {
             content_location_header
         };
-        let mut locations = vec![describe(
-            MINECRAFT_LOCATION_ID,
-            ContentLocationKind::Minecraft,
-            "",
-            &GameDir::minecraft(&self.config.minecraft_folder()?),
-        )];
+        let applied = self.applied_to_minecraft().unwrap_or_else(|error| {
+            log::warn!("Can't tell what the Minecraft folder is for: {error:#}");
+            None
+        });
+        let mut locations = vec![ContentLocation {
+            minecraft_version: applied.as_ref().and_then(|pack| made_for(&pack.version)),
+            mod_loader: applied.and_then(|pack| known_loader(pack.mod_loader)),
+            ..describe(
+                MINECRAFT_LOCATION_ID,
+                ContentLocationKind::Minecraft,
+                "",
+                &GameDir::minecraft(&self.config.minecraft_folder()?),
+            )
+        }];
         #[cfg(feature = "launcher")]
         match self.instance_locations(describe) {
             Ok(instances) => locations.extend(instances),
@@ -87,12 +113,16 @@ impl InstalledContent {
         list.instances
             .iter()
             .map(|instance| {
-                Ok(describe(
-                    &instance_location_id(instance.id()),
-                    ContentLocationKind::Instance,
-                    &instance.name,
-                    &instances.game_dir(instance.id())?,
-                ))
+                Ok(ContentLocation {
+                    minecraft_version: Some(instance.minecraft_version.clone()),
+                    mod_loader: instance.loader.as_ref().map(|loader| loader.kind),
+                    ..describe(
+                        &instance_location_id(instance.id()),
+                        ContentLocationKind::Instance,
+                        &instance.name,
+                        &instances.game_dir(instance.id())?,
+                    )
+                })
             })
             .collect()
     }
@@ -128,8 +158,10 @@ impl InstalledContent {
             .prism
             .instances()?
             .into_iter()
-            .map(|instance| {
-                describe(
+            .map(|instance| ContentLocation {
+                minecraft_version: instance.minecraft_version,
+                mod_loader: known_loader(instance.mod_loader),
+                ..describe(
                     &prism_location_id(&instance.id),
                     ContentLocationKind::Prism,
                     &instance.name,
@@ -154,31 +186,75 @@ impl InstalledContent {
     }
 
     pub(crate) fn folder(&self, location_id: &str, mod_type: ModType) -> Result<PathBuf> {
-        let kind = ContentKind::of(mod_type).ok_or(ErrorCode::InvalidRequest)?;
+        let kind = content_kind(mod_type)?;
         Ok(self.game_dir(location_id)?.content_folder(kind))
     }
 
-    pub(crate) fn copy(
-        &self,
-        from_location: &str,
-        to_location: &str,
-        mod_type: ModType,
-        file_names: &[String],
-    ) -> Result<usize> {
-        copy_content_files(
-            &self.folder(from_location, mod_type)?,
-            &self.folder(to_location, mod_type)?,
-            file_names,
-        )
+    /// Keeps Quadrant from starting the game of this location.
+    async fn hold(&self, location_id: &str) -> Result<Held> {
+        #[cfg(feature = "launcher")]
+        if let Some(LocationRef::Instance(id)) = parse_location_id(location_id) {
+            self.game_dir(location_id)?;
+            return Ok(Held {
+                _slot: Some(self.launcher.claim(id).await?),
+            });
+        }
+        #[cfg(not(feature = "launcher"))]
+        let _ = location_id;
+        Ok(Held::default())
     }
 
-    pub(crate) fn delete(
-        &self,
-        location: &str,
-        mod_type: ModType,
-        file_names: &[String],
-    ) -> Result<usize> {
-        delete_content_files(&self.folder(location, mod_type)?, file_names)
+    /// Where what is deleted from this location goes.
+    fn deleted_from(&self, location_id: &str) -> Result<DeletedFrom> {
+        match parse_location_id(location_id).ok_or(ErrorCode::InvalidRequest)? {
+            LocationRef::Minecraft => Ok(DeletedFrom::minecraft(&self.config.minecraft_folder()?)),
+            LocationRef::Prism(id) => {
+                let instances_dir = self.prism.instances_dir()?;
+                let instances_dir = instances_dir.ok_or(ErrorCode::PrismInstanceMissing)?;
+                let mut instances = self.prism.instances()?.into_iter();
+                let name = instances.find(|it| it.id == id).map(|it| it.name);
+                let name = name.as_deref().unwrap_or(id);
+                Ok(DeletedFrom::instance(&instances_dir, id, name))
+            }
+            #[cfg(feature = "launcher")]
+            LocationRef::Instance(id) => self
+                .launcher
+                .shown_instances()
+                .ok_or(ErrorCode::InvalidRequest)?
+                .deleted_from(id),
+        }
+    }
+
+    /// The modpack that the Minecraft folder has now.
+    fn applied_to_minecraft(&self) -> Result<Option<InstalledModpack>> {
+        let mc_folder = self.config.minecraft_folder()?;
+        match GameDir::minecraft(&mc_folder).applied_pack(&mc_folder) {
+            Some(modpack) => PackDir::open(&mc_folder, &modpack)?.manifest(),
+            None => Ok(None),
+        }
+    }
+
+    /// The Minecraft version of this location, which of the Minecraft folder is
+    /// that of the modpack applied to it, if there is one.
+    fn minecraft_version(&self, location_id: &str) -> Result<Option<String>> {
+        match parse_location_id(location_id).ok_or(ErrorCode::InvalidRequest)? {
+            LocationRef::Minecraft => {
+                let applied = self.applied_to_minecraft()?;
+                Ok(applied.and_then(|pack| made_for(&pack.version)))
+            }
+            LocationRef::Prism(id) => {
+                let mut instances = self.prism.instances()?.into_iter();
+                Ok(instances
+                    .find(|it| it.id == id)
+                    .and_then(|it| it.minecraft_version))
+            }
+            #[cfg(feature = "launcher")]
+            LocationRef::Instance(id) => {
+                let instances = self.launcher.shown_instances();
+                let instance = instances.ok_or(ErrorCode::InvalidRequest)?.get(id)?;
+                Ok(Some(instance.minecraft_version))
+            }
+        }
     }
 
     /// Where an install of `mod_type` goes: a mod into the modpack, a pack to
@@ -213,11 +289,134 @@ impl InstalledContent {
     }
 }
 
+fn made_for(version: &str) -> Option<String> {
+    stated_version(version).map(str::to_string)
+}
+
+fn known_loader(loader: ModLoader) -> Option<ModLoader> {
+    (loader != ModLoader::Unknown).then_some(loader)
+}
+
+fn content_kind(mod_type: ModType) -> Result<ContentKind> {
+    Ok(ContentKind::of(mod_type).ok_or(ErrorCode::InvalidRequest)?)
+}
+
+impl QuadrantHost {
+    /// Copies installed packs from one content location into another, returning
+    /// how many were copied.
+    pub async fn copy_content(
+        &self,
+        from_location: &str,
+        to_location: &str,
+        mod_type: ModType,
+        file_names: Vec<String>,
+    ) -> Result<usize> {
+        let content = &self.inner.content;
+        let from = content.folder(from_location, mod_type)?;
+        let to = content.folder(to_location, mod_type)?;
+        let held = content.hold(to_location).await?;
+        let copied = tokio::task::spawn_blocking(move || {
+            let _held = held;
+            copy_content_files(&from, &to, &file_names)
+        });
+        copied.await?
+    }
+
+    /// Moves installed packs of one content location to what was recently
+    /// deleted. One that is gone already is left out.
+    pub async fn delete_content(
+        &self,
+        location: &str,
+        mod_type: ModType,
+        file_names: Vec<String>,
+    ) -> Result<Vec<DeletedItem>> {
+        let kind = content_kind(mod_type)?;
+        let content = &self.inner.content;
+        let folder = content.folder(location, mod_type)?;
+        let from = content.deleted_from(location)?;
+        let held = content.hold(location).await?;
+        let deleted = tokio::task::spawn_blocking(move || {
+            let _held = held;
+            delete_content_files(&from, kind, &folder, &file_names)
+        });
+        deleted.await?
+    }
+
+    /// Turns installed packs on or off. The game doesn't see one that is off, and
+    /// if it runs meanwhile it forgets that the pack was chosen.
+    pub async fn switch_content(
+        &self,
+        location: &str,
+        mod_type: ModType,
+        file_names: &[String],
+        on: bool,
+    ) -> Result<()> {
+        let kind = content_kind(mod_type)?;
+        let content = &self.inner.content;
+        let folder = content.folder(location, mod_type)?;
+        let _held = content.hold(location).await?;
+        switch_content_files(&folder, kind, file_names, on)
+    }
+
+    /// Which projects the packs belong to, and which have a newer file for the
+    /// Minecraft version of the location.
+    pub async fn check_content(
+        &self,
+        location: &str,
+        mod_type: ModType,
+        file_names: Vec<String>,
+    ) -> Result<LooseFiles> {
+        let content = &self.inner.content;
+        let minecraft = content.minecraft_version(location)?;
+        check_content_updates(
+            &content.game_dir(location)?,
+            content_kind(mod_type)?,
+            file_names,
+            minecraft.as_deref(),
+            &self.inner.config_store,
+        )
+        .await
+    }
+
+    /// Installs the update that [`Self::check_content`] found and returns the
+    /// name of the new file, which is chosen in the game where the old one was.
+    pub async fn update_content(
+        &self,
+        location: &str,
+        mod_type: ModType,
+        file: &LooseFile,
+    ) -> Result<String> {
+        let content = &self.inner.content;
+        let _held = content.hold(location).await?;
+        update_content_file(
+            &content.game_dir(location)?,
+            content_kind(mod_type)?,
+            file,
+            &self.inner.config_store,
+            &self.inner.events,
+        )
+        .await
+    }
+
+    /// Decides whether the location gets updates of a project, and which.
+    pub fn set_content_rules(
+        &self,
+        location: &str,
+        mod_type: ModType,
+        project: (&ModSource, &str),
+        rules: Rules,
+    ) -> Result<()> {
+        let (source, project) = project;
+        let game_dir = self.inner.content.game_dir(location)?;
+        set_content_rules(&game_dir, content_kind(mod_type)?, source, project, rules)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::testing::Folders;
-    use std::fs;
+    use std::{fs, path::Path};
 
     /// What one content type holds in a listed location.
     fn pack_names(location: &ContentLocation, mod_type: ModType) -> Vec<&str> {
@@ -470,120 +669,135 @@ mod tests {
         assert_eq!(prism.instances().unwrap()[0].applied_modpack, None);
     }
 
-    #[test]
-    fn copy_content_copies_packs_between_locations_both_ways() {
-        let folders = Folders::new();
-        let content = folders.content();
-        folders.use_prism(false);
-        let game_dir = folders.write_instance("alpha", "Alpha").join("minecraft");
-        fs::create_dir_all(folders.mc_folder.join("resourcepacks")).unwrap();
-        fs::write(
-            folders.mc_folder.join("resourcepacks").join("Faithful.zip"),
-            "pack",
-        )
-        .unwrap();
-
-        assert!(
-            content
-                .copy(
-                    "minecraft",
-                    "prism:alpha",
-                    ModType::ResourcePack,
-                    &["Faithful.zip".to_string()],
-                )
-                .unwrap_err()
-                .to_string()
-                .contains("errorForbidden")
-        );
-
-        folders.use_prism(true);
-        assert_eq!(
-            content
-                .copy(
-                    "minecraft",
-                    "prism:alpha",
-                    ModType::ResourcePack,
-                    &["Faithful.zip".to_string()],
-                )
-                .unwrap(),
-            1
-        );
-        assert_eq!(
-            fs::read_to_string(game_dir.join("resourcepacks").join("Faithful.zip")).unwrap(),
-            "pack"
-        );
-
-        fs::write(game_dir.join("resourcepacks").join("Bliss.zip"), "other").unwrap();
-        assert_eq!(
-            content
-                .copy(
-                    "prism:alpha",
-                    "minecraft",
-                    ModType::ResourcePack,
-                    &["Bliss.zip".to_string()],
-                )
-                .unwrap(),
-            1
-        );
-        assert_eq!(
-            pack_names(&content.locations(true).unwrap()[0], ModType::ResourcePack),
-            ["Bliss.zip", "Faithful.zip"]
-        );
+    /// A place with these resource packs, which have their own names in them.
+    fn write_packs(game_folder: &Path, names: &[&str]) {
+        let folder = game_folder.join("resourcepacks");
+        fs::create_dir_all(&folder).unwrap();
+        for name in names {
+            fs::write(folder.join(name), name).unwrap();
+        }
     }
 
-    #[test]
-    fn delete_content_removes_packs_only_from_locations_it_can_reach() {
+    const KIND: ModType = ModType::ResourcePack;
+
+    fn listed(host: &QuadrantHost, location: &str) -> Vec<String> {
+        let mut locations = host.get_installed_content(true).unwrap().into_iter();
+        let location = locations.find(|it| it.id == location).unwrap();
+        let names = pack_names(&location, KIND).into_iter();
+        names.map(str::to_string).collect()
+    }
+
+    #[tokio::test]
+    async fn packs_are_copied_between_locations_both_ways() {
         let folders = Folders::new();
-        let content = folders.content();
+        let host = folders.host();
         folders.use_prism(false);
         let game_dir = folders.write_instance("alpha", "Alpha").join("minecraft");
-        fs::create_dir_all(folders.mc_folder.join("resourcepacks")).unwrap();
-        fs::write(
-            folders.mc_folder.join("resourcepacks").join("Faithful.zip"),
-            "pack",
-        )
-        .unwrap();
-        fs::write(
-            folders.mc_folder.join("resourcepacks").join("Keep.zip"),
-            "kept",
-        )
-        .unwrap();
-        fs::create_dir_all(game_dir.join("resourcepacks")).unwrap();
-        fs::write(game_dir.join("resourcepacks").join("Bliss.zip"), "other").unwrap();
+        write_packs(&folders.mc_folder, &["Faithful.zip"]);
+        write_packs(&game_dir, &["Bliss.zip"]);
+        let copy = async |from, to, name: &str| {
+            let names = vec![name.to_string()];
+            let copied = host.copy_content(from, to, KIND, names).await;
+            copied.map_err(|error| error.to_string())
+        };
 
-        assert!(
-            content
-                .delete(
-                    "prism:alpha",
-                    ModType::ResourcePack,
-                    &["Bliss.zip".to_string()],
-                )
-                .unwrap_err()
-                .to_string()
-                .contains("errorForbidden")
-        );
-        assert!(
-            content
-                .delete("minecraft", ModType::Mod, &["Faithful.zip".to_string()])
-                .unwrap_err()
-                .to_string()
-                .contains("errorInvalidRequest")
-        );
-        assert!(game_dir.join("resourcepacks").join("Bliss.zip").is_file());
+        let refused = copy("minecraft", "prism:alpha", "Faithful.zip").await;
+        assert_eq!(refused, Err("errorForbidden".to_string()));
 
-        assert_eq!(
-            content
-                .delete(
-                    "minecraft",
-                    ModType::ResourcePack,
-                    &["Faithful.zip".to_string()],
-                )
-                .unwrap(),
-            1
-        );
-        assert_eq!(
-            pack_names(&content.locations(true).unwrap()[0], ModType::ResourcePack),
-            ["Keep.zip"]
-        );
+        folders.use_prism(true);
+        for (from, to, name) in [
+            ("minecraft", "prism:alpha", "Faithful.zip"),
+            ("prism:alpha", "minecraft", "Bliss.zip"),
+        ] {
+            assert_eq!(copy(from, to, name).await, Ok(1));
+            assert_eq!(listed(&host, to), ["Bliss.zip", "Faithful.zip"]);
+        }
+    }
+
+    #[tokio::test]
+    async fn packs_are_deleted_only_where_they_can_be_and_come_back() {
+        let folders = Folders::new();
+        let host = folders.host();
+        folders.use_prism(false);
+        let game_dir = folders.write_instance("alpha", "Alpha").join("minecraft");
+        write_packs(&folders.mc_folder, &["Faithful.zip", "Keep.zip"]);
+        write_packs(&game_dir, &["Bliss.zip"]);
+        let delete = async |location, mod_type, name: &str| {
+            let names = vec![name.to_string()];
+            let deleted = host.delete_content(location, mod_type, names).await;
+            deleted.map_err(|error| error.to_string())
+        };
+
+        for (location, mod_type, name, expected) in [
+            ("prism:alpha", KIND, "Bliss.zip", "errorForbidden"),
+            (
+                "minecraft",
+                ModType::Mod,
+                "Faithful.zip",
+                "errorInvalidRequest",
+            ),
+        ] {
+            let refused = delete(location, mod_type, name).await;
+            assert_eq!(refused.unwrap_err(), expected);
+        }
+        assert!(game_dir.join("resourcepacks/Bliss.zip").is_file());
+
+        let faithful = delete("minecraft", KIND, "Faithful.zip").await.unwrap();
+        assert_eq!(listed(&host, "minecraft"), ["Keep.zip"]);
+        folders.use_prism(true);
+        let bliss = delete("prism:alpha", KIND, "Bliss.zip").await.unwrap();
+        assert_eq!(bliss[0].from.as_deref(), Some("Alpha"));
+
+        let deleted = host.recently_deleted().await.unwrap();
+        assert_eq!(deleted, [bliss, faithful].concat());
+        for item in &deleted {
+            assert_eq!(host.restore_deleted(&item.id).await.unwrap(), item.name);
+        }
+        assert_eq!(listed(&host, "minecraft"), ["Faithful.zip", "Keep.zip"]);
+        assert_eq!(listed(&host, "prism:alpha"), ["Bliss.zip"]);
+        let gone = host.restore_deleted(&deleted[0].id).await.unwrap_err();
+        assert_eq!(gone.to_string(), "errorDeletedMissing");
+
+        // What was in Prism's instances isn't shown when they aren't.
+        delete("prism:alpha", KIND, "Bliss.zip").await.unwrap();
+        folders.use_prism(false);
+        assert!(host.recently_deleted().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_pack_is_turned_off_and_an_update_is_for_the_version_of_its_place() {
+        let folders = Folders::new();
+        let host = folders.host();
+        write_packs(&folders.mc_folder, &["Faithful.zip"]);
+        let names = ["Faithful.zip".to_string()];
+        for on in [false, true] {
+            host.switch_content("minecraft", KIND, &names, on)
+                .await
+                .unwrap();
+            let packs = host.get_installed_content(true).unwrap();
+            assert_eq!(packs[0].sections[0].files[0].is_on, on);
+        }
+
+        folders.write_instance("alpha", "Alpha");
+        folders.use_prism(true);
+        folders.write_pack(&[]);
+        let content = folders.content();
+        let version = |location| content.minecraft_version(location).unwrap();
+        assert_eq!(version("prism:alpha").as_deref(), Some("1.21.1"));
+        assert_eq!(version("minecraft"), None);
+        let made_for = || {
+            let locations = host.get_installed_content(false).unwrap().into_iter();
+            let games = locations.map(|it| (it.minecraft_version, it.mod_loader));
+            games.collect::<Vec<_>>()
+        };
+        let vanilla = (Some("1.21.1".to_string()), None);
+        assert_eq!(made_for(), [(None, None), vanilla.clone()]);
+        #[cfg(not(target_os = "windows"))]
+        {
+            host.frontend_apply_modpack("pack".to_string()).unwrap();
+            assert_eq!(version("minecraft").as_deref(), Some("1.21.1"));
+            let fabric = (vanilla.0.clone(), Some(ModLoader::Fabric));
+            assert_eq!(made_for(), [fabric, vanilla]);
+        }
     }
 }

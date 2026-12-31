@@ -178,7 +178,7 @@ mod tests {
                 "Apply",
                 "Current modpack",
                 "Search",
-                "Installed content",
+                "Resource packs and shaders",
                 "Account",
                 "Settings"
             ]

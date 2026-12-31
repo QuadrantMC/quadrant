@@ -1,15 +1,22 @@
 //! The Settings page.
 //!
 //! The update channel shows while the self-updater runs (feature `updater`).
-//! The language, UI scale, color theme, icon shape and window decorations
-//! are [`Prefs`], which apply to the whole window at once.
+//! The language, UI scale, color theme, fonts, icon shape and window decorations
+//! are [`Prefs`], which apply to the whole window at once. The proxy and the
+//! folder of the games aren't only settings, so their parts of the page change
+//! them through the host. How games start is the launcher's own form.
+
+#[cfg(feature = "launcher")]
+mod folder;
+mod fonts;
+mod network;
 
 use std::path::PathBuf;
 
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, PathPromptOptions, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, prelude::FluentBuilder as _, rems,
+    AnyElement, App, AppContext as _, Context, Div, Entity, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, PathPromptOptions, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, rems,
 };
 use gpui_component::{h_flex, scroll::ScrollableElement as _, v_flex};
 use quadrant_core::{
@@ -84,6 +91,7 @@ toggles! {
     SyncSettings { setting: SYNC_SETTINGS, label: t("quadrantSettingsSync") },
     StreamerMode { setting: STREAMER_MODE, label: t("streamerMode") },
     ShowUnupgradeableMods { setting: SHOW_UNUPGRADEABLE_MODS, label: t("showUnupgradeableMods") },
+    ModPrereleases { setting: MOD_PRERELEASES, label: t("modPrereleases") },
     PrismLauncher { setting: PRISM_LAUNCHER, label: t("prismLauncher") },
     ExperimentalFeatures { setting: EXPERIMENTAL_FEATURES, label: t("experimentalFeatures") },
     DevMode { setting: DEV_MODE, label: t("devMode") },
@@ -115,7 +123,7 @@ impl Settings {
         self.toggles[toggle as usize]
     }
 
-    /// Shows a switch or the preferred provider as `op` leaves it.
+    /// Shows what isn't a folder as `op` leaves it.
     fn show(&mut self, op: &Op) {
         match op {
             Op::Set(toggle, on) => self.toggles[*toggle as usize] = *on,
@@ -213,13 +221,25 @@ pub struct SettingsPage {
     /// Whether the login item is registered, read from the OS; `None`
     /// where this platform has none.
     autostart: Option<bool>,
-    language: Picker<Locale>,
+    language: Picker<Option<Locale>>,
     color_theme: Picker<ThemeId>,
+    fonts: Entity<fonts::Fonts>,
     preferred_provider: Picker<Provider>,
+    network: Entity<network::Network>,
     #[cfg(feature = "launcher")]
     launcher: Entity<super::instances::defaults::LauncherDefaults>,
     #[cfg(feature = "launcher")]
     prism_import: Entity<super::instances::prism_import::PrismImport>,
+    #[cfg(feature = "launcher")]
+    folder: Entity<folder::Folder>,
+}
+
+/// The system's language first, which it says in the language in use.
+fn listed_languages() -> Vec<Choice<Option<Locale>>> {
+    let system = Locale::parse(None).native_name();
+    let system = Choice::new(t_with("systemLanguage", &[("language", system)]), None);
+    let named = Locale::ALL.map(|locale| Choice::new(locale.native_name(), Some(locale)));
+    std::iter::once(system).chain(named).collect()
 }
 
 fn listed_themes(cx: &App) -> Vec<Choice<ThemeId>> {
@@ -239,8 +259,7 @@ fn shown_theme(cx: &App) -> ThemeId {
 /// theme as it now reads.
 fn rescanned(themes: Themes, cx: &mut App) {
     cx.set_global(themes);
-    let id = Prefs::global(cx).color_theme.clone();
-    prefs::show_color_theme(&id, cx);
+    Prefs::global(cx).clone().show_look(cx);
 }
 
 impl SettingsPage {
@@ -278,8 +297,8 @@ impl SettingsPage {
         .detach();
         // Settings sync and the zoom shortcuts change these too.
         cx.observe_global_in::<Prefs>(window, |this, window, cx| {
-            let locale = Prefs::global(cx).locale;
-            this.language.select(&locale, window, cx);
+            let chosen = Prefs::global(cx).chosen_locale;
+            this.language.offer(listed_languages(), &chosen, window, cx);
             this.color_theme.select(&shown_theme(cx), window, cx);
             cx.notify();
         })
@@ -290,12 +309,10 @@ impl SettingsPage {
             cx.notify();
         })
         .detach();
-        let locale = Prefs::global(cx).locale;
+        let chosen_locale = Prefs::global(cx).chosen_locale;
         let language = Picker::new(
-            Locale::ALL
-                .map(|locale| Choice::new(locale.native_name(), locale))
-                .to_vec(),
-            &locale,
+            listed_languages(),
+            &chosen_locale,
             Prefs::set_locale,
             window,
             cx,
@@ -328,16 +345,19 @@ impl SettingsPage {
             autostart: Autostart::global(cx).map(Autostart::is_enabled),
             language,
             color_theme,
+            fonts: cx.new(|cx| fonts::Fonts::new(window, cx)),
             preferred_provider,
+            network: cx.new(|cx| network::Network::new(window, cx)),
             #[cfg(feature = "launcher")]
-            launcher: gpui::AppContext::new(cx, |_| Default::default()),
+            launcher: cx.new(super::instances::defaults::LauncherDefaults::new),
             #[cfg(feature = "launcher")]
             prism_import: {
-                let import = super::instances::prism_import::PrismImport::new;
-                let import = gpui::AppContext::new(cx, import);
+                let import = cx.new(super::instances::prism_import::PrismImport::new);
                 cx.observe(&import, |_, _, cx| cx.notify()).detach();
                 import
             },
+            #[cfg(feature = "launcher")]
+            folder: cx.new(folder::Folder::new),
         };
         page.reload(true, cx);
         page
@@ -347,9 +367,15 @@ impl SettingsPage {
     /// user's themes, which may have changed in their folder meanwhile.
     pub fn revalidate(&mut self, cx: &mut Context<Self>) {
         self.reload(true, cx);
+        self.network.update(cx, |network, cx| network.reload(cx));
         #[cfg(feature = "launcher")]
         self.prism_import
             .update(cx, |import, cx| import.refresh(cx));
+        #[cfg(feature = "launcher")]
+        self.folder.update(cx, |folder, cx| folder.reload(cx));
+        #[cfg(feature = "launcher")]
+        self.launcher
+            .update(cx, |launcher, cx| launcher.revalidate(cx));
     }
 
     /// Reads the settings, and with `rescan` the themes folder. Config
@@ -433,12 +459,13 @@ impl SettingsPage {
         pick: fn(PathBuf) -> Op,
         cx: &mut Context<Self>,
     ) {
-        let chosen = cx.prompt_for_paths(PathPromptOptions {
+        let options = PathPromptOptions {
             files: false,
             directories: true,
             multiple: false,
             prompt: Some(title),
-        });
+        };
+        let chosen = cx.prompt_for_paths(options);
         cx.spawn(
             async move |this, cx| match super::dialog_choice(chosen.await) {
                 Ok(Some(paths)) => {
@@ -494,7 +521,7 @@ impl SettingsPage {
             .broken
             .iter()
             .map(|broken| {
-                widgets::warning_note(t_with(
+                widgets::note(t_with(
                     "brokenColorTheme",
                     &[("file", &broken.file), ("error", &broken.error)],
                 ))
@@ -571,12 +598,7 @@ impl SettingsPage {
                     let field = v_flex()
                         .gap_2()
                         .child(self.preferred_provider.field())
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(theme::palette().text_muted)
-                                .child(t("preferredProviderHint")),
-                        );
+                        .child(hint(t("preferredProviderHint")));
                     setting(t("preferredProvider"), field).into_any_element()
                 })
             }
@@ -651,6 +673,7 @@ impl SettingsPage {
             .children(update_channel(window, cx).map(|field| setting(t("updateChannel"), field)))
             .child(setting(t("language"), self.language.field()))
             .child(self.render_color_theme(cx))
+            .child(self.fonts.clone())
             .child(self.render_ui_scale(cx))
             .child(
                 panel(settings.mc_folder.clone()).mt_4().child(
@@ -701,6 +724,7 @@ impl SettingsPage {
                     .into_iter()
                     .flat_map(|toggle| self.render_toggle(toggle, settings, cx)),
             )
+            .child(self.network.clone())
             .children(self.launcher_defaults(cx))
             .child(
                 v_flex()
@@ -716,11 +740,16 @@ impl SettingsPage {
             )
     }
 
+    #[cfg(feature = "screenshot")]
+    pub fn fonts_view(&self) -> Entity<fonts::Fonts> {
+        self.fonts.clone()
+    }
+
     /// Folds the launcher's defaults out, or back in.
     #[cfg(all(feature = "launcher", feature = "screenshot"))]
     pub fn preview_launcher_defaults(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.launcher
-            .update(cx, |defaults, cx| defaults.toggle(window, cx));
+            .update(cx, |defaults, cx| defaults.preview(window, cx));
     }
 
     #[cfg(all(feature = "launcher", feature = "screenshot"))]
@@ -729,9 +758,14 @@ impl SettingsPage {
     }
 
     /// How Quadrant's own instances start, while the launcher is shown.
-    fn launcher_defaults(&self, cx: &App) -> Option<AnyElement> {
+    fn launcher_defaults(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         #[cfg(feature = "launcher")]
-        return crate::launcher::is_shown(cx).then(|| self.launcher.clone().into_any_element());
+        return crate::launcher::is_shown(cx).then(|| {
+            v_flex()
+                .child(self.folder.clone())
+                .child(self.launcher.clone())
+                .into_any_element()
+        });
         #[cfg(not(feature = "launcher"))]
         {
             let _ = cx;
@@ -739,14 +773,14 @@ impl SettingsPage {
         }
     }
 
-    /// The way to copy Prism Launcher's instances, while the launcher is shown.
-    /// Of a copy that runs, the way out stays when Prism Launcher is turned
-    /// `on` no longer.
+    /// The way to copy Prism Launcher's instances, while the launcher can make
+    /// some. Of a copy that runs, the way out stays when it no longer can and
+    /// when Prism Launcher is turned `on` no longer.
     fn prism_import(&self, on: bool, cx: &mut App) -> Option<AnyElement> {
         #[cfg(feature = "launcher")]
         return if !crate::launcher::is_shown(cx) {
             None
-        } else if on {
+        } else if on && crate::launcher::can_play(cx) {
             Some(self.prism_import.clone().into_any_element())
         } else {
             self.prism_import
@@ -842,6 +876,16 @@ fn setting(label: SharedString, field: Div) -> Div {
         .font_weight(FontWeight::BOLD)
         .child(label)
         .child(field.my_4())
+}
+
+/// What there is to know about a setting, under it.
+fn hint(text: impl Into<SharedString>) -> Div {
+    div()
+        .max_w(rems(40.))
+        .text_sm()
+        .font_weight(FontWeight::NORMAL)
+        .text_color(theme::palette().text_muted)
+        .child(text.into())
 }
 
 /// A setting's `switch` with its bold label.
@@ -1032,6 +1076,18 @@ mod tests {
         });
     }
 
+    #[cfg(feature = "launcher")]
+    #[gpui::test]
+    fn a_hidden_launcher_leaves_only_the_proxy(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, mut cx) = open(dir.path(), cx);
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("network").is_some());
+        for hidden in ["games-folder", "launcher-defaults", "performance"] {
+            assert!(cx.debug_bounds(hidden).is_none(), "{hidden}");
+        }
+    }
+
     #[gpui::test]
     fn the_settings_come_in_once_read(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
@@ -1135,18 +1191,20 @@ mod tests {
         let quadrant = ThemeId::default();
         assert_eq!(
             shown(&mut cx),
-            (Some(Locale::English), Some(quadrant.clone()))
+            (Some(None), Some(quadrant.clone())),
+            "nobody chose a language"
         );
 
         let mine = ThemeId::new("custom:mine");
         let prefs = Prefs {
             locale: Locale::Turkish,
+            chosen_locale: Some(Locale::Turkish),
             color_theme: mine.clone(),
             ..Prefs::default()
         };
         // Not `apply`, which would change the language of every test.
         cx.update(|_, cx| cx.set_global(prefs));
-        let turkish = Some(Locale::Turkish);
+        let turkish = Some(Some(Locale::Turkish));
         assert_eq!(
             shown(&mut cx),
             (turkish, Some(quadrant)),

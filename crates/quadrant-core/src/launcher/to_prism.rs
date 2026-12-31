@@ -17,16 +17,16 @@ use anyhow::Context as _;
 use serde_json::{Value, json};
 use zip::{CompressionMethod, write::SimpleFileOptions};
 
-pub use super::export_parts::{ExportChoice, ExportPart};
 use super::{
-    export_parts::{find_files, find_parts},
     instance::{Instance, Instances, LoaderVersion},
     loaders::{self, PinnedLoader},
     options::InstanceOptions,
     shared::Shared,
 };
+pub use crate::export_parts::{ExportChoice, ExportPart};
 use crate::{
     Result,
+    export_parts::{find_files, find_parts},
     fs::write_atomically,
     models::JavaChoice,
     prism::components::{LoaderIndex, loader_component_uid, new_pack},

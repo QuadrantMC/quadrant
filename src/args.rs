@@ -6,6 +6,7 @@ use std::{
 };
 
 use anyhow::{Result, anyhow, bail};
+use quadrant_host::single_instance::Message;
 
 #[cfg(feature = "perf")]
 use crate::harness::perf;
@@ -28,6 +29,10 @@ pub struct Args {
     /// that need a real window (the update end-to-end test drives it through
     /// UI Automation) but must not take over the user's keyboard.
     pub background: bool,
+    /// `--play`: the id of an instance to play, as its shortcut has it.
+    pub play: Option<String>,
+    /// `--modpack`, with `--play`: the modpack to play with that instance.
+    pub modpack: Option<String>,
     /// Links to open: every argument that isn't a flag.
     pub urls: Vec<String>,
 }
@@ -55,6 +60,7 @@ impl Args {
         let mut mc_folder = env("QUADRANT_GPUI_MC_FOLDER");
         let mut screenshot = None;
         let mut api_url = None;
+        let [mut play, mut modpack] = [None, None];
         let [mut perf, mut perf_out, mut perf_runs, mut perf_placement] = [None, None, None, None];
         let [mut no_updater, mut debug, mut autostart] = [false; 3];
         let mut urls = Vec::new();
@@ -91,6 +97,8 @@ impl Args {
                 Some("--data-dir") => &mut data_dir,
                 Some("--mc-folder") => &mut mc_folder,
                 Some("--api-url") => &mut api_url,
+                Some("--play") if cfg!(feature = "launcher") => &mut play,
+                Some("--modpack") if cfg!(feature = "launcher") => &mut modpack,
                 Some("--screenshot") if cfg!(feature = "screenshot") => &mut screenshot,
                 Some("--perf") if cfg!(feature = "perf") => &mut perf,
                 Some("--perf-out") if cfg!(feature = "perf") => &mut perf_out,
@@ -125,10 +133,19 @@ impl Args {
             debug,
             autostart,
             background: cfg!(debug_assertions) && env("QUADRANT_NATIVE_BACKGROUND").is_some(),
+            play: play.map(|id| id.to_string_lossy().into_owned()),
+            modpack: modpack.map(|name| name.to_string_lossy().into_owned()),
             urls,
         };
         #[cfg(not(feature = "perf"))]
         let _ = (perf_out, perf_runs, perf_placement);
+        // Whoever sends a link must not have a game started with it.
+        if parsed.play.is_some() && !parsed.urls.is_empty() {
+            bail!("--play takes no links");
+        }
+        if parsed.modpack.is_some() && parsed.play.is_none() {
+            bail!("--modpack needs --play");
+        }
         // Perf mode measures on fixtures and must never touch real data.
         #[cfg(feature = "perf")]
         if matches!(parsed.mode, Mode::Perf(_))
@@ -153,6 +170,17 @@ impl Args {
             );
         }
         Ok(parsed)
+    }
+
+    /// What this launch asks of the app that already runs, or of itself.
+    pub fn message(&self) -> Message {
+        match &self.play {
+            Some(id) => Message::Play {
+                play: id.clone(),
+                modpack: self.modpack.clone(),
+            },
+            None => Message::Links(self.urls.clone()),
+        }
     }
 
     /// Whether the user drives the window. Screenshot and perf runs drive it
@@ -190,6 +218,8 @@ impl Args {
             debug,
             autostart: _,
             background: _,
+            play: _,
+            modpack: _,
             urls: _,
         } = self;
         let mut args = Vec::new();
@@ -254,6 +284,8 @@ mod tests {
                 debug: false,
                 autostart: false,
                 background: false,
+                play: None,
+                modpack: None,
                 urls: Vec::new(),
             }
         );
@@ -480,5 +512,25 @@ mod tests {
     fn rejects_unknown_and_valueless_flags() {
         assert!(Args::parse(args(&["--verbose"]), |_| None).is_err());
         assert!(Args::parse(args(&["--data-dir"]), |_| None).is_err());
+    }
+
+    #[cfg(feature = "launcher")]
+    #[test]
+    fn a_shortcut_plays_and_a_link_beside_it_is_refused() {
+        let parse = |list: &[&str]| Args::parse(args(list), |_| None);
+        let parsed = parse(&["--data-dir", "data", "--play", "isles"]).unwrap();
+        let message = |modpack: Option<&str>| Message::Play {
+            play: "isles".to_string(),
+            modpack: modpack.map(str::to_string),
+        };
+        assert_eq!(parsed.message(), message(None));
+        let with_pack = parse(&["--play", "isles", "--modpack", "Alpha & co"]).unwrap();
+        assert_eq!(with_pack.message(), message(Some("Alpha & co")));
+        assert!(parse(&["--modpack", "Alpha"]).is_err());
+        // What the app starts of itself later has nothing to do with it.
+        let next = parsed.relaunch(Relaunch::Replace);
+        assert_eq!(next, args(&["--data-dir", "data"]));
+        assert!(parse(&["--play", "isles", "modrinth://mod/sodium"]).is_err());
+        assert!(parse(&["--play"]).is_err());
     }
 }

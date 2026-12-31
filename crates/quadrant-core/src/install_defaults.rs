@@ -80,10 +80,12 @@ mod tests {
             mod_loader,
             mods: Vec::new(),
             unknown_mods: false,
+            unlisted: Vec::new(),
             is_applied: false,
             last_synced: 0,
             modpack_id: None,
             manifest_error: None,
+            mod_states: Vec::new(),
         }
     }
 

@@ -7,6 +7,7 @@ use std::{
 pub mod app_paths;
 mod config_store;
 mod content;
+mod entries;
 mod events;
 mod keyring;
 #[cfg(feature = "launcher")]
@@ -16,10 +17,14 @@ mod loopback;
 pub mod minecraft;
 mod modpacks;
 mod mods;
+mod network;
 mod notifications;
+mod pack_files;
+mod pack_mods;
 mod pack_pushes;
 mod pack_updates;
 mod prism;
+mod recently_deleted;
 mod session;
 pub mod sign_in;
 #[cfg(feature = "single-instance")]
@@ -41,9 +46,11 @@ use quadrant_core::{
     content::ContentLocation,
     events::HostEvent,
     http::get_user_agent,
+    install::modpack::delete_unfinished_modpacks,
     models::ModType,
     ports::SettingsStore as _,
     prism::{PrismInstance, PrismSyncPlan},
+    proxy::ProxyChoice,
     settings::{self, Setting, SettingValue, Values},
     telemetry::{AppInfo, get_telemetry_info, remove_telemetry, send_telemetry},
 };
@@ -51,7 +58,10 @@ use serde_json::Value;
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
+pub use entries::PackCopy;
 pub use keyring::KeyringSecretStore;
+pub use pack_files::MadePack;
+pub use pack_mods::{CheckedMod, UpdateOffer};
 pub use quadrant_core::error::{ErrorCode, user_facing};
 
 use config_store::ConfigStore;
@@ -67,10 +77,7 @@ use session::Session;
 use {
     launcher::Launcher,
     minecraft::Minecraft,
-    quadrant_core::{
-        account::minecraft::skins::Skins,
-        launcher::{instance::Instances, shared::Shared},
-    },
+    quadrant_core::{account::minecraft::skins::Skins, launcher::shared::Shared},
 };
 
 static LOGGER_INIT: Once = Once::new();
@@ -159,6 +166,8 @@ impl QuadrantHost {
         let config_store = ConfigStore::open(options.data_dir.join(&options.config_store_name))?;
         config_store.initialize()?;
 
+        network::apply(&config_store, &options.keyring_service_name);
+
         quadrant_core::models::set_quadrant_version(options.app_version.clone());
 
         if let Some(mc_folder) = &options.mc_folder {
@@ -211,7 +220,7 @@ impl QuadrantHost {
         ));
         #[cfg(feature = "launcher")]
         let launcher = Launcher::new(
-            Instances::new(&options.data_dir),
+            launcher::instances(&options.data_dir, config_store.clone()),
             Shared::new(&options.data_dir),
             config_store.clone(),
             events.clone(),
@@ -282,6 +291,7 @@ impl QuadrantHost {
     }
 
     /// Whether the launcher is shown, which it never is in a build without it.
+    /// [`Launcher::access`] also says whether it waits for a Quadrant ID.
     pub fn shows_launcher(&self) -> bool {
         #[cfg(feature = "launcher")]
         return self.launcher().is_shown();
@@ -290,16 +300,25 @@ impl QuadrantHost {
     }
 
     /// [`Self::shows_launcher`] for a process that is only here for a moment: asks
-    /// the server first, unless it lately said that the account has it.
+    /// the server first, unless it lately said that the account has it or, signed
+    /// out, that everybody has.
     #[cfg(feature = "launcher")]
     pub async fn is_launcher_shown(&self) -> bool {
         let launcher = self.launcher();
         if !(launcher.is_shown() && launcher.answer_is_fresh())
-            && let Err(error) = self.get_account_info().await
+            && let Err(error) = self.inner.session.ask_for_features().await
         {
-            log::warn!("Couldn't ask which features the account has: {error:#}");
+            log::warn!("Couldn't ask which features there are: {error:#}");
         }
         launcher.is_shown()
+    }
+
+    /// Keeps [`Launcher::access`] right while nobody is signed in, for as long
+    /// as the future is polled: what everybody has can be changed at any time.
+    /// [`Self::start_background_workers`] does it for whoever is signed in.
+    #[cfg(feature = "launcher")]
+    pub async fn follow_features_of_all(&self) {
+        self.inner.session.follow_features_of_all().await;
     }
 
     pub fn subscribe_events(&self) -> broadcast::Receiver<HostEvent> {
@@ -355,6 +374,15 @@ impl QuadrantHost {
         })
     }
 
+    /// Has every connection from now on take `choice`, at once and at each
+    /// start. Without a `password` the one that is kept stays, as long as it is
+    /// for the same proxy and name. Other processes follow at their next start.
+    /// Waits for the system's keyring.
+    pub fn set_proxy(&self, choice: ProxyChoice, password: Option<&str>) -> Result<()> {
+        let keyring = &self.inner.options.keyring_service_name;
+        network::set_proxy(&self.inner.config_store, keyring, choice, password)
+    }
+
     pub fn get_minecraft_folder(&self) -> Result<PathBuf> {
         self.inner.config_store.minecraft_folder()
     }
@@ -363,9 +391,24 @@ impl QuadrantHost {
         Ok(self.get_minecraft_folder()?.join("modpacks"))
     }
 
-    /// Prunes the shared mod cache by the `cacheKeepAlive` setting (days).
+    /// Prunes the shared mod cache by the `cacheKeepAlive` setting (days), and
+    /// deletes for good what was deleted long ago or never got finished.
     /// Hosts run it once in the background at launch; lookups never prune.
     pub async fn prune_mod_cache(&self) -> Result<()> {
+        if let Err(error) = self.empty_recently_deleted().await {
+            log::warn!("Couldn't empty what was recently deleted: {error:#}");
+        }
+        let mc_folder = self.get_minecraft_folder();
+        if let Err(error) = mc_folder.and_then(|it| delete_unfinished_modpacks(&it)) {
+            log::warn!("Couldn't delete what is left of imports: {error:#}");
+        }
+        if let Err(error) = self.prune_pictures() {
+            log::warn!("Couldn't look for pictures that nothing has: {error:#}");
+        }
+        #[cfg(feature = "launcher")]
+        if let Err(error) = quadrant_core::launcher::screenshots::prune_thumbnails() {
+            log::warn!("Couldn't delete old thumbnails: {error:#}");
+        }
         quadrant_core::cache::init_cache(self.setting(&settings::CACHE_KEEP_ALIVE)?).await
     }
 
@@ -414,31 +457,6 @@ impl QuadrantHost {
     /// path, so a frontend never names a folder for itself.
     pub fn content_folder(&self, location_id: &str, mod_type: ModType) -> Result<PathBuf> {
         self.inner.content.folder(location_id, mod_type)
-    }
-
-    /// Copies installed packs from one content location into another, returning
-    /// how many were copied.
-    pub fn copy_content(
-        &self,
-        from_location: &str,
-        to_location: &str,
-        mod_type: ModType,
-        file_names: Vec<String>,
-    ) -> Result<usize> {
-        self.inner
-            .content
-            .copy(from_location, to_location, mod_type, &file_names)
-    }
-
-    /// Permanently removes installed packs from one content location,
-    /// returning how many were removed.
-    pub fn delete_content(
-        &self,
-        location: &str,
-        mod_type: ModType,
-        file_names: Vec<String>,
-    ) -> Result<usize> {
-        self.inner.content.delete(location, mod_type, &file_names)
     }
 
     /// Signs out: asks the server to end the session, then deletes the local
