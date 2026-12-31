@@ -35,6 +35,9 @@ pub struct LocalPacks {
     last: Option<Vec<Arc<LocalModpack>>>,
     reading: Reload,
     folders: Weak<Task<()>>,
+    /// What is shown isn't what the folders have, so they aren't followed.
+    #[cfg(test)]
+    is_made_up: bool,
 }
 
 /// Keeps the Minecraft folder watched for as long as a page holds it.
@@ -57,6 +60,8 @@ impl LocalPacks {
                 last: None,
                 reading: Reload::default(),
                 folders: Weak::new(),
+                #[cfg(test)]
+                is_made_up: false,
             };
             // None is applied while there is no other launcher.
             #[cfg(feature = "launcher")]
@@ -81,7 +86,7 @@ impl LocalPacks {
                 if !matches!(packs.packs, Loadable::Loading) {
                     packs.refresh(cx);
                 }
-                let folders = Rc::new(watch::folders(cx, Self::refresh));
+                let folders = Rc::new(watch::folders(cx, Self::follow_folders));
                 packs.folders = Rc::downgrade(&folders);
                 folders
             });
@@ -129,6 +134,14 @@ impl LocalPacks {
         self.all().iter().find(|pack| pack.is_applied)
     }
 
+    fn follow_folders(&mut self, cx: &mut Context<Self>) {
+        #[cfg(test)]
+        if self.is_made_up {
+            return;
+        }
+        self.refresh(cx);
+    }
+
     /// Reads the modpacks again. One read runs at a time, and one asked for
     /// meanwhile follows it, so the answer shown last is never older than the
     /// last time anyone asked.
@@ -167,6 +180,7 @@ impl LocalPacks {
     #[cfg(test)]
     pub fn found(&mut self, read: anyhow::Result<Vec<LocalModpack>>, cx: &mut Context<Self>) {
         self.reading = Reload::default();
+        self.is_made_up = true;
         let known = self.known();
         self.show(read.map(|packs| news(known, packs)), cx);
     }
