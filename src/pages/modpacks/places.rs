@@ -3,9 +3,9 @@
 //! what the main button does from then on.
 
 use gpui::{
-    Anchor, AnyElement, App, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, rems,
+    Anchor, AnyElement, App, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    KeyDownEvent, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Window, div, prelude::FluentBuilder as _, rems,
 };
 use quadrant_core::{launcher::places::Place, models::LocalModpack};
 
@@ -35,7 +35,49 @@ pub fn menu(
         let (menus, subject) = (menus.clone(), subject.clone());
         move |cx: &mut App| items(&menus, &subject, cx)
     };
-    PrismMenus::popover(menus, subject.shown(), arrow, anchor, content, cx)
+    let shown = subject.shown();
+    let popover = PrismMenus::popover(menus, shown.clone(), arrow, anchor, content, cx);
+    let menus = menus.clone();
+    div()
+        .on_key_down(move |event: &KeyDownEvent, window, cx| {
+            let by = match event.keystroke.key.as_str() {
+                "down" => 1,
+                "up" => -1,
+                _ => return,
+            };
+            let menus = menus.read(cx);
+            if menus.is_open(&shown) {
+                step(&menus.places.clone(), by, window, cx);
+                cx.stop_propagation();
+            }
+        })
+        .child(popover)
+}
+
+/// Moves the focus `by` as many of the items in `places` that can be pressed,
+/// from the last one on to the first.
+fn step(places: &FocusHandle, by: isize, window: &mut Window, cx: &mut App) {
+    let before = window.focused(cx);
+    places.focus(window, cx);
+    let mut items = Vec::new();
+    loop {
+        window.focus_next(cx);
+        match window.focused(cx) {
+            Some(item) if places.contains(&item, window) && !items.contains(&item) => {
+                items.push(item)
+            }
+            _ => break,
+        }
+    }
+    let at = items.iter().position(|item| before.as_ref() == Some(item));
+    let next = match (at, by) {
+        (Some(at), _) => (at as isize + by).rem_euclid(items.len() as isize) as usize,
+        (None, 1..) => 0,
+        (None, _) => items.len().saturating_sub(1),
+    };
+    if let Some(item) = items.get(next).or(before.as_ref()) {
+        item.focus(window, cx);
+    }
 }
 
 /// What the user calls `place`.
@@ -150,6 +192,7 @@ fn items(menus: &Entity<PrismMenus>, subject: &Subject, cx: &mut App) -> impl In
     };
     div()
         .id("places")
+        .track_focus(&menus.read(cx).places)
         .flex()
         .flex_col()
         .max_h(rems(20.))

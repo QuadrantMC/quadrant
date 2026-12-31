@@ -6,6 +6,8 @@
 
 use std::collections::HashMap;
 
+#[cfg(feature = "launcher")]
+use gpui::FocusHandle;
 use gpui::accesskit::Role;
 use gpui::{
     Anchor, AnyElement, App, Context, Div, ElementId, Entity, FontWeight, InteractiveElement as _,
@@ -153,6 +155,9 @@ pub struct PrismMenus {
     plans: HashMap<String, Loadable<Vec<PrismSyncPlan>>>,
     /// The entry whose menu is open.
     open: Option<Shown>,
+    /// Of the open menu while the launcher is shown. Its items are in it.
+    #[cfg(feature = "launcher")]
+    pub(super) places: FocusHandle,
     ops: Entity<InFlight<Op>>,
     listing: Task<()>,
     /// Plan requests in flight; a reload drops them with the plans.
@@ -176,6 +181,8 @@ impl PrismMenus {
             instances: Loadable::Idle,
             plans: HashMap::new(),
             open: None,
+            #[cfg(feature = "launcher")]
+            places: cx.focus_handle(),
             ops,
             listing: Task::ready(()),
             planning: Vec::new(),
@@ -189,6 +196,11 @@ impl PrismMenus {
             Loadable::Ready(instances) => instances,
             Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => &[],
         }
+    }
+
+    #[cfg(feature = "launcher")]
+    pub(super) fn is_open(&self, entry: &Shown) -> bool {
+        self.open.as_ref() == Some(entry)
     }
 
     #[cfg(feature = "launcher")]

@@ -15,7 +15,7 @@ use super::*;
 use crate::{
     app::QuadrantApp,
     instances::Instances,
-    test_app::{at_rest, open_showing, wait_for},
+    test_app::{at_rest, open_showing, press_keys, wait_for},
 };
 
 /// The page over the modpacks "Pack" and "Zeta", with a Prism Launcher
@@ -180,6 +180,26 @@ fn a_modpack_keeps_its_worlds_when_its_version_changes(cx: &mut TestAppContext) 
         })
     });
     assert_eq!(plays(&mut cx).as_deref(), Some("First"));
+}
+
+#[gpui::test]
+fn the_arrow_keys_go_through_the_places(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, mut cx) = open(dir.path(), cx);
+    press("where-1", &mut cx);
+    wait_shown(&mut cx, "place-prism-survival");
+    // The third one is the last, and then the first comes again.
+    press_keys("down down down down down", &mut cx);
+    press_keys("enter", &mut cx);
+    wait_shown(&mut cx, "applied-1");
+    assert!(dir.path().join("mc/mods").exists());
+
+    press("where-1", &mut cx);
+    wait_shown(&mut cx, "place-prism-survival");
+    press_keys("up", &mut cx);
+    press_keys("enter", &mut cx);
+    let linked = dir.path().join("prism/instances/survival/minecraft/mods");
+    wait_for(&mut cx, "the link", |_| linked.is_symlink());
 }
 
 #[gpui::test]
