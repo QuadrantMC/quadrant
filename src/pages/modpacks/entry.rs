@@ -467,7 +467,7 @@ impl EntryPage {
     /// What is on `tab`.
     fn body(&self, tab: Tab) -> Option<AnyElement> {
         Some(match tab {
-            Tab::Mods => self.mods()?.clone().into_any_element(),
+            Tab::Mods => below_tabs().child(self.mods()?.clone()).into_any_element(),
             Tab::Worlds => match (&self.worlds, &self.whose) {
                 (Some(worlds), _) => below_tabs().child(worlds.clone()).into_any_element(),
                 (None, whose) => whose.clone()?.into_any_element(),

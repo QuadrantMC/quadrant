@@ -179,7 +179,8 @@ async fn make(stage: &Stage) -> Result<Made> {
     .await
 }
 
-fn fill(game: &Path) -> Result<()> {
+/// Puts worlds, data packs and screenshots into a game's folder.
+pub fn fill(game: &Path) -> Result<()> {
     let now = Utc::now();
     let level = |name, mode, days| Level {
         name,

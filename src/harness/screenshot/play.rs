@@ -356,11 +356,7 @@ pub async fn make(host: &QuadrantHost) -> Result<InstanceInfos> {
     let infos = launcher.list()?;
     let first = infos.instances.first().context("none was made")?;
     let id = first.instance.id().to_string();
-    let saves = launcher.game_folder(&id)?.join("saves");
-    for world in ["New World", "Creative test", "Hardcore, day 812"] {
-        std::fs::create_dir_all(saves.join(world))?;
-        std::fs::write(saves.join(world).join("level.dat"), "world")?;
-    }
+    super::entry_tabs::fill(&launcher.game_folder(&id)?)?;
     launcher.edit(&id, |instance| {
         instance.options = InstanceOptions {
             java: Some(JavaChoice::Managed {
