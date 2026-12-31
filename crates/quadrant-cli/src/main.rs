@@ -9,6 +9,8 @@ mod instance;
 #[cfg(target_os = "linux")]
 mod krunner;
 #[cfg(feature = "launcher")]
+mod launcher;
+#[cfg(feature = "launcher")]
 mod minecraft;
 mod misc;
 mod modpack;
@@ -23,8 +25,6 @@ mod uploads;
 use std::{path::PathBuf, process::ExitCode};
 
 use anyhow::{Context, Result, anyhow, bail};
-#[cfg(feature = "launcher")]
-use clap::error::ErrorKind;
 use clap::{ArgAction, Args, Parser, Subcommand};
 use quadrant_host::{QuadrantHost, QuadrantHostOptions};
 
@@ -130,10 +130,6 @@ enum Command {
     KRunner(krunner::KRunnerArgs),
 }
 
-/// The commands that are hidden unless the launcher is shown.
-#[cfg(feature = "launcher")]
-const LAUNCHER_COMMANDS: [&str; 2] = ["minecraft", "instance"];
-
 /// Why a Quadrant ID command can't run.
 const NO_ACCOUNT: &str = "this build has no Quadrant ID credentials; rebuild with \
      QUADRANT_OAUTH2_CLIENT_ID and QUADRANT_OAUTH2_CLIENT_SECRET set";
@@ -154,18 +150,6 @@ impl Ctx {
         Ok(())
     }
 
-    /// [`LAUNCHER_COMMANDS`] do nothing while it is hidden.
-    #[cfg(feature = "launcher")]
-    async fn require_launcher(&self) -> Result<()> {
-        if !self.host.is_launcher_shown().await {
-            bail!(
-                "this command isn't available to you yet; Quadrant IDs get it step by step, \
-                 so sign in with `quadrantmc account login` or try again later"
-            );
-        }
-        Ok(())
-    }
-
     /// Quadrant Share and telemetry need the API key baked in at build time.
     pub fn require_api_key(&self) -> Result<()> {
         if self.host.options().quadrant_api_key.is_empty() {
@@ -176,15 +160,21 @@ impl Ctx {
 }
 
 #[cfg(test)]
+const NO_API: &str = "http://127.0.0.1:9";
+
+#[cfg(test)]
 impl Ctx {
-    /// A build without credentials and with no provider to ask, so no test
-    /// reaches an account or a site.
+    /// A build without credentials and with no provider to ask. Its keyring is
+    /// empty and nothing listens at its API's address, so no test reaches an
+    /// account or a site.
     pub fn in_dir(dir: &std::path::Path) -> Self {
         Self::showing(&["launcher"], dir)
     }
 
     pub fn showing(features: &[&str], dir: &std::path::Path) -> Self {
+        quadrant_host::test_support::use_memory_keyring();
         let mut options = QuadrantHostOptions::new(dir.join("data"), "", "", "");
+        options.api_base_url = Some(NO_API.to_string());
         options.mc_folder = Some(dir.join("mc"));
         options.features = features.iter().map(ToString::to_string).collect();
         let host = QuadrantHost::new(options).unwrap();
@@ -200,7 +190,10 @@ impl Ctx {
 }
 
 fn main() -> ExitCode {
-    let cli = parse();
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(error) => return without_a_command(error),
+    };
     quiet_backend_logs(cli.global.verbose);
     let result = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -209,52 +202,26 @@ fn main() -> ExitCode {
         .and_then(|runtime| runtime.block_on(run(cli)));
     match result {
         Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("Error: {}", output::plain(&i18n::describe(error)));
-            ExitCode::FAILURE
-        }
+        Err(error) => fail(error),
     }
 }
 
-fn parse() -> Cli {
-    let parsed = Cli::try_parse();
+fn fail(error: anyhow::Error) -> ExitCode {
+    eprintln!("Error: {}", output::plain(&i18n::describe(error)));
+    ExitCode::FAILURE
+}
+
+/// Prints the help, or what is wrong with the arguments.
+fn without_a_command(error: clap::Error) -> ExitCode {
     #[cfg(feature = "launcher")]
-    if let Err(error) = &parsed
-        && matches!(
-            error.kind(),
-            ErrorKind::DisplayHelp | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
-        )
-        && is_launcher_shown(std::env::args())
-    {
-        with_the_launcher().get_matches();
-    }
-    parsed.unwrap_or_else(|error| error.exit())
-}
-
-/// The commands, those that need the launcher among them.
-#[cfg(feature = "launcher")]
-fn with_the_launcher() -> clap::Command {
-    LAUNCHER_COMMANDS
-        .iter()
-        .fold(<Cli as clap::CommandFactory>::command(), |cli, name| {
-            cli.mut_subcommand(name, |command| command.hide(false))
-        })
-}
-
-/// Whether the help for these `words` has the launcher in it. Asks nobody, and
-/// makes no data folder.
-#[cfg(feature = "launcher")]
-fn is_launcher_shown(words: impl Iterator<Item = String>) -> bool {
-    let mut words = words.skip_while(|word| !word.starts_with("--data-dir"));
-    let data_dir = words.next().and_then(|word| match word.split_once('=') {
-        Some((_, dir)) => Some(dir.into()),
-        None => words.next().map(PathBuf::from),
-    });
-    let host = data_folder(data_dir)
-        .ok()
-        .filter(|dir| dir.is_dir())
-        .and_then(|dir| build_host(Some(dir), None, None).ok());
-    host.is_some_and(|host| host.launcher().is_shown())
+    let error = {
+        quiet_backend_logs(0);
+        match launcher::explain(error, &std::env::args_os().collect::<Vec<_>>()) {
+            Ok(error) => error,
+            Err(error) => return fail(error),
+        }
+    };
+    error.exit()
 }
 
 /// The host logs at info level to stderr, which would bury command output;
@@ -300,12 +267,12 @@ async fn dispatch(command: Command, ctx: &Ctx) -> Result<Report> {
         Command::Account(command) => account::run(command, ctx).await,
         #[cfg(feature = "launcher")]
         Command::Minecraft(command) => {
-            ctx.require_launcher().await?;
+            launcher::require(&ctx.host).await?;
             minecraft::run(command, ctx).await
         }
         #[cfg(feature = "launcher")]
         Command::Instance(command) => {
-            ctx.require_launcher().await?;
+            launcher::require(&ctx.host).await?;
             instance::run(command, ctx).await
         }
         Command::Notifications(command) => notifications::run(command, ctx).await,
@@ -362,56 +329,5 @@ mod tests {
             assert_eq!(is_there, cfg!(feature = "launcher"), "{name}");
         }
         command.debug_assert();
-    }
-
-    #[cfg(feature = "launcher")]
-    #[test]
-    fn the_help_names_the_launchers_commands_once_it_is_shown() {
-        let names_them = |mut command: clap::Command| {
-            let help = command.render_long_help().to_string();
-            LAUNCHER_COMMANDS.map(|name| help.contains(&format!("\n  {name} ")))
-        };
-        assert_eq!(names_them(Cli::command()), [false; 2]);
-        assert_eq!(names_them(with_the_launcher()), [true; 2]);
-    }
-
-    #[cfg(feature = "launcher")]
-    #[test]
-    fn the_help_looks_into_the_data_folder_and_makes_none() {
-        let dir = tempfile::tempdir().unwrap();
-        let shows = |option: String| {
-            let words = format!("quadrantmc {option} --help");
-            is_launcher_shown(words.split(' ').map(str::to_string))
-        };
-        let data = dir.path().join("data");
-        assert!(!shows(format!("--data-dir {}", data.display())));
-        assert!(!data.exists());
-
-        let answer = serde_json::json!({ "login": null, "features": ["launcher"], "at": 0 });
-        std::fs::create_dir(&data).unwrap();
-        let config = serde_json::json!({ "accountFeatures": answer }).to_string();
-        std::fs::write(data.join("config.json"), config).unwrap();
-        assert!(shows(format!("--data-dir {}", data.display())));
-        assert!(shows(format!("--data-dir={}", data.display())));
-    }
-
-    #[cfg(feature = "launcher")]
-    #[tokio::test]
-    async fn the_launchers_commands_are_refused_while_it_is_hidden() {
-        let dir = tempfile::tempdir().unwrap();
-        let commands = || {
-            [
-                Command::Instance(instance::InstanceCommand::List),
-                Command::Minecraft(minecraft::MinecraftCommand::Status),
-            ]
-        };
-        let hidden = Ctx::showing(&[], dir.path());
-        for command in commands() {
-            let refusal = dispatch(command, &hidden).await.err().unwrap();
-            assert!(refusal.to_string().contains("isn't available to you yet"));
-        }
-        let shown = Ctx::in_dir(dir.path());
-        let [list, _] = commands();
-        assert!(dispatch(list, &shown).await.is_ok());
     }
 }

@@ -35,4 +35,5 @@ log = { workspace = true }
 zbus = { version = "5", default-features = false, features = ["async-io"] }
 
 [dev-dependencies]
+quadrant-host = { path = "../quadrant-host", features = ["test-support"] }
 tempfile = { workspace = true }
