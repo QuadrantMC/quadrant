@@ -1,6 +1,8 @@
+use std::io::IsTerminal as _;
+
 use clap::Parser;
 use quadrant_core::{models::EnvVar, settings::Values};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::*;
 
@@ -186,4 +188,121 @@ async fn what_never_ran_has_no_log_and_stops_at_once() {
     std::fs::create_dir_all(&world).unwrap();
     std::fs::write(world.join("level.dat"), "").unwrap();
     assert!(show::losses(&folder).contains("(Home)"));
+}
+
+#[tokio::test]
+async fn logs_are_listed_searched_and_explained() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Ctx::in_dir(dir.path());
+    let id = existing(&ctx, "Isles");
+    assert!(
+        text(&ctx, &format!("logs {id} --list"))
+            .await
+            .contains("No logs yet")
+    );
+    assert!(
+        failure(&ctx, &format!("crash {id}"))
+            .await
+            .contains("no logs yet")
+    );
+
+    let folder = ctx.host.launcher().game_folder(&id).unwrap();
+    std::fs::create_dir_all(folder.join("logs")).unwrap();
+    let log = "[10:00:00] [main/INFO]: Starting on 203.0.113.7\n\
+        [10:00:01] [main/ERROR]: It broke\n\
+        java.lang.OutOfMemoryError: Java heap space\n\
+        \tat a.b(C.java:1)\n\
+        [10:00:02] [main/INFO]: broke down\n";
+    std::fs::write(folder.join("logs/2026-12-30-1.log"), log).unwrap();
+
+    let runs = json(&ctx, &format!("logs {id} --list")).await;
+    assert_eq!(runs[0]["name"], "2026-12-30-1.log");
+    assert_eq!(runs[0]["kind"], "log");
+    let logs = format!("logs {id} --run 2026-12-30-1.log");
+    let found = |options: &str| format!("{logs} {options}");
+    let errors = json(&ctx, &found("--errors")).await;
+    assert_eq!(errors.as_array().unwrap().len(), 3);
+    assert_eq!(
+        json(&ctx, &found("--search BROKE"))
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    let both = json(&ctx, &found("--search broke --errors")).await;
+    assert_eq!(both[0]["text"], "[10:00:01] [main/ERROR]: It broke");
+    let last = text(&ctx, &found("-n 1")).await;
+    assert_eq!(last.trim_end(), "[10:00:02] [main/INFO]: broke down");
+    let missing = failure(&ctx, &format!("logs {id} --run nothing.log")).await;
+    assert_eq!(missing, "errorLogMissing");
+
+    // Without a name, it is about the newest there is.
+    let why = json(&ctx, &format!("crash {id}")).await;
+    assert_eq!(why["run"], "2026-12-30-1.log");
+    assert_eq!(why["causes"][0]["kind"], "outOfMemory");
+    let why = text(&ctx, &format!("crash {id} --run 2026-12-30-1.log")).await;
+    assert!(
+        why.contains("out of memory") && why.contains("--max-memory"),
+        "{why}"
+    );
+}
+
+#[tokio::test]
+async fn a_log_is_only_shared_after_a_yes() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Ctx::in_dir(dir.path());
+    let id = existing(&ctx, "Isles");
+    let folder = ctx.host.launcher().game_folder(&id).unwrap();
+    std::fs::create_dir_all(folder.join("logs")).unwrap();
+    std::fs::write(folder.join("logs/old.log"), "from 203.0.113.7\n").unwrap();
+    let site = httpmock::MockServer::start_async().await;
+    unsafe { std::env::set_var("QUADRANT_TEST_MCLOGS_API_BASE", site.base_url()) };
+    let taken = site.mock(|when, then| {
+        when.method("POST")
+            .path("/log")
+            .body_includes("from <address>");
+        then.status(200)
+            .json_body(json!({"success": true, "id": "abc", "token": "secret"}));
+    });
+    let deleted = site.mock(|when, then| {
+        when.method("DELETE")
+            .path("/log/abc")
+            .header("authorization", "Bearer secret");
+        then.status(200).json_body(json!({"success": true}));
+    });
+
+    let line = format!("share-log {id} --run old.log");
+    let sent = text(&ctx, &format!("{line} --preview")).await;
+    assert!(
+        sent.contains("from <address>") && !sent.contains("203.0"),
+        "{sent}"
+    );
+    // On a terminal it would wait for an answer.
+    if !std::io::stdin().is_terminal() {
+        let asked = failure(&ctx, &line).await;
+        assert!(
+            asked.contains("mclo.gs") && asked.contains("--yes"),
+            "{asked}"
+        );
+    }
+    assert_eq!(taken.calls(), 0);
+
+    let link = "https://mclo.gs/abc";
+    let shared = text(&ctx, &format!("{line} --yes")).await;
+    assert!(shared.starts_with(link), "{shared}");
+    assert_eq!(json(&ctx, "shared-logs").await[0]["run"], "old.log");
+    assert!(
+        !json(&ctx, "shared-logs")
+            .await
+            .to_string()
+            .contains("secret")
+    );
+    text(&ctx, &format!("unshare-log {link}")).await;
+    assert_eq!((taken.calls(), deleted.calls()), (1, 1));
+    assert!(
+        failure(&ctx, "unshare-log abc")
+            .await
+            .contains("shared-logs")
+    );
 }

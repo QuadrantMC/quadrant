@@ -35,5 +35,7 @@ log = { workspace = true }
 zbus = { version = "5", default-features = false, features = ["async-io"] }
 
 [dev-dependencies]
+httpmock = { workspace = true }
+quadrant-core = { path = "../quadrant-core", features = ["test-support"] }
 quadrant-host = { path = "../quadrant-host", features = ["test-support"] }
 tempfile = { workspace = true }

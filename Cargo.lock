@@ -6178,6 +6178,7 @@ dependencies = [
  "clap",
  "dirs 7.0.0",
  "futures",
+ "httpmock",
  "log",
  "open",
  "quadrant-core",
