@@ -11,6 +11,7 @@ impl LogTab {
 
     /// Searches for `wanted`, up to its second match.
     pub fn preview_search(&mut self, wanted: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus_search(window, cx);
         self.search.update(cx, |search, cx| {
             search.set_value(wanted.to_string(), window, cx)
         });
