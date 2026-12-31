@@ -36,6 +36,19 @@ impl Computers {
         self.other.1.minecraft()
     }
 
+    /// What another process here does as `second-access` signs in.
+    fn someone_else_signs_in(&self) -> impl FnOnce() + Send + 'static {
+        let folders = &self.here.folders;
+        let library = self.here().skins().clone();
+        let (secrets, config) = (folders.secrets(), folders.config.clone());
+        move || {
+            secrets.set_secret("accountToken", "second-access").unwrap();
+            let login = Some("another".to_string());
+            config.set(&crate::keyring::LAST_LOGIN, login).unwrap();
+            library.forget_players().unwrap();
+        }
+    }
+
     /// A skin called "Autumn", which both computers have in the end.
     async fn with_autumn() -> Self {
         let computers = Self::new();
@@ -421,17 +434,9 @@ async fn a_sync_ends_when_somebody_else_signs_in() {
     computers.fake.change(|skins| {
         skins.extend([of(1, "A"), of(2, "B")]);
     });
-    // While the first picture is on its way, as another process does it. The
-    // second GET is the first picture.
-    let folders = &computers.here.folders;
-    let library = here.skins().clone();
-    let (secrets, config) = (folders.secrets(), folders.config.clone());
-    let sign_in = move || {
-        secrets.set_secret("accountToken", "second-access").unwrap();
-        let login = Some("another".to_string());
-        config.set(&crate::keyring::LAST_LOGIN, login).unwrap();
-        library.forget_players().unwrap();
-    };
+    // While the first picture is on its way. The second GET is the first
+    // picture.
+    let sign_in = computers.someone_else_signs_in();
     let at_picture = move |api: &mut crate::testing::SkinsApi| {
         api.before = Some(("GET", Box::new(move |_| sign_in())));
     };
@@ -447,6 +452,28 @@ async fn a_sync_ends_when_somebody_else_signs_in() {
     let api = computers.fake.api();
     assert_eq!(api.accounts["second-access"].told(), [("Mine", "classic")]);
     assert_eq!(api.accounts["access"].skins.len(), 2);
+}
+
+#[tokio::test]
+async fn what_waits_for_a_sync_is_not_done_for_somebody_else() {
+    let computers = Computers::new();
+    let here = computers.here();
+    computers.fake.add_account("second-access");
+    computers.here.accept_sign_in("second-access");
+    add(here, "Mine", 1);
+    let sign_in = computers.someone_else_signs_in();
+    computers.fake.api().before = Some(("GET", Box::new(move |_| sign_in())));
+
+    let mine = seen(here, "Mine");
+    let (synced, started) = futures::join!(here.sync_skins(), here.start_syncing_skin(&mine));
+    assert!(is_signed_out_of(synced) && is_signed_out_of(started));
+    assert!(has(here, &[("Mine", false)]));
+    let api = computers.fake.api();
+    assert!(
+        api.accounts
+            .values()
+            .all(|account| account.skins.is_empty())
+    );
 }
 
 #[tokio::test]

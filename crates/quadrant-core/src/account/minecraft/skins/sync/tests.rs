@@ -329,3 +329,50 @@ async fn what_another_process_links_meanwhile_stays_linked() {
     sync(&skins).await.unwrap();
     deleted.assert();
 }
+
+#[tokio::test]
+async fn a_skin_that_is_added_again_is_the_users_to_sync() {
+    let api = Api::start();
+    let (_dir, skins) = linked(&api).await;
+    delete(&skins, "Autumn.png");
+    skins.add("Autumn", &image(1), None).unwrap();
+    serve_list(&api, "user-1", json!([skin(1, "Autumn")]));
+    let deleted = api.mock(|when, then| {
+        when.method(DELETE);
+        then.status(204);
+    });
+    let account = client(&MemorySecrets::signed_in()).pinned().unwrap();
+    let start = SyncChange::Start(seen(&skins, "Autumn.png"));
+    let synced = skins.sync(&account, start, || true).await.unwrap();
+    assert_eq!(synced.files, ["Autumn.png"]);
+    deleted.assert_calls(0);
+}
+
+/// As after another process signed in, before this one noticed.
+#[tokio::test]
+async fn what_is_remembered_of_another_account_doesnt_count() {
+    let api = Api::start();
+    let (_dir, skins) = linked(&api).await;
+    skins.add("Gone", &image(2), None).unwrap();
+    skins
+        .edit_index(|index| {
+            index.cloud.removed.insert(SkinId::of(&image(2)));
+            Ok(())
+        })
+        .unwrap();
+    // This one has both, and called the first one something else long ago.
+    let list = json!([skin(1, "Leaves"), skin(2, "Gone")]);
+    serve_list(&api, "user-2", list);
+    let changed = api.mock(|when, then| {
+        when.is_true(|request| request.method_str() != "GET");
+        then.status(204);
+    });
+    let synced = sync(&skins).await.unwrap();
+    assert!(synced.failed.is_none(), "{:?}", synced.failed);
+    // Both are linked as they are, which leaves the names.
+    assert_eq!(synced.files, ["Autumn.png", "Gone.png"]);
+    changed.assert_calls(0);
+    let cloud = skins.index().unwrap().cloud;
+    assert_eq!(cloud.account, "user-2");
+    assert!(cloud.removed.is_empty());
+}
