@@ -229,10 +229,10 @@ impl SearchPage {
 
 impl Render for SearchPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let pages = self.install_pages.read(cx);
-        let (uncovered, grows) = (pages.uncovers(cx), pages.grows(cx));
         let pages = self.install_pages.clone();
         let beneath = pages.update(cx, |pages, cx| pages.beneath(cx));
+        let pages = pages.read(cx);
+        let (uncovered, grows) = (pages.uncovers(cx), pages.grows(cx));
         let share = self.uncovered.toward(uncovered, FADE, window, cx);
         let page = (share > 0. || grows).then(|| {
             let search_bar = self
@@ -422,6 +422,25 @@ mod tests {
         test_app::at_rest(cx);
         assert_eq!(cx.debug_bounds("filters"), None);
         assert_eq!(title(cx), Some("Iris".into()));
+    }
+
+    #[gpui::test]
+    fn the_results_are_gone_under_an_install_page_that_still_loads(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx, _) = with_sodium(dir.path(), cx);
+        test_app::at_rest(&mut cx);
+        test_app::stand_in().mock(|when, then| {
+            when.path_includes("Slow-id");
+            then.status(404).delay(std::time::Duration::from_secs(20));
+        });
+        page.update_in(&mut cx, |page, window, cx| {
+            let slow = result("Slow", ModSource::Modrinth, 10, "2026-01-01");
+            let from = OpenedFrom::Card(Default::default());
+            page.open_details(ModCard::new(slow, Offer::Install), from, window, cx);
+        });
+        test_app::at_rest(&mut cx);
+        assert!(!test_app::has_answers(&mut cx));
+        assert_eq!(cx.debug_bounds("filters"), None);
     }
 
     #[gpui::test]
