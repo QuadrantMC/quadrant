@@ -396,14 +396,14 @@ impl ModpacksPage {
     #[cfg(feature = "launcher")]
     pub fn open_instance(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
         let instances = Instances::global(cx);
-        let entries = instances.read(cx).entries().iter();
-        let owner = entries.filter_map(|entry| match entry {
+        let mut entries = instances.read(cx).entries().iter();
+        let owner = entries.find_map(|entry| match entry {
             Entry::Pack(entry) if entry.owns && entry.plays.as_ref() == Some(&id) => {
                 Some(Shown::Local(entry.pack.clone()))
             }
             _ => None,
         });
-        let entry = owner.last().unwrap_or_else(|| Shown::Own(id.clone()));
+        let entry = owner.unwrap_or_else(|| Shown::Own(id.clone()));
         let view = cx.new(|cx| instances::Details::new(id, window, cx));
         let events = cx.subscribe(&view, |this, _, _: &instances::Back, cx| {
             this.show(View::List, cx)
