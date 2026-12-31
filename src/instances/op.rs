@@ -61,7 +61,8 @@ pub enum Op {
         id: String,
         how: PlayOptions,
     },
-    /// Has the instance `to`, or a new one, ready to play a modpack.
+    /// Has the instance `to` ready to play a modpack, or else the one it is
+    /// played with by now, or a new one.
     PlaceModpack {
         pack: String,
         to: Option<String>,
@@ -70,6 +71,8 @@ pub enum Op {
         /// Binds the modpack to the instance, or to none any more.
         bind: Option<bool>,
     },
+    /// Has the modpack always played with a new instance, whatever it has.
+    NewWorlds(String),
     /// Has the modpack always played with the instance `to`.
     Bind {
         pack: String,
@@ -151,7 +154,8 @@ impl Op {
             | Self::Profile { id, .. } => Some(id),
             Self::PlaceModpack { to, .. } => to.as_deref(),
             Self::PlayApart { plays, .. } => plays.as_deref(),
-            Self::Bind { .. }
+            Self::NewWorlds(_)
+            | Self::Bind { .. }
             | Self::Unshare(_)
             | Self::Create(_)
             | Self::Defaults(..)
@@ -164,6 +168,7 @@ impl Op {
         match self {
             Self::PlaceModpack { pack, .. }
             | Self::PlayApart { pack, .. }
+            | Self::NewWorlds(pack)
             | Self::Unshare(pack) => vec![pack],
             Self::Bind { pack, keep, .. } => keep.iter().chain([pack]).collect(),
             Self::Delete { packs, .. } => packs.iter().collect(),
@@ -256,16 +261,18 @@ impl ops::Op for Op {
                 bind,
             } => {
                 let id = match to {
-                    Some(id) => {
-                        launcher.place_modpack(&id, &pack, take_game).await?;
-                        id
-                    }
-                    None => launcher.new_for_modpack(&pack)?.id().to_string(),
+                    Some(id) => id,
+                    None => launcher.for_modpack(&pack)?.id().to_string(),
                 };
+                launcher.place_modpack(&id, &pack, take_game).await?;
                 if let Some(binds) = bind {
                     launcher.bind_modpack(&pack, binds.then_some(&id))?;
                 }
                 return Ok(Outcome::Made(id));
+            }
+            Self::NewWorlds(pack) => {
+                let new = launcher.new_for_modpack(&pack)?;
+                launcher.bind_modpack(&pack, Some(new.id()))?;
             }
             Self::Bind { pack, to, keep } => {
                 if let Some(keep) = keep {

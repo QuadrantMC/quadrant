@@ -126,15 +126,7 @@ impl Chooser {
         let started = match &self.chosen {
             Worlds::Own if self.entry.shared_with.is_empty() => true,
             Worlds::Own => InFlight::start(Op::Unshare(pack), cx),
-            Worlds::New => {
-                let new = Op::PlaceModpack {
-                    pack,
-                    to: None,
-                    take_game: false,
-                    bind: Some(true),
-                };
-                InFlight::start(new, cx)
-            }
+            Worlds::New => InFlight::start(Op::NewWorlds(pack), cx),
             Worlds::Of(id) => share(pack, id.clone(), cx),
         };
         if !started {

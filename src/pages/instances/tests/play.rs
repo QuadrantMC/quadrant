@@ -527,6 +527,27 @@ fn no_second_worlds_are_made_for_what_cant_be_read(cx: &mut TestAppContext) {
     app.try_playing("play-pack-0");
 }
 
+/// Another process made them after the list was read.
+#[gpui::test]
+fn play_takes_the_worlds_that_the_modpack_got_meanwhile(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.has_pack("Pack");
+    app.wait_shown("play-pack-0");
+    let host = app.host();
+    let launcher = host.launcher();
+    let made = launcher.new_for_modpack("Pack").unwrap();
+    launcher.bind_modpack("Pack", Some(made.id())).unwrap();
+    assert!(app.played_with("Pack").is_none(), "the list knows already");
+    app.try_playing("play-pack-0");
+    assert_eq!(folders(&app), ["Pack"]);
+    assert_eq!(app.bound("Pack"), ["Pack"]);
+
+    app.change_worlds("more-0", 1);
+    app.wait("new worlds", |app| app.bound("Pack") != ["Pack"]);
+    app.wait_idle();
+    assert_eq!(folders(&app).len(), 2);
+}
+
 /// They can be of anything, for as long as the folder is there.
 #[gpui::test]
 fn worlds_are_made_on_purpose_while_others_cant_be_read(cx: &mut TestAppContext) {
