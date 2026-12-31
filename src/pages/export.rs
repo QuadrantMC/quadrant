@@ -535,7 +535,7 @@ impl ExportForm {
                     .child(choice("put-in", "exportBlockedIn", true)),
             )
             .when(self.with_blocked, |this| {
-                this.child(widgets::warning_note(t("exportBlockedNote")))
+                this.child(widgets::note(t("exportBlockedNote")))
             })
     }
 
@@ -626,19 +626,8 @@ fn failed(
     again: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> Div {
-    h_flex()
-        .gap_3()
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(widgets::warning_note(error.clone())),
-        )
-        .child(
-            widgets::small_pill_button("again", Tone::Control, t("tryAgain"), None, cx)
-                .debug_selector(|| "export-again".into())
-                .on_click(again),
-        )
+    let again = widgets::try_again("export-again", cx).on_click(again);
+    widgets::note_with(widgets::note(error.clone()), Some(again))
 }
 
 /// Whether the export runs, or says why it doesn't: a game was started while the

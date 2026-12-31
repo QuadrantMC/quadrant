@@ -71,15 +71,15 @@ pub enum Op {
     Bind {
         pack: String,
         to: Option<String>,
+        /// Another modpack to bind to it first. It is played with it too, but
+        /// would no longer be once the instance is bound to others only.
+        keep: Option<String>,
     },
     /// Ends the game or the install.
     Stop(String),
     /// Installs all it needs, and replaces files that something has changed.
     Repair(String),
-    Create {
-        new: Box<NewInstance>,
-        modpack: Option<String>,
-    },
+    Create(Box<NewInstance>),
     Edit {
         id: String,
         change: Change,
@@ -121,7 +121,7 @@ impl Op {
             | Self::ApplyModpack { id, .. }
             | Self::DetachModpack(id) => Some(id),
             Self::PlaceModpack { to, .. } => to.as_deref(),
-            Self::Bind { .. } | Self::Create { .. } | Self::Defaults(..) => None,
+            Self::Bind { .. } | Self::Create(_) | Self::Defaults(..) => None,
         }
     }
 
@@ -175,8 +175,7 @@ impl ops::Op for Op {
             (Self::Edit { .. } | Self::Defaults(..), _)
             | (_, Self::Edit { .. } | Self::Defaults(..)) => self.replaces(running),
             // There is one snackbar and one taskbar entry for how far it is.
-            (Self::Create { .. }, Self::Create { .. })
-            | (Self::Export { .. }, Self::Export { .. }) => true,
+            (Self::Create(_), Self::Create(_)) | (Self::Export { .. }, Self::Export { .. }) => true,
             (
                 Self::PlaceModpack { pack, .. } | Self::Bind { pack, .. },
                 Self::PlaceModpack { pack: other, .. } | Self::Bind { pack: other, .. },
@@ -206,7 +205,12 @@ impl ops::Op for Op {
                 }
                 return Ok(Outcome::Made(id));
             }
-            Self::Bind { pack, to } => launcher.bind_modpack(&pack, to.as_deref())?,
+            Self::Bind { pack, to, keep } => {
+                if let Some(keep) = keep {
+                    launcher.bind_modpack(&keep, to.as_deref())?;
+                }
+                launcher.bind_modpack(&pack, to.as_deref())?;
+            }
             Self::Play { id, how } => {
                 match launcher.play(&id, how).await {
                     Ok(_) => {}
@@ -227,12 +231,9 @@ impl ops::Op for Op {
                 Err(PlayError::Cancelled) => return Ok(Outcome::Cancelled),
                 Err(error) => return Err(error.into()),
             },
-            Self::Create { new, modpack } => {
-                let made = match modpack {
-                    Some(pack) => launcher.create_with_modpack(*new, &pack, false).await?,
-                    None => launcher.create(*new)?,
-                };
-                return Ok(Outcome::Made(made.id().to_string()));
+            Self::Create(new) => {
+                let id = launcher.create(*new)?.id().to_string();
+                return Ok(Outcome::Made(id));
             }
             Self::Edit { id, change } => {
                 launcher.edit(&id, |instance| match change {
@@ -300,22 +301,13 @@ impl ops::Op for Op {
                 };
                 snackbar::show(cx, SnackbarKind::Error, text)
             }
-            (Self::Bind { pack, to: Some(id) }, Ok(_)) => bound(pack, id, cx),
-            (
-                Self::PlaceModpack {
-                    pack,
-                    bind: Some(true),
-                    ..
-                },
-                Ok(Outcome::Made(id)),
-            ) => bound(pack, id, cx),
             (Self::Repair(_), Ok(Outcome::Done)) => {
                 snackbar::show(cx, SnackbarKind::Success, t("instanceRepaired"))
             }
             (Self::Delete(_), Ok(_)) => {
                 snackbar::show(cx, SnackbarKind::Deleted, "");
             }
-            (Self::Create { new, .. }, Ok(_)) => {
+            (Self::Create(new), Ok(_)) => {
                 let text = t_with("instanceCreated", &[("name", &new.name)]);
                 snackbar::show(cx, SnackbarKind::Saved, text);
             }
@@ -335,16 +327,4 @@ impl ops::Op for Op {
             _ => {}
         }
     }
-}
-
-/// Says which instance a modpack is bound to now.
-fn bound(pack: &str, id: &str, cx: &mut App) {
-    let instances = Instances::global(cx);
-    let name = instances
-        .read(cx)
-        .get(id)
-        // The list doesn't have one that was made just now.
-        .map_or_else(|| pack.to_string(), |info| info.instance.name.clone());
-    let text = t_with("modpackBound", &[("pack", pack), ("name", &name)]);
-    snackbar::show(cx, SnackbarKind::Saved, text);
 }

@@ -403,7 +403,7 @@ impl PackInstallView {
             .flex_col()
             .gap_4()
             .child(field(t("packVersion"), version))
-            .child(name.children(wrong_name.map(widgets::warning_note)))
+            .child(name.children(wrong_name.map(widgets::note)))
             .children(self.memory.as_ref().filter(|_| makes_game).map(|memory| {
                 let hint = hint(t("packMemoryHint"));
                 field(t("packMemory"), memory.field().max_w_full()).child(hint)
@@ -413,7 +413,7 @@ impl PackInstallView {
                 |this| this.child(hint(t("packWebsiteHint"))),
             )
             .when(barred, |this| {
-                this.child(widgets::warning_note(t("thirdPartyDownloadDisabled")))
+                this.child(widgets::note(t("thirdPartyDownloadDisabled")))
             })
             .when(running.is_some(), |this| {
                 this.child(

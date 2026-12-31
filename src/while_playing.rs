@@ -14,8 +14,8 @@ use quadrant_core::{
 use quadrant_host::launcher::AppMeanwhile;
 
 use crate::{
-    app, backend::Backend, dialog::Ask, i18n::t, instances::Op, ops::InFlight, taskbar,
-    theme::Tone, tray, widgets,
+    app, backend::Backend, dialog::Ask, i18n::t, instances::Op, ops::InFlight, pages::EntryTab,
+    taskbar, theme::Tone, tray, widgets,
 };
 
 #[derive(Default)]
@@ -68,7 +68,7 @@ fn started(id: String, cx: &mut App) {
 
 fn make_room(id: String, wanted: AppMeanwhile, cx: &mut App) {
     if wanted.open_log {
-        app::show_instance(id.clone(), cx);
+        app::show_instance(id.clone(), EntryTab::Log, cx);
     }
     match wanted.app {
         WhilePlaying::Stay => {}

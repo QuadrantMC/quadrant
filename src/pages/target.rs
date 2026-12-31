@@ -32,7 +32,6 @@ impl Target {
 
     /// The instance with the modpack it plays.
     #[cfg(feature = "launcher")]
-    #[cfg_attr(not(test), allow(dead_code, reason = "no page has the id yet"))]
     pub fn of_instance(id: &str, cx: &mut App) -> Self {
         let instances = Instances::global(cx);
         match instances.read(cx).get(id) {
@@ -58,16 +57,6 @@ impl Target {
                 name: info.instance.name.clone(),
             },
         }
-    }
-
-    /// `None` when two have the name.
-    #[cfg(feature = "launcher")]
-    pub fn of_instance_named(name: &str, cx: &mut App) -> Option<Self> {
-        let instances = Instances::global(cx);
-        let all = instances.read(cx).all().iter();
-        let mut called = all.filter(|info| info.instance.name == name);
-        let target = Self::playing(called.next()?);
-        called.next().is_none().then_some(target)
     }
 
     /// Every one there is, the modpacks first.
@@ -138,9 +127,7 @@ impl Target {
 fn instance_of(modpack: &str, cx: &mut App) -> Option<String> {
     let instances = Instances::global(cx);
     let instances = instances.read(cx);
-    let plays_it = instances.bound_to(modpack);
-    let plays_it = plays_it.or_else(|| instances.of_modpack(modpack))?;
-    Some(plays_it.instance.id().to_string())
+    Some(instances.played_with(modpack)?.instance.id().to_string())
 }
 
 #[cfg(not(feature = "launcher"))]

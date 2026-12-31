@@ -274,7 +274,7 @@ impl PrismImport {
             .child(facts)
             .when(!can, |this| this.child(ui::hint(t("prismImportNoVersion"))))
             .when(can && game.loses_parts, |this| {
-                this.child(ui::hint(t("prismImportLosesParts")).text_color(p.warning_text))
+                this.child(widgets::note(t("prismImportLosesParts")))
             });
         if !can {
             // As far in as the names of those with a tick.
@@ -438,7 +438,7 @@ impl Render for PrismImport {
                     .justify_center()
                     .child(widgets::spinner())
                     .into_any_element(),
-                Loadable::Failed(error) => ui::problem(error.clone()).into_any_element(),
+                Loadable::Failed(error) => widgets::note(error.clone()).into_any_element(),
                 Loadable::Ready(list) => self.render_list(list, cx),
             };
             v_flex()

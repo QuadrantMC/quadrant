@@ -55,17 +55,26 @@ impl Reload {
     /// Whether to start a load now. While one runs, it loads again once it
     /// lands instead.
     pub fn ask(&mut self) -> bool {
-        if self.task.is_ready() {
+        if !self.runs() {
             return true;
         }
         self.again = true;
         false
     }
 
-    /// For a load whose answer just landed: whether it was asked for again
-    /// meanwhile.
+    /// Whether a newer answer than the last is on its way.
+    pub fn runs(&self) -> bool {
+        !self.task.is_ready()
+    }
+
+    /// For a load whose answer just landed, which has nothing left to do:
+    /// whether it was asked for again meanwhile. If not, none runs any more.
     pub fn landed(&mut self) -> bool {
-        std::mem::take(&mut self.again)
+        let again = std::mem::take(&mut self.again);
+        if !again {
+            self.task = Task::ready(());
+        }
+        again
     }
 }
 
@@ -95,5 +104,16 @@ mod tests {
         assert!(!reload.landed());
         reload.start(Task::ready(()));
         assert!(reload.ask());
+    }
+
+    #[gpui::test]
+    fn a_load_that_landed_runs_no_more(cx: &mut gpui::TestAppContext) {
+        let mut reload = Reload::default();
+        reload.start(cx.background_executor.spawn(std::future::pending()));
+        assert!(reload.runs() && !reload.ask());
+        assert!(reload.landed(), "it was asked for meanwhile");
+        assert!(reload.runs(), "until the next one takes its place");
+        assert!(!reload.landed());
+        assert!(!reload.runs() && reload.ask());
     }
 }

@@ -10,7 +10,7 @@ use gpui::{
     prelude::FluentBuilder as _,
     px, rems,
 };
-use gpui_component::{Icon, h_flex, v_flex};
+use gpui_component::{h_flex, v_flex};
 use quadrant_core::{
     models::{InstalledMod, LocalModpack, ModState, PrereleaseChoice},
     modpacks::{items::PackItem, needs::PackNeeds},
@@ -29,7 +29,7 @@ use crate::{
     },
     prefs::Prefs,
     theme::{self, Colors, Tone},
-    widgets,
+    widgets::{self, Joins},
 };
 
 /// A mod of the modpack as its row shows it.
@@ -223,6 +223,9 @@ impl ModsTab {
             return Vec::new();
         };
         let mut parts = Vec::new();
+        if self.sync_panel.is_some() {
+            parts.push(Part::Sync);
+        }
         if !pack_ui::changeable(pack) {
             parts.push(Part::Unreadable);
         }
@@ -231,9 +234,6 @@ impl ModsTab {
         }
         if self.missing > 0 {
             parts.push(Part::Missing(self.missing));
-        }
-        if self.sync_panel.is_some() {
-            parts.push(Part::Sync);
         }
         let found = self.found(cx);
         match (self.rows.is_empty(), found.is_empty()) {
@@ -268,16 +268,16 @@ impl ModsTab {
             Part::UnlistedHead => self.render_unlisted_head(cx),
             Part::Update(part) => {
                 let slice = self.render_update_part(part, cx);
-                let slice = in_panel(slice, before, part.panel(), after);
+                let slice = in_panel(slice, before, &Part::Update(part), after);
                 return self.come(slice, New::Updates);
             }
             Part::Unreadable => {
                 let pack = self.pack.as_deref();
-                let notice = pack.and_then(pack_ui::unreadable_notice);
-                return above(div().children(notice));
+                pack.and_then(pack_ui::unreadable_notice)
+                    .unwrap_or_else(div)
             }
-            Part::Frozen => return above(widgets::warning_note(t("modsWhilePlaying"))),
-            Part::Missing(count) => return above(self.render_missing(count, cx)),
+            Part::Frozen => widgets::note(t("modsWhilePlaying")),
+            Part::Missing(count) => self.render_missing(count, cx),
             Part::Sync => return above(div().children(self.sync_panel.clone())),
             Part::Nothing => {
                 let empty =
@@ -285,9 +285,9 @@ impl ModsTab {
                         .child(self.add_button(cx).mt_5());
                 return self.come(div().px_4().child(empty), New::Mods);
             }
-            Part::NoMatch => return above(self.render_no_match(cx)),
+            Part::NoMatch => self.render_no_match(cx),
         };
-        self.come(in_panel(content, before, Some(0), after), New::Mods)
+        self.come(in_panel(content, before, &part, after), New::Mods)
     }
 
     fn come(&self, part: Div, new: New) -> AnyElement {
@@ -300,11 +300,11 @@ impl ModsTab {
         let get = widgets::small_pill_button("get-missing", Tone::Control, t("getThem"), None, cx)
             .debug_selector(|| "get-missing".into())
             .on_click(cx.listener(|this, _, window, cx| this.get_missing(window, cx)));
-        warning(t_count("modsMissingFiles", count, &[]), get)
-            .debug_selector(|| "missing-files".into())
+        let text = widgets::note(t_count("modsMissingFiles", count, &[]));
+        widgets::note_with(text, Some(get)).debug_selector(|| "missing-files".into())
     }
 
-    fn render_no_match(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_no_match(&self, cx: &mut Context<Self>) -> Div {
         let query = self.search.read(cx).value();
         v_flex()
             .debug_selector(|| "no-matching-mods".into())
@@ -312,8 +312,6 @@ impl ModsTab {
             .px_5()
             .py_12()
             .gap_4()
-            .rounded(theme::radius_card())
-            .bg(theme::palette().surface)
             .text_color(theme::palette().text_soft)
             .font_weight(FontWeight::EXTRA_BOLD)
             .child(t_with("noMatchingMods", &[("query", query.trim())]))
@@ -535,25 +533,6 @@ pub(super) fn row_card(row: &ModRow, is_selected: bool) -> widgets::Glow {
     widgets::glow(card, Colors::new(p.card, p.card, p.text)).around_buttons()
 }
 
-/// A warning with the button that does something about it.
-pub(super) fn warning(text: SharedString, action: widgets::Button) -> Div {
-    let p = theme::palette();
-    h_flex()
-        .flex_wrap()
-        .gap_x_4()
-        .gap_y_2()
-        .px_4()
-        .py_3()
-        .rounded(theme::radius_card())
-        .border_1()
-        .border_color(p.warning_border)
-        .bg(p.warning_fill)
-        .text_color(p.warning_text)
-        .child(Icon::new(MdIcon::Warning).size_5().flex_none())
-        .child(div().flex_1().flex_basis(rems(14.)).min_w_0().child(text))
-        .child(action)
-}
-
 /// What stands above the rows, or in their place.
 fn above(content: impl IntoElement) -> AnyElement {
     div().px_4().pb_4().child(content).into_any_element()
@@ -562,31 +541,55 @@ fn above(content: impl IntoElement) -> AnyElement {
 /// The panel `part` belongs to, by number.
 fn panel_of(part: &Part) -> Option<usize> {
     match part {
-        Part::Mod(_) | Part::UnlistedHead => Some(0),
+        Part::Mod(_) | Part::UnlistedHead | Part::NoMatch => Some(0),
+        Part::Unreadable | Part::Frozen | Part::Missing(_) => Some(0),
         Part::Update(part) => part.panel(),
-        _ => None,
+        Part::Sync | Part::Nothing => None,
     }
 }
 
-/// `content` in its slice of `panel`, with the panel's top where it is the first
-/// in it and the bottom where it is the last.
-fn in_panel(
-    content: Div,
-    before: Option<&Part>,
-    panel: Option<usize>,
-    after: Option<&Part>,
-) -> Div {
+/// Whether `part` is a strip across the top of its panel.
+fn is_note(part: &Part) -> bool {
+    matches!(
+        part,
+        Part::Unreadable
+            | Part::Frozen
+            | Part::Missing(_)
+            | Part::Update(super::updates::Part::Unchecked)
+    )
+}
+
+/// `content` in its slice of the panel that `part` belongs to, with the panel's
+/// top where it is the first in it and the bottom where it is the last.
+fn in_panel(content: Div, before: Option<&Part>, part: &Part, after: Option<&Part>) -> Div {
+    let panel = panel_of(part);
     if panel.is_none() {
         return div().px_4().pb_4().child(content);
     }
     let is_first = before.and_then(panel_of) != panel;
     let is_last = after.and_then(panel_of) != panel;
     let slice = div()
-        .px_3()
-        .pb_2()
         .bg(theme::palette().surface)
-        .when(is_first, |this| this.pt_3().rounded_t(theme::radius_card()))
-        .when(is_last, |this| this.pb_3().rounded_b(theme::radius_card()))
-        .child(content);
+        .when(is_first, |this| this.rounded_t(theme::radius_card()))
+        .when(is_last, |this| this.pb_3().rounded_b(theme::radius_card()));
+    let slice = if is_note(part) {
+        let joins = match is_first {
+            true => Joins::Top(theme::radius_card().into()),
+            false => Joins::Neither,
+        };
+        let strip = widgets::strip([content], joins);
+        slice.children(strip.map(|strip| {
+            strip.px_5().when(!is_first, |this| {
+                this.border_t_1().border_color(theme::palette().rule)
+            })
+        }))
+    } else {
+        let is_under_edge = is_first || before.is_some_and(is_note);
+        slice
+            .px_3()
+            .when(!is_last, |this| this.pb_2())
+            .when(is_under_edge, |this| this.pt_3())
+            .child(content)
+    };
     div().px_4().when(is_last, |this| this.pb_4()).child(slice)
 }

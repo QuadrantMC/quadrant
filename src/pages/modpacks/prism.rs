@@ -19,6 +19,7 @@ use quadrant_core::{
 };
 use quadrant_host::QuadrantHost;
 
+use super::list::Shown;
 use crate::{
     assets::MdIcon,
     backend::Backend,
@@ -150,8 +151,8 @@ pub struct PrismMenus {
     /// By modpack name, asked for when its menu first opens. Applying
     /// changes the instances, so they are forgotten whenever those reload.
     plans: HashMap<String, Loadable<Vec<PrismSyncPlan>>>,
-    /// The modpack whose menu is open.
-    open: Option<String>,
+    /// The entry whose menu is open.
+    open: Option<Shown>,
     ops: Entity<InFlight<Op>>,
     listing: Task<()>,
     /// Plan requests in flight; a reload drops them with the plans.
@@ -183,11 +184,22 @@ impl PrismMenus {
         menus
     }
 
-    fn instances(&self) -> &[PrismInstance] {
+    pub fn instances(&self) -> &[PrismInstance] {
         match &self.instances {
             Loadable::Ready(instances) => instances,
             Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => &[],
         }
+    }
+
+    #[cfg(feature = "launcher")]
+    pub fn instance(&self, id: &str) -> Option<&PrismInstance> {
+        self.instances().iter().find(|instance| instance.id == id)
+    }
+
+    /// Whether an instance that isn't among them is gone.
+    #[cfg(feature = "launcher")]
+    pub fn is_listed(&self) -> bool {
+        !matches!(self.instances, Loadable::Idle | Loadable::Loading)
     }
 
     /// Lists the instances again. The list only changes outside the folders
@@ -205,12 +217,20 @@ impl PrismMenus {
             }
             let _ = this.update(cx, |this, cx| {
                 this.instances = Loadable::from_result(result);
-                if let Some(modpack) = this.open.clone() {
+                if let Some(Shown::Local(modpack)) = this.open.clone() {
                     this.load_plans(modpack, cx);
                 }
                 cx.notify();
             });
         });
+    }
+
+    /// What applying `modpack` changes in the instances, as far as it is known.
+    pub(super) fn plans_for(&self, modpack: &str) -> &[PrismSyncPlan] {
+        match self.plans.get(modpack) {
+            Some(Loadable::Ready(plans)) => plans,
+            Some(Loadable::Idle | Loadable::Loading | Loadable::Failed(_)) | None => &[],
+        }
     }
 
     fn load_plans(&mut self, modpack: String, cx: &mut Context<Self>) {
@@ -232,14 +252,14 @@ impl PrismMenus {
         }));
     }
 
-    /// Opens `modpack`'s menu, or closes the open one with `None`.
-    pub fn set_open(&mut self, modpack: Option<String>, cx: &mut Context<Self>) {
-        if let Some(modpack) = &modpack
+    /// Opens the menu of this entry, or closes the open one with `None`.
+    pub fn set_open(&mut self, entry: Option<Shown>, cx: &mut Context<Self>) {
+        if let Some(Shown::Local(modpack)) = &entry
             && !self.plans.contains_key(modpack)
         {
             self.load_plans(modpack.clone(), cx);
         }
-        self.open = modpack;
+        self.open = entry;
         cx.notify();
     }
 
@@ -267,37 +287,47 @@ impl PrismMenus {
         anchor: Anchor,
         cx: &App,
     ) -> Option<AnyElement> {
-        let (modpack, applied) = (modpack.name.as_str(), modpack.is_applied);
-        let menus = this.read(cx);
-        if menus.instances().is_empty() {
+        if this.read(cx).instances().is_empty() {
             return None;
         }
-        let open = menus.open.as_deref() == Some(modpack);
-        let running_here = menus.ops.read(cx).any(|op| op.modpack() == modpack);
+        let content = {
+            let (this, name, applied) = (this.clone(), modpack.name.clone(), modpack.is_applied);
+            move |cx: &mut App| render_items(&this, &name, applied, cx)
+        };
+        let shown = Shown::Local(modpack.name.clone());
+        Some(Self::popover(this, shown, button, anchor, content, cx))
+    }
+
+    /// `button` with the menu of this entry, whose items are `content`.
+    pub(super) fn popover<E: IntoElement>(
+        this: &Entity<Self>,
+        entry: Shown,
+        button: Button,
+        anchor: Anchor,
+        content: impl Fn(&mut App) -> E + 'static,
+        cx: &App,
+    ) -> AnyElement {
+        let menus = this.read(cx);
+        let open = menus.open.as_ref() == Some(&entry);
+        let running_here = matches!(&entry, Shown::Local(modpack)
+            if menus.ops.read(cx).any(|op| op.modpack() == modpack));
         let button = button.loading(running_here);
+        let id = SharedString::from(format!("prism-menu:{entry:?}"));
         let on_open_change = {
             let this = this.clone();
-            let modpack = modpack.to_string();
             move |open: &bool, _: &mut Window, cx: &mut App| {
-                let modpack = open.then(|| modpack.clone());
-                this.update(cx, |menus, cx| menus.set_open(modpack, cx));
+                let entry = open.then(|| entry.clone());
+                this.update(cx, |menus, cx| menus.set_open(entry, cx));
             }
         };
-        let content = {
-            let this = this.clone();
-            let modpack = modpack.to_string();
-            move |_: &mut _, _: &mut Window, cx: &mut Context<_>| {
-                render_items(&this, &modpack, applied, cx)
-            }
-        };
-        let popover = Popover::new(element_id("prism-menu", modpack))
+        let popover = Popover::new(id)
             .anchor(anchor)
             .offset(px(8.))
             .open(open)
             .on_open_change(on_open_change)
             .trigger(button)
-            .content(content);
-        Some(menu_panel(popover).into_any_element())
+            .content(move |_: &mut _, _: &mut Window, cx: &mut Context<_>| content(cx));
+        menu_panel(popover).into_any_element()
     }
 }
 
@@ -314,7 +344,7 @@ fn menu_panel<E: Styled>(panel: E) -> E {
 
 /// One entry of such a panel: slate-700 under the pointer, half transparent
 /// while disabled. The layout inside is the caller's.
-fn menu_item(id: impl Into<ElementId>, disabled: bool) -> Glow {
+pub(super) fn menu_item(id: impl Into<ElementId>, disabled: bool) -> Glow {
     let p = theme::palette();
     let item = div()
         .id(id)
@@ -346,10 +376,7 @@ fn render_items(
     cx: &App,
 ) -> impl IntoElement + use<> {
     let menus = this.read(cx);
-    let plans = match menus.plans.get(modpack) {
-        Some(Loadable::Ready(plans)) => plans.as_slice(),
-        Some(Loadable::Idle | Loadable::Loading | Loadable::Failed(_)) | None => &[],
-    };
+    let plans = menus.plans_for(modpack);
     let ops = menus.ops.read(cx);
     let minecraft = {
         let op = match applied {
@@ -404,7 +431,7 @@ fn render_items(
 }
 
 /// Where a modpack can run, ticked while it does.
-fn place(name: SharedString, runs: bool) -> Div {
+pub(super) fn place(name: SharedString, runs: bool) -> Div {
     h_flex()
         .w_full()
         .gap_2()

@@ -1,21 +1,21 @@
-//! What is asked before an instance is renamed, duplicated, deleted or given
-//! a modpack.
+//! What is asked before an instance is renamed, duplicated or deleted.
 
 use gpui::{
     App, AppContext as _, Entity, InteractiveElement as _, ParentElement as _, SharedString,
-    Styled as _, Window, div, prelude::FluentBuilder as _,
+    Styled as _, Window,
 };
 use gpui_component::{WindowExt as _, dialog::DialogId, input::InputState, v_flex};
-use quadrant_core::{launcher::instance::Instance, models::LocalModpack};
+use quadrant_core::launcher::instance::Instance;
+use quadrant_host::launcher::InstanceInfo;
 
 use super::ui;
 use crate::{
     backend::Backend,
     dialog::{Ask, Ready},
     i18n::{t, t_count, t_with},
-    instances::{self, Change, Instances, Op, Outcome, mismatch},
+    instances::{self, Change, Instances, Op, Outcome, entries::Entry},
     ops::InFlight,
-    pages::pack_ui::local_facts,
+    pages::modpacks::in_words,
     widgets,
 };
 
@@ -64,7 +64,7 @@ pub fn rename(instance: &Instance, window: &mut Window, cx: &mut App) {
         let id = id.clone();
         Instances::change(Op::Edit { id, change }, cx);
     };
-    let ask = Ask::new(t("renameInstance"), t("rename")).of_launcher();
+    let ask = Ask::new(t("rename"), t("rename")).of_launcher();
     ask_name(ask, instance.name.clone(), rename, window, cx);
 }
 
@@ -76,7 +76,7 @@ pub fn duplicate(instance: &Instance, window: &mut Window, cx: &mut App) {
     };
     let name = t_with("copyOf", &[("name", &instance.name)]);
     let name = name.chars().take(MAX_NAME).collect();
-    let ask = Ask::new(t("duplicateInstance"), t("duplicate")).of_launcher();
+    let ask = Ask::new(t("duplicate"), t("duplicate")).of_launcher();
     ask_name(ask, name, duplicate, window, cx);
 }
 
@@ -95,80 +95,93 @@ pub fn lost_worlds(worlds: &[String]) -> SharedString {
 }
 
 /// Looks for the instance's worlds, then asks whether to delete it with them.
-pub fn delete(instance: &Instance, modpack: Option<String>, window: &mut Window, cx: &mut App) {
-    let (id, name) = (instance.id().to_string(), instance.name.clone());
+/// `pack` is the modpack whose worlds they are, if it is asked for that.
+pub fn delete(info: &InstanceInfo, pack: Option<String>, window: &mut Window, cx: &mut App) {
+    let id = info.instance.id().to_string();
     let task = Backend::global(cx).run(cx, {
         let id = id.clone();
         |host| async move { host.launcher().worlds(&id) }
     });
+    let deleted = Deleted::of(info, pack, cx);
     let handle = window.window_handle();
     cx.spawn(async move |cx| {
         let worlds = task.await;
         let _ = handle.update(cx, |_, window, cx| match worlds {
-            Ok(worlds) => ask_delete(id, name, worlds, modpack, window, cx),
+            Ok(worlds) => deleted.ask(id, worlds, window, cx),
             Err(error) => instances::fail(error, cx),
         });
     })
     .detach();
 }
 
-fn ask_delete(
-    id: String,
-    name: String,
-    worlds: Vec<String>,
-    modpack: Option<String>,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let title = t_with("deleteInstanceTitle", &[("name", &name)]);
-    let body = move |_: &mut Window, _: &mut App| {
-        let stays = modpack.as_ref();
-        let stays = stays.map(|pack| t_with("deleteInstanceModpackStays", &[("name", pack)]));
-        v_flex()
-            .gap_4()
-            .when(!worlds.is_empty(), |this| {
-                this.child(
-                    div()
-                        .debug_selector(|| "lost-worlds".into())
-                        .child(widgets::warning_box(lost_worlds(&worlds))),
-                )
-            })
-            .child(t("deleteInstanceText"))
-            .children(stays.map(ui::hint))
-    };
-    Ask::destructive(title, t("deleteInstance"))
-        .of_launcher()
-        .open(
-            body,
-            move |_, cx| {
-                InFlight::start(Op::Delete(id), cx);
-            },
-            window,
-            cx,
-        );
+/// What is said before an instance is deleted.
+struct Deleted {
+    title: SharedString,
+    confirm: SharedString,
+    text: SharedString,
+    /// The modpack that stays.
+    stays: Option<String>,
+    /// The other modpacks that lose the worlds too.
+    shared: Option<String>,
 }
 
-/// Gives the instance the modpack `pack`. When that is made for another game,
-/// asks whether to change the instance's to it.
-pub fn apply_modpack(instance: &Instance, pack: &LocalModpack, window: &mut Window, cx: &mut App) {
-    let op = |take_game| Op::ApplyModpack {
-        id: instance.id().to_string(),
-        pack: pack.name.clone(),
-        take_game,
-    };
-    let loader = instance.loader.as_ref().map(|loader| loader.kind);
-    let same = pack.version == instance.minecraft_version && Some(pack.mod_loader) == loader;
-    if same {
-        InFlight::start(op(false), cx);
-        return;
+impl Deleted {
+    fn of(info: &InstanceInfo, pack: Option<String>, cx: &mut App) -> Self {
+        let Some(pack) = pack else {
+            return Self {
+                title: t_with("deleteInstanceTitle", &[("name", &info.instance.name)]),
+                confirm: t("delete"),
+                text: t("deleteInstanceText"),
+                stays: info.modpack.clone(),
+                shared: None,
+            };
+        };
+        let instances = Instances::global(cx);
+        let shared = match instances.read(cx).entry_for(&pack) {
+            Entry::Pack(entry) => in_words(&entry.shared_with),
+            Entry::Own(_) => None,
+        };
+        Self {
+            title: t_with("deleteWorldsTitle", &[("name", &pack)]),
+            confirm: t("deleteWorlds"),
+            text: t("deleteWorldsText"),
+            stays: Some(pack),
+            shared,
+        }
     }
-    let text = mismatch::text(&pack.name, &local_facts(pack), instance);
-    let (take, keep) = (op(true), op(false));
-    let then = move |takes, _: &mut Window, cx: &mut App| {
-        let op = if takes { &take } else { &keep };
-        InFlight::start(op.clone(), cx);
-    };
-    mismatch::ask(text, &pack.version, instance, then, window, cx);
+
+    fn ask(self, id: String, worlds: Vec<String>, window: &mut Window, cx: &mut App) {
+        let stays = self.stays;
+        let stays = stays.map(|pack| t_with("deleteInstanceModpackStays", &[("name", &pack)]));
+        let shared = self.shared;
+        let shared = shared.map(|names| t_with("deleteWorldsShared", &[("names", &names)]));
+        let body = move |_: &mut Window, _: &mut App| {
+            v_flex()
+                .gap_3()
+                .child(self.text.clone())
+                .children(stays.clone().map(ui::hint))
+        };
+        let notes = move |_: &App| {
+            let lost = (!worlds.is_empty()).then(|| {
+                widgets::note_of_names(lost_worlds(&worlds)).debug_selector(|| "lost-worlds".into())
+            });
+            let shared = shared.clone().map(|shared| {
+                widgets::note_of_names(shared).debug_selector(|| "lost-for-others".into())
+            });
+            lost.into_iter().chain(shared).collect()
+        };
+        Ask::destructive(self.title, self.confirm)
+            .of_launcher()
+            .notes(notes)
+            .open(
+                body,
+                move |_, cx| {
+                    InFlight::start(Op::Delete(id), cx);
+                },
+                window,
+                cx,
+            );
+    }
 }
 
 /// Closes `dialog` once the op it started worked.

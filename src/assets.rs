@@ -90,7 +90,6 @@ md_icons! {
     History => "history",
     Science => "science",
     // Instances
-    #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
     SportsEsports => "sports-esports",
     #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
     PlayArrow => "play-arrow",

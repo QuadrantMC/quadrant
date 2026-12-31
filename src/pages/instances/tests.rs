@@ -1,9 +1,11 @@
-//! The page as a user has it, over a server with two releases of Minecraft, a
-//! snapshot, and Fabric.
+//! The Play page as a user has it, with what it opens, over a server with two
+//! releases of Minecraft, a snapshot, and Fabric.
 
 use std::sync::LazyLock;
 
-use gpui::{Entity, TestAppContext, VisualTestContext, px, size};
+use gpui::{
+    Context, Entity, Render, SharedString, TestAppContext, VisualTestContext, Window, px, size,
+};
 use gpui_component::WindowExt as _;
 use httpmock::{
     Method::{GET, POST, PUT},
@@ -21,30 +23,31 @@ use quadrant_core::{
     },
 };
 use quadrant_host::{QuadrantHost, test_support};
-use serde_json::json;
+use serde_json::{Value, json};
 use sha1::{Digest as _, Sha1};
 
-use super::{
-    defaults::LauncherDefaults,
-    details::{Details, Tab},
-    dialogs::lost_worlds,
-    *,
-};
+use super::{defaults::LauncherDefaults, dialogs::lost_worlds};
 use crate::{
     app::QuadrantApp,
     backend::Backend,
     events,
     i18n::t,
+    instances::{Instances, Op},
+    local_packs::LocalPacks,
+    ops::InFlight,
     pages::{
         ModpacksPage,
         minecraft::tests::{SEALED, TOKEN, connection, notch, on, serve, serve_locked, serve_xbox},
+        modpacks::Tab,
     },
     route::Route,
     snackbar,
     test_app::{self, stand_in},
 };
 
+mod entry;
 mod export;
+mod play;
 mod prism_import;
 mod rollout;
 
@@ -103,7 +106,7 @@ static SERVER: LazyLock<&MockServer> = LazyLock::new(|| {
     server
 });
 
-struct App<V = InstancesPage> {
+struct App<V = ModpacksPage> {
     dir: tempfile::TempDir,
     page: Entity<V>,
     cx: VisualTestContext,
@@ -111,7 +114,7 @@ struct App<V = InstancesPage> {
 
 impl App {
     fn open(cx: &mut TestAppContext) -> Self {
-        let mut app = App::with(cx, |_, cx| InstancesPage::new(cx));
+        let mut app = App::with(cx, ModpacksPage::new);
         app.wait("the list", |app| {
             app.cx
                 .update(|_, cx| Instances::global(cx).read(cx).is_ready())
@@ -127,20 +130,22 @@ impl App {
         (app, id)
     }
 
+    /// The page with the launch options of a new instance.
+    fn launch_options(cx: &mut TestAppContext) -> (Self, String) {
+        let (mut app, id) = Self::details(InstanceOptions::default(), Tab::GameSettings, cx);
+        assert!(!app.shows("quick-play"), "few people change them");
+        app.click("launch-options");
+        (app, id)
+    }
+
     fn show(&mut self, id: &str, tab: Tab) {
         let page = self.page.clone();
         self.cx.update(|window, cx| {
-            page.update(cx, |page, cx| page.open(id.to_string(), window, cx));
+            page.update(cx, |page, cx| {
+                page.open_instance(id.to_string(), tab, window, cx);
+            });
         });
-        let details = self.details_view().unwrap();
-        details.update(&mut self.cx, |details, cx| details.show_tab(tab, cx));
         test_app::at_rest(&mut self.cx);
-    }
-
-    fn details_view(&self) -> Option<Entity<Details>> {
-        self.page.read_with(&self.cx, |page, _| {
-            page.open.as_ref().map(|(details, _)| details.clone())
-        })
     }
 }
 
@@ -183,6 +188,24 @@ impl<V: Render> App<V> {
         id
     }
 
+    /// Has the instance run the modpack's mods, without being bound to it.
+    #[track_caller]
+    fn apply(&mut self, id: &str, pack: &str, take_game: bool) {
+        let apply = Op::ApplyModpack {
+            id: id.into(),
+            pack: pack.into(),
+            take_game,
+        };
+        self.cx.update(|_, cx| InFlight::start(apply, cx));
+        self.wait("its modpack", |app| {
+            app.cx.update(|_, cx| {
+                let instances = Instances::global(cx);
+                let info = instances.read(cx).get(id).unwrap();
+                info.modpack.as_deref() == Some(pack) && !InFlight::<Op>::is_any(cx, |_| true)
+            })
+        });
+    }
+
     /// The instance as the app has it.
     fn shown(&mut self, id: &str) -> Option<Instance> {
         self.cx.update(|_, cx| {
@@ -222,6 +245,13 @@ impl<V: Render> App<V> {
     #[track_caller]
     fn click(&mut self, part: &'static str) {
         test_app::click(&mut self.cx, part);
+    }
+
+    /// Presses what opens a page or goes back to the list.
+    #[track_caller]
+    fn go(&mut self, part: &'static str) {
+        self.click(part);
+        test_app::at_rest(&mut self.cx);
     }
 
     #[track_caller]
@@ -271,20 +301,19 @@ impl<V: Render> App<V> {
     }
 
     /// Writes a modpack for 1.20.1 with Fabric.
-    fn write_pack(dir: &std::path::Path, name: &str) {
-        let folder = dir.join("mc/modpacks").join(name);
+    fn has_pack(&mut self, name: &str) {
+        self.has_pack_with(name, json!([]));
+    }
+
+    fn has_pack_with(&mut self, name: &str, mods: Value) {
+        let folder = self.dir.path().join("mc/modpacks").join(name);
         std::fs::create_dir_all(&folder).unwrap();
         let manifest = json!({
             "modConfigVersion": "2", "quadrantVersion": "", "name": name,
-            "version": "1.20.1", "modLoader": "Fabric", "mods": [],
+            "version": "1.20.1", "modLoader": "Fabric", "mods": mods,
         });
         std::fs::write(folder.join("modConfigV2.json"), manifest.to_string()).unwrap();
-    }
-
-    fn has_pack(&mut self, name: &str) {
-        Self::write_pack(self.dir.path(), name);
         let packs = self.cx.update(|_, cx| {
-            use crate::local_packs::LocalPacks;
             let packs = LocalPacks::global(cx);
             packs.update(cx, |packs, cx| packs.refresh(cx));
             packs
@@ -295,58 +324,18 @@ impl<V: Render> App<V> {
     }
 }
 
+fn sodium() -> Value {
+    json!({"id": "AANobbMI", "source": "ModSource.modRinth", "downloadUrl": "https://x/sodium.jar"})
+}
+
 fn fabric(version: LoaderVersion) -> InstanceLoader {
     let kind = ModLoader::Fabric;
     InstanceLoader { kind, version }
 }
 
 #[gpui::test]
-fn the_first_instance_is_made_and_opened(cx: &mut TestAppContext) {
-    let mut app = App::with(cx, |window, cx| {
-        QuadrantApp::new(Route::Instances, window, cx)
-    });
-    app.click("create-instance");
-    app.wait_shown("version");
-    // It is refused until the versions are there.
-    app.wait("the instance to be made", |app| {
-        if app.dialog_open() {
-            app.cx.simulate_keystrokes("enter");
-        }
-        app.shows("play-open")
-    });
-    // The name is the one that was suggested.
-    let made = app.shown("Minecraft-1.21.1").unwrap();
-    assert_eq!(
-        (made.name.as_str(), made.minecraft_version.as_str()),
-        ("Minecraft 1.21.1", "1.21.1")
-    );
-    assert_eq!(made.loader, None);
-    app.click("back");
-    app.wait_shown("instance-Minecraft-1.21.1");
-}
-
-#[gpui::test]
-fn a_new_instance_takes_the_game_of_its_modpack(cx: &mut TestAppContext) {
-    let mut app = App::with(cx, |window, cx| {
-        QuadrantApp::new(Route::Instances, window, cx)
-    });
-    app.has_pack("Pack");
-    app.click("create-instance");
-    app.pick("modpack", 1);
-    app.wait_shown("loader-version");
-    app.write("instance-name", "Mine");
-    app.click("confirm");
-    app.wait_shown("play-open");
-    let made = app.instance("Mine");
-    assert_eq!(made.minecraft_version, "1.20.1");
-    assert_eq!(made.loader, Some(fabric(LoaderVersion::Latest)));
-    let info = app.host().launcher().get("Mine").unwrap();
-    assert_eq!(info.modpack.as_deref(), Some("Pack"));
-}
-
-#[gpui::test]
 fn a_beta_of_a_loader_is_called_one(cx: &mut TestAppContext) {
-    let (mut app, id) = App::details(InstanceOptions::default(), Tab::Version, cx);
+    let (mut app, id) = App::details(InstanceOptions::default(), Tab::GameSettings, cx);
     app.wait("the loaders", |app| !app.shows("loader-status"));
     app.pick("loader", 1);
     app.wait_shown("loader-version");
@@ -362,7 +351,7 @@ fn a_beta_of_a_loader_is_called_one(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn an_older_minecraft_warns_of_the_worlds(cx: &mut TestAppContext) {
-    let (mut app, id) = App::details(InstanceOptions::default(), Tab::Version, cx);
+    let (mut app, id) = App::details(InstanceOptions::default(), Tab::GameSettings, cx);
     app.wait("the versions", |app| !app.shows("loader-status"));
     assert!(!app.shows("save-game"), "nothing is changed yet");
     app.pick("version", 1);
@@ -377,177 +366,11 @@ fn an_older_minecraft_warns_of_the_worlds(cx: &mut TestAppContext) {
 fn without_an_account_play_offers_the_demo(cx: &mut TestAppContext) {
     let mut app = App::open(cx);
     app.make("Survival", InstanceOptions::default());
-    app.click("play-Survival");
+    app.click("play-pack-0");
     app.wait_shown("play-demo");
     app.click("cancel");
     assert!(!app.dialog_open());
-    app.wait_shown("play-Survival");
-}
-
-#[gpui::test]
-fn a_modpack_is_played_from_its_card(cx: &mut TestAppContext) {
-    let mut app = App::with(cx, ModpacksPage::new);
-    app.has_pack("Pack");
-    app.click("play-pack-0");
-    app.wait_shown("choose-instance");
-    app.click("confirm");
-    app.wait_shown("play-demo");
-    // It got an instance of its own, for its own game.
-    app.wait("its instance", |app| app.shown("Pack").is_some());
-    let made = app.shown("Pack").unwrap();
-    assert_eq!(made.minecraft_version, "1.20.1");
-    assert_eq!(made.loader, Some(fabric(LoaderVersion::Latest)));
-
-    // The next time nothing has to be chosen.
-    app.click("cancel");
-    assert!(made.is_bound_to("Pack"));
-    app.click("play-pack-0");
-    app.wait_shown("play-demo");
-    app.click("cancel");
-    app.report("Pack", InstanceChange::Installing(assets()));
-    app.wait_shown("cancel-pack-0");
-    assert!(app.shows("filled"), "how far it is");
-}
-
-#[gpui::test]
-fn a_modpack_is_played_with_a_chosen_instance(cx: &mut TestAppContext) {
-    let mut app = App::with(cx, ModpacksPage::new);
-    app.has_pack("Pack");
-    let id = app.make("Survival", InstanceOptions::default());
-    app.click("play-pack-0");
-    app.pick("choose-instance", 1);
-    app.click("always");
-    app.click("confirm");
-    app.click("keep-game");
-    app.wait_shown("play-demo");
-    app.click("cancel");
-    let info = app.host().launcher().get(&id).unwrap();
-    assert_eq!(info.modpack.as_deref(), Some("Pack"));
-    assert_eq!(info.instance.minecraft_version, "1.21.1");
-    assert!(!info.instance.is_bound_to("Pack"), "only this time");
-    app.click("play-pack-0");
-    app.wait_shown("choose-instance");
-}
-
-#[gpui::test]
-fn a_modpack_is_bound_and_unbound_from_its_menu(cx: &mut TestAppContext) {
-    let mut app = App::with(cx, ModpacksPage::new);
-    app.has_pack("Pack");
-    let id = app.make("Survival", InstanceOptions::default());
-    app.click("more-0");
-    app.click("menu-bind");
-    app.pick("choose-instance", 1);
-    app.click("confirm");
-    app.wait("the binding", |app| {
-        app.shown(&id).unwrap().is_bound_to("Pack")
-    });
-    let info = app.host().launcher().get(&id).unwrap();
-    assert_eq!(info.modpack, None, "it gets it when it is played");
-    app.click("play-pack-0");
-    app.click("confirm");
-    app.wait_shown("play-demo");
-    app.click("cancel");
-    let info = app.host().launcher().get(&id).unwrap();
-    assert_eq!(info.modpack.as_deref(), Some("Pack"));
-    app.click("more-0");
-    app.click("menu-unbind");
-    app.wait("no binding", |app| {
-        !app.shown(&id).unwrap().is_bound_to("Pack")
-    });
-}
-
-#[gpui::test]
-fn an_instance_binds_its_modpack_on_its_page(cx: &mut TestAppContext) {
-    let (mut app, id) = App::details(InstanceOptions::default(), Tab::Overview, cx);
-    app.has_pack("Pack");
-    assert!(!app.shows("bound"));
-    app.pick("instance-modpack", 1);
-    app.click("confirm");
-    app.click("bound");
-    app.wait("the binding", |app| {
-        app.shown(&id).unwrap().is_bound_to("Pack")
-    });
-    app.click("bound");
-    app.wait("no binding", |app| {
-        !app.shown(&id).unwrap().is_bound_to("Pack")
-    });
-}
-
-const MS: std::time::Duration = std::time::Duration::from_millis(1);
-
-#[gpui::test]
-fn an_instance_grows_out_of_its_card_and_turns_back_midway(cx: &mut TestAppContext) {
-    use crate::test_app::{at_rest, frame};
-    let mut app = App::open(cx);
-    let id = app.make("Survival", InstanceOptions::default());
-    app.make("Vanilla", InstanceOptions::default());
-    app.cx.update(|_, cx| cx.set_reduce_motion(false));
-    at_rest(&mut app.cx);
-    const CARD: &str = "instance-Survival";
-    let place = |app: &mut App| app.cx.debug_bounds(CARD).expect(CARD);
-    let open = |app: &mut App| {
-        let page = app.page.clone();
-        app.cx.update(|window, cx| {
-            page.update(cx, |page, cx| page.open(id.clone(), window, cx));
-        });
-        app.cx.run_until_parked();
-    };
-    let back = |app: &mut App| {
-        let page = app.page.clone();
-        page.update(&mut app.cx, |page, cx| assert!(page.back(cx)));
-        app.cx.run_until_parked();
-    };
-
-    let card = place(&mut app);
-    open(&mut app);
-    assert_eq!(place(&mut app), card, "it starts as the card");
-    assert!(frame(&mut app.cx, 40 * MS));
-    let midway = place(&mut app);
-    assert!(midway.size.width > card.size.width, "the card grows");
-    back(&mut app);
-    assert_eq!(place(&mut app), midway, "it shrinks from where it is");
-    assert!(frame(&mut app.cx, 20 * MS));
-    open(&mut app);
-    at_rest(&mut app.cx);
-    assert!(app.cx.debug_bounds(CARD).is_none(), "the list is gone");
-    assert!(app.shows("play-open"));
-    assert!(!frame(&mut app.cx, 40 * MS), "nothing asks for frames");
-    back(&mut app);
-    at_rest(&mut app.cx);
-    assert_eq!(app.cx.debug_bounds("play-open"), None);
-    assert_eq!(place(&mut app), card, "it is the card again");
-
-    // Hidden midway, it is there when the page is shown again.
-    open(&mut app);
-    assert!(frame(&mut app.cx, 40 * MS));
-    let page = app.page.clone();
-    page.update(&mut app.cx, |page, cx| {
-        page.hidden();
-        cx.notify();
-    });
-    app.cx.run_until_parked();
-    // The one that was asked for before.
-    frame(&mut app.cx, MS);
-    assert!(!frame(&mut app.cx, 40 * MS));
-    assert!(app.cx.debug_bounds(CARD).is_none());
-}
-
-#[gpui::test]
-fn a_new_instance_a_tab_and_an_install_come_in(cx: &mut TestAppContext) {
-    use crate::test_app::{at_rest, comes_in};
-    let mut app = App::open(cx);
-    app.make("Survival", InstanceOptions::default());
-    app.cx.update(|_, cx| cx.set_reduce_motion(false));
-    at_rest(&mut app.cx);
-    app.make("Vanilla", InstanceOptions::default());
-    assert!(comes_in("instance-Vanilla", &mut app.cx) < 0., "from above");
-
-    app.report("Vanilla", InstanceChange::Installing(assets()));
-    comes_in("filled", &mut app.cx);
-    app.show("Vanilla", Tab::Overview);
-    let details = app.details_view().unwrap();
-    details.update(&mut app.cx, |details, cx| details.show_tab(Tab::Java, cx));
-    comes_in("follow-memory", &mut app.cx);
+    app.wait_shown("play-pack-0");
 }
 
 fn assets() -> InstallProgress {
@@ -600,17 +423,17 @@ while [ -e "$0" ]; do sleep 0.05; done
         let mut app = App::open(cx);
         let options = script(&app);
         let id = app.make("Survival", options);
-        app.click("play-Survival");
+        app.click("play-pack-0");
         app.click("play-demo");
-        app.wait_shown("stop-Survival");
+        app.wait_shown("stop-pack-0");
         app.show(&id, Tab::Log);
         app.wait("its lines", |app| log(app).contains("ready"));
         assert!(log(&mut app).contains("--demo"));
         app.click("copy-log");
         let copied = app.cx.read_from_clipboard().unwrap().text().unwrap();
         assert!(copied.contains("ready"), "{copied}");
-        app.click("stop-open");
-        app.wait_shown("play-open");
+        app.click("stop-pack-open");
+        app.wait_shown("play-pack-open");
         assert!(log(&mut app).contains("saved"));
         assert!(app.shown(&id).unwrap().last_played.is_some());
         assert_eq!(app.told(), Some(t("logCopied")), "it is no crash");
@@ -634,15 +457,15 @@ while [ -e "$0" ]; do sleep 0.05; done
             .edit(&id, |instance| instance.account = Some(jeb))
             .unwrap();
 
-        app.click("play-Survival");
+        app.click("play-pack-0");
         app.wait_shown("play-default");
         app.click("play-default");
-        app.wait_shown("stop-Survival");
+        app.wait_shown("stop-pack-0");
         app.wait("its lines", |app| log(app).contains("ready"));
         assert!(log(&mut app).contains("--username Notch"));
         assert_eq!(app.instance(&id).account, None, "from now on");
-        app.click("stop-Survival");
-        app.wait_shown("play-Survival");
+        app.click("stop-pack-0");
+        app.wait_shown("play-pack-0");
     }
 
     #[gpui::test]
@@ -681,14 +504,14 @@ while [ -e "$0" ]; do sleep 0.05; done
         let host = app.host();
         test_support::sign_in(&host, token).unwrap();
 
-        app.click("play-Survival");
+        app.click("play-pack-0");
         app.write("minecraft-current-password", "hunter22");
         app.click("confirm");
-        app.wait_shown("stop-Survival");
+        app.wait_shown("stop-pack-0");
         app.wait("its lines", |app| log(app).contains("ready"));
         assert!(log(&mut app).contains("--username Notch"));
-        app.click("stop-Survival");
-        app.wait_shown("play-Survival");
+        app.click("stop-pack-0");
+        app.wait_shown("play-pack-0");
     }
 }
 
@@ -702,12 +525,12 @@ fn deleting_names_the_worlds_that_go_too(cx: &mut TestAppContext) {
         std::fs::create_dir_all(&world).unwrap();
         std::fs::write(world.join("level.dat"), "world").unwrap();
     }
-    app.click("more-Survival");
+    app.click("more-0");
     app.click("menu-delete");
     app.wait_shown("lost-worlds");
     app.click("cancel");
     assert!(app.shown(&id).is_some());
-    app.click("more-Survival");
+    app.click("more-0");
     app.click("menu-delete");
     app.wait_shown("lost-worlds");
     app.click("confirm");
@@ -728,12 +551,12 @@ fn many_worlds_are_counted_after_the_first() {
 fn an_instance_is_renamed_and_copied(cx: &mut TestAppContext) {
     let mut app = App::open(cx);
     let id = app.make("Survival", InstanceOptions::default());
-    app.click("more-Survival");
+    app.click("more-0");
     app.click("menu-rename");
     app.write("instance-name", "Home");
     app.click("confirm");
     app.wait("the name", |app| app.shown(&id).unwrap().name == "Home");
-    app.click("more-Survival");
+    app.click("more-0");
     app.click("menu-duplicate");
     app.write("instance-name", "Away");
     app.click("confirm");
@@ -741,37 +564,17 @@ fn an_instance_is_renamed_and_copied(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_modpack_for_another_game_asks_which_to_keep(cx: &mut TestAppContext) {
-    let mut app = App::open(cx);
+fn the_game_settings_follow_the_instance(cx: &mut TestAppContext) {
+    let (mut app, id) = App::details(InstanceOptions::default(), Tab::GameSettings, cx);
     app.has_pack("Pack");
-    let id = app.make("Survival", InstanceOptions::default());
-    app.show(&id, Tab::Overview);
-    app.pick("instance-modpack", 1);
-    app.wait_shown("keep-game");
-    app.click("confirm");
-    app.wait("the modpack", |app| {
-        let info = app.host().launcher().get(&id).unwrap();
-        info.modpack.is_some() && info.instance.minecraft_version == "1.20.1"
-    });
-}
-
-#[gpui::test]
-fn the_version_tab_follows_the_instance(cx: &mut TestAppContext) {
-    let mut app = App::open(cx);
-    app.has_pack("Pack");
-    let id = app.make("Survival", InstanceOptions::default());
-    app.show(&id, Tab::Overview);
-    app.pick("instance-modpack", 1);
-    app.wait_shown("keep-game");
-    app.click("confirm");
-    app.wait("the modpack's game", |app| {
-        app.shown(&id).unwrap().minecraft_version == "1.20.1"
-    });
-    app.click("tabVersion");
+    app.wait("the loaders", |app| !app.shows("loader-status"));
+    app.apply(&id, "Pack", true);
+    assert_eq!(app.shown(&id).unwrap().minecraft_version, "1.20.1");
     app.wait("the loaders", |app| {
-        app.shows("loader") && !app.shows("loader-status")
+        app.shows("loader-version") && !app.shows("loader-status")
     });
     assert!(!app.shows("save-game"), "it would undo the modpack's game");
+    assert!(app.shows("tabMods"), "the page is the modpack's now");
 }
 
 /// It was made while the instances were read, so that read doesn't have it.
@@ -788,55 +591,20 @@ fn an_instance_the_list_lacks_yet_stays_open(cx: &mut TestAppContext) {
         },
     };
     app.host().launcher().create(new).unwrap();
-    app.show("Pack", Tab::Version);
+    app.show("Pack", Tab::GameSettings);
     app.cx.update(|_, cx| {
         Instances::global(cx).update(cx, |_, cx| cx.notify());
     });
     // Its form has read the versions, of which it would choose the newest.
     app.cx.run_until_parked();
     app.cx.update(|_, cx| Instances::changed(cx));
-    app.wait_shown("play-open");
+    app.wait_shown("play-pack-open");
     app.wait("the loaders", |app| {
         app.shows("loader-version") && !app.shows("loader-status")
     });
     assert!(!app.shows("save-game"));
-    app.click("tabLaunchOptions");
+    app.click("launch-options");
     assert!(app.shows("jvmArguments"), "these are its own");
-}
-
-#[gpui::test]
-fn a_modpack_that_moved_on_asks_before_it_is_played(cx: &mut TestAppContext) {
-    let mut app = App::with(cx, ModpacksPage::new);
-    app.has_pack("Pack");
-    // For 1.21.1, without a loader.
-    let id = app.make("Survival", InstanceOptions::default());
-    let apply = Op::ApplyModpack {
-        id: id.clone(),
-        pack: "Pack".into(),
-        take_game: false,
-    };
-    app.cx.update(|_, cx| InFlight::start(apply, cx));
-    app.wait("its modpack", |app| {
-        app.cx.update(|_, cx| {
-            let instances = Instances::global(cx);
-            instances.read(cx).of_modpack("Pack").is_some()
-        })
-    });
-    // The instance that has it is chosen already.
-    app.click("play-pack-0");
-    app.wait_shown("choose-instance");
-    app.click("confirm");
-    app.wait_shown("keep-game");
-    assert!(app.shows("older-version"), "its worlds may not survive it");
-    app.click("cancel");
-    assert_eq!(app.instance(&id).minecraft_version, "1.21.1");
-    app.click("play-pack-0");
-    app.wait_shown("choose-instance");
-    app.click("confirm");
-    app.wait_shown("keep-game");
-    app.click("confirm");
-    app.wait_shown("play-demo");
-    assert_eq!(app.instance(&id).minecraft_version, "1.20.1");
 }
 
 #[gpui::test]
@@ -844,9 +612,8 @@ fn what_is_wrong_with_the_modpack_is_said_and_mended(cx: &mut TestAppContext) {
     let mut app = App::open(cx);
     app.has_pack("Pack");
     let id = app.make("Survival", InstanceOptions::default());
-    app.show(&id, Tab::Overview);
-    app.pick("instance-modpack", 1);
-    app.click("keep-game");
+    app.apply(&id, "Pack", false);
+    app.show(&id, Tab::Mods);
     app.wait_shown("other-game");
     app.click("take-game");
     assert!(app.shows("older-version"), "its worlds may not survive it");
@@ -857,7 +624,11 @@ fn what_is_wrong_with_the_modpack_is_said_and_mended(cx: &mut TestAppContext) {
     app.wait("no note", |app| !app.shows("other-game"));
 
     std::fs::remove_dir_all(app.dir.path().join("mc/modpacks/Pack")).unwrap();
-    app.cx.update(|_, cx| Instances::changed(cx));
+    app.cx.update(|_, cx| {
+        LocalPacks::changed(cx);
+        Instances::changed(cx);
+    });
+    app.go("entry-0");
     app.click("own-mods");
     app.wait("no note", |app| !app.shows("own-mods"));
     let info = app.host().launcher().get(&id).unwrap();
@@ -882,7 +653,8 @@ fn a_group_that_is_half_its_own_shows_the_rest_as_it_is(cx: &mut TestAppContext)
         ..Default::default()
     };
     let id = app.make("Survival", own);
-    app.show(&id, Tab::LaunchOptions);
+    app.show(&id, Tab::GameSettings);
+    app.click("launch-options");
     app.write("gameArguments", "--second");
     app.wait("the arguments", |app| {
         let options = app.instance(&id).options;
@@ -893,13 +665,13 @@ fn a_group_that_is_half_its_own_shows_the_rest_as_it_is(cx: &mut TestAppContext)
 
 #[gpui::test]
 fn worlds_made_meanwhile_are_offered(cx: &mut TestAppContext) {
-    let (mut app, id) = App::details(InstanceOptions::default(), Tab::LaunchOptions, cx);
+    let (mut app, id) = App::launch_options(cx);
     let saves = app.host().launcher().game_folder(&id).unwrap();
     let world = saves.join("saves/Castle");
     std::fs::create_dir_all(&world).unwrap();
     std::fs::write(world.join("level.dat"), "world").unwrap();
-    app.click("tabOverview");
-    app.click("tabLaunchOptions");
+    app.click("tabLog");
+    app.click("tabGameSettings");
     app.pick("quick-play", 1);
     app.wait("the world", |app| {
         app.instance(&id).options.quick_play
@@ -911,7 +683,7 @@ fn worlds_made_meanwhile_are_offered(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn whose_java_it_is_can_be_chosen_with_and_without_a_version(cx: &mut TestAppContext) {
-    let (mut app, id) = App::details(InstanceOptions::default(), Tab::Java, cx);
+    let (mut app, id) = App::details(InstanceOptions::default(), Tab::GameSettings, cx);
     app.click("follow-java");
     app.wait_shown("java-provider");
     let chosen = |app: &mut App, java: JavaChoice| {
@@ -951,7 +723,7 @@ fn whose_java_it_is_can_be_chosen_with_and_without_a_version(cx: &mut TestAppCon
 
 #[gpui::test]
 fn options_follow_the_settings_until_they_are_its_own(cx: &mut TestAppContext) {
-    let (mut app, id) = App::details(InstanceOptions::default(), Tab::LaunchOptions, cx);
+    let (mut app, id) = App::launch_options(cx);
     assert!(app.shows("summary-arguments") && !app.shows("jvmArguments"));
     app.click("follow-arguments");
     app.write("jvmArguments", "-XX:+UseZGC");
@@ -1003,7 +775,7 @@ fn options_follow_the_settings_until_they_are_its_own(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn zink_is_turned_on_and_off(cx: &mut TestAppContext) {
-    let (mut app, id) = App::details(InstanceOptions::default(), Tab::Graphics, cx);
+    let (mut app, id) = App::details(InstanceOptions::default(), Tab::GameSettings, cx);
     app.click("follow-graphics");
     app.click("zink");
     app.wait("Zink", |app| {
@@ -1017,7 +789,7 @@ fn zink_is_turned_on_and_off(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn own_memory_is_a_number(cx: &mut TestAppContext) {
-    let (mut app, id) = App::details(InstanceOptions::default(), Tab::Java, cx);
+    let (mut app, id) = App::details(InstanceOptions::default(), Tab::GameSettings, cx);
     app.click("follow-memory");
     app.wait("the memory", |app| {
         app.instance(&id).options.max_memory.is_some()
@@ -1053,9 +825,9 @@ fn what_a_game_does_is_shown_as_it_happens(cx: &mut TestAppContext) {
     let mut app = App::open(cx);
     let id = app.make("Survival", InstanceOptions::default());
     app.report(&id, InstanceChange::Installing(assets()));
-    assert!(app.shows("cancel-Survival") && !app.shows("play-Survival"));
+    assert!(app.shows("cancel-pack-0") && !app.shows("play-pack-0"));
     app.report(&id, InstanceChange::NotInstalling);
-    assert!(app.shows("play-Survival"));
+    assert!(app.shows("play-pack-0"));
 
     let game = RunningGame {
         started: chrono::Utc::now(),
@@ -1087,7 +859,7 @@ fn what_a_game_does_is_shown_as_it_happens(cx: &mut TestAppContext) {
         told.contains("Survival") && !told.contains("0.17.2"),
         "{told}"
     );
-    assert!(app.shows("play-Survival"));
+    assert!(app.shows("play-pack-0"));
 }
 
 /// In every language nothing leaves the page, and the dialog's buttons are in
@@ -1119,34 +891,44 @@ fn everything_fits_the_page() {
             let inside = px(0.) <= bounds.left() && bounds.right() <= page;
             assert!(inside, "{locale:?} {page}: {part} is at {bounds:?}");
         };
-        for part in ["create-instance", "more-Survival", "play-Survival"] {
+        for part in ["create", "more-0", "play-pack-0"] {
             fits(&mut app, part);
         }
-        for (tab, parts) in [
-            (
-                Tab::Overview,
-                &["tabLog", "play-open", "instance-modpack"][..],
-            ),
-            (Tab::Version, &["version", "loader", "snapshots"]),
-            (Tab::Java, &["java-choice", "memory-max"]),
-            (
-                Tab::LaunchOptions,
-                &["window-height", "remove-variable-0", "quick-play"],
-            ),
-            (Tab::Graphics, &["follow-graphics"]),
-            (Tab::Log, &["copy-log", "log"]),
-        ] {
-            app.show(&id, tab);
-            if tab == Tab::Java {
-                app.click("follow-java");
-            }
-            for part in parts {
-                fits(&mut app, part);
-            }
+        app.show(&id, Tab::Worlds);
+        for part in ["tabLog", "play-pack-open", "more-open", "open-folder"] {
+            fits(&mut app, part);
         }
-        app.click("back");
+        app.click("tabGameSettings");
+        app.click("follow-java");
+        app.click("launch-options");
+        for part in [
+            "version",
+            "loader",
+            "snapshots",
+            "java-choice",
+            "memory-max",
+            "window-height",
+            "remove-variable-0",
+            "quick-play",
+            "follow-graphics",
+        ] {
+            fits(&mut app, part);
+        }
+        app.click("tabLog");
+        for part in ["copy-log", "log"] {
+            fits(&mut app, part);
+        }
+        app.go("back");
+        app.has_pack("Pack with a name that is rather long");
+        app.go("pack-0");
+        app.click("tabWorlds");
+        for part in ["where-open", "more-open", "change-worlds"] {
+            fits(&mut app, part);
+        }
+        app.go("back");
         app.cx.simulate_resize(size(page, px(500.)));
-        app.click("create-instance");
+        app.click("create");
+        app.click("new-minecraft");
         fits(&mut app, "loader");
         let confirm = app.cx.debug_bounds("confirm").unwrap();
         assert!(

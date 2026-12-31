@@ -32,7 +32,7 @@ pub struct LocalPacks {
     packs: Loadable<Vec<Arc<LocalModpack>>>,
     /// What the last read that worked found. A folder that can't be read for a
     /// moment is no reason to forget it.
-    last: Vec<Arc<LocalModpack>>,
+    last: Option<Vec<Arc<LocalModpack>>>,
     reading: Reload,
     folders: Weak<Task<()>>,
 }
@@ -54,7 +54,7 @@ impl LocalPacks {
         let packs = cx.new(|cx| {
             let mut packs = Self {
                 packs: Loadable::Loading,
-                last: Vec::new(),
+                last: None,
                 reading: Reload::default(),
                 folders: Weak::new(),
             };
@@ -93,7 +93,14 @@ impl LocalPacks {
     }
 
     fn all(&self) -> &[Arc<LocalModpack>] {
-        &self.last
+        self.last.as_deref().unwrap_or_default()
+    }
+
+    /// Whether the modpacks could be read yet. Until then it isn't known that
+    /// there are none.
+    #[cfg(feature = "launcher")]
+    pub fn were_read(&self) -> bool {
+        self.last.is_some()
     }
 
     /// The modpacks the user made, for a list to pick from.
@@ -171,7 +178,7 @@ impl LocalPacks {
         let fresh = match read {
             Ok(None) => return,
             Ok(Some(packs)) => {
-                self.last.clone_from(&packs);
+                self.last = Some(packs.clone());
                 Loadable::Ready(packs)
             }
             Err(error) => Loadable::from_result(Err(error)),

@@ -454,7 +454,7 @@ fn nothing_changes_the_files_of_a_game_that_runs(cx: &mut TestAppContext) {
     let instances = cx.update(|_, cx| Instances::global(cx));
     instances.update(&mut cx, |instances, cx| instances.refresh(cx));
     wait_for(&mut cx, "the instance", |cx| {
-        instances.read_with(cx, |it, _| it.of_modpack(PACK).is_some())
+        instances.read_with(cx, |it, _| it.played_with(PACK).is_some())
     });
 
     // Asked before the game was started, answered after it.

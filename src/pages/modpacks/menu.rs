@@ -1,17 +1,55 @@
-//! The ⋯ menus of the Apply and Instances pages, which hold what is rarely done
-//! with a pack or an instance.
+//! The ⋯ menus, which hold what is rarely done with a pack or an instance.
+
+use std::sync::Arc;
 
 use gpui::{
-    App, ElementId, InteractiveElement as _, ParentElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _,
+    Anchor, App, Context, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
+    Styled as _, Window, div, prelude::FluentBuilder as _, rems,
 };
-use gpui_component::{Icon, menu::PopupMenuItem};
+#[cfg(feature = "launcher")]
+use gpui::{Entity, SharedString};
+#[cfg(feature = "launcher")]
+use gpui_component::v_flex;
+use gpui_component::{
+    Icon,
+    menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
+};
+use quadrant_core::models::LocalModpack;
+#[cfg(feature = "launcher")]
+use quadrant_host::launcher::InstanceInfo;
 
+use super::{
+    cards::{At, Cards, OpenMods, id},
+    cloud::CloudPack,
+    form,
+    list::ModpackList,
+    op::Op,
+    sync_panel,
+};
+#[cfg(feature = "launcher")]
+use super::{entry::Tab, list::Shown, places::in_words};
 use crate::{
     assets::MdIcon,
-    i18n::{t, t_with},
+    i18n::{describe, t, t_with},
+    launcher,
+    local_packs::LocalPacks,
+    ops::InFlight,
+    pages::{dialog_choice, pack_ui::changeable},
+    snackbar::{self, SnackbarKind},
     theme::{self, Tone},
     widgets::{self, Button},
+};
+#[cfg(feature = "launcher")]
+use crate::{
+    instances::{
+        Instances,
+        entries::{Doing, Entry, doing},
+    },
+    pages::{
+        add_files,
+        instances::{self, choose_worlds},
+        pack_ui::muted,
+    },
 };
 
 /// The round button that opens such a menu. While something its menu started
@@ -57,6 +95,38 @@ pub fn danger_entry(
     item(name, label, MdIcon::Delete, true, press)
 }
 
+/// [`danger_entry`], which looks like any other that can't be pressed while it
+/// is `off`.
+pub fn danger_entry_unless(
+    off: bool,
+    name: &'static str,
+    label: &'static str,
+    press: impl Fn(&mut Window, &mut App) + 'static,
+) -> PopupMenuItem {
+    item(name, label, MdIcon::Delete, !off, press).disabled(off)
+}
+
+/// [`entry`] with what it is about under it.
+#[cfg(feature = "launcher")]
+fn described(
+    name: &'static str,
+    label: &'static str,
+    hint: &'static str,
+    icon: MdIcon,
+    press: impl Fn(&mut Window, &mut App) + 'static,
+) -> PopupMenuItem {
+    PopupMenuItem::element(move |_, _| {
+        v_flex()
+            .debug_selector(|| name.into())
+            .py_1()
+            .child(t(label))
+            .child(muted(t(hint)))
+    })
+    .accessibility_label(t(label))
+    .icon(Icon::new(icon))
+    .on_click(move |_, window, cx| press(window, cx))
+}
+
 fn item(
     name: &'static str,
     label: &'static str,
@@ -78,4 +148,354 @@ fn item(
     .accessibility_label(t(label))
     .icon(icon)
     .on_click(move |_, window, cx| press(window, cx))
+}
+
+impl Cards {
+    /// The ⋯ menu of a modpack on this computer, without what there is a button
+    /// for beside it.
+    pub(super) fn local_menu(
+        &self,
+        at: At,
+        modpack: &Arc<LocalModpack>,
+        cloud: Option<&CloudPack>,
+        cx: &mut Context<ModpackList>,
+    ) -> impl IntoElement + use<> {
+        let name = &modpack.name;
+        let is_row = matches!(at, At::Row(_));
+        let shares = !matches!(at, At::OnTop(_));
+        let is_card = matches!(at, At::Row(_) | At::OnTop(_));
+        let first_sync = is_card && self.offers_first_sync(modpack, cloud, cx);
+        let busy = InFlight::<Op>::is_any(cx, |op| match op {
+            Op::Update { from: running, .. } | Op::Export { name: running, .. } => running == name,
+            Op::Delete(running) => running == name,
+            Op::Share(running) => shares && running == name,
+            Op::Sync { modpack, .. } => !first_sync && modpack.name == *name,
+            _ => false,
+        });
+        let button = button(id("more", name), Tone::Neutral, Some(name), busy, cx)
+            .debug_selector(move || format!("more-{at}"));
+        let list = cx.entity();
+        let modpack = modpack.clone();
+        let syncs = !first_sync && self.cloud.read(cx).account().is_some();
+        button.dropdown_menu_with_anchor(Anchor::TopRight, move |menu, window, cx| {
+            let broken = !changeable(&modpack);
+            let is_shown = launcher::is_shown(cx);
+            menu.when(is_shown, |menu| fits(menu, window))
+                .when(is_row, |menu| {
+                    let (list, modpack) = (list.clone(), modpack.clone());
+                    menu.item(entry("menu-details", "details", MdIcon::Info, {
+                        move |_, cx| {
+                            let open = OpenMods::Local(as_it_is_now(&modpack, cx));
+                            list.update(cx, |_, cx| cx.emit(open));
+                        }
+                    }))
+                })
+                .item({
+                    let modpack = modpack.clone();
+                    entry(
+                        "menu-edit",
+                        "editModpack",
+                        MdIcon::Edit,
+                        move |window, cx| form::edit(as_it_is_now(&modpack, cx), window, cx),
+                    )
+                    .disabled(broken)
+                })
+                .when(syncs, |menu| {
+                    let modpack = modpack.clone();
+                    let sync = entry("menu-sync", "syncNow", MdIcon::Sync, move |_, cx| {
+                        let op = Op::Sync {
+                            modpack: as_it_is_now(&modpack, cx),
+                            overwrite: false,
+                        };
+                        InFlight::start(op, cx);
+                    });
+                    menu.item(sync.disabled(broken))
+                })
+                .when(shares, |menu| {
+                    let op = Op::Share(modpack.name.clone());
+                    let share = entry("menu-share", "share", MdIcon::Share, move |_, cx| {
+                        InFlight::start(op.clone(), cx);
+                    });
+                    menu.item(share.disabled(broken))
+                })
+                .item({
+                    let name = modpack.name.clone();
+                    let (id, label) = match is_shown {
+                        true => ("menu-export-modpack", "exportModpack"),
+                        false => ("menu-export", "export"),
+                    };
+                    entry(id, label, MdIcon::Archive, move |_, cx| {
+                        export(name.clone(), cx)
+                    })
+                })
+                .separator()
+                .map(|menu| {
+                    #[cfg(feature = "launcher")]
+                    if is_shown {
+                        return worlds_entries(menu, &modpack, &list, cx);
+                    }
+                    menu
+                })
+                .item({
+                    let name = modpack.name.clone();
+                    let off = is_playing(&name, cx);
+                    let press =
+                        move |window: &mut Window, cx: &mut App| delete(name.clone(), window, cx);
+                    danger_entry_unless(off, "menu-delete", "deleteFromComputer", press)
+                })
+        })
+    }
+
+    pub(super) fn cloud_menu(
+        &self,
+        place: usize,
+        pack: &CloudPack,
+        cx: &mut Context<ModpackList>,
+    ) -> impl IntoElement + use<> {
+        let record = &pack.record;
+        let busy = InFlight::<Op>::is_any(cx, |op| match op {
+            Op::ShareRaw(running) => running.name == record.name,
+            Op::DeleteSynced(running) => *running == record.modpack_id,
+            Op::Invite { modpack_id, .. } => *modpack_id == record.modpack_id,
+            _ => false,
+        });
+        let id = id("cloud-more", &record.modpack_id);
+        let button = button(id, Tone::Neutral, Some(&record.name), busy, cx)
+            .debug_selector(move || format!("more-{place}"));
+        let list = cx.entity();
+        let pack = pack.clone();
+        button.dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+            let record = pack.record.clone();
+            menu.when_some(pack.manifest.as_ref().ok(), |menu, modpack| {
+                let (list, link) = (list.clone(), record.link());
+                let (opened, shared) = (modpack.clone(), modpack.clone());
+                menu.item(entry("menu-details", "details", MdIcon::Info, {
+                    move |_, cx| {
+                        let open = OpenMods::Cloud(opened.clone(), link.clone());
+                        list.update(cx, |_, cx| cx.emit(open));
+                    }
+                }))
+                // The op holds every mod, so it is only made by the press.
+                .item(entry("menu-share", "share", MdIcon::Share, {
+                    move |_, cx| {
+                        InFlight::start(Op::ShareRaw(Box::new((*shared).clone())), cx);
+                    }
+                }))
+            })
+            .item(entry("menu-invite", "invite", MdIcon::PersonAdd, {
+                let id = record.modpack_id.clone();
+                move |window, cx| sync_panel::ask_invite(id.clone(), window, cx)
+            }))
+            .separator()
+            .item(danger_entry(
+                "menu-delete-synced",
+                "deleteFromSync",
+                move |window, cx| sync_panel::ask_delete(&record, window, cx),
+            ))
+        })
+    }
+}
+
+/// The menu of what else there is to make than a modpack.
+#[cfg(feature = "launcher")]
+pub(super) fn new_entry(button: Button) -> impl IntoElement + use<> {
+    button.dropdown_menu_with_anchor(Anchor::TopRight, |menu, _, _| {
+        let modpack = described(
+            "new-modpack",
+            "newEntryModpack",
+            "newEntryModpackHint",
+            MdIcon::Extension,
+            form::create,
+        );
+        let minecraft = described(
+            "new-minecraft",
+            "newEntryMinecraft",
+            "newEntryMinecraftHint",
+            MdIcon::SportsEsports,
+            instances::create,
+        );
+        menu.item(modpack).item(minecraft).separator().item(entry(
+            "new-import",
+            "importFile",
+            MdIcon::FileDownload,
+            |window, cx| add_files::choose(None, window, cx),
+        ))
+    })
+}
+
+/// Keeps `menu` inside the window, where it scrolls if it is longer.
+fn fits(menu: PopupMenu, window: &Window) -> PopupMenu {
+    let room = window.viewport_size().height - rems(1.).to_pixels(window.rem_size());
+    menu.scrollable(true).max_h(room)
+}
+
+/// Whether other worlds can be chosen for the modpack `name` now.
+#[cfg(feature = "launcher")]
+pub fn can_change_worlds(name: &str, cx: &mut App) -> bool {
+    let packs = LocalPacks::global(cx);
+    let packs = packs.read(cx);
+    packs.named(name).is_some_and(|pack| changeable(pack)) && !is_playing(name, cx)
+}
+
+/// Whether the game of the modpack `name` runs or is installed.
+fn is_playing(name: &str, cx: &mut App) -> bool {
+    #[cfg(feature = "launcher")]
+    {
+        let instances = Instances::global(cx);
+        let instances = instances.read(cx);
+        let entry = instances.entry_for(name);
+        matches!(doing(&entry, instances.all()), Doing::Here(_))
+    }
+    #[cfg(not(feature = "launcher"))]
+    {
+        let _ = (name, cx);
+        false
+    }
+}
+
+/// Asks whether to delete the modpack `name`, and says what becomes of its
+/// worlds.
+pub(super) fn delete(name: String, window: &mut Window, cx: &mut App) {
+    let title = t_with("confirmDeleteModpack", &[("name", &name)]);
+    let text = t("confirmDeleteModpackText");
+    #[cfg(feature = "launcher")]
+    let text = match worlds_stay(&name, cx) {
+        Some(stay) => format!("{text}\n\n{stay}").into(),
+        None => text,
+    };
+    Op::Delete(name).confirm(title, text, t("delete"), window, cx)
+}
+
+#[cfg(feature = "launcher")]
+fn worlds_stay(name: &str, cx: &mut App) -> Option<SharedString> {
+    let instances = Instances::global(cx);
+    let instances = instances.read(cx);
+    let info = instances.played_with(name)?;
+    let Entry::Pack(entry) = instances.entry_for(name) else {
+        return None;
+    };
+    Some(match in_words(&entry.shared_with) {
+        Some(names) => t_with("worldsStayShared", &[("names", &names)]),
+        None => t_with("worldsStay", &[("name", &info.instance.name)]),
+    })
+}
+
+/// The entries for the instance that the modpack is played with, if it has one.
+#[cfg(feature = "launcher")]
+fn worlds_entries(
+    menu: PopupMenu,
+    modpack: &LocalModpack,
+    list: &Entity<ModpackList>,
+    cx: &mut App,
+) -> PopupMenu {
+    let name = &modpack.name;
+    let instances = Instances::global(cx);
+    let info = instances.read(cx).played_with(name).cloned();
+    let share = changeable(modpack).then(|| {
+        let name = name.clone();
+        entry("menu-worlds", "chooseWorlds", MdIcon::ViewList, {
+            move |window, cx| choose_worlds(name.clone(), window, cx)
+        })
+        .disabled(is_playing(&modpack.name, cx))
+    });
+    let has_any = info.is_some() || share.is_some();
+    menu.when(info.is_some(), |menu| {
+        let shown = Shown::Local(name.clone());
+        menu.item(settings_entry(shown, list))
+    })
+    .when_some(share, PopupMenu::item)
+    .when_some(info.as_ref(), |menu, info| {
+        instances::menu::entries(menu, info, Some(name), cx)
+    })
+    .when(has_any, PopupMenu::separator)
+    .when_some(info.as_ref(), |menu, info| {
+        menu.item(instances::menu::delete_entry(info, Some(name), cx))
+    })
+}
+
+/// Opens how the game of the entry `shown` starts.
+#[cfg(feature = "launcher")]
+fn settings_entry(shown: Shown, list: &Entity<ModpackList>) -> PopupMenuItem {
+    let (name, label) = ("menu-game-settings", "gameSettings");
+    opens_tab(
+        name,
+        label,
+        MdIcon::Settings,
+        (shown, Tab::GameSettings),
+        list,
+    )
+}
+
+#[cfg(feature = "launcher")]
+fn opens_tab(
+    name: &'static str,
+    label: &'static str,
+    icon: MdIcon,
+    (shown, tab): (Shown, Tab),
+    list: &Entity<ModpackList>,
+) -> PopupMenuItem {
+    let list = list.clone();
+    entry(name, label, icon, move |_, cx| {
+        let open = OpenMods::Entry(shown.clone(), tab);
+        list.update(cx, |_, cx| cx.emit(open));
+    })
+}
+
+/// The ⋯ menu of an instance without a modpack.
+#[cfg(feature = "launcher")]
+pub(super) fn instance_menu(
+    at: At,
+    info: &InstanceInfo,
+    cx: &mut Context<ModpackList>,
+) -> impl IntoElement + use<> {
+    let name = &info.instance.name;
+    let id = self::id("own-more", info.instance.id());
+    let busy = instances::menu::is_busy(info, cx);
+    let list = cx.entity();
+    let button = button(id, Tone::Neutral, Some(name), busy, cx)
+        .debug_selector(move || format!("more-{at}"));
+    let info = info.clone();
+    button.dropdown_menu_with_anchor(Anchor::TopRight, move |menu, window, cx| {
+        let shown = Shown::Own(info.instance.id().to_string());
+        let menu = fits(menu, window).when(matches!(at, At::Row(_)), |menu| {
+            let opened = (shown.clone(), Tab::Worlds);
+            let icon = MdIcon::Info;
+            menu.item(opens_tab("menu-details", "details", icon, opened, &list))
+        });
+        let menu = menu
+            .item(instances::menu::rename_entry(&info))
+            .separator()
+            .item(settings_entry(shown, &list));
+        instances::menu::entries(menu, &info, None, cx)
+            .separator()
+            .item(instances::menu::delete_entry(&info, None, cx))
+    })
+}
+
+/// `modpack` as it was read last. A menu keeps the one it was opened with.
+fn as_it_is_now(modpack: &Arc<LocalModpack>, cx: &mut App) -> Arc<LocalModpack> {
+    let packs = LocalPacks::global(cx);
+    packs
+        .read(cx)
+        .named(&modpack.name)
+        .unwrap_or(modpack)
+        .clone()
+}
+
+/// Asks where to save the export of the modpack `name`, then exports there.
+fn export(name: String, cx: &mut App) {
+    let folder = dirs::download_dir()
+        .or_else(dirs::home_dir)
+        .unwrap_or_default();
+    let chosen = cx.prompt_for_new_path(&folder, Some(&format!("{name}.quadrantExport.zip")));
+    cx.spawn(async move |cx| match dialog_choice(chosen.await) {
+        Ok(Some(to)) => {
+            cx.update(|cx| InFlight::start(Op::Export { name, to }, cx));
+        }
+        Ok(None) => {}
+        Err(error) => cx.update(|cx| {
+            snackbar::show(cx, SnackbarKind::Error, describe(error));
+        }),
+    })
+    .detach();
 }

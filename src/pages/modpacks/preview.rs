@@ -30,7 +30,7 @@ mod pictures {
     use gpui::{Context, Window};
     use quadrant_core::account::quadrant_sync::SyncedModpack;
 
-    use super::super::{ModpacksPage, Op, details::Origin, install, review::Review};
+    use super::super::{ModpacksPage, Op, Shown, details::Origin, install, review::Review};
     use crate::{mod_catalog::ModCatalog, ops::InFlight};
 
     impl ModpacksPage {
@@ -104,9 +104,67 @@ mod pictures {
         /// Opens `modpack`'s Prism Launcher menu, as a click on its button does,
         /// or closes the open one.
         pub fn preview_prism_menu(&mut self, modpack: Option<&str>, cx: &mut Context<Self>) {
-            let modpack = modpack.map(str::to_string);
+            let modpack = modpack.map(|name| Shown::Local(name.to_string()));
             let prism = self.list.read(cx).cards.prism.clone();
             prism.update(cx, |menus, cx| menus.set_open(modpack, cx));
+        }
+    }
+}
+
+#[cfg(all(feature = "launcher", feature = "screenshot"))]
+mod play {
+    use gpui::{Context, Window};
+    use quadrant_host::launcher::InstanceInfo;
+
+    use super::super::{ModpacksPage, View, menu};
+    use crate::pages::instances;
+
+    impl ModpacksPage {
+        pub fn preview_minecraft_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+            instances::create(window, cx);
+        }
+
+        /// Unfolds or folds the launch options of the open entry.
+        pub fn toggle_launch_options(&mut self, cx: &mut Context<Self>) {
+            if let View::Entry { view, .. } = &self.view
+                && let Some(settings) = view.read(cx).settings()
+            {
+                settings.update(cx, |settings, cx| settings.toggle_launch_options(cx));
+            }
+        }
+
+        pub fn preview_change(&mut self, pack: &str, window: &mut Window, cx: &mut Context<Self>) {
+            instances::choose_worlds(pack.into(), window, cx);
+        }
+
+        pub fn preview_delete_pack(
+            &mut self,
+            pack: &str,
+            window: &mut Window,
+            cx: &mut Context<Self>,
+        ) {
+            menu::delete(pack.into(), window, cx);
+        }
+
+        /// Asks about deleting the instance, or the worlds of the modpack `pack`
+        /// that it holds.
+        pub fn preview_delete(
+            &mut self,
+            info: &InstanceInfo,
+            pack: Option<&str>,
+            window: &mut Window,
+            cx: &mut Context<Self>,
+        ) {
+            instances::delete(info, pack.map(str::to_string), window, cx);
+        }
+
+        pub fn preview_export(
+            &mut self,
+            info: &InstanceInfo,
+            window: &mut Window,
+            cx: &mut Context<Self>,
+        ) {
+            instances::export(&info.instance, window, cx);
         }
     }
 }

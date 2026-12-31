@@ -98,7 +98,7 @@ impl Part {
     /// The panel it belongs to.
     pub fn panel(self) -> Option<usize> {
         match self {
-            Self::Offer(_) | Self::Barred(_) => Some(1),
+            Self::Unchecked | Self::Offer(_) | Self::Barred(_) => Some(1),
             Self::Rest(_) => Some(2),
             _ => None,
         }
@@ -394,7 +394,8 @@ impl ModsTab {
                 .child(widgets::circular_progress("updates-progress")),
             Part::Failed => {
                 let error = self.updates.error.clone().unwrap_or_default();
-                self.render_unchecked(error, cx)
+                let again = self.check_again(cx);
+                widgets::failed_state(&error).child(again.mt_5())
             }
             Part::Unchecked => {
                 let failed = self.updates.found().iter().filter(|it| !has_none(it));
@@ -403,7 +404,8 @@ impl ModsTab {
                 let error = error.unwrap_or_default();
                 let amount = errors.len().to_string();
                 let values = [("amount", amount.as_str()), ("error", &error)];
-                self.render_unchecked(t_with("modUpdatesUnchecked", &values), cx)
+                let note = widgets::note_of_names(t_with("modUpdatesUnchecked", &values));
+                widgets::note_with(note, Some(self.check_again(cx)))
             }
             Part::UpToDate => {
                 div()
@@ -479,21 +481,18 @@ impl ModsTab {
             .child(switch)
     }
 
-    /// Says that something couldn't be checked, with the button to try again.
-    fn render_unchecked(&self, text: SharedString, cx: &mut Context<Self>) -> Div {
-        let again =
-            widgets::small_pill_button("check-again", Tone::Control, t("tryAgain"), None, cx)
-                .debug_selector(|| "check-again".into())
-                .loading(self.updates.checking.is_some())
-                .on_click(cx.listener(|this, _, _, cx| {
-                    let failed = this.updates.found().iter();
-                    let failed: Vec<_> = failed
-                        .filter(|it| it.offer.is_err() && !has_none(it))
-                        .map(|it| PackItem::of(&it.entry))
-                        .collect();
-                    this.check((!failed.is_empty()).then_some(failed), cx);
-                }));
-        rows::warning(text, again)
+    /// Checks what couldn't be checked again.
+    fn check_again(&self, cx: &mut Context<Self>) -> widgets::Button {
+        widgets::try_again("check-again", cx)
+            .loading(self.updates.checking.is_some())
+            .on_click(cx.listener(|this, _, _, cx| {
+                let failed = this.updates.found().iter();
+                let failed: Vec<_> = failed
+                    .filter(|it| it.offer.is_err() && !has_none(it))
+                    .map(|it| PackItem::of(&it.entry))
+                    .collect();
+                this.check((!failed.is_empty()).then_some(failed), cx);
+            }))
     }
 
     fn render_offer(&self, checked: &CheckedMod, row: &ModRow, cx: &mut Context<Self>) -> Div {

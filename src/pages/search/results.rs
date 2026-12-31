@@ -43,7 +43,7 @@ use crate::{
     },
     prefs::Prefs,
     theme::{self, Colors, Tone},
-    widgets::{self, Choice},
+    widgets::{self, Choice, Joins},
 };
 
 /// What the providers answered, and the one the settings prefer.
@@ -511,14 +511,8 @@ impl Render for SearchResults {
         let missing_note = (!missing.is_empty()).then(|| {
             let sources: Vec<_> = missing.iter().map(|provider| provider.label()).collect();
             let sources = [("sources", &*sources.join(", "))];
-            div()
+            widgets::note(t_with("resultsMissingFrom", &sources))
                 .debug_selector(|| "missing-sources".into())
-                .flex_none()
-                .mb_3p5()
-                .child(widgets::warning_note(t_with(
-                    "resultsMissingFrom",
-                    &sources,
-                )))
         });
 
         let body = if !any_source {
@@ -536,14 +530,13 @@ impl Render for SearchResults {
                     .justify_center()
                     .child(widgets::circular_progress("progress"))
                     .into_any_element(),
-                Loadable::Failed(error) => div()
-                    .p_4()
-                    .rounded(theme::radius_card())
-                    .bg(theme::palette().destructive_hover)
-                    .text_color(theme::palette().on_danger)
-                    .font_weight(FontWeight::BOLD)
-                    .child(error.clone())
-                    .into_any_element(),
+                Loadable::Failed(error) => {
+                    let (icon, label) = (Some(MdIcon::Refresh), t("tryAgain"));
+                    let retry = widgets::small_pill_button("retry", Tone::Control, label, icon, cx)
+                        .mt_4()
+                        .on_click(cx.listener(|this, _, _, cx| this.search(cx)));
+                    widgets::failed_state(error).child(retry).into_any_element()
+                }
                 Loadable::Ready(found) if found.shown.is_empty() => empty_state(
                     MdIcon::Search,
                     t("noResultsTitle"),
@@ -571,22 +564,35 @@ impl Render for SearchResults {
             .h_full()
             .child(header)
             .children(chip_row)
-            .children(missing_note)
             .child(
                 widgets::panel()
                     .relative()
+                    .flex()
+                    .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .child(
-                        div()
-                            .id("results-scroll")
-                            .size_full()
-                            .track_scroll(&self.scroll)
-                            .overflow_y_scroll()
-                            .p(RESULTS_PADDING)
-                            .child(body),
+                    .children(
+                        widgets::strip(missing_note, Joins::Top(theme::radius_panel().into()))
+                            .map(|strip| strip.px_5()),
                     )
-                    .vertical_scrollbar(&self.scroll)
+                    .child(
+                        // Beside the results alone, as it is as high as they are.
+                        div()
+                            .relative()
+                            .w_full()
+                            .flex_1()
+                            .min_h_0()
+                            .child(
+                                div()
+                                    .id("results-scroll")
+                                    .size_full()
+                                    .track_scroll(&self.scroll)
+                                    .overflow_y_scroll()
+                                    .p(RESULTS_PADDING)
+                                    .child(body),
+                            )
+                            .vertical_scrollbar(&self.scroll),
+                    )
                     .child(self.width.element(cx.entity_id(), result_columns)),
             )
     }

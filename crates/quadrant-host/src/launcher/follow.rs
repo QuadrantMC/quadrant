@@ -1,0 +1,163 @@
+//! What becomes of the instances when their modpack is renamed or deleted, and
+//! of the place that was chosen for it. This happens while the launcher is
+//! hidden too, or it would all be lost by the time it is shown.
+//!
+//! The modpack has its new name by then, or is gone. So as for Prism's
+//! instances, what can't follow is only logged.
+
+use quadrant_core::{Result, launcher::places, ports::SettingsStore as _, settings::PACK_PLACES};
+
+use super::{Launcher, instance_name};
+
+impl Launcher {
+    /// The instances with this modpack, for [`Self::follow_modpack`].
+    pub(crate) fn running_pack(&self, modpack: &str) -> Vec<String> {
+        let running = self
+            .inner
+            .config
+            .minecraft_folder()
+            .and_then(|mc_folder| self.inner.instances.running_pack(&mc_folder, modpack));
+        running.unwrap_or_else(|error| {
+            log::warn!("Couldn't look for instances with {modpack:?}: {error:#}");
+            Vec::new()
+        })
+    }
+
+    /// Follows the modpack, which `running` had applied, after it got the name
+    /// `to` or was deleted.
+    pub(crate) fn follow_modpack(&self, running: &[String], modpack: &str, to: Option<&str>) {
+        for id in running {
+            if let Err(error) = self.follow_link(id, to) {
+                log::warn!("The instance {id:?} lost its modpack: {error:#}");
+            }
+        }
+        // It goes by the binding.
+        if let Some(to) = to
+            && let Err(error) = self.follow_name(running, modpack, to)
+        {
+            log::warn!("The instance of {modpack:?} keeps its name: {error:#}");
+        }
+        if let Err(error) = self.inner.instances.follow_binding(modpack, to) {
+            log::warn!("The modpack {modpack:?} lost its instance: {error:#}");
+        }
+        if let Err(error) = self.follow_place(modpack, to) {
+            log::warn!("The modpack {modpack:?} lost its place: {error:#}");
+        }
+    }
+
+    /// Keeps the instance with its modpack, or gives it its own mods back.
+    fn follow_link(&self, id: &str, to: Option<&str>) -> Result<()> {
+        let mc_folder = self.inner.config.minecraft_folder()?;
+        match to {
+            Some(name) => self.inner.instances.apply_modpack(id, &mc_folder, name),
+            None => self.inner.instances.detach_modpack(id, &mc_folder),
+        }
+    }
+
+    /// Renames the instances of the modpack that are called as it was. One with
+    /// a name of its own keeps it.
+    fn follow_name(&self, running: &[String], modpack: &str, to: &str) -> Result<()> {
+        let old = instance_name(modpack);
+        for instance in self.inner.instances.list()?.instances {
+            let is_its =
+                instance.is_bound_to(modpack) || running.iter().any(|id| id == instance.id());
+            if is_its && instance.name == old {
+                self.edit(instance.id(), |instance| instance.name = instance_name(to))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn follow_place(&self, modpack: &str, to: Option<&str>) -> Result<()> {
+        // Most have none, and this needs no lock.
+        if self.inner.config.get_value(PACK_PLACES.key)?.is_none() {
+            return Ok(());
+        }
+        self.inner.config.edit(|values| {
+            places::follow(values, modpack, to);
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use quadrant_core::{
+        launcher::places::{Place, choose, read},
+        models::ModLoader,
+        ports::SettingsStore as _,
+    };
+
+    use crate::testing::{Folders, PACK};
+
+    #[tokio::test]
+    async fn the_place_of_a_modpack_follows_it_also_while_hidden() {
+        for features in [&["launcher"][..], &[]] {
+            let folders = Folders::new();
+            folders.write_pack(&[]);
+            let host = folders.host_with(features);
+            assert_eq!(host.launcher().is_shown(), !features.is_empty());
+            let places = || read(&folders.config.entries().unwrap());
+            let rename = |from: &str, to: &str| {
+                host.update_modpack(from.to_string(), Some(to.to_string()), None, None)
+            };
+
+            rename(PACK, "renamed").await.unwrap();
+            let entries = folders.config.entries().unwrap();
+            assert!(!entries.contains_key("packPlaces"), "nothing was chosen");
+
+            let place = Place::Prism("alpha".to_string());
+            let chosen = |values: &mut _| choose(values, "renamed", &place);
+            folders.config.edit(chosen).unwrap();
+            host.create_modpack("taken".into(), "1.21.1".into(), ModLoader::Fabric)
+                .await
+                .unwrap();
+            rename("renamed", "taken").await.unwrap_err();
+            assert_eq!(places()["renamed"].place, place);
+
+            rename("renamed", "again").await.unwrap();
+            assert_eq!(places().keys().collect::<Vec<_>>(), ["again"]);
+            assert_eq!(places()["again"].place, place);
+
+            host.delete_modpack("again".to_string()).await.unwrap();
+            assert!(places().is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn an_instance_called_as_its_modpack_gets_its_new_name() {
+        let folders = Folders::new();
+        folders.write_pack(&[]);
+        let host = folders.host();
+        let launcher = host.launcher();
+        let [bound, running, own, other] =
+            std::array::from_fn(|_| launcher.new_for_modpack(PACK).unwrap());
+        launcher.bind_modpack(PACK, Some(bound.id())).unwrap();
+        launcher.detach_modpack(bound.id()).await.unwrap();
+        let mine = |instance: &mut quadrant_core::launcher::instance::Instance| {
+            instance.name = "Mine".to_string();
+        };
+        launcher.edit(own.id(), mine).unwrap();
+        // Called as the modpack by chance.
+        launcher.detach_modpack(other.id()).await.unwrap();
+
+        let long = "x".repeat(120);
+        host.update_modpack(PACK.to_string(), Some(long.clone()), None, None)
+            .await
+            .unwrap();
+
+        let name = |id: &str| launcher.get(id).unwrap().instance.name;
+        assert_eq!(name(bound.id()), long[..100]);
+        assert_eq!(name(running.id()), long[..100]);
+        assert_eq!(name(own.id()), "Mine");
+        assert_eq!(name(other.id()), PACK);
+        let bound = launcher.get(bound.id()).unwrap().instance;
+        assert!(bound.is_bound_to(&long));
+
+        host.update_modpack(long, Some("short".to_string()), None, None)
+            .await
+            .unwrap();
+        assert_eq!(name(running.id()), "short");
+        host.delete_modpack("short".to_string()).await.unwrap();
+        assert_eq!(name(running.id()), "short", "its worlds are still there");
+    }
+}

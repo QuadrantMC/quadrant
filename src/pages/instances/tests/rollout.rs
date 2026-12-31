@@ -3,13 +3,17 @@
 use httpmock::Mock;
 
 use super::*;
-use crate::dialog::{Ask, text};
+use crate::{
+    dialog::{Ask, text},
+    launcher,
+    pages::Page,
+};
 
-/// A release's window that was last on the instances, with a modpack, an
+/// A release's window that was last on the instances' page of its own, with a modpack, an
 /// instance from when the launcher was shown, and an empty Prism Launcher.
 fn release(cx: &mut TestAppContext) -> App<QuadrantApp> {
     let mut app = App::showing(&[], cx, |window, cx| {
-        QuadrantApp::new(Route::Instances, window, cx)
+        QuadrantApp::new(Route::from_name("instances").unwrap(), window, cx)
     });
     app.has_pack("Pack");
     let host = app.host();
@@ -40,16 +44,30 @@ fn route(app: &App<QuadrantApp>) -> Route {
     app.page.read_with(&app.cx, |app, _| app.route())
 }
 
+/// What the first page is called, on the rail and in the title.
+fn first_page(app: &mut App<QuadrantApp>) -> SharedString {
+    app.cx.update(|_, cx| Route::Modpacks.label(cx))
+}
+
+#[track_caller]
+fn wait_until(shown: bool, app: &mut App<QuadrantApp>) {
+    app.wait("the server's answer", |app| {
+        app.cx.update(|_, cx| launcher::is_shown(cx)) == shown
+    });
+    test_app::at_rest(&mut app.cx);
+}
+
 #[gpui::test]
 fn a_release_shows_nothing_of_the_launcher(cx: &mut TestAppContext) {
     let mut app = release(cx);
     assert_eq!(route(&app), Route::Modpacks);
     app.wait_shown("more-0");
-    assert!(app.shows("rail-apply") && !app.shows("rail-instances"));
-    assert!(!app.shows("play-pack-0"));
+    assert!(app.shows("rail-apply") && app.shows("apply-0"));
+    assert_eq!(first_page(&mut app), "Apply");
+    assert!(!app.shows("play-pack-0") && !app.shows("entry-1"));
     app.click("more-0");
     app.wait_shown("menu-export");
-    assert!(!app.shows("menu-bind") && !app.shows("menu-play-with"));
+    assert!(!app.shows("menu-worlds") && !app.shows("menu-game-settings"));
 
     go(&mut app, Route::Settings);
     app.wait_shown("settings");
@@ -78,23 +96,25 @@ fn the_launcher_comes_and_goes_as_the_server_says(cx: &mut TestAppContext) {
     go(&mut app, Route::Account);
 
     let mut account = sign_in(&mut app, token, &["launcher"]);
-    app.wait_shown("rail-instances");
+    wait_until(true, &mut app);
     app.wait_shown("minecraft-section");
-    go(&mut app, Route::Modpacks);
-    app.wait_shown("play-pack-0");
     go(&mut app, Route::Settings);
     app.wait_shown("launcher-defaults");
-    app.wait_shown("prism-import");
+    assert!(app.shows("prism-import") && app.shows("rail-apply"));
+    assert_eq!(first_page(&mut app), "Play");
     go(&mut app, Route::Account);
-    go(&mut app, Route::Instances);
-    app.click("play-Survival");
+    go(&mut app, Route::Modpacks);
+    app.wait_shown("play-pack-0");
+    app.click("play-pack-1");
     app.wait("the question", App::dialog_open);
 
     account.delete();
     account = sign_in(&mut app, token, &["another"]);
-    app.wait("the end of it", |app| !app.shows("rail-instances"));
+    wait_until(false, &mut app);
     assert_eq!(route(&app), Route::Modpacks);
+    assert_eq!(first_page(&mut app), "Apply");
     assert!(!app.dialog_open() && !app.shows("play-pack-0"));
+    assert!(app.shows("apply-0") && !app.shows("entry-1"));
     go(&mut app, Route::Settings);
     assert!(!app.shows("launcher-defaults") && !app.shows("prism-import"));
     go(&mut app, Route::Account);
@@ -103,10 +123,10 @@ fn the_launcher_comes_and_goes_as_the_server_says(cx: &mut TestAppContext) {
     // The instance was left alone.
     account.delete();
     account = sign_in(&mut app, token, &["launcher"]);
-    app.wait_shown("rail-instances");
+    wait_until(true, &mut app);
     app.wait_shown("minecraft-section");
-    go(&mut app, Route::Instances);
-    app.wait_shown("play-Survival");
+    go(&mut app, Route::Modpacks);
+    app.wait_shown("entry-1");
 
     // Its packs go from an open page too.
     let host = app.host();
@@ -132,7 +152,7 @@ fn a_question_that_is_not_the_launchers_stays_open(cx: &mut TestAppContext) {
     let token = "rollout-question";
     let mut app = release(cx);
     let mut account = sign_in(&mut app, token, &["launcher"]);
-    app.wait_shown("rail-instances");
+    wait_until(true, &mut app);
     go(&mut app, Route::Settings);
     let answers = std::rc::Rc::<std::cell::RefCell<Vec<&str>>>::default();
     app.cx.update(|window, cx| {
@@ -144,7 +164,7 @@ fn a_question_that_is_not_the_launchers_stays_open(cx: &mut TestAppContext) {
 
     account.delete();
     sign_in(&mut app, token, &[]);
-    app.wait("the end of it", |app| !app.shows("rail-instances"));
+    wait_until(false, &mut app);
     assert!(app.dialog_open() && answers.borrow().is_empty());
     app.click("cancel");
     assert!(!app.dialog_open());
@@ -156,7 +176,7 @@ fn a_question_of_the_launcher_goes_with_it(cx: &mut TestAppContext) {
     let token = "rollout-own-question";
     let mut app = release(cx);
     let mut account = sign_in(&mut app, token, &["launcher"]);
-    app.wait_shown("rail-instances");
+    wait_until(true, &mut app);
     let answers = std::rc::Rc::<std::cell::RefCell<Vec<&str>>>::default();
     let ask = |app: &mut App<QuadrantApp>| {
         app.cx.update(|window, cx| {
@@ -179,9 +199,80 @@ fn a_question_of_the_launcher_goes_with_it(cx: &mut TestAppContext) {
 
     account.delete();
     sign_in(&mut app, token, &[]);
-    app.wait("the end of it", |app| !app.shows("rail-instances"));
+    wait_until(false, &mut app);
     assert!(!app.dialog_open());
     // The first one was answered already.
     assert_eq!(*answers.borrow(), ["confirmed", "cancelled"]);
     assert!(!ask(&mut app), "it could be asked for just before");
+}
+
+/// What is open stays, unless it is of the launcher.
+#[gpui::test]
+fn an_open_page_follows_the_launcher(cx: &mut TestAppContext) {
+    let token = "rollout-open";
+    let mut app = release(cx);
+    app.has_pack_with("Pack", json!([sodium()]));
+    let page = |app: &mut App<QuadrantApp>| {
+        let page = app.page.clone();
+        app.cx.update(|window, cx| {
+            let page = page.update(cx, |app, cx| app.page(Route::Modpacks, window, cx));
+            let Page::Modpacks(page) = page else {
+                panic!("another page")
+            };
+            page.clone()
+        })
+    };
+    let title = |app: &mut App<QuadrantApp>| {
+        let page = page(app);
+        page.read_with(&app.cx, |page, cx| page.title(cx))
+    };
+    app.go("pack-0");
+    assert_eq!(title(&mut app), Some("Pack".into()));
+    let modpacks = page(&mut app);
+    modpacks.update_in(&mut app.cx, |page, window, cx| {
+        page.focus_search(window, cx)
+    });
+    app.cx.simulate_input("nothing");
+    app.wait_shown("no-matching-mods");
+    assert!(app.shows("pack-header"));
+
+    let mut account = sign_in(&mut app, token, &["launcher"]);
+    wait_until(true, &mut app);
+    assert_eq!(title(&mut app), Some("Pack".into()));
+    assert!(app.shows("tabMods") && !app.shows("pack-header"));
+    assert!(app.shows("no-matching-mods"), "what is typed stays");
+    app.click("tabWorlds");
+    account.delete();
+    account = sign_in(&mut app, token, &[]);
+    wait_until(false, &mut app);
+    assert_eq!(title(&mut app), Some("Pack".into()));
+    assert!(app.shows("pack-header") && !app.shows("tabMods"));
+    assert!(app.shows("no-matching-mods"));
+    account.delete();
+    account = sign_in(&mut app, token, &["launcher"]);
+    wait_until(true, &mut app);
+    app.go("back");
+    app.wait_shown("play-pack-1");
+
+    app.click("entry-1");
+    test_app::at_rest(&mut app.cx);
+    assert!(app.shows("play-pack-open"));
+    assert_eq!(title(&mut app), Some("Survival".into()));
+    account.delete();
+    account = sign_in(&mut app, token, &[]);
+    wait_until(false, &mut app);
+    assert_eq!(title(&mut app), None);
+    assert!(app.shows("pack-0") && !app.shows("play-pack-open"));
+
+    account.delete();
+    account = sign_in(&mut app, token, &["launcher"]);
+    wait_until(true, &mut app);
+    app.click("create");
+    app.wait_shown("new-minecraft");
+    account.delete();
+    sign_in(&mut app, token, &[]);
+    wait_until(false, &mut app);
+    assert!(!app.shows("new-minecraft"));
+    app.click("create");
+    app.wait("the question for a modpack", App::dialog_open);
 }

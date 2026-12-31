@@ -196,8 +196,9 @@ fn start_reviewed(op: Op, name: &str, review: Review, window: &mut Window, cx: &
 /// verify or mods from links.
 pub fn confirm(op: Op, name: &str, review: Review, window: &mut Window, cx: &mut App) {
     let title = t_with("reviewInstallTitle", &[("name", name)]);
-    Ask::new(title, t("reviewInstallAnyway")).open(
-        move |_, _| review::warnings("install-review", &review),
+    let notes = move |_: &App| review::warnings("install-review", &review);
+    Ask::new(title, t("reviewInstallAnyway")).notes(notes).open(
+        dialog::text(t("reviewInstallText")),
         move |_, cx| {
             InFlight::start(op, cx);
         },

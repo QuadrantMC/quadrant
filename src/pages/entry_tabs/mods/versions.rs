@@ -260,8 +260,6 @@ impl Render for Versions {
                     )
                     .vertical_scrollbar(&self.scroll),
             )
-            .when_some(misfit, |this, misfit| {
-                this.child(widgets::warning_note(misfit))
-            })
+            .when_some(misfit, |this, misfit| this.child(widgets::note(misfit)))
     }
 }

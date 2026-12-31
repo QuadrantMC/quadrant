@@ -138,12 +138,12 @@ impl Render for UploadsSection {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = theme::palette();
         let body = match &self.uploads {
-            Loadable::Failed(error) => div()
-                .mt_2()
-                .text_center()
-                .font_weight(FontWeight::NORMAL)
-                .child(error.clone())
-                .into_any_element(),
+            Loadable::Failed(error) => {
+                let retry = widgets::try_again("retry-uploads", cx).mt_4();
+                let retry = retry.on_click(cx.listener(|this, _, _, cx| this.refresh(cx)));
+                let failed = widgets::failed_state(error).py_4().child(retry);
+                failed.into_any_element()
+            }
             Loadable::Idle | Loadable::Loading => h_flex()
                 .mt_2()
                 .justify_center()
@@ -246,17 +246,6 @@ impl Render for UploadsSection {
                             .text_color(p.text_muted)
                             .child(usage_line(uploads)),
                     )
-                    .when_some(self.refresh_failed.clone(), |this, message| {
-                        this.child(
-                            div()
-                                .mt_3()
-                                .text_center()
-                                .text_sm()
-                                .font_weight(FontWeight::NORMAL)
-                                .text_color(p.text_danger)
-                                .child(message),
-                        )
-                    })
                     .child(if uploads.files.is_empty() {
                         div()
                             .mt_3()
@@ -274,6 +263,14 @@ impl Render for UploadsSection {
             .p_4()
             .rounded(theme::radius_card())
             .bg(p.surface)
+            .children(
+                widgets::strip_above(
+                    self.refresh_failed.clone().map(widgets::note),
+                    1.,
+                    theme::radius_card(),
+                )
+                .map(|strip| strip.mb_3()),
+            )
             .child(body)
     }
 }

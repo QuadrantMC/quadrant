@@ -15,7 +15,7 @@ use crate::{
     launcher,
     motion::{PART, arriving},
     theme::{self, Tone},
-    widgets::{self, Button},
+    widgets::{self, Button, Inside},
 };
 
 /// Says what the launcher does and that it needs a Quadrant ID, over the list
@@ -57,7 +57,11 @@ impl Render for SignInCard {
                     .child(t("playFromQuadrantText")),
             );
         let failed = failure.is_some();
-        let failure = div().children(failure.map(widgets::warning_box));
+        let failure = widgets::strip_below(
+            failure.map(widgets::note),
+            Inside::all(1.25),
+            theme::radius_panel(),
+        );
         div().child(
             widgets::panel()
                 .debug_selector(|| "sign-in-card".into())
@@ -77,14 +81,14 @@ impl Render for SignInCard {
                         )
                         .child(about),
                 )
-                .children(failed.then(|| arriving(failure, "failure", failed, PART)))
                 .child(
                     h_flex()
                         .flex_wrap()
                         .gap_2()
                         .child(button("sign-in-card", "signIn", Tone::Positive, cx))
                         .child(create_button(cx)),
-                ),
+                )
+                .children(failure.map(|strip| arriving(strip, "failure", failed, PART))),
         )
     }
 }

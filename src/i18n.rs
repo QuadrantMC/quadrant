@@ -357,6 +357,26 @@ pub mod tests {
         }
     }
 
+    /// Only Prism Launcher has instances. What Quadrant plays has a name of its
+    /// own, or is a modpack.
+    #[test]
+    fn only_prism_launcher_has_instances() {
+        for (locale, word) in [
+            (Locale::English, "instance"),
+            (Locale::Ukrainian, "інстанс"),
+            (Locale::Turkish, "instance"),
+        ] {
+            let keys = ENGLISH.keys().filter(|key| {
+                let text = lookup_in(locale, key).unwrap_or_default();
+                let text = text.replace("{{instances}}", "").to_lowercase();
+                let of_prism = key.starts_with("prism") || key.starts_with("errorPrism");
+                text.contains(word) && !of_prism
+            });
+            let keys: Vec<_> = keys.collect();
+            assert!(keys.is_empty(), "{locale:?}: {keys:?}");
+        }
+    }
+
     #[test]
     fn parses_the_locale_setting_like_i18next() {
         assert_eq!(Locale::parse(None), Locale::English);

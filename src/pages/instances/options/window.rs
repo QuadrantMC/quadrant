@@ -239,7 +239,7 @@ impl OptionsForm {
                     .collect();
                 self.window.world.offer(choices, &chosen, window, cx);
                 Some(if is_empty {
-                    ui::hint(t("quickPlayNoWorlds"))
+                    ui::hint(t("noWorldsYet"))
                 } else {
                     let picker = self.window.world.field();
                     ui::field(t("quickPlayWorldName"), picker)

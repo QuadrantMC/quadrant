@@ -32,7 +32,7 @@ use crate::{
     ops::InFlight,
     pages::{dialog_choice, installed_content::format_size},
     snackbar::{self, SnackbarKind},
-    theme, widgets,
+    widgets,
 };
 
 pub struct ExportForm {
@@ -205,18 +205,9 @@ impl ExportForm {
             .mode(ScrollbarMode::Always)
             .viewport_from_layout();
         let bar = div().absolute().inset_0().child(bar);
-        let lost = choices.loses.iter().map(|lost| {
-            let text = match lost {
-                LostSetting::GameArguments => t("exportLosesArguments"),
-                LostSetting::Java => t("exportLosesJava"),
-            };
-            let text = ui::hint(text).text_color(theme::palette().warning_text);
-            text.px_2().pt_2()
-        });
         v_flex()
             .children(every.map(|every| div().pr_3().child(every)))
             .child(div().relative().child(rows).child(bar))
-            .children(lost)
             .into_any_element()
     }
 }
@@ -258,7 +249,7 @@ impl Render for ExportForm {
                 .justify_center()
                 .child(widgets::spinner())
                 .into_any_element(),
-            Loadable::Failed(error) => ui::problem(error.clone()).into_any_element(),
+            Loadable::Failed(error) => widgets::note(error.clone()).into_any_element(),
             Loadable::Ready(choices) => self.render_parts(choices, window, cx),
         };
         v_flex()
@@ -279,28 +270,41 @@ pub fn open(instance: &Instance, window: &mut Window, cx: &mut App) {
 
 pub(super) fn open_with(form: Entity<ExportForm>, window: &mut Window, cx: &mut App) {
     let title = t_with("exportInstanceTitle", &[("name", &form.read(cx).name)]);
-    let (shown, looked) = (form.clone(), form.clone());
+    let (shown, looked, loses) = (form.clone(), form.clone(), form.clone());
     let opening = Cell::new(true);
-    Ask::new(title, t("export")).of_launcher().open_form(
-        move |window, cx| {
-            if opening.take() {
-                let focus = shown.read(cx).focus.clone();
-                focus.focus(window, cx);
-            }
-            shown.clone()
-        },
-        move |cx| match looked.read(cx).choices {
-            Loadable::Ready(_) => Ready::Yes,
-            Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => Ready::No,
-        },
-        move |dialog, window, cx| {
-            window.close_dialog_by_id(dialog, cx);
-            let form = form.read(cx);
-            ask_where(form.id.clone(), &form.name, form.ticked.clone(), cx);
-        },
-        window,
-        cx,
-    );
+    let notes = move |cx: &App| {
+        let Loadable::Ready(choices) = &loses.read(cx).choices else {
+            return Vec::new();
+        };
+        let lost = choices.loses.iter().map(|lost| match lost {
+            LostSetting::GameArguments => t("exportLosesArguments"),
+            LostSetting::Java => t("exportLosesJava"),
+        });
+        lost.map(widgets::note).collect()
+    };
+    Ask::new(title, t("export"))
+        .of_launcher()
+        .notes(notes)
+        .open_form(
+            move |window, cx| {
+                if opening.take() {
+                    let focus = shown.read(cx).focus.clone();
+                    focus.focus(window, cx);
+                }
+                shown.clone()
+            },
+            move |cx| match looked.read(cx).choices {
+                Loadable::Ready(_) => Ready::Yes,
+                Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => Ready::No,
+            },
+            move |dialog, window, cx| {
+                window.close_dialog_by_id(dialog, cx);
+                let form = form.read(cx);
+                ask_where(form.id.clone(), &form.name, form.ticked.clone(), cx);
+            },
+            window,
+            cx,
+        );
 }
 
 fn ask_where(id: String, name: &str, parts: BTreeSet<ExportPart>, cx: &App) {

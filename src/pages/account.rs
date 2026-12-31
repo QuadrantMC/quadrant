@@ -22,7 +22,7 @@ use crate::{
     sign_in::{self, SignIn},
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
-    widgets,
+    widgets::{self, Inside},
 };
 
 #[cfg(feature = "launcher")]
@@ -372,18 +372,28 @@ impl AccountPage {
             .max_w(rems(42.))
             .px_4()
             .child(
-                widgets::heading(t("signIn"))
+                v_flex()
                     .my_4()
                     .px_4()
-                    .py_2()
+                    .pt_2()
+                    .pb_2()
+                    .gap_2()
                     .rounded(theme::radius_card())
                     .bg(theme::palette().surface)
-                    .text_2xl()
-                    .font_weight(FontWeight::EXTRA_BOLD),
+                    .child(
+                        widgets::heading(t("signIn"))
+                            .text_2xl()
+                            .font_weight(FontWeight::EXTRA_BOLD),
+                    )
+                    .children(widgets::strip_below(
+                        warning.map(widgets::note),
+                        Inside {
+                            bottom: 0.5,
+                            ..Inside::all(1.)
+                        },
+                        theme::radius_card(),
+                    )),
             )
-            .when_some(warning, |this, warning| {
-                this.child(div().my_4().child(widgets::warning_box(warning)))
-            })
             .child(
                 h_flex()
                     .w_full()

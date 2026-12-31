@@ -19,8 +19,6 @@ mod files;
 mod hit_test;
 mod installed_content;
 #[cfg(feature = "launcher")]
-mod instances;
-#[cfg(feature = "launcher")]
 mod log_text;
 #[cfg(feature = "launcher")]
 mod minecraft;
@@ -28,6 +26,8 @@ mod modpacks;
 mod mods;
 mod mods_tab;
 mod motion;
+#[cfg(feature = "launcher")]
+mod play;
 mod samples;
 mod settings;
 #[cfg(feature = "launcher")]
@@ -91,9 +91,9 @@ enum Scene {
     /// Files dropped on the window, what they are, and the export dialog.
     Files,
     Account,
-    /// The Instances page, with instances made for it.
+    /// The Play page and what it opens, with games made for it.
     #[cfg(feature = "launcher")]
-    Instances,
+    Play,
     /// The lines of a log, searched and selected.
     #[cfg(feature = "launcher")]
     Log,
@@ -140,7 +140,7 @@ impl Scene {
         Scene::Files,
         Scene::Account,
         #[cfg(feature = "launcher")]
-        Scene::Instances,
+        Scene::Play,
         #[cfg(feature = "launcher")]
         Scene::Log,
         #[cfg(feature = "launcher")]
@@ -176,7 +176,7 @@ impl Scene {
             Scene::Files => "files",
             Scene::Account => "account",
             #[cfg(feature = "launcher")]
-            Scene::Instances => "instances",
+            Scene::Play => "play",
             #[cfg(feature = "launcher")]
             Scene::Log => "log",
             #[cfg(feature = "launcher")]
@@ -195,7 +195,7 @@ impl Scene {
 
     fn needs_launcher(self) -> bool {
         #[cfg(feature = "launcher")]
-        return matches!(self, Scene::Instances | Scene::Log | Scene::SignIn);
+        return matches!(self, Scene::Play | Scene::Log | Scene::SignIn);
         #[cfg(not(feature = "launcher"))]
         false
     }
@@ -239,7 +239,7 @@ impl Scene {
             Scene::Files => files::page(stage, camera).await,
             Scene::Account => account::page(stage, camera).await,
             #[cfg(feature = "launcher")]
-            Scene::Instances => instances::page(stage, camera).await,
+            Scene::Play => play::page(stage, camera).await,
             #[cfg(feature = "launcher")]
             Scene::Log => log_text::log(stage, camera).await,
             #[cfg(feature = "launcher")]
@@ -305,6 +305,6 @@ mod tests {
             assert_eq!(picked.unwrap(), [*scene]);
         }
         assert!(Scene::picked(Some("title"), true).is_err());
-        assert!(Scene::picked(Some("instances"), false).is_err());
+        assert!(Scene::picked(Some("play"), false).is_err());
     }
 }

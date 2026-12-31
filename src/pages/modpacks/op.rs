@@ -206,6 +206,12 @@ impl ops::Op for Op {
             (_, Err(error)) => snackbar::show(cx, SnackbarKind::Error, error.clone()),
         }
         LocalPacks::changed(cx);
+        // The new name can have been seen before the instances followed it, and
+        // then the modpacks tell of nothing new.
+        #[cfg(feature = "launcher")]
+        if matches!(self, Op::Update { .. } | Op::Delete(_)) {
+            crate::instances::Instances::changed(cx);
+        }
     }
 }
 
@@ -497,5 +503,76 @@ mod tests {
         run(Op::Delete("Beta".into())).unwrap();
         assert_eq!(names(), ["free*"]);
         assert!(!mc.join("modpacks/Beta").exists());
+    }
+
+    /// The folders can be read between the rename of a modpack and that of what
+    /// belongs to it, and then its end is all there is to hear of.
+    #[cfg(feature = "launcher")]
+    #[gpui::test]
+    fn an_instance_is_in_the_entry_of_its_modpack_after_every_change(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::{
+            backend::Backend,
+            instances::{Instances, entries::Entry},
+            test_app,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let (_, mut cx) = test_app::open_showing(&["launcher"], dir.path(), cx, |_, _| gpui::Empty);
+        let host = cx.update(|_, cx| Backend::global(cx).host());
+        let new = |name: &str| NewModpack {
+            name: name.into(),
+            version: "1.21.1".into(),
+            loader: ModLoader::Fabric,
+        };
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let created = Op::Create(new("Alpha")).perform(host.clone());
+        runtime.block_on(created).unwrap();
+        host.launcher().new_for_modpack("Alpha").unwrap();
+        host.launcher()
+            .bind_modpack("Alpha", Some("Alpha"))
+            .unwrap();
+        cx.update(|_, cx| LocalPacks::changed(cx));
+
+        let wait = |cx: &mut gpui::VisualTestContext, pack: Option<&str>, plays: Option<&str>| {
+            test_app::wait_for(cx, "the entries", |cx| {
+                cx.update(|_, cx| {
+                    let instances = Instances::global(cx);
+                    match instances.read(cx).entries() {
+                        [Entry::Pack(entry)] => {
+                            Some(entry.pack.as_str()) == pack && entry.plays.as_deref() == plays
+                        }
+                        [Entry::Own(id)] => pack.is_none() && Some(id.as_str()) == plays,
+                        _ => false,
+                    }
+                })
+            });
+        };
+        wait(&mut cx, Some("Alpha"), Some("Alpha"));
+        let rename = |from: &str, to: &str| Op::Update {
+            from: from.into(),
+            to: new(to),
+        };
+        cx.update(|_, cx| InFlight::start(rename("Alpha", "Beta"), cx));
+        wait(&mut cx, Some("Beta"), Some("Alpha"));
+
+        let packs = dir.path().join("mc/modpacks");
+        std::fs::rename(packs.join("Beta"), packs.join("Gamma")).unwrap();
+        cx.update(|_, cx| LocalPacks::changed(cx));
+        test_app::wait_for(&mut cx, "the new name", |cx| {
+            cx.update(|_, cx| {
+                let instances = Instances::global(cx).read(cx);
+                instances.is_known() && instances.entries().len() == 2
+            })
+        });
+        host.launcher()
+            .bind_modpack("Gamma", Some("Alpha"))
+            .unwrap();
+        cx.update(|_, cx| rename("Beta", "Gamma").ended(&Ok(Outcome::Done), cx));
+        wait(&mut cx, Some("Gamma"), Some("Alpha"));
+
+        cx.update(|_, cx| InFlight::start(Op::Delete("Gamma".into()), cx));
+        wait(&mut cx, None, Some("Alpha"));
     }
 }

@@ -354,7 +354,7 @@ impl ModInstallView {
                     .child(widgets::circular_progress("files-progress"))
                     .into_any_element();
             }
-            Loadable::Failed(error) => return div().child(error.clone()).into_any_element(),
+            Loadable::Failed(error) => return widgets::note(error.clone()).into_any_element(),
             Loadable::Ready(files) => files,
         };
         let more = match self.files.rest {

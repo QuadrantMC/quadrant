@@ -15,6 +15,8 @@ use super::{
     look::pack_facts,
     op::{Add, Chosen, NewPack, Report},
 };
+#[cfg(feature = "launcher")]
+use crate::pages::EntryTab;
 use crate::{
     app,
     dialog::{self, Ask, Ready},
@@ -56,9 +58,11 @@ pub fn open(source: Source, window: &mut Window, cx: &mut App) {
 pub fn open_with(import: Entity<Import>, window: &mut Window, cx: &mut App) {
     let name = import.read(cx).source.name();
     let (shown, asked, cancelled) = (import.clone(), import.clone(), import.clone());
+    let noted = import.clone();
     let title = t_with("importFileTitle", &[("name", name)]);
     Ask::new(title, t("prismImportStart"))
         .on_cancel(move |_, cx| cancelled.read(cx).stop())
+        .notes(move |cx| noted.read(cx).notes())
         .open_form(
             move |_, _| shown.clone(),
             move |cx| asked.read(cx).ready(cx),
@@ -89,8 +93,8 @@ fn show(made: &Report, cx: &mut App) {
         app::show_modpack(made.pack.name.clone(), cx);
     }
     #[cfg(feature = "launcher")]
-    if let Some(id) = made.instances.first() {
-        app::show_instance(id.clone(), cx);
+    if let Some(id) = made.instances.first().filter(|_| made.packs.is_empty()) {
+        app::show_instance(id.clone(), EntryTab::Worlds, cx);
     }
 }
 
@@ -193,19 +197,31 @@ impl Import {
         }
     }
 
+    /// What Quadrant can't vouch for.
+    fn notes(&self) -> Vec<Div> {
+        let Source::Modpack(pack) = &self.source else {
+            return Vec::new();
+        };
+        let sites = pack.other_sites();
+        let sites = (!sites.is_empty()).then(|| {
+            let text = t_with("packOtherSites", &[("sites", &sites.join(", "))]);
+            widgets::note_of_names(text)
+        });
+        let unlisted = (pack.unlisted > 0).then(|| {
+            widgets::note(t_count("importFileUnlisted", pack.unlisted, &[]))
+                .debug_selector(|| "import-unlisted".into())
+        });
+        sites.into_iter().chain(unlisted).collect()
+    }
+
     fn render_modpack(&self, pack: &PackFile, cx: &mut Context<Self>) -> Div {
         let wrong_name = self.typed_name(cx).err();
         let wrong_name = wrong_name.filter(|_| self.importing.is_none());
-        let sites = pack.other_sites();
         let optional = pack.optional_count();
         v_flex()
             .gap_4()
             .child(muted(pack_facts(pack)))
-            .when(!sites.is_empty(), |this| {
-                let text = t_with("packOtherSites", &[("sites", &sites.join(", "))]);
-                this.child(widgets::warning_note(text))
-            })
-            .child(name_field(&self.name).children(wrong_name.map(widgets::warning_note)))
+            .child(name_field(&self.name).children(wrong_name.map(widgets::note)))
             .children(
                 self.memory
                     .as_ref()

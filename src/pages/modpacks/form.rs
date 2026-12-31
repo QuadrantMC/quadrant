@@ -197,10 +197,10 @@ fn open_form(editing: Option<Arc<LocalModpack>>, window: &mut Window, cx: &mut A
     };
     let original = editing.map(|modpack| modpack.name.clone());
     let is_create = original.is_none();
-    let (title, name_label) = if is_create {
-        (t("createModpack"), t("name"))
+    let (title, confirm) = if is_create {
+        (t("newModpack"), t("createInstanceConfirm"))
     } else {
-        (t("editModpack"), t("chooseModpack"))
+        (t("editModpack"), t("editModpack"))
     };
     let body = {
         let form = form.clone();
@@ -216,16 +216,21 @@ fn open_form(editing: Option<Arc<LocalModpack>>, window: &mut Window, cx: &mut A
             };
             v_flex()
                 .gap_4()
-                .when(!is_create, |this| this.child(t("updateModpackDetails")))
-                .child(field(t("chooseVersion"), version_field))
                 .child(field(
-                    t("choosePreferredAPI"),
-                    pill(Select::new(&form.loader).placeholder("-").appearance(false)),
-                ))
-                .child(field(
-                    name_label.clone(),
+                    t("name"),
                     pill(Input::new(&form.name).appearance(false)),
                 ))
+                .child(
+                    div()
+                        .grid()
+                        .grid_cols(2)
+                        .gap_4()
+                        .child(field(t("minecraftVersion"), version_field))
+                        .child(field(
+                            t("loader"),
+                            pill(Select::new(&form.loader).placeholder("-").appearance(false)),
+                        )),
+                )
                 .when_some(form.submit(is_create, cx).err(), |this, key| {
                     this.child(
                         div()
@@ -267,12 +272,13 @@ fn open_form(editing: Option<Arc<LocalModpack>>, window: &mut Window, cx: &mut A
         };
         InFlight::start_then(op, saved, cx);
     };
-    Ask::new(title.clone(), title).open_form(body, ready, save, window, cx);
+    Ask::new(title, confirm).open_form(body, ready, save, window, cx);
 }
 
-fn field(label: SharedString, control: impl IntoElement) -> impl IntoElement {
+pub(super) fn field(label: SharedString, control: impl IntoElement) -> impl IntoElement {
     v_flex()
-        .gap_2()
+        .min_w_0()
+        .gap_1p5()
         .child(div().font_weight(FontWeight::BOLD).child(label))
         .child(control)
 }

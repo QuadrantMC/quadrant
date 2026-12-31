@@ -3,8 +3,7 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, InteractiveElement as _, IntoElement, ParentElement as _, SharedString, Styled as _,
-    Window, div,
+    App, Div, InteractiveElement as _, ParentElement as _, SharedString, Styled as _, Window,
 };
 use gpui_component::{WindowExt as _, h_flex, v_flex};
 use quadrant_core::{
@@ -50,10 +49,8 @@ pub fn text(pack: &str, game: &str, instance: &Instance) -> SharedString {
 }
 
 /// What an older Minecraft may do to the worlds.
-pub fn older_warning() -> impl IntoElement {
-    div()
-        .debug_selector(|| "older-version".into())
-        .child(widgets::warning_note(t("olderVersionWarning")))
+pub fn older_warning() -> Div {
+    widgets::note(t("olderVersionWarning")).debug_selector(|| "older-version".into())
 }
 
 /// Asks whether `instance` is to become what its modpack needs, `minecraft` and
@@ -73,7 +70,9 @@ pub fn ask(
     let body = move |_: &mut Window, cx: &mut App| {
         let keep = keep.clone();
         let label = t("modpackKeepGame");
-        let button = widgets::pill_button("keep-game", Tone::Control, label, None, cx)
+        // Enter takes the button at the bottom.
+        let button = widgets::dialog_button("keep-game", Tone::Control, label, cx)
+            .tab_index(1)
             .debug_selector(|| "keep-game".into())
             .on_click(move |_, window, cx| {
                 window.close_dialog(cx);
@@ -82,11 +81,11 @@ pub fn ask(
         v_flex()
             .gap_4()
             .child(text.clone())
-            .children(older.then(older_warning))
             .child(h_flex().child(button))
     };
     Ask::new(t("modpackOtherGameTitle"), t("modpackTakeGame"))
         .of_launcher()
+        .notes(move |_| older.then(older_warning).into_iter().collect())
         .open(body, move |window, cx| then(true, window, cx), window, cx);
 }
 

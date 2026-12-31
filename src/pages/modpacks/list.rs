@@ -1,8 +1,12 @@
 //! The list of modpacks: its toolbar with the search box, what a Quadrant
 //! Share code typed there brings up, the applied modpack in a large card, then
 //! a row per modpack, those of this computer first.
+//!
+//! While the launcher is shown it is the list of all that can be played: what
+//! was used last is in the large card, and a Minecraft without a modpack has a
+//! row too.
 
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
 
 use gpui::{
     Anchor, AnyElement, App, AppContext as _, Context, Div, Entity, EventEmitter, FontWeight,
@@ -22,10 +26,14 @@ use quadrant_core::{
     models::LocalModpack,
     modpacks::listing_order,
 };
+#[cfg(feature = "launcher")]
+use quadrant_host::launcher::InstanceInfo;
 
+#[cfg(feature = "launcher")]
+use super::entry_cards::{Head, own_item};
 use super::{
     Pack,
-    cards::{Cards, OpenMods},
+    cards::{Cards, OpenMods, card_item},
     cloud::CloudList,
     form,
     install::Installer,
@@ -34,10 +42,13 @@ use super::{
     pill,
     sync_panel::SyncPanel,
 };
+#[cfg(feature = "launcher")]
+use crate::instances::{Instances, entries::Entry, mismatch::facts};
 use crate::{
     assets::MdIcon,
     backend::Backend,
     i18n::{t, t_with},
+    launcher,
     loadable::Loadable,
     local_packs::LocalPacks,
     minecraft_versions::MinecraftVersions,
@@ -46,7 +57,7 @@ use crate::{
     pages::{mod_grid::HintedList, modpack_view::Elsewhere},
     prefs::Prefs,
     theme::{self, Tone},
-    widgets,
+    widgets::{self, Joins},
 };
 
 /// About one modpack's row, for the scrollbar until the rows are measured.
@@ -63,11 +74,21 @@ pub struct ModpackList {
     /// The local packs, the cloud packs or the search changed since `packs`
     /// and `rows` were made: pairing the packs is too slow for every frame.
     stale: bool,
+    /// The instances changed since `own` and `rows` were made, which an install
+    /// does many times a second.
+    #[cfg(feature = "launcher")]
+    stale_own: bool,
     /// Every modpack in the list's order, whether the search finds it or not.
     packs: Vec<Pack>,
+    /// The instances without a modpack, by name, while the launcher is shown.
+    /// Their places in the list are counted on from those of `packs`.
+    #[cfg(feature = "launcher")]
+    own: Vec<InstanceInfo>,
     /// Whether the local modpacks were read when `packs` was made last; `None`
     /// before the first time.
     was_read: Option<bool>,
+    /// The card on top while nothing is searched.
+    top: Option<SharedString>,
     coming: Coming<New>,
     /// What the list's items are, as of the last frame.
     rows: Vec<Row>,
@@ -86,10 +107,14 @@ enum Row {
     Banner(String),
     /// Why the Quadrant Sync packs may be missing or out of date.
     SyncFailed(SharedString),
+    /// The modpacks or the instances couldn't be read again, or some of these.
+    #[cfg(feature = "launcher")]
+    Missing(Missing, SharedString),
     /// The list's only item while it loads, failed or is empty.
     Status,
-    /// The applied modpack, at this place in `packs`.
-    Applied(usize),
+    /// The modpack at this place in the large card: the applied one, or what
+    /// was used last while the launcher is shown.
+    OnTop(usize),
     /// What the rows after it are, as the locales call it.
     Heading(&'static str),
     /// The row of the modpack at this place in `packs`. A row keeps its place
@@ -98,10 +123,36 @@ enum Row {
     Pack(usize),
 }
 
+/// What isn't in the list, or not as it is now, because it couldn't be read.
+#[cfg(feature = "launcher")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Missing {
+    Packs,
+    Instances,
+    /// Only the instances whose names are said.
+    SomeInstances,
+}
+
+#[cfg(feature = "launcher")]
+impl Missing {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Packs => "packs-failed",
+            Self::Instances => "instances-failed",
+            Self::SomeInstances => "instances-unreadable",
+        }
+    }
+}
+
 impl Row {
     /// Whether it is on the panel around the modpacks.
     fn on_panel(&self) -> bool {
-        matches!(self, Self::Applied(_) | Self::Heading(_) | Self::Pack(_))
+        match self {
+            Self::SyncFailed(_) | Self::OnTop(_) | Self::Heading(_) | Self::Pack(_) => true,
+            #[cfg(feature = "launcher")]
+            Self::Missing(..) => true,
+            Self::Toolbar | Self::Banner(_) | Self::Status => false,
+        }
     }
 }
 
@@ -109,24 +160,27 @@ impl Row {
 enum New {
     /// The modpacks, in place of the spinner or an error.
     All,
-    /// The modpacks of these names, which were just made or applied.
-    Packs(Vec<String>),
+    /// The cards of these entries, which were just made, applied or used.
+    Cards(Vec<SharedString>),
 }
 
-/// The pack whose mods are shown over the list.
+/// The entry whose page is shown over the list, or whose menu is open.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Shown {
     /// The one on this computer with this name.
     Local(String),
     /// The one in Quadrant Sync with this id.
     Cloud(String),
+    /// The instance with this id, which has no modpack.
+    #[cfg(feature = "launcher")]
+    Own(String),
 }
 
 impl EventEmitter<OpenMods> for ModpackList {}
 
 impl ModpackList {
     pub fn new(installer: Entity<Installer>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search =
-            cx.new(|cx| InputState::new(window, cx).placeholder(t("searchModpacksPlaceholder")));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder(cx)));
         cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.relist(cx);
@@ -134,12 +188,8 @@ impl ModpackList {
         })
         .detach();
         // The search field's placeholder follows a language change.
-        cx.observe_global_in::<Prefs>(window, |this, window, cx| {
-            this.search.update(cx, |search, cx| {
-                search.set_placeholder(t("searchModpacksPlaceholder"), window, cx)
-            })
-        })
-        .detach();
+        cx.observe_global_in::<Prefs>(window, |this, window, cx| this.name_search(window, cx))
+            .detach();
         InFlight::<Op>::follow(cx);
         // Its rows show how far their downloads are.
         cx.observe(&installer, |_, _, cx| cx.notify()).detach();
@@ -149,8 +199,12 @@ impl ModpackList {
         cx.observe(&cloud, |this, _, cx| this.relist(cx)).detach();
         #[cfg(feature = "launcher")]
         {
-            let instances = crate::instances::Instances::global(cx);
-            cx.observe(&instances, |_, _, cx| cx.notify()).detach();
+            let instances = Instances::global(cx);
+            cx.observe(&instances, |this, _, cx| {
+                this.stale_own = true;
+                cx.notify();
+            })
+            .detach();
         }
         MinecraftVersions::refresh(cx);
         Self {
@@ -161,8 +215,13 @@ impl ModpackList {
             sync_panel: None,
             cloud,
             stale: true,
+            #[cfg(feature = "launcher")]
+            stale_own: false,
             packs: Vec::new(),
+            #[cfg(feature = "launcher")]
+            own: Vec::new(),
             was_read: None,
+            top: None,
             coming: Coming::default(),
             rows: Vec::new(),
             list: HintedList::new(ROW_HINT),
@@ -172,6 +231,23 @@ impl ModpackList {
 
     pub(super) fn closes_a_menu(&self) -> bool {
         self.closes_a_menu
+    }
+
+    fn name_search(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search.update(cx, |search, cx| {
+            search.set_placeholder(placeholder(cx), window, cx)
+        })
+    }
+
+    /// Has another list from the next frame on: the launcher is shown now, or
+    /// hidden. The search and the scroll position stay.
+    #[cfg(feature = "launcher")]
+    pub fn follow_launcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.name_search(window, cx);
+        self.cards
+            .prism
+            .update(cx, |prism, cx| prism.set_open(None, cx));
+        self.relist(cx);
     }
 
     /// Has the next frame make the rows again.
@@ -185,6 +261,8 @@ impl ModpackList {
         self.cards.prism.update(cx, |prism, cx| prism.refresh(cx));
         MinecraftVersions::refresh(cx);
         LocalPacks::changed(cx);
+        #[cfg(feature = "launcher")]
+        Instances::changed(cx);
     }
 
     /// Lists the Prism Launcher instances and the cloud packs again as the
@@ -193,6 +271,9 @@ impl ModpackList {
         self.cards.prism.update(cx, |prism, cx| prism.refresh(cx));
         MinecraftVersions::refresh(cx);
         self.cloud.update(cx, |cloud, cx| cloud.revalidate(cx));
+        // `quadrantmc` changes them too.
+        #[cfg(feature = "launcher")]
+        Instances::changed(cx);
     }
 
     pub fn focus_search(&self, window: &mut Window, cx: &mut App) {
@@ -201,21 +282,67 @@ impl ModpackList {
     }
 
     /// Every modpack, a local one with its cloud copy, or none until the
-    /// local ones are read.
+    /// local ones are read. While the launcher is shown they stay when they
+    /// can't be read again, since a game may run that only they can end.
     fn read_packs(&self, cx: &App) -> Vec<Pack> {
+        let is_shown = launcher::is_shown(cx);
         let local = self.local.read(cx);
-        if !matches!(local.packs(), Loadable::Ready(_)) {
+        if !is_shown && !matches!(local.packs(), Loadable::Ready(_)) {
             return Vec::new();
         }
         let mut locals: Vec<Arc<LocalModpack>> = local.listed().cloned().collect();
-        locals.sort_by(|a, b| listing_order(a, b));
+        locals.sort_by(|a, b| match is_shown {
+            // Where one is applied is only one way to play it then.
+            true => b.last_synced.cmp(&a.last_synced).then_with(|| {
+                let name = |pack: &LocalModpack| pack.name.to_lowercase();
+                name(a).cmp(&name(b))
+            }),
+            false => listing_order(a, b),
+        });
         pair_modpacks(locals, self.cloud.read(cx).packs().iter().cloned())
+    }
+
+    /// The card on top while nothing is searched.
+    fn read_top(&self, cx: &mut App) -> Option<SharedString> {
+        let applied = self.packs.iter();
+        let mut applied = applied.filter(|pack| local(pack).is_some_and(|pack| pack.is_applied));
+        let applied = applied.next();
+        #[cfg(feature = "launcher")]
+        if launcher::is_shown(cx) {
+            let applied = applied.and_then(local).map(|pack| pack.name.as_str());
+            let instances = Instances::global(cx);
+            return match instances.read(cx).on_top(applied)? {
+                Entry::Pack(entry) => {
+                    let mut packs = self.packs.iter();
+                    let pack = packs
+                        .find(|pack| local(pack).is_some_and(|pack| pack.name == entry.pack))?;
+                    Some(card_item(pack))
+                }
+                Entry::Own(id) => Some(own_item(id)),
+            };
+        }
+        #[cfg(not(feature = "launcher"))]
+        let _ = cx;
+        applied.map(card_item)
+    }
+
+    /// The cards of everything on this computer.
+    fn items(&self) -> Vec<SharedString> {
+        let packs = self.packs.iter().filter(|pack| local(pack).is_some());
+        let items = packs.map(card_item);
+        #[cfg(feature = "launcher")]
+        let items = items.chain(self.own.iter().map(|info| own_item(info.instance.id())));
+        items.collect()
     }
 
     /// The card of `shown`, as the last frame that drew the list had it.
     /// `None` for one that wasn't on screen or is gone.
     pub fn card_of(&mut self, shown: &Shown, cx: &mut Context<Self>) -> Option<CardId> {
         self.prepare(cx);
+        #[cfg(feature = "launcher")]
+        if let Shown::Own(id) = shown {
+            return self.cards.seen(own_item(id), cx);
+        }
         let pack = self.packs.iter().find(|pack| match (pack, shown) {
             (Modpack::Local(local) | Modpack::Both(local, _), Shown::Local(name)) => {
                 local.name == *name
@@ -225,7 +352,18 @@ impl ModpackList {
             }
             _ => false,
         })?;
-        self.cards.seen(pack, cx)
+        self.cards.seen(card_item(pack), cx)
+    }
+
+    /// The head of the page of `modpack`, which the list may not have yet.
+    #[cfg(feature = "launcher")]
+    pub fn pack_head(&mut self, modpack: &Arc<LocalModpack>, cx: &mut Context<Self>) -> Head {
+        self.prepare(cx);
+        let cloud = self.packs.iter().find_map(|pack| match pack {
+            Modpack::Both(local, cloud) if local.name == modpack.name => Some(cloud),
+            _ => None,
+        });
+        self.cards.pack_head(modpack, cloud, cx)
     }
 
     /// Where the local modpack `name` is besides this computer.
@@ -263,11 +401,16 @@ impl ModpackList {
 
     /// The toolbar, the share banner, a failed Sync listing, then the packs
     /// the search finds, or the one status item in their place.
-    fn read_rows(&self, cx: &App) -> Vec<Row> {
+    fn read_rows(&self, cx: &mut App) -> Vec<Row> {
         let query = self.search.read(cx).value();
         let mut rows = vec![Row::Toolbar];
         rows.extend(parse_share_code(&query).map(Row::Banner));
         rows.extend(self.cloud.read(cx).failed().cloned().map(Row::SyncFailed));
+        #[cfg(feature = "launcher")]
+        if launcher::is_shown(cx) {
+            self.add_entries(&mut rows, &query, cx);
+            return rows;
+        }
         let before = rows.len();
         let mut heading = None;
         for (place, pack) in self.packs.iter().enumerate() {
@@ -276,7 +419,7 @@ impl ModpackList {
             }
             let under = match pack {
                 Modpack::Local(local) | Modpack::Both(local, _) if local.is_applied => {
-                    rows.push(Row::Applied(place));
+                    rows.push(Row::OnTop(place));
                     continue;
                 }
                 Modpack::Local(_) | Modpack::Both(..) => "yourModpacks",
@@ -293,26 +436,110 @@ impl ModpackList {
         rows
     }
 
+    /// What there is to play: what is on top, then the modpacks and what has
+    /// none, or all that the search finds.
+    #[cfg(feature = "launcher")]
+    fn add_entries(&self, rows: &mut Vec<Row>, query: &str, cx: &mut App) {
+        let instances = Instances::global(cx);
+        let instances = instances.read(cx);
+        let packs = self.local.read(cx);
+        let mut missing = |what, text| rows.push(Row::Missing(what, text));
+        if let (Loadable::Failed(error), true) = (packs.packs(), packs.were_read()) {
+            missing(Missing::Packs, error.clone());
+        }
+        match instances.list() {
+            Loadable::Failed(error) => missing(Missing::Instances, error),
+            Loadable::Ready(list) if !list.unreadable.is_empty() => {
+                let names = list.unreadable.join(", ");
+                let text = t_with("instancesUnreadable", &[("names", &names)]);
+                missing(Missing::SomeInstances, text);
+            }
+            _ => {}
+        }
+        let before = rows.len();
+        let searches = !query.trim().is_empty();
+        let on_top = self.top.as_ref().filter(|_| !searches);
+        let places = 0..self.packs.len() + self.own.len();
+        let on_top = places
+            .clone()
+            .find(|place| Some(&self.item(*place)) == on_top);
+        rows.extend(on_top.map(Row::OnTop));
+
+        let finds = |place: &usize| match self.packs.get(*place) {
+            Some(pack) => pack.matches(query),
+            None => finds_instance(query, &self.own[*place - self.packs.len()]),
+        };
+        let is_cloud = |place: &usize| {
+            let pack = self.packs.get(*place);
+            pack.is_some_and(|pack| local(pack).is_none())
+        };
+        let found = places.filter(|place| Some(*place) != on_top && finds(place));
+        let (cloud, here): (Vec<_>, Vec<_>) = found.partition(is_cloud);
+        let heading = match (searches, on_top) {
+            (true, _) => Some("foundEntries"),
+            (false, Some(_)) => Some("everythingElse"),
+            (false, None) => None,
+        };
+        if !here.is_empty() {
+            rows.extend(heading.map(Row::Heading));
+            rows.extend(here.into_iter().map(Row::Pack));
+        }
+        if !cloud.is_empty() {
+            rows.push(Row::Heading("onlyInSync"));
+            rows.extend(cloud.into_iter().map(Row::Pack));
+        }
+        // Without an instance that is known of, a failure says enough.
+        let failed = matches!(instances.list(), Loadable::Failed(_));
+        if rows.len() == before && (searches || !failed || !packs.were_read()) {
+            rows.push(Row::Status);
+        }
+    }
+
+    /// Says what is missing, and has it read again on a press.
+    #[cfg(feature = "launcher")]
+    fn render_missing(&self, missing: Missing, text: SharedString, cx: &mut Context<Self>) -> Div {
+        let retry = (missing != Missing::SomeInstances).then(|| {
+            widgets::try_again("retry", cx).on_click(cx.listener(|this, _, _, cx| this.refresh(cx)))
+        });
+        widgets::note_with(widgets::note_of_names(text), retry)
+            .debug_selector(move || missing.name().into())
+    }
+
     /// Points the list at this frame's items, keeping the scroll position,
     /// and hints them again when gpui dropped their heights.
-    fn prepare(&mut self, cx: &App) {
-        if !self.stale && !self.list.stale() {
+    fn prepare(&mut self, cx: &mut App) {
+        #[cfg(feature = "launcher")]
+        let own_changed = std::mem::take(&mut self.stale_own);
+        #[cfg(not(feature = "launcher"))]
+        let own_changed = false;
+        if !own_changed && !self.stale && !self.list.stale() {
             return;
         }
-        let rows = if std::mem::take(&mut self.stale) {
-            let packs = self.read_packs(cx);
+        let rows = if self.stale || own_changed {
+            let (before, top) = (self.items(), self.top.take());
+            if std::mem::take(&mut self.stale) {
+                self.packs = self.read_packs(cx);
+            }
+            #[cfg(feature = "launcher")]
+            {
+                self.own = own_entries(cx);
+            }
+            self.top = self.read_top(cx);
             let read = matches!(self.local.read(cx).packs(), Loadable::Ready(_));
             match self.was_read.replace(read) {
                 Some(true) if read => {
-                    let new = new_packs(&self.packs, &packs);
+                    let mut new = self.items();
+                    new.retain(|item| {
+                        let comes_on_top = Some(item) == self.top.as_ref() && self.top != top;
+                        comes_on_top || !before.contains(item)
+                    });
                     if !new.is_empty() {
-                        self.coming.come(New::Packs(new), CARD);
+                        self.coming.come(New::Cards(new), CARD);
                     }
                 }
                 Some(false) if read => self.coming.come(New::All, PART),
                 _ => {}
             }
-            self.packs = packs;
             self.read_rows(cx)
         } else {
             self.rows.clone()
@@ -328,14 +555,24 @@ impl ModpackList {
             Some(Row::Banner(code)) => div()
                 .child(render_share_banner(code.clone(), cx))
                 .into_any_element(),
-            Some(Row::SyncFailed(error)) => div()
-                .mx_8()
-                .debug_selector(|| "sync-failed".into())
-                .child(widgets::warning_box(error.clone()))
-                .into_any_element(),
+            Some(Row::SyncFailed(error)) => {
+                let retry =
+                    widgets::try_again("retry-sync", cx).on_click(cx.listener(|this, _, _, cx| {
+                        this.cloud.update(cx, |cloud, cx| cloud.load(cx));
+                    }));
+                let note = widgets::note_with(widgets::note(error.clone()), Some(retry))
+                    .debug_selector(|| "sync-failed".into());
+                self.on_strip(ix, note)
+            }
             Some(Row::Status) => self.in_panel(ix, div().child(self.render_status(cx))),
-            Some(&Row::Applied(place)) => {
-                let card = self.cards.applied(place, &self.packs[place], cx);
+            #[cfg(feature = "launcher")]
+            Some(Row::Missing(missing, text)) => {
+                let (missing, text) = (*missing, text.clone());
+                let note = self.render_missing(missing, text, cx);
+                self.on_strip(ix, note)
+            }
+            Some(&Row::OnTop(place)) => {
+                let card = self.card(place, true, cx);
                 self.in_panel(ix, div().pt_5().child(card))
             }
             Some(&Row::Heading(name)) => {
@@ -349,10 +586,50 @@ impl ModpackList {
                 self.in_panel(ix, heading)
             }
             Some(&Row::Pack(place)) => {
-                let row = self.cards.row(place, &self.packs[place], cx);
+                let row = self.card(place, false, cx);
                 self.in_panel(ix, div().pt_2().child(row))
             }
         }
+    }
+
+    /// The card of the entry at `place`: a row, or the large one.
+    fn card(&self, place: usize, large: bool, cx: &mut Context<Self>) -> AnyElement {
+        match self.packs.get(place) {
+            Some(pack) if large => self.cards.on_top(place, pack, cx),
+            Some(pack) => self.cards.row(place, pack, cx),
+            #[cfg(feature = "launcher")]
+            None => self
+                .cards
+                .own(place, &self.own[place - self.packs.len()], large, cx),
+            #[cfg(not(feature = "launcher"))]
+            None => div().into_any_element(),
+        }
+    }
+
+    /// What the card at `place` is known by.
+    fn item(&self, place: usize) -> SharedString {
+        match self.packs.get(place) {
+            Some(pack) => card_item(pack),
+            #[cfg(feature = "launcher")]
+            None => own_item(self.own[place - self.packs.len()].instance.id()),
+            #[cfg(not(feature = "launcher"))]
+            None => SharedString::default(),
+        }
+    }
+
+    /// The item at `ix` across the top of the panel around the modpacks.
+    fn on_strip(&self, ix: usize, note: Div) -> AnyElement {
+        let first = !self.rows[ix - 1].on_panel();
+        let joins = match first {
+            true => Joins::Top(theme::radius_card().into()),
+            false => Joins::Neither,
+        };
+        let strip = widgets::strip([note], joins).map(|strip| {
+            strip.px_6().when(!first, |this| {
+                this.border_t_1().border_color(theme::palette().rule)
+            })
+        });
+        self.in_panel(ix, div().children(strip))
     }
 
     /// The item at `ix` on the panel around the modpacks, of which it is a
@@ -362,8 +639,8 @@ impl ModpackList {
             .coming
             .place(content, |new| match (new, &self.rows[ix]) {
                 (New::All, _) => true,
-                (New::Packs(names), Row::Applied(place) | Row::Pack(place)) => {
-                    local(&self.packs[*place]).is_some_and(|pack| names.contains(&pack.name))
+                (New::Cards(items), Row::OnTop(place) | Row::Pack(place)) => {
+                    items.contains(&self.item(*place))
                 }
                 _ => false,
             });
@@ -436,35 +713,26 @@ impl ModpackList {
                     .min_w_0()
                     .child(pill(Input::new(&self.search).appearance(false)).px_4()),
             )
-            .child(
-                widgets::pill_button("create", Tone::Positive, t("newModpack"), None, cx)
-                    .icon(Icon::new(MdIcon::Add).size_4())
-                    .on_click(|_, window, cx| form::create(window, cx)),
-            )
+            .child(create_button("create", cx))
             .child(more)
     }
 
     /// The list's one item while it loads, failed or found nothing.
     fn render_status(&self, cx: &mut Context<Self>) -> AnyElement {
+        #[cfg(feature = "launcher")]
+        if launcher::is_shown(cx) && self.local.read(cx).were_read() {
+            return self.render_nothing(cx);
+        }
         let content = match self.local.read(cx).packs() {
             Loadable::Idle | Loadable::Loading => {
                 widgets::circular_progress("progress").into_any_element()
             }
-            Loadable::Failed(error) => v_flex()
-                .items_center()
-                .gap_2()
-                .child(error.clone())
-                .child(
-                    widgets::pill_button(
-                        "retry",
-                        Tone::Neutral,
-                        t("tryAgain"),
-                        Some(MdIcon::Refresh),
-                        cx,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
-                )
-                .into_any_element(),
+            Loadable::Failed(error) => {
+                let retry = widgets::try_again("retry", cx);
+                let retry = retry.on_click(cx.listener(|this, _, _, cx| this.refresh(cx)));
+                let failed = widgets::failed_state(error).child(retry.mt_4());
+                return failed.into_any_element();
+            }
             Loadable::Ready(_) if self.packs.is_empty() => div()
                 .debug_selector(|| "no-modpacks".into())
                 .child(t("noModpacks"))
@@ -477,12 +745,33 @@ impl ModpackList {
                     .into_any_element()
             }
         };
-        h_flex()
-            .debug_selector(|| "list-status".into())
+        status(content)
+    }
+
+    /// Why there is nothing to play in the list.
+    #[cfg(feature = "launcher")]
+    fn render_nothing(&self, cx: &mut Context<Self>) -> AnyElement {
+        if !self.packs.is_empty() || !self.own.is_empty() {
+            let query = self.search.read(cx).value();
+            let none = div()
+                .debug_selector(|| "no-match".into())
+                .child(t_with("noMatchingEntries", &[("query", query.trim())]));
+            return status(none.into_any_element());
+        }
+        let instances = Instances::global(cx);
+        if !instances.read(cx).is_ready() {
+            return status(widgets::circular_progress("progress").into_any_element());
+        }
+        let nothing = widgets::empty_state(
+            MdIcon::SportsEsports,
+            t("nothingToPlay"),
+            t("nothingToPlayHint"),
+        )
+        .child(div().mt_5().child(create_button("create-first", cx)));
+        div()
+            .debug_selector(|| "no-entries".into())
             .p_8()
-            .justify_center()
-            .text_color(theme::palette().text_muted)
-            .child(content)
+            .child(nothing)
             .into_any_element()
     }
 }
@@ -511,29 +800,72 @@ impl Render for ModpackList {
     }
 }
 
+/// The list's one item, which isn't an entry.
+fn status(content: AnyElement) -> AnyElement {
+    h_flex()
+        .debug_selector(|| "list-status".into())
+        .p_8()
+        .justify_center()
+        .text_color(theme::palette().text_muted)
+        .child(content)
+        .into_any_element()
+}
+
+/// What the empty search box says.
+fn placeholder(cx: &App) -> SharedString {
+    t(match launcher::is_shown(cx) {
+        true => "searchPlayPlaceholder",
+        false => "searchModpacksPlaceholder",
+    })
+}
+
+/// The button that makes a modpack, or another entry while the launcher is
+/// shown.
+fn create_button(id: &'static str, cx: &mut App) -> AnyElement {
+    let is_shown = launcher::is_shown(cx);
+    let label = if is_shown { "newEntry" } else { "newModpack" };
+    let button = widgets::pill_button(id, Tone::Positive, t(label), None, cx)
+        .debug_selector(move || id.into())
+        .icon(Icon::new(MdIcon::Add).size_4());
+    #[cfg(feature = "launcher")]
+    if is_shown {
+        return menu::new_entry(button).into_any_element();
+    }
+    button
+        .on_click(|_, window, cx| form::create(window, cx))
+        .into_any_element()
+}
+
+/// The instances without a modpack, by name.
+#[cfg(feature = "launcher")]
+fn own_entries(cx: &mut App) -> Vec<InstanceInfo> {
+    let instances = Instances::global(cx);
+    let instances = instances.read(cx);
+    let own = instances.entries().iter().filter_map(|entry| match entry {
+        Entry::Own(id) => instances.get(id).cloned(),
+        Entry::Pack(_) => None,
+    });
+    let mut own: Vec<_> = own.collect();
+    own.sort_by_cached_key(|info| info.instance.name.to_lowercase());
+    own
+}
+
+/// Whether the search finds the instance, as it does a modpack: by its name,
+/// its version or its loader.
+#[cfg(feature = "launcher")]
+fn finds_instance(query: &str, info: &InstanceInfo) -> bool {
+    let query = query.trim().to_lowercase();
+    let game = facts(&info.instance);
+    let mut fields = [info.instance.name.as_str(), &game].into_iter();
+    fields.any(|field| field.to_lowercase().contains(&query))
+}
+
 /// The modpack of `pack` on this computer.
 fn local(pack: &Pack) -> Option<&LocalModpack> {
     match pack {
         Modpack::Local(local) | Modpack::Both(local, _) => Some(local),
         Modpack::Cloud(_) => None,
     }
-}
-
-/// The names of what is in `now` and wasn't in `before`, or wasn't applied.
-fn new_packs(before: &[Pack], now: &[Pack]) -> Vec<String> {
-    let before: HashMap<&str, bool> = before
-        .iter()
-        .filter_map(local)
-        .map(|pack| (pack.name.as_str(), pack.is_applied))
-        .collect();
-    now.iter()
-        .filter_map(local)
-        .filter(|pack| match before.get(pack.name.as_str()) {
-            Some(was_applied) => pack.is_applied && !was_applied,
-            None => true,
-        })
-        .map(|pack| pack.name.clone())
-        .collect()
 }
 
 fn open_folder(cx: &mut App) {

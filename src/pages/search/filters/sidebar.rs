@@ -177,7 +177,7 @@ impl FiltersPanel {
                     })),
             )
             .when_some(lock, |this, lock| {
-                this.child(div().mt_2p5().child(widgets::warning_note(t_with(
+                this.child(div().mt_2p5().child(widgets::note(t_with(
                     "sourceLockHint",
                     &[("source", lock.label())],
                 ))))
