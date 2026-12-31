@@ -138,7 +138,7 @@ pub struct ExportForm {
 
 /// Asks how to export `target` and where to, then exports it.
 pub fn open(target: Target, window: &mut Window, cx: &mut App) -> Entity<ExportForm> {
-    let title = t_with("exportInstanceTitle", &[("name", &target.name(cx))]);
+    let title = t_with("exportInstanceTitle", &[("name", target.name())]);
     let form = cx.new(|cx| ExportForm::new(target, window, cx));
     let asks = form.clone();
     let (shown, asked) = (form.clone(), form.clone());
@@ -602,13 +602,6 @@ fn failed(
                 .debug_selector(|| "export-again".into())
                 .on_click(again),
         )
-}
-
-/// What is left of the window for a list under `around`, in rems.
-fn room(around: f32, window: &Window) -> Pixels {
-    let rem = window.rem_size();
-    let room = window.viewport_size().height * 0.9 - rems(around).to_pixels(rem);
-    room.clamp(rems(6.).to_pixels(rem), rems(26.).to_pixels(rem))
 }
 
 /// Whether the export runs, or says why it doesn't: a game was started while the

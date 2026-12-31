@@ -77,7 +77,7 @@ pub fn open(
 ) {
     let count = paths.len();
     let title = match &place.target {
-        Some(target) if !asks_where => t_count("filesTitle", count, &[("name", &target.name(cx))]),
+        Some(target) if !asks_where => t_count("filesTitle", count, &[("name", target.name())]),
         _ => t("filesAdd"),
     };
     let found = cx.new(|cx| Found::new(paths, place, asks_where, looked, window, cx));
@@ -168,10 +168,9 @@ impl Found {
         cx: &mut Context<Self>,
     ) -> Picker<Target> {
         let choices = Target::all(cx);
-        let choices = choices.into_iter().map(|target| {
-            let name = target.name(cx);
-            Choice::new(name, target)
-        });
+        let choices = choices
+            .into_iter()
+            .map(|target| Choice::new(target.name().to_string(), target));
         let choices = choices.collect();
         let view = cx.entity().downgrade();
         let on_pick = move |target, cx: &mut App| {
@@ -299,7 +298,7 @@ impl Found {
         self.progress = None;
         cx.notify();
         let target = self.place.target.clone();
-        Some(Add::new(target, chosen, give_up, window, cx))
+        Some(Add::new(target, chosen, give_up, window))
     }
 
     /// Nothing was added, so that the user can choose again.
@@ -343,7 +342,7 @@ impl Found {
                 pack_ui::muted(item.note.clone())
                     .when(warns, |note| note.text_color(p.warning_text)),
             );
-        let row = if can_be_added {
+        if can_be_added {
             let state = Toggled::from(self.ticked[ix]);
             widgets::tick_row(("file", ix), name, state)
                 .on_click(cx.listener(move |this, _, _, cx| this.tick(ix, cx)))
@@ -365,8 +364,7 @@ impl Found {
                 .child(icon(item, clips))
                 .child(about)
                 .into_any_element()
-        };
-        row
+        }
     }
 
     fn render_every(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {

@@ -1,8 +1,10 @@
 //! What files are added to and exports are made of: a modpack, an instance, or
 //! both when the one plays the other.
 
-use gpui::{App, SharedString};
+use gpui::App;
 use quadrant_core::modpacks::FREE_MODPACK;
+#[cfg(feature = "launcher")]
+use quadrant_host::launcher::InstanceInfo;
 
 #[cfg(feature = "launcher")]
 use crate::instances::Instances;
@@ -17,7 +19,7 @@ pub enum Target {
     },
     /// An instance without a modpack.
     #[cfg(feature = "launcher")]
-    Instance { id: String },
+    Instance { id: String, name: String },
 }
 
 impl Target {
@@ -30,15 +32,31 @@ impl Target {
 
     /// The instance with the modpack it plays.
     #[cfg(feature = "launcher")]
+    #[cfg_attr(not(test), allow(dead_code, reason = "no page has the id yet"))]
     pub fn of_instance(id: &str, cx: &mut App) -> Self {
         let instances = Instances::global(cx);
-        let modpack = instances.read(cx).get(id);
-        match modpack.and_then(|info| info.modpack.clone()) {
+        match instances.read(cx).get(id) {
+            Some(info) => Self::playing(info),
+            // Until the list of them is read.
+            None => Self::Instance {
+                id: id.to_string(),
+                name: id.to_string(),
+            },
+        }
+    }
+
+    #[cfg(feature = "launcher")]
+    fn playing(info: &InstanceInfo) -> Self {
+        let id = info.instance.id().to_string();
+        match info.modpack.clone() {
             Some(name) => Self::Modpack {
                 name,
-                instance: Some(id.to_string()),
+                instance: Some(id),
             },
-            None => Self::Instance { id: id.to_string() },
+            None => Self::Instance {
+                id,
+                name: info.instance.name.clone(),
+            },
         }
     }
 
@@ -48,8 +66,8 @@ impl Target {
         let instances = Instances::global(cx);
         let all = instances.read(cx).all().iter();
         let mut called = all.filter(|info| info.instance.name == name);
-        let id = called.next()?.instance.id().to_string();
-        called.next().is_none().then(|| Self::of_instance(&id, cx))
+        let target = Self::playing(called.next()?);
+        called.next().is_none().then_some(target)
     }
 
     /// Every one there is, the modpacks first.
@@ -65,9 +83,7 @@ impl Target {
             let instances = Instances::global(cx);
             let alone = instances.read(cx).all().iter();
             let alone = alone.filter(|info| info.modpack.is_none());
-            targets.extend(alone.map(|info| Self::Instance {
-                id: info.instance.id().to_string(),
-            }));
+            targets.extend(alone.map(Self::playing));
         }
         targets
     }
@@ -83,16 +99,11 @@ impl Target {
         (applied != FREE_MODPACK).then(|| Self::of_modpack(&applied, cx))
     }
 
-    pub fn name(&self, cx: &mut App) -> SharedString {
+    pub fn name(&self) -> &str {
         match self {
-            Self::Modpack { name, .. } => name.clone().into(),
+            Self::Modpack { name, .. } => name,
             #[cfg(feature = "launcher")]
-            Self::Instance { id } => {
-                let instances = Instances::global(cx);
-                let info = instances.read(cx).get(id);
-                info.map_or_else(|| id.clone(), |info| info.instance.name.clone())
-                    .into()
-            }
+            Self::Instance { name, .. } => name,
         }
     }
 
@@ -108,7 +119,7 @@ impl Target {
         match self {
             Self::Modpack { instance, .. } => instance.as_deref(),
             #[cfg(feature = "launcher")]
-            Self::Instance { id } => Some(id),
+            Self::Instance { id, .. } => Some(id),
         }
     }
 
@@ -118,7 +129,7 @@ impl Target {
         match self {
             Self::Modpack { .. } => None,
             #[cfg(feature = "launcher")]
-            Self::Instance { id } => Some(quadrant_core::content::instance_location_id(id)),
+            Self::Instance { id, .. } => Some(quadrant_core::content::instance_location_id(id)),
         }
     }
 }

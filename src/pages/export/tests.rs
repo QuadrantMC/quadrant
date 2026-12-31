@@ -124,6 +124,7 @@ impl App {
         self.cx.debug_bounds(part).is_some()
     }
 
+    #[cfg(feature = "launcher")]
     fn told(&mut self) -> Option<SharedString> {
         self.cx.update(|_, cx| snackbar::text(cx))
     }

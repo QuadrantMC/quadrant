@@ -5,8 +5,8 @@ use std::{collections::BTreeSet, path::PathBuf};
 
 use gpui::{
     AnyElement, App, Context, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Task, Window, accesskit::Toggled, div, rems,
+    ParentElement as _, Pixels, Render, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Task, Window, accesskit::Toggled, div, rems,
 };
 use gpui_component::{
     scroll::{Scrollbar, ScrollbarMode},
@@ -207,7 +207,7 @@ impl PrismParts {
         let rows = v_flex()
             .id("export-parts")
             .debug_selector(|| "export-parts".into())
-            .max_h(super::room(27. + 3. * choices.loses.len() as f32, window))
+            .max_h(room(27. + 3. * choices.loses.len() as f32, window))
             .track_scroll(&self.scroll)
             .overflow_y_scroll()
             .pr_3()
@@ -235,6 +235,13 @@ impl PrismParts {
             .children(lost)
             .into_any_element()
     }
+}
+
+/// What is left of the window for a list under `around`, in rems.
+fn room(around: f32, window: &Window) -> Pixels {
+    let rem = window.rem_size();
+    let room = window.viewport_size().height * 0.9 - rems(around).to_pixels(rem);
+    room.clamp(rems(6.).to_pixels(rem), rems(26.).to_pixels(rem))
 }
 
 impl Drop for PrismParts {

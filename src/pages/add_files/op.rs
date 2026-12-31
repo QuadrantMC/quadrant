@@ -47,7 +47,7 @@ pub struct NewPack {
 
 #[derive(Clone)]
 pub struct Add {
-    target: Option<(Target, SharedString)>,
+    target: Option<Target>,
     chosen: Chosen,
     give_up: GiveUp,
     window: AnyWindowHandle,
@@ -78,18 +78,9 @@ impl Report {
 }
 
 impl Add {
-    pub fn new(
-        target: Option<Target>,
-        chosen: Chosen,
-        give_up: GiveUp,
-        window: &Window,
-        cx: &mut App,
-    ) -> Self {
+    pub fn new(target: Option<Target>, chosen: Chosen, give_up: GiveUp, window: &Window) -> Self {
         Self {
-            target: target.map(|target| {
-                let name = target.name(cx);
-                (target, name)
-            }),
+            target,
             chosen,
             give_up,
             window: window.window_handle(),
@@ -107,7 +98,7 @@ impl Add {
         if files.is_empty() {
             return;
         }
-        let target = self.target.as_ref().map(|(target, _)| target);
+        let target = self.target.as_ref();
         let modpack = target.and_then(Target::modpack);
         let location = target.and_then(Target::location);
         let added = host.add_files(files.clone(), modpack, location.as_deref());
@@ -161,7 +152,7 @@ impl Add {
     async fn add_to_game(&self, host: &QuadrantHost, report: &mut Report) {
         let launcher = host.launcher();
         let target = self.target.as_ref();
-        if let Some(id) = target.and_then(|(target, _)| target.instance()) {
+        if let Some(id) = target.and_then(Target::instance) {
             for file in &self.chosen.worlds {
                 if self.give_up.is_asked() {
                     return;
@@ -301,8 +292,7 @@ impl Op for Add {
             Ok(report) => report,
             Err(error) => return snackbar::show(cx, SnackbarKind::Error, error.clone()),
         };
-        let target = self.target.as_ref().map(|(_, name)| name.clone());
-        let lines = report.lines(target);
+        let lines = report.lines(self.target.as_ref().map(Target::name));
         if lines.is_empty() {
             return;
         }
@@ -328,10 +318,10 @@ impl Op for Add {
 }
 
 impl Report {
-    fn lines(&self, target: Option<SharedString>) -> Vec<String> {
+    fn lines(&self, target: Option<&str>) -> Vec<String> {
         let mut lines = Vec::new();
         let mut say = |text: SharedString| lines.push(text.to_string());
-        match (&self.added[..], &target) {
+        match (&self.added[..], target) {
             ([], _) => {}
             ([name], Some(target)) => {
                 say(t_with("filesAddedOne", &[("name", name), ("to", target)]));

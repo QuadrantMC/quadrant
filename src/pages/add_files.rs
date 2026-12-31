@@ -202,14 +202,18 @@ fn ask(
             import::open(import::Source::Modpack(pack.clone()), window, cx);
         }
         Becomes::Instance => {
-            import::open(import::Source::Instance(item.file.clone()), window, cx);
+            import::open(
+                import::Source::Instance(Box::new(item.file.clone())),
+                window,
+                cx,
+            );
         }
         Becomes::Part if item.goes_without_saying() && !asks_where => {
             let chosen = Chosen {
                 parts: vec![item.file.clone()],
                 ..Chosen::default()
             };
-            let add = Add::new(place.target, chosen, GiveUp::default(), window, cx);
+            let add = Add::new(place.target, chosen, GiveUp::default(), window);
             InFlight::start(add, cx);
         }
         _ => found::open(paths, place, asks_where, looked, window, cx),
@@ -229,7 +233,7 @@ impl Veil {
             };
         }
         let title = match target {
-            Some(target) => t_with("filesDropTo", &[("name", &target.name(cx))]),
+            Some(target) => t_with("filesDropTo", &[("name", target.name())]),
             None => t("filesDrop"),
         };
         let kinds = match (target, crate::launcher::is_shown(cx)) {

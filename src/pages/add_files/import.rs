@@ -29,7 +29,7 @@ use crate::{
 pub enum Source {
     Modpack(Box<PackFile>),
     /// One that was exported from Prism Launcher.
-    Instance(FoundFile),
+    Instance(Box<FoundFile>),
 }
 
 pub struct Import {
@@ -55,7 +55,7 @@ pub fn open(source: Source, window: &mut Window, cx: &mut App) {
 pub fn open_with(import: Entity<Import>, window: &mut Window, cx: &mut App) {
     let name = import.read(cx).source.name();
     let (shown, asked, cancelled) = (import.clone(), import.clone(), import.clone());
-    let title = t_with("importFileTitle", &[("name", &name)]);
+    let title = t_with("importFileTitle", &[("name", name)]);
     Ask::new(title, t("prismImportStart"))
         .on_cancel(move |_, cx| cancelled.read(cx).stop())
         .open_form(
@@ -161,7 +161,7 @@ impl Import {
     fn op(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<Add> {
         let mut chosen = Chosen::default();
         match &self.source {
-            Source::Instance(file) => chosen.instances.push(file.clone()),
+            Source::Instance(file) => chosen.instances.push(FoundFile::clone(file)),
             Source::Modpack(pack) => {
                 let memory = self.memory.as_ref();
                 chosen.modpacks.push(NewPack {
@@ -176,7 +176,7 @@ impl Import {
         self.importing = Some(give_up.clone());
         self.progress = None;
         cx.notify();
-        Some(Add::new(None, chosen, give_up, window, cx))
+        Some(Add::new(None, chosen, give_up, window))
     }
 
     fn stay(&mut self, cx: &mut Context<Self>) {
