@@ -381,9 +381,16 @@ impl MinecraftSection {
             Err(ConnectError::Minecraft(MinecraftError::TooManyAccounts)) if again.is_some() => {
                 Some((again, t("errorMinecraftNoRoomToConnectAgain")))
             }
-            // The account to connect again has nothing to do with it.
+            // The account to connect again has nothing to do with it. An outage
+            // is no fault of either, and to another account its own words say it all.
             Err(ConnectError::Unfit(error))
-                if again.is_some() && !matches!(error, MinecraftError::OtherAccount) =>
+                if again.is_some()
+                    && !matches!(
+                        error,
+                        MinecraftError::OtherAccount
+                            | MinecraftError::NotApproved
+                            | MinecraftError::Failed(_)
+                    ) =>
             {
                 let error = op::words(error);
                 let text = t_with("minecraftNothingChanged", &[("error", &error)]);

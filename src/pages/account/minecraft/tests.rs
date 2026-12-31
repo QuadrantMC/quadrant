@@ -995,6 +995,12 @@ fn nothing_changed(why: &str) -> SharedString {
 }
 
 #[gpui::test]
+fn an_outage_is_not_blamed_on_the_account(cx: &mut TestAppContext) {
+    let said = t("errorServer");
+    sign_in_instead("outage", (503, json!({})), said, cx);
+}
+
+#[gpui::test]
 fn one_xbox_turns_away_doesnt_look_like_the_one_there(cx: &mut TestAppContext) {
     // Goes before the answer that there is for everybody else.
     stand_in().mock(|when, then| {
