@@ -125,11 +125,12 @@ impl PackNeeds {
         Ok(Self { mods })
     }
 
-    /// Whether a mod that is on brings what goes by this name in jars. The
-    /// projects of mods mostly have the same one.
-    pub(crate) fn is_brought(&self, slug: &str) -> bool {
+    /// Whether a mod that is on and none of `gone` brings what goes by this name
+    /// in jars. The projects of mods mostly have the same one.
+    pub(crate) fn is_brought(&self, slug: &str, gone: &[PackItem]) -> bool {
         let is_it = |id: &String| id.replace('_', "-") == slug.to_lowercase().replace('_', "-");
-        let mut on = self.mods.iter().filter(|it| it.is_on);
+        let on = self.mods.iter().filter(|it| it.is_on);
+        let mut on = on.filter(|it| !it.is_any_of(gone));
         on.any(|it| it.jar.brings.iter().any(is_it))
     }
 

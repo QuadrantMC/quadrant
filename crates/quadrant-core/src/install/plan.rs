@@ -537,6 +537,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn what_only_the_replaced_jar_brings_comes_along() {
+        let _guard = set_cache_dir();
+        let mut iris = names("sodium", "required");
+        iris.extend(names("menu", "optional"));
+        let _server = modrinth(&[
+            ("iris", json!(iris)),
+            ("sodium", needs("")),
+            ("menu", needs("")),
+        ])
+        .await;
+        let (_dir, mc_folder) = setup_mc_folder();
+        seed_pack(&mc_folder, vec![old_entry("iris")], &[]);
+        let pack = PackDir::open(&mc_folder, "alpha").unwrap();
+        let about = br#"{"id":"iris","provides":["sodium-slug","menu-slug"]}"#;
+        let jar = zip_of(&[("fabric.mod.json", about)]);
+        std::fs::write(pack.path().join("iris-old.jar"), jar).unwrap();
+
+        let settings = MemorySettings::default();
+        let plan = install(&pack, &settings, &[update("iris").await])
+            .await
+            .unwrap();
+
+        assert_eq!(
+            files(&plan),
+            [("sodium", "IRIS".into()), ("iris", String::new())]
+        );
+        assert!(plan.present.is_empty());
+        let optional: Vec<_> = plan.optional.iter().map(|it| it.id.as_str()).collect();
+        assert_eq!(optional, ["menu"]);
+        assert!(pack.path().join("sodium.jar").is_file());
+    }
+
+    #[tokio::test]
     async fn an_update_of_a_mod_that_is_off_brings_nothing_along() {
         let _guard = set_cache_dir();
         let _server = modrinth(&[("iris", needs("sodium")), ("sodium", needs(""))]).await;
