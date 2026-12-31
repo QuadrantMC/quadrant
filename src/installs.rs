@@ -10,7 +10,10 @@ use std::collections::HashMap;
 use gpui::{App, AppContext as _, Context, Entity, Global, SharedString};
 use quadrant_core::{
     events::{HostEvent, ModProgress, ModStage},
-    install::{FileChoice, ProjectRef},
+    install::{
+        FileChoice, ProjectRef,
+        plan::{InstallPlan, Wish},
+    },
     models::{InstalledMod, LocalModpack, ModSource, ModType},
     providers::Project,
 };
@@ -18,7 +21,7 @@ use quadrant_host::QuadrantHost;
 
 use crate::{
     events::HostEvents,
-    i18n::t,
+    i18n::{t, t_with},
     local_packs::LocalPacks,
     ops::{Ended, InFlight, Op},
     pages::{is_installing, is_pack},
@@ -38,6 +41,9 @@ pub struct InstallRequest {
     /// A content location a pack goes to instead, from the "Install to"
     /// picker. Never set for a mod.
     pub content_location: Option<String>,
+    /// Mods to install along with a mod into its modpack, beside the ones it
+    /// needs, which always come along.
+    pub extras: Vec<Wish>,
     /// Whether whoever asked for it with others tells the user how all went,
     /// so that nothing is said of each.
     pub one_of_many: bool,
@@ -58,6 +64,7 @@ impl InstallRequest {
             },
             modpack: Some(target.name.clone()),
             content_location: location.filter(|_| is_pack(item.mod_type)),
+            extras: Vec::new(),
             one_of_many: false,
         }
     }
@@ -68,6 +75,18 @@ impl InstallRequest {
             *record = None;
         }
         self
+    }
+
+    /// The mod and what is to come with it.
+    pub fn wishes(&self) -> anyhow::Result<Vec<Wish>> {
+        let project = ProjectRef {
+            provider: self.source.provider()?,
+            id: self.id.clone(),
+        };
+        let file = self.file.clone();
+        let mut wishes = vec![Wish { project, file }];
+        wishes.extend_from_slice(&self.extras);
+        Ok(wishes)
     }
 
     /// Whether it is of the newer file an update check found.
@@ -134,7 +153,8 @@ impl ModOp {
 type Place = (String, Option<String>);
 
 impl Op for ModOp {
-    type Done = ();
+    /// What a mod brought along, when it went into a modpack.
+    type Done = Option<InstallPlan>;
 
     /// Changes to one mod of one modpack wait for each other.
     fn waits_for(&self, running: &Self) -> bool {
@@ -145,9 +165,15 @@ impl Op for ModOp {
         self.modpack().is_some_and(|name| is_installing(name, cx))
     }
 
-    async fn perform(self, host: QuadrantHost) -> anyhow::Result<()> {
+    async fn perform(self, host: QuadrantHost) -> anyhow::Result<Option<InstallPlan>> {
         match self {
             Self::Install(request) => {
+                if let Some(modpack) = &request.modpack
+                    && request.mod_type == ModType::Mod
+                {
+                    let wishes = request.wishes()?;
+                    return host.install_with_needed(modpack, &wishes).await.map(Some);
+                }
                 let project = ProjectRef {
                     provider: request.source.provider()?,
                     id: request.id,
@@ -159,9 +185,9 @@ impl Op for ModOp {
                     request.modpack.as_deref(),
                     request.content_location.as_deref(),
                 )
-                .await
+                .await?;
             }
-            Self::Delete { modpack, id } => host.delete_mod(modpack, id).await,
+            Self::Delete { modpack, id } => host.delete_mod(modpack, id).await?,
             Self::Register {
                 modpack,
                 id,
@@ -169,28 +195,82 @@ impl Op for ModOp {
                 download_url,
             } => {
                 host.register_mod(InstalledMod::minimal(id, source, download_url), modpack)
-                    .await
+                    .await?;
             }
         }
+        Ok(None)
     }
 
-    fn ended(&self, result: &Result<(), SharedString>, cx: &mut App) {
+    fn ended(&self, result: &Result<Option<InstallPlan>, SharedString>, cx: &mut App) {
         LocalPacks::changed(cx);
         if matches!(self, Self::Install(request) if request.one_of_many) {
             return;
         }
         let (kind, text) = match result {
-            Ok(()) => {
+            Ok(brought) => {
                 let done = match self {
                     Self::Install(_) => "downloadSuccess",
                     Self::Delete { .. } => "modDeleted",
                     Self::Register { .. } => "modIdentified",
                 };
-                (SnackbarKind::Success, t(done))
+                match brought.as_ref().map(Brought::of) {
+                    Some(brought) => brought.message(),
+                    None => (SnackbarKind::Success, t(done)),
+                }
             }
             Err(error) => (SnackbarKind::Error, error.clone()),
         };
         snackbar::show(cx, kind, text);
+    }
+}
+
+/// What an install did besides what was asked for, by name.
+#[derive(Default)]
+struct Brought {
+    /// Each with the mod that needs it.
+    came: Vec<(String, String)>,
+    turned_on: Vec<String>,
+    missing: Vec<String>,
+}
+
+impl Brought {
+    fn of(plan: &InstallPlan) -> Self {
+        let came = plan.came_along().map(|file| {
+            let needer = file.needed_by.first().cloned().unwrap_or_default();
+            (file.details.name.clone(), needer)
+        });
+        Self {
+            came: came.collect(),
+            turned_on: plan.turned_on.iter().map(|it| it.name.clone()).collect(),
+            missing: plan.missing.iter().map(|it| it.name.clone()).collect(),
+        }
+    }
+
+    fn message(&self) -> (SnackbarKind, SharedString) {
+        let mut says = vec![t("downloadSuccess").to_string()];
+        let mut say = |key, values: &[(&str, &str)]| says.push(t_with(key, values).to_string());
+        match self.came.as_slice() {
+            [] => {}
+            [(name, needer)] => say("cameAlongOne", &[("name", name), ("needer", needer)]),
+            several => {
+                let names: Vec<_> = several.iter().map(|(name, _)| name.as_str()).collect();
+                say("cameAlong", &[("names", &names.join(", "))]);
+            }
+        }
+        if !self.turned_on.is_empty() {
+            say("turnedOnToo", &[("names", &self.turned_on.join(", "))]);
+        }
+        let mut kind = SnackbarKind::Success;
+        if !self.missing.is_empty() {
+            kind = SnackbarKind::Warning;
+            say("couldntComeAlong", &[("names", &self.missing.join(", "))]);
+        }
+        let sentences: Vec<_> = says.iter().map(|it| it.trim_end_matches('.')).collect();
+        let text = match sentences.as_slice() {
+            [only] => only.to_string(),
+            several => format!("{}.", several.join(". ")),
+        };
+        (kind, text.into())
     }
 }
 
@@ -267,6 +347,7 @@ impl Installs {
                 file: FileChoice::Exact(String::new()),
                 modpack: None,
                 content_location: None,
+                extras: Vec::new(),
                 one_of_many: false,
             });
             let progress = Progress {
@@ -327,6 +408,24 @@ mod tests {
     use gpui::{Empty, TestAppContext};
     use quadrant_core::{events, models::ModLoader};
 
+    #[test]
+    fn an_install_says_what_came_along() {
+        let mut brought = Brought::default();
+        let says = |brought: &Brought| brought.message().1.to_string();
+        assert_eq!(says(&brought), "Mod(s) installed successfully");
+        brought.came.push(("Sodium".into(), "Iris".into()));
+        assert_eq!(
+            says(&brought),
+            "Mod(s) installed successfully. Sodium was installed too, because Iris needs it."
+        );
+        brought.came.push(("Fabric API".into(), "Sodium".into()));
+        brought.missing.push("Lib".into());
+        let (kind, text) = brought.message();
+        assert_eq!(kind, SnackbarKind::Warning);
+        assert!(text.contains("Sodium, Fabric API"), "{text}");
+        assert!(text.contains("Lib"), "{text}");
+    }
+
     /// No provider has an Online mod, so installing it asks nothing and fails.
     fn install(id: &str, modpack: &str) -> ModOp {
         ModOp::Install(InstallRequest {
@@ -340,6 +439,7 @@ mod tests {
             },
             modpack: Some(modpack.into()),
             content_location: None,
+            extras: Vec::new(),
             one_of_many: false,
         })
     }
@@ -368,6 +468,7 @@ mod tests {
                 file: FileChoice::Exact("1".into()),
                 modpack: modpack.map(str::to_string),
                 content_location: location.map(str::to_string),
+                extras: Vec::new(),
                 one_of_many: false,
             })
         };

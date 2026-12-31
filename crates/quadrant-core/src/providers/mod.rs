@@ -7,17 +7,26 @@ use crate::{
     Result,
     error::ErrorCode,
     http,
-    models::{InstalledMod, ModLoader, ModSource, ModType, UniversalModFile},
+    models::{InstalledMod, ModLoader, ModSource, ModType},
 };
 
+mod changelog;
 mod curseforge;
 pub(crate) mod curseforge_fingerprint;
 mod files;
 mod modrinth;
 mod provider;
+mod related;
+mod release;
 
+pub use changelog::{Block, Changelog, changelog, changelogs_since};
 pub use files::{FilePage, FileQuery, ProjectFile, ReleaseType};
 pub use provider::Provider;
+pub use related::Related;
+pub use release::{
+    DependencyKind, FileDependency, FileTarget, Release, UpdateCheck, check_update, newer_release,
+    pick,
+};
 
 /// What is known of a mod, a resource pack or a shader pack: its provider's
 /// record, or what the manifest says of an installed one.
@@ -195,7 +204,7 @@ pub struct SearchCategory {
 pub struct IdentifiedMod {
     /// Installed mod metadata to persist if selected.
     pub installed_mod: InstalledMod,
-    /// File name of the local mod file.
+    /// What the local file is called while it is on.
     pub file_name: String,
 }
 
@@ -228,42 +237,6 @@ pub async fn get_versions() -> Result<Vec<MinecraftVersion>> {
         .into_iter()
         .filter(|version| version.version_type == "release" && !version.version.is_empty())
         .collect())
-}
-
-/// What an update check found.
-#[derive(Debug, Clone)]
-pub enum UpdateCheck {
-    UpToDate,
-    Available(UniversalModFile),
-    /// The newest file is one the author bars other apps from downloading.
-    Barred,
-}
-
-/// Whether the provider of `installed`, a modpack's entry, has another file
-/// for this version and loader than the one installed.
-pub async fn check_update(
-    installed: &InstalledMod,
-    minecraft_version: String,
-    mod_loader: ModLoader,
-) -> Result<UpdateCheck> {
-    let newest = installed
-        .source
-        .provider()?
-        .latest_file(
-            &installed.id,
-            minecraft_version,
-            mod_loader,
-            installed.content_type(),
-        )
-        .await?
-        .ok_or(ErrorCode::NoVersion)?;
-    Ok(if newest.is_barred() {
-        UpdateCheck::Barred
-    } else if newest.download_url == installed.download_url {
-        UpdateCheck::UpToDate
-    } else {
-        UpdateCheck::Available(newest)
-    })
 }
 
 /// What the providers know about a set of jars.
@@ -312,7 +285,9 @@ pub(crate) async fn identify_jars(
 /// A `.jar` in a pack folder that no manifest entry installs, with the hashes the
 /// providers identify files by.
 pub(crate) struct UnknownJar {
+    /// What it is called while it is on.
     pub file_name: String,
+    pub is_on: bool,
     pub size: u64,
     /// Whether the file is a jar by [`crate::jar::is_jar`].
     pub is_jar: bool,
@@ -326,41 +301,6 @@ mod tests {
     use crate::test_support::ProviderServer;
 
     use super::*;
-
-    #[tokio::test]
-    async fn an_update_is_another_file_than_the_one_installed() {
-        let server = ProviderServer::start().await;
-        server.mock(|when, then| {
-            when.path("/v2/project/AANobbMI/version")
-                .query_param("game_versions", "[\"1.20.1\"]")
-                .query_param("loaders", "[\"fabric\"]");
-            then.status(200).json_body(serde_json::json!([{
-                "project_id": "AANobbMI",
-                "date_published": "2026-01-01T00:00:00Z",
-                "files": [{
-                    "hashes": { "sha1": "1", "sha512": "2" },
-                    "url": "https://cdn.modrinth.com/new.jar",
-                    "filename": "new.jar",
-                    "primary": true,
-                    "size": 1
-                }]
-            }]));
-        });
-        let check = |source, url: &str| {
-            let installed = InstalledMod::minimal("AANobbMI".into(), source, url.into());
-            async move { check_update(&installed, "1.20.1".into(), ModLoader::Fabric).await }
-        };
-
-        let old = check(ModSource::Modrinth, "https://cdn.modrinth.com/old.jar").await;
-        let Ok(UpdateCheck::Available(file)) = old else {
-            panic!("{old:?}");
-        };
-        assert_eq!(file.file_name, "new.jar");
-        let new = check(ModSource::Modrinth, "https://cdn.modrinth.com/new.jar").await;
-        assert!(matches!(new, Ok(UpdateCheck::UpToDate)), "{new:?}");
-        let link = check(ModSource::Online, "https://cdn.modrinth.com/old.jar").await;
-        assert_eq!(link.unwrap_err().to_string(), "unsupportedDownload");
-    }
 
     #[test]
     fn an_installed_mod_is_found_by_its_id_or_by_its_slug_on_the_other_site() {
@@ -417,12 +357,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn modrinth_dependencies_refuse_an_id_that_leaves_the_project_path() {
+    async fn modrinth_files_refuse_an_id_that_leaves_the_project_path() {
         let server = ProviderServer::start().await;
         let any = server.mock(|_, then| {
             then.status(200).json_body(serde_json::json!({}));
         });
-        let result = Provider::Modrinth.dependencies("../../v2/search?x=").await;
+        let result = Provider::Modrinth
+            .release("AANobbMI", "../../v2/search?x=")
+            .await;
         assert!(result.is_err());
         any.assert_calls(0);
     }

@@ -62,6 +62,7 @@ fn local(name: &str, id: Option<&str>) -> Arc<LocalModpack> {
         last_synced: 0,
         modpack_id: id.map(Into::into),
         manifest_error: None,
+        mod_states: Vec::new(),
     })
 }
 

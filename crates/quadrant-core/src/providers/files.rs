@@ -49,8 +49,8 @@ pub struct FileQuery {
 
 /// A part of a project's files, the newest first.
 #[derive(Clone, Debug, PartialEq)]
-pub struct FilePage {
-    pub files: Vec<ProjectFile>,
+pub struct FilePage<File = ProjectFile> {
+    pub files: Vec<File>,
     /// The offset of the files after these, when there may be any.
     pub next: Option<u32>,
 }
@@ -58,9 +58,9 @@ pub struct FilePage {
 /// The files asked for at a time, the most CurseForge gives.
 pub(super) const FILES_PER_PAGE: u32 = 50;
 
-impl FilePage {
+impl<File> FilePage<File> {
     /// The page at `offset`, on which the provider listed `listed` files.
-    pub(super) fn new(files: Vec<ProjectFile>, offset: u32, listed: usize) -> Self {
+    pub(super) fn new(files: Vec<File>, offset: u32, listed: usize) -> Self {
         Self {
             files,
             next: (listed >= FILES_PER_PAGE as usize).then(|| offset + FILES_PER_PAGE),

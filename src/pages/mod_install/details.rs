@@ -9,7 +9,10 @@ use gpui::{
     prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{Icon, h_flex, v_flex};
-use quadrant_core::{models::ModSource, providers::Project};
+use quadrant_core::{
+    models::ModSource,
+    providers::{DependencyKind, FileQuery, Project},
+};
 
 use super::{InstallViewEvent, ModInstallView, OpenInstall, OpenedFrom};
 use crate::{
@@ -52,10 +55,13 @@ impl ModInstallView {
         let asked = id.clone();
         let task = Backend::global(cx).run(cx, move |_| async move {
             let provider = source.provider()?;
-            Ok(futures::join!(
+            let related = provider.related(&id, None, FileQuery::default());
+            let (owners, mut related) = futures::join!(
                 or_none("owners", provider.owners(&id)),
-                or_none("dependencies", provider.dependencies(&id)),
-            ))
+                or_none("dependencies", related),
+            );
+            related.retain(|it| it.kind != DependencyKind::Incompatible);
+            Ok((owners, related))
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -68,7 +74,7 @@ impl ModInstallView {
                         owners,
                         deps: deps
                             .into_iter()
-                            .map(|dep| ModCard::new(dep, Offer::Install))
+                            .map(|dep| ModCard::new(dep.project, Offer::Install))
                             .collect(),
                     }
                 }));
@@ -226,6 +232,8 @@ impl ModInstallView {
             })
     }
 
+    /// The mods it names, while it goes into no modpack that could have them or
+    /// lack them.
     pub(super) fn render_deps(
         &self,
         window_width: Pixels,
@@ -234,7 +242,7 @@ impl ModInstallView {
         let Loadable::Ready(Details { deps, .. }) = &self.details else {
             return None;
         };
-        if deps.is_empty() {
+        if deps.is_empty() || self.goes_into_pack(cx) {
             return None;
         }
         let on_press: OnCardPress<Self> = Rc::new(|this, press, card, _, cx| match press {

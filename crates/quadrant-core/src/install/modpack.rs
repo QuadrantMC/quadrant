@@ -10,6 +10,7 @@ use crate::{
     install::count_installed,
     models::{CloudLink, InstalledMod, InstalledModpack, ModSource, SyncInfo},
     modpacks::enrich::enrich_unnamed_mods,
+    on_off::find_file,
     pack_dir::{PackDir, validate_modpack_name, validate_new_modpack_name},
     ports::{EventSink, SettingsStore},
     providers::Provider,
@@ -18,15 +19,12 @@ use crate::{
 use anyhow::Context as _;
 use chrono::Utc;
 use futures::StreamExt;
-use std::{
-    collections::HashSet,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 mod folders;
 mod same_file;
 
-use folders::{FileSwap, NewPackFolder, StagingDir};
+use folders::{FileSwap, NewPackFolder, StagingDir, move_files_in};
 use same_file::keep_one_per_file;
 
 /// What installing a pack replaces.
@@ -61,17 +59,19 @@ pub fn replaced_by_install(
     let Some(cloud_id) = cloud_id else {
         return Ok(Replaced::AnotherPack);
     };
-    let synced = pack.sync_info().filter(|info| info.last_synced != 0);
-    // Old versions didn't record which cloud pack one was synced with.
-    let is_copy =
-        synced.is_some_and(|info| info.modpack_id.is_none_or(|linked| linked == cloud_id));
-    Ok(if !is_copy {
+    Ok(if !is_copy_of(&pack, cloud_id) {
         Replaced::AnotherPack
     } else if pack.changed_since_sync()? {
         Replaced::ChangedCopy
     } else {
         Replaced::OwnCopy
     })
+}
+
+fn is_copy_of(pack: &PackDir, cloud_id: &str) -> bool {
+    let synced = pack.sync_info().filter(|info| info.last_synced != 0);
+    // Old versions didn't record which cloud pack one was synced with.
+    synced.is_some_and(|info| info.modpack_id.is_none_or(|linked| linked == cloud_id))
 }
 
 /// [`validate_new_modpack_name`] unless a pack folder has exactly this name,
@@ -108,8 +108,10 @@ pub enum CloudInstall {
 ///
 /// Whatever pack had the name is replaced, so its Quadrant Sync link goes too:
 /// the next sync would push the new contents over the cloud copy of the old
-/// pack. A failed install leaves an existing pack and its link alone, and
-/// removes the folder it made for a new one.
+/// pack. What was turned off or decided about its mods goes with it, except
+/// when the new contents come from its own cloud copy. A failed install leaves
+/// an existing pack and its link alone, and removes the folder it made for a
+/// new one.
 ///
 /// Progress is emitted through [`HostEvent::ModpackDownloadProgress`].
 pub async fn install_modpack(
@@ -260,26 +262,20 @@ async fn install_files(
             return Ok(CloudInstall::HeldBack);
         }
     }
-    // Only files the manifest tracks now go, and the plan is made before
-    // anything moves. Entries from an older URL policy still name their jar.
-    let expected_lowercase: HashSet<_> = expected_file_names
-        .iter()
-        .map(|name| name.to_lowercase())
-        .collect();
-    let obsolete_files: Vec<_> = current_mod_config
-        .iter()
-        .flat_map(|old| &old.mods)
-        .filter_map(|old_mod| crate::download::download_file_name(&old_mod.download_url))
-        .filter(|old_name| !expected_lowercase.contains(&old_name.to_lowercase()))
-        .collect();
-
-    let downloads = std::fs::read_dir(&staging.0)?.collect::<std::io::Result<Vec<_>>>()?;
+    let old_mods = current_mod_config.map_or_else(Vec::new, |old| old.mods);
+    let is_own_copy = source.is_some_and(|source| is_copy_of(&pack, &source.link.modpack_id));
     let mut files = FileSwap::new(&modpack_folder, &staging)?;
-    for download in downloads {
-        files.place(&download.path(), &download.file_name())?;
-    }
-    for old_name in obsolete_files {
-        files.remove(old_name.as_ref())?;
+    move_files_in(
+        &mut files,
+        &staging.0,
+        &modpack_folder,
+        &old_mods,
+        &mod_config.mods,
+        &expected_file_names,
+        is_own_copy,
+    )?;
+    if is_own_copy {
+        pack.carry_rules(&lock, &old_mods, &mod_config.mods)?;
     }
 
     // The link goes just before the manifest it belongs to, and stays with one
@@ -294,6 +290,9 @@ async fn install_files(
         return Err(error);
     }
     files.finished = true;
+    if !is_own_copy && let Err(error) = pack.forget_rules(&lock) {
+        log::warn!("Couldn't forget what was decided about the old mods: {error}");
+    }
     if let Some(folder) = &mut new_folder {
         folder.installed = true;
     }
@@ -338,7 +337,6 @@ async fn download_missing_files(
     let total_mods = mods.len() as u64;
     let mut downloads = Vec::new();
     for (index, (mod_, file_name)) in mods.iter_mut().zip(file_names).enumerate() {
-        let final_path = modpack_folder.join(file_name);
         // A version may keep its filename while changing its download URL.
         // Reuse only a file recorded as the same download in the old manifest.
         let same_download = old_mod_config.is_some_and(|old| {
@@ -348,8 +346,11 @@ async fn download_missing_files(
                     && old_mod.download_url == mod_.download_url
             })
         });
-        if same_download && final_path.is_file() {
-            let local_hash = tokio::task::spawn_blocking(move || hash_file(&final_path))
+        if same_download
+            && let Some(there) = find_file(modpack_folder, file_name)
+            && there.path.is_file()
+        {
+            let local_hash = tokio::task::spawn_blocking(move || hash_file(&there.path))
                 .await??
                 .sha512;
             match &mod_.sha512 {
@@ -413,6 +414,7 @@ mod tests {
         modpacks::{
             edit::{create_modpack, set_modpack_sync_date},
             get_modpack, get_modpacks,
+            items::{PackItem, RulesChange, set_rules},
         },
         pack_dir::SYNC_INFO,
         settings,
@@ -1470,5 +1472,136 @@ mod tests {
             CloudInstall::Same,
             "nothing here is unsynced by now"
         );
+    }
+
+    fn jars_of(mc_folder: &Path) -> Vec<String> {
+        let mut names: Vec<_> = std::fs::read_dir(modpack_path(mc_folder, "pack"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.contains(".jar"))
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// A pack called "pack" with a mod that is off, one that will get another
+    /// file while it is off, and one that is on. The first is locked.
+    async fn pack_with_mods_off(mc_folder: &Path, server: &MockServer) -> PackDir {
+        for name in ["kept", "old", "new", "on"] {
+            server.mock(|when, then| {
+                when.method(GET).path(format!("/{name}.jar"));
+                then.status(200).body(name);
+            });
+        }
+        install_cloud_copy(mc_folder, "1.21.1", &CollectingEvents::default())
+            .await
+            .unwrap();
+        let pack = PackDir::open(mc_folder, "pack").unwrap();
+        let at = |id: &str, file: &str| online_mod(id, server.url(format!("/{file}.jar")));
+        let mods = vec![at("kept", "kept"), at("changed", "old"), at("on", "on")];
+        pack.edit(|manifest| {
+            manifest.mods = mods.clone();
+            Ok(())
+        })
+        .unwrap();
+        for (name, contents) in [
+            ("kept.jar.disabled", "kept"),
+            ("old.jar.disabled", "old"),
+            ("on.jar", "on"),
+            ("mine.jar.disabled", "mine"),
+        ] {
+            std::fs::write(pack.path().join(name), contents).unwrap();
+        }
+        let lock = RulesChange {
+            locked: Some(true),
+            ..RulesChange::default()
+        };
+        set_rules(&pack, &[PackItem::of(&mods[0])], lock).unwrap();
+        pack
+    }
+
+    fn with_the_new_file(server: &MockServer) -> InstalledModpack {
+        let at = |id: &str, file: &str| online_mod(id, server.url(format!("/{file}.jar")));
+        InstalledModpack {
+            name: "pack".to_string(),
+            ..incoming(vec![
+                at("kept", "kept"),
+                at("changed", "new"),
+                at("on", "on"),
+            ])
+        }
+    }
+
+    #[tokio::test]
+    async fn the_packs_own_cloud_copy_leaves_off_what_is_off() {
+        let server = MockServer::start();
+        let (_dir, mc_folder) = setup_mc_folder();
+        let pack = pack_with_mods_off(&mc_folder, &server).await;
+        let link = CloudLink {
+            modpack_id: "cloud".to_string(),
+            synced_at: chrono::DateTime::from_timestamp(1_700_000_100, 0).unwrap(),
+        };
+
+        install_synced_modpack(
+            &mc_folder,
+            with_the_new_file(&server),
+            &link,
+            &MemorySettings::default(),
+            &CollectingEvents::default(),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(
+            jars_of(&mc_folder),
+            [
+                "kept.jar.disabled",
+                "mine.jar.disabled",
+                "new.jar.disabled",
+                "on.jar"
+            ]
+        );
+        assert_eq!(pack.rules().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn another_pack_in_its_place_is_all_on() {
+        let server = MockServer::start();
+        let (_dir, mc_folder) = setup_mc_folder();
+        let pack = pack_with_mods_off(&mc_folder, &server).await;
+
+        install_modpack(
+            &mc_folder,
+            with_the_new_file(&server),
+            &MemorySettings::default(),
+            &CollectingEvents::default(),
+        )
+        .await
+        .unwrap();
+
+        // The file nobody listed isn't the old pack's to take along.
+        assert_eq!(
+            jars_of(&mc_folder),
+            ["kept.jar", "mine.jar.disabled", "new.jar", "on.jar"]
+        );
+        assert!(pack.rules().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_install_that_fails_at_the_end_turns_nothing_on() {
+        let server = MockServer::start();
+        let (_dir, mc_folder) = setup_mc_folder();
+        let pack = pack_with_mods_off(&mc_folder, &server).await;
+        let before = jars_of(&mc_folder);
+        // The new file has a folder in its place that can't be moved away.
+        std::fs::create_dir(pack.path().join("new.jar")).unwrap();
+
+        let (settings, events) = (MemorySettings::default(), CollectingEvents::default());
+        let installed = install_modpack(&mc_folder, with_the_new_file(&server), &settings, &events);
+        assert!(installed.await.is_err());
+
+        std::fs::remove_dir(pack.path().join("new.jar")).unwrap();
+        assert_eq!(jars_of(&mc_folder), before);
+        assert_eq!(pack.rules().len(), 1);
     }
 }

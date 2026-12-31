@@ -10,7 +10,7 @@ use gpui::{
 use gpui_component::{Icon, h_flex, v_flex};
 use quadrant_core::{
     models::{LocalModpack, ModLoader, ModType, stated_version},
-    providers::{FileQuery, ProjectFile, ReleaseType},
+    providers::{FileQuery, ProjectFile},
 };
 
 use super::ModInstallView;
@@ -19,7 +19,10 @@ use crate::{
     backend::Backend,
     i18n::{compact_count, describe, t, t_with},
     loadable::Loadable,
-    pages::installed_content::model::{format_date, format_size},
+    pages::{
+        installed_content::model::{format_date, format_size},
+        mod_ui,
+    },
     snackbar::{self, SnackbarKind},
     theme::{self, Colors, Tone},
     widgets,
@@ -151,6 +154,12 @@ impl ModInstallView {
             });
         })
         .detach();
+        cx.notify();
+    }
+
+    fn pick_file(&mut self, file: Option<Arc<ProjectFile>>, cx: &mut Context<Self>) {
+        self.files.pick(file);
+        self.plan_again(cx);
         cx.notify();
     }
 
@@ -290,11 +299,6 @@ impl ModInstallView {
             .files
             .picked()
             .is_some_and(|picked| picked.id == file.id);
-        let release = match file.release_type {
-            ReleaseType::Release => None,
-            ReleaseType::Beta => Some("releaseBeta"),
-            ReleaseType::Alpha => Some("releaseAlpha"),
-        };
         let loaders = file.loaders.iter().map(ToString::to_string);
         let made_for: Vec<String> = loaders.chain(file.minecraft_versions.clone()).collect();
         let facts = [
@@ -337,15 +341,10 @@ impl ModInstallView {
                                     .font_weight(FontWeight::EXTRA_BOLD)
                                     .child(file.name.clone()),
                             )
-                            .children(release.map(|key| {
-                                widgets::badge(
-                                    t(key),
-                                    None,
-                                    p.curseforge_pill_fill,
-                                    p.curseforge_pill_text,
-                                )
-                                .flex_none()
-                            })),
+                            .children(
+                                mod_ui::release_badge(file.release_type)
+                                    .map(|badge| badge.flex_none()),
+                            ),
                     )
                     .children([file.file_name.clone(), made_for.join(", ")].map(|line| {
                         div()
@@ -388,8 +387,7 @@ impl ModInstallView {
         row.cursor_pointer()
             .on_click(cx.listener(move |this, _, _, cx| {
                 // Pressed again, it goes back to the newest.
-                this.files.pick((!picked).then(|| file.clone()));
-                cx.notify();
+                this.pick_file((!picked).then(|| file.clone()), cx);
             }))
             .into_any_element()
     }
@@ -406,8 +404,7 @@ impl ModInstallView {
         )
         .tooltip(t("useNewestFile"))
         .on_click(cx.listener(|this, _, _, cx| {
-            this.files.pick(None);
-            cx.notify();
+            this.pick_file(None, cx);
         }));
         Some(
             h_flex()

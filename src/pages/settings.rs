@@ -84,6 +84,7 @@ toggles! {
     SyncSettings { setting: SYNC_SETTINGS, label: t("quadrantSettingsSync") },
     StreamerMode { setting: STREAMER_MODE, label: t("streamerMode") },
     ShowUnupgradeableMods { setting: SHOW_UNUPGRADEABLE_MODS, label: t("showUnupgradeableMods") },
+    ModPrereleases { setting: MOD_PRERELEASES, label: t("modPrereleases") },
     PrismLauncher { setting: PRISM_LAUNCHER, label: t("prismLauncher") },
     ExperimentalFeatures { setting: EXPERIMENTAL_FEATURES, label: t("experimentalFeatures") },
     DevMode { setting: DEV_MODE, label: t("devMode") },

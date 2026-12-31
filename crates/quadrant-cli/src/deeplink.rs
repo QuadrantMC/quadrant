@@ -58,6 +58,7 @@ pub async fn open(link: OpenArgs, ctx: &Ctx) -> Result<Report> {
                     file_id,
                     location: None,
                     with_deps: false,
+                    dry_run: false,
                 },
             )
             .await

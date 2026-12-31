@@ -20,7 +20,7 @@ use crate::{
     i18n::{describe, t, t_count},
     installs::{InstallRequest, ModOp},
     local_packs::LocalPacks,
-    ops::{InFlight, Op as _},
+    ops::{InFlight, Op},
     snackbar::{self, SnackbarKind},
     theme,
     widgets::{self, Glow},
@@ -273,10 +273,10 @@ fn go_on(queue: &Rc<RefCell<Queue>>, cx: &mut App) {
             continue;
         }
         let after = queue.clone();
-        let ended = move |result: &Result<(), SharedString>, cx: &mut App| {
+        let ended = move |result: &Result<<ModOp as Op>::Done, SharedString>, cx: &mut App| {
             let mut queue = after.borrow_mut();
             queue.running -= 1;
-            queue.note(name, result.clone());
+            queue.note(name, result.as_ref().map(|_| ()).map_err(Clone::clone));
             drop(queue);
             go_on(&after, cx);
         };
@@ -323,6 +323,7 @@ mod tests {
                 }),
                 modpack: Some("Alpha".into()),
                 content_location: None,
+                extras: Vec::new(),
                 one_of_many: false,
             },
         };

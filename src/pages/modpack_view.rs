@@ -714,6 +714,7 @@ fn update_request(card: &ModCard, file: &UniversalModFile, modpack: &str) -> Ins
         file: FileChoice::Resolved(file.clone()),
         modpack: Some(modpack.into()),
         content_location: None,
+        extras: Vec::new(),
         one_of_many: false,
     }
 }
@@ -987,7 +988,12 @@ mod tests {
     /// Ends `op` as if it had gone well.
     fn end(op: ModOp, cx: &mut gpui::VisualTestContext) {
         cx.update(|_, cx| {
-            InFlight::<ModOp>::global(cx).update(cx, |_, cx| cx.emit(Ended { op, result: Ok(()) }));
+            InFlight::<ModOp>::global(cx).update(cx, |_, cx| {
+                cx.emit(Ended {
+                    op,
+                    result: Ok(None),
+                })
+            });
         });
         cx.run_until_parked();
     }
@@ -1007,6 +1013,7 @@ mod tests {
             }),
             modpack: Some("Alpha".into()),
             content_location: None,
+            extras: Vec::new(),
             one_of_many: false,
         })
     }

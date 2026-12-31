@@ -935,6 +935,7 @@ mod tests {
             blocker,
             matches,
             barred_on: Vec::new(),
+            is_off: false,
         }
     }
 

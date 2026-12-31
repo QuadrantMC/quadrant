@@ -17,6 +17,7 @@ pub mod minecraft;
 mod modpacks;
 mod mods;
 mod notifications;
+mod pack_mods;
 mod pack_pushes;
 mod pack_updates;
 mod prism;
@@ -52,6 +53,7 @@ use tokio::sync::broadcast;
 use uuid::Uuid;
 
 pub use keyring::KeyringSecretStore;
+pub use pack_mods::{CheckedMod, UpdateOffer};
 pub use quadrant_core::error::{ErrorCode, user_facing};
 
 use config_store::ConfigStore;

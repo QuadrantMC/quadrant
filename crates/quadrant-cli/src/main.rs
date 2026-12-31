@@ -1,5 +1,6 @@
 mod account;
 mod args;
+mod changelog;
 mod config;
 mod content;
 mod deeplink;
@@ -17,9 +18,11 @@ mod modpack;
 mod mods;
 mod notifications;
 mod output;
+mod pack_mods;
 mod prism;
 mod settings;
 mod sync;
+mod updates;
 mod uploads;
 
 use std::{path::PathBuf, process::ExitCode};

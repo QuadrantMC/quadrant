@@ -56,16 +56,16 @@ quadrantmc modpack edit NAME [--rename NEW] [--version V] [--loader L]
 quadrantmc modpack delete NAME [--yes]
 quadrantmc modpack apply NAME
 quadrantmc modpack clear
-quadrantmc modpack export NAME [-o PATH] [--yes]
+quadrantmc modpack export NAME [-o PATH] [--with-off] [--yes]
 quadrantmc modpack updates NAME [--apply]
 quadrantmc modpack identify NAME
 quadrantmc modpack register NAME --id ID --source modrinth --download-url URL
-quadrantmc modpack share NAME
+quadrantmc modpack share NAME [--with-off]
 quadrantmc modpack import CODE_OR_LINK [--name NAME] [--yes]
 quadrantmc modpack folder [--open]
 ```
 
-`list` orders modpacks as the app does: the applied one first, then the most recently synced, then by name. `create` defaults to the latest release. `clear` applies the empty `free` modpack, as the app's "Stop using" button does. `export` writes `./NAME.quadrantExport.zip` unless `-o` says otherwise, and asks before overwriting a file that is already there. `updates` lists the mods with another file to install, and beside them the links and the uploaded files, which nobody can check. With the setting `showUnupgradeableMods` on it lists every mod. It names every mod it couldn't look up or check, and exits with status 1 when there was one, after `--apply` has installed the updates it did find. `identify` matches files the modpack doesn't track and prints a `register` command for each candidate. `delete` asks first, and without a terminal to ask on it needs `--yes`. So does `import` when a local modpack already has the name it installs under, since installing over it deletes the files of its mods the imported copy lacks.
+`list` orders modpacks as the app does: the applied one first, then the most recently synced, then by name. `create` defaults to the latest release. `clear` applies the empty `free` modpack, as the app's "Stop using" button does. `export` writes `./NAME.quadrantExport.zip` unless `-o` says otherwise, and asks before overwriting a file that is already there. `export` and `share` leave out the mods that are turned off unless `--with-off` is passed. They stay off in an archive, while a share code has them turned on. `updates` lists the mods with a newer file for the modpack's version and loader, and beside them the links and the uploaded files, which nobody can check. With the setting `showUnupgradeableMods` on it lists every mod, also the locked ones. A file older than the installed one is never an update, and neither is anything while the provider no longer knows the installed file. `--apply` installs all of them, with the mods the new files need. `updates` names every mod it couldn't check, and exits with status 1 when there was one, after `--apply` has installed the updates it did find. `show` says of each mod whether it is off, locked, or has its own choice about prereleases. `identify` matches files the modpack doesn't track and prints a `register` command for each candidate. `delete` asks first, and without a terminal to ask on it needs `--yes`. So does `import` when a local modpack already has the name it installs under, since installing over it deletes the files of its mods the imported copy lacks.
 
 ### Mods and packs
 
@@ -74,23 +74,37 @@ quadrantmc mod search [QUERY] [--source cf|mr]... [--type mod|resourcepack|shade
                       [--version V] [--loader L] [--category C]... [--open-source]
                       [--sort relevance|downloads|name|updated] [--offset N] [--limit N] [--modpack NAME]
 quadrantmc mod info ID --source S
-quadrantmc mod deps ID --source S
+quadrantmc mod deps ID --source S [--version V] [--loader L] [--file-id F]
 quadrantmc mod owners ID --source S
 quadrantmc mod files ID --source S [--version V] [--loader L] [--offset N]
 quadrantmc mod install ID --source S [--modpack NAME] [--version V] [--loader L]
-                      [--file-id F] [--location LOC] [--with-deps]
-quadrantmc mod remove MODPACK ID
-quadrantmc mod update MODPACK ID
+                      [--file-id F] [--location LOC] [--with-deps] [--dry-run]
+quadrantmc mod changelog ID --source S [--file-id F]
+quadrantmc mod changelog ID --modpack MODPACK [--file-id F]
+quadrantmc mod update MODPACK ID...
+quadrantmc mod remove MODPACK ID... [--with-dependents]
+quadrantmc mod off MODPACK ID... [--with-dependents]
+quadrantmc mod on MODPACK ID... [--with-deps]
+quadrantmc mod needs MODPACK ID...
+quadrantmc mod lock MODPACK ID...
+quadrantmc mod unlock MODPACK ID...
+quadrantmc mod prereleases MODPACK default|always|never ID...
 quadrantmc mod categories [--source S] [--type T]
 ```
 
 `search` queries the providers enabled in settings, or only the ones named with `--source`. Results merge the way the search page merges them. A mod both providers found is one result: the row names the one the setting `preferredProvider` picks, and ends in `also` with the other's id. Relevance interleaves each provider's ranking; the other sorts sort the union. A category only one provider has limits the search to that provider, `--open-source` limits it to Modrinth, and a loader only Modrinth supports does the same. `--modpack` makes that modpack's version and loader the defaults.
 
-`files` lists a mod's files, the newest first and up to 50 at a time, with the ids `install --file-id` takes.
+`files` lists a mod's files, the newest first and up to 50 at a time, with the ids `install --file-id` takes. A beta or an alpha is marked. `deps` lists what a file, the newest unless you say otherwise, needs, goes well with and doesn't work with.
 
-`install` fills in what the install page would, but takes the mod from `--source` and nowhere else, whatever `preferredProvider` says. A mod goes into `--modpack`, else the last used modpack, the applied one, or the first. `--version` and `--loader` win; otherwise the install targets the modpack's own version and loader, and only a pack installed outside a modpack falls back to the last used ones or the latest release. The target prints on stderr before the download starts. Resource and shader packs go to the Minecraft folder plus any Prism instance linked to the named modpack, unless `--location` names a location from `content list`. Choices named on the command line are remembered for the next install, as the install page's pickers remember them. `--with-deps` also installs the dependencies not already in the modpack; the app never installs them on its own. Modrinth's dependency list includes optional dependencies, so it can pull in mods the mod doesn't require. A dependency that fails to install doesn't stop the others; the command names it and exits with status 1 at the end.
+`install` fills in what the install page would, but takes the mod from `--source` and nowhere else, whatever `preferredProvider` says. A mod goes into `--modpack`, else the last used modpack, the applied one, or the first. `--version` and `--loader` win; otherwise the install targets the modpack's own version and loader, and only a pack installed outside a modpack falls back to the last used ones or the latest release. The target prints on stderr before the download starts. Resource and shader packs go to the Minecraft folder plus any Prism instance linked to the named modpack, unless `--location` names a location from `content list`. Choices named on the command line are remembered for the next install, as the install page's pickers remember them. `--with-deps` also installs what the mod's file needs, and what that needs in turn, as far as the modpack doesn't have it from either provider. What the modpack has turned off is turned on. Mods that are only suggested stay out, and mods that don't work together are named. A needed mod that can't be had doesn't stop the others; the command names it and exits with status 1 at the end. `--dry-run` says all of this and installs nothing.
 
-Every `ID` is a project id or, on Modrinth, a slug. `remove` and `update` find a mod by either one, whichever it was installed by.
+The newest file is the newest release for the version and loader. Betas and alphas count too while the setting `modPrereleases` is on, or while there is no release at all. `prereleases` decides it for single mods of a modpack, and `lock` keeps updates of a mod from being offered at all. Both only count on this computer.
+
+`off` keeps a mod's file under a name that ends in `.disabled`, which the game doesn't load. It only counts on this computer, and Sync keeps the mod for the others. An update of a mod that is off stays off. `off` and `remove` name the mods that need what goes, and with `--with-dependents` include them; `on` does the same with what is needed. `needs` only looks. All of these read the jars, so they also know mods from links and uploads. A modpack that is being played can't be changed this way.
+
+`changelog` prints what a file changes, or with `--modpack` everything between the file the modpack has and the one it can be updated to.
+
+Every `ID` is a project id or, on Modrinth, a slug. Commands that take a `MODPACK` find a mod by either one, whichever it was installed by. `on`, `off`, `needs` and `remove` also take the name of a jar the modpack doesn't track, as `uploads unknown` lists it.
 
 Loaders: `fabric`, `forge`, `neoforge`, `quilt`, `liteloader`, `babric`, `bta-babric`, `java-agent`, `legacy-fabric`, `modloader`, `nilloader`, `ornithe`, `rift`. Sources: `curseforge` (`cf`) and `modrinth` (`mr`).
 

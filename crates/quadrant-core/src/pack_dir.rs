@@ -1,5 +1,6 @@
-//! A modpack's folder, and the only code that reads or writes the two files
-//! Quadrant keeps in it: the manifest and the link to its cloud copy.
+//! A modpack's folder, and the only code that reads or writes the three files
+//! Quadrant keeps in it: the manifest, the link to its cloud copy and the
+//! [`rules`] for single mods, which stay on this computer.
 
 use crate::{
     Result,
@@ -18,9 +19,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const MANIFEST: &str = "modConfigV2.json";
+pub(crate) mod rules;
+
+pub use rules::ModRules;
+
+pub(crate) const MANIFEST: &str = "modConfigV2.json";
 /// The manifest of packs last saved before `modConfigV2.json`.
-const LEGACY_MANIFEST: &str = "modConfig.json";
+pub(crate) const LEGACY_MANIFEST: &str = "modConfig.json";
 pub(crate) const SYNC_INFO: &str = "quadrantSync.json";
 
 /// Held for every change to a pack, so that no change starts from a state
@@ -224,19 +229,21 @@ impl PackDir {
     ) -> Result<()> {
         let folder = self.path();
         let replaces_legacy = self.has_legacy_manifest();
-        write_file_atomically(
-            folder.join(MANIFEST),
-            serde_json::to_string_pretty(&InstalledModpack {
-                mod_config_version: "2".to_string(),
-                quadrant_version: quadrant_version(),
-                name: self.name.clone(),
-                ..manifest
-            })?,
-        )?;
+        write_file_atomically(folder.join(MANIFEST), self.manifest_text(manifest)?)?;
         if replaces_legacy {
             let _ = std::fs::remove_file(folder.join(LEGACY_MANIFEST));
         }
         Ok(())
+    }
+
+    /// What the file of a manifest holds.
+    pub(crate) fn manifest_text(&self, manifest: InstalledModpack) -> Result<String> {
+        Ok(serde_json::to_string_pretty(&InstalledModpack {
+            mod_config_version: "2".to_string(),
+            quadrant_version: quadrant_version(),
+            name: self.name.clone(),
+            ..manifest
+        })?)
     }
 
     /// When the pack was last synced and with which cloud pack. Nothing else

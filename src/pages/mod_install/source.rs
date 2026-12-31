@@ -70,6 +70,7 @@ impl ModInstallView {
         // Both are of the provider that was left.
         self.file_id = None;
         self.files.pick(None);
+        self.needed.forget_extras();
         self.details = Loadable::Loading;
         self.load_details(cx);
         if matches!(self.pickers, Loadable::Ready(()))
@@ -77,7 +78,7 @@ impl ModInstallView {
         {
             self.offer_loaders(loader, window, cx);
         }
-        self.list_files(cx);
+        self.target_changed(cx);
         cx.notify();
     }
 

@@ -29,6 +29,10 @@ pub enum ErrorCode {
     InvalidModpackName,
     ModAlreadyRegistered,
     ModMissing,
+    /// The modpack lists the mod, but its file is gone.
+    ModFileMissing,
+    /// A mod's file is there on and off, so neither can take the other's name.
+    ModFileTwice,
     ContentMissing,
     FileAccess,
     FileInUse,
@@ -77,7 +81,7 @@ pub enum ErrorCode {
 }
 
 impl ErrorCode {
-    pub const ALL: [ErrorCode; 65] = [
+    pub const ALL: [ErrorCode; 67] = [
         Self::ThirdPartyDownloadDisabled,
         Self::DownloadRefused,
         Self::InvalidRequest,
@@ -99,6 +103,8 @@ impl ErrorCode {
         Self::InvalidModpackName,
         Self::ModAlreadyRegistered,
         Self::ModMissing,
+        Self::ModFileMissing,
+        Self::ModFileTwice,
         Self::ContentMissing,
         Self::FileAccess,
         Self::FileInUse,
@@ -168,6 +174,8 @@ impl ErrorCode {
             Self::InvalidModpackName => "errorInvalidModpackName",
             Self::ModAlreadyRegistered => "errorModAlreadyRegistered",
             Self::ModMissing => "errorModMissing",
+            Self::ModFileMissing => "errorModFileMissing",
+            Self::ModFileTwice => "errorModFileTwice",
             Self::ContentMissing => "errorContentMissing",
             Self::FileAccess => "errorFileAccess",
             Self::FileInUse => "errorFileInUse",
