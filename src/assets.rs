@@ -49,6 +49,12 @@ md_icons! {
     Settings => "settings",
     Share => "share",
     Sync => "sync",
+    // Resource packs, and what was recently deleted
+    Lock => "lock",
+    LockOpen => "lock-open",
+    PowerSettingsNew => "power-settings-new",
+    Image => "image",
+    Public => "public",
     // Search and mod pages
     ArrowForward => "arrow-forward",
     ChevronLeft => "chevron-left",
@@ -87,7 +93,6 @@ md_icons! {
     PlayArrow => "play-arrow",
     #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
     Stop => "stop",
-    #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
     Build => "build",
     // Title bar
     MarkEmailRead => "mark-email-read",
