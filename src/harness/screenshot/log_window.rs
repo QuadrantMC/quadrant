@@ -22,6 +22,8 @@ use crate::{
     prefs::Prefs,
 };
 
+const OLDER: &str = "2026-12-30-1.log";
+
 pub async fn window(stage: &Stage, camera: &Camera) -> Result<()> {
     // It would show on the user's desktop.
     if !in_private_session() {
@@ -63,7 +65,7 @@ pub async fn window(stage: &Stage, camera: &Camera) -> Result<()> {
         ("light", "light", 100, Locale::English, None),
         ("uk", "dark", 100, Locale::Ukrainian, None),
         ("tr", "dark", 100, Locale::Turkish, None),
-        ("large", "dark", 150, Locale::English, None),
+        ("large", "dark", 200, Locale::English, None),
         ("odd-font", "dark", 100, Locale::English, Some(ODD_FONT)),
     ];
     for (name, theme, ui_scale, locale, font) in looks {
@@ -79,12 +81,25 @@ pub async fn window(stage: &Stage, camera: &Camera) -> Result<()> {
         camera
             .take(&beside, &format!("log-window/{name}.png"))
             .await?;
-        beside.resize(MIN_SIZE)?;
+        beside.resize(MIN_SIZE.map(|side| side * (ui_scale as f32 / 100.)))?;
         camera
             .take(&beside, &format!("log-window/smallest-{name}.png"))
             .await?;
         beside.resize(size(px(960.), px(600.)))?;
     }
+    // An older log in a window whose title bar the OS draws.
+    let native = Prefs {
+        native_decorations: true,
+        ..base.clone()
+    };
+    apply(stage, native)?;
+    // Until it knows its size again, which the next one has.
+    stage.timer(Duration::from_millis(500)).await;
+    beside.update(|window, _| window.remove_window())?;
+    stage.timer(Duration::from_millis(500)).await;
+    stage.update(|_, cx| log_window::open_run(id.clone(), OLDER.into(), cx))?;
+    let (beside, _) = open(stage, &id).await?;
+    camera.take(&beside, "log-window/native.png").await?;
     apply(stage, base)?;
     // Which closes it.
     let host_id = id.clone();

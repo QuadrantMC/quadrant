@@ -113,13 +113,18 @@ pub fn is_any(cx: &App) -> bool {
 }
 
 /// How large a window is at first and at the least: more with a larger UI, so
-/// that there is room for lines, but no more than the screen has.
+/// that there is room for lines, but no more than the screen has. At first some
+/// of the screen stays free.
 fn sizes(cx: &App) -> (Size<Pixels>, Size<Pixels>) {
     let scale = (Prefs::global(cx).ui_scale as f32 / 100.).max(1.);
-    let least = MIN_SIZE.map(|side| side * scale);
-    let screen = cx.primary_display().map(|screen| screen.bounds().size);
-    let least = screen.map_or(least, |screen| least.min(&screen).max(&MIN_SIZE));
-    (SIZE.max(&least), least)
+    let (mut first, mut least) = [SIZE, MIN_SIZE]
+        .map(|size| size.map(|side| side * scale))
+        .into();
+    if let Some(screen) = cx.primary_display().map(|screen| screen.bounds().size) {
+        least = least.min(&screen).max(&MIN_SIZE);
+        first = first.min(&screen.map(|side| side * 0.8));
+    }
+    (first.max(&least), least)
 }
 
 fn open_new(id: String, run: Option<String>, cx: &mut App) {

@@ -361,7 +361,9 @@ fn a_larger_ui_has_a_larger_window(cx: &mut TestAppContext) {
     assert_eq!(sizes_at(80, &mut desk), (SIZE, MIN_SIZE));
     assert_eq!(sizes_at(100, &mut desk), (SIZE, MIN_SIZE));
     let (size, least) = sizes_at(150, &mut desk);
-    assert_eq!((size, least), (SIZE, MIN_SIZE.map(|side| side * 1.5)));
+    assert_eq!(least, MIN_SIZE.map(|side| side * 1.5));
+    // The screen is 1920 by 1080.
+    assert_eq!(size, gpui::size(px(1440.), px(864.)));
     let mut log = desk.open();
     let bounds = log.update(|window, _| window.window_bounds().get_bounds());
     assert_eq!(bounds.size, least, "it was smaller when it was closed");
