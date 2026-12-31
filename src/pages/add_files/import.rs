@@ -98,7 +98,7 @@ impl Source {
     fn name(&self) -> &str {
         match self {
             Self::Modpack(pack) => &pack.name,
-            Self::Instance(file) => file.name.trim_end_matches(".zip"),
+            Self::Instance(file) => file.name.strip_suffix(".zip").unwrap_or(&file.name),
         }
     }
 }
