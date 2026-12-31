@@ -13,6 +13,10 @@ mod deep_link;
 mod dialog;
 mod events;
 mod fonts;
+#[cfg(feature = "launcher")]
+// The entry's page and the Play list show it once they are there.
+#[cfg_attr(not(feature = "screenshot"), allow(dead_code, unused_imports))]
+mod game_crash;
 #[cfg(any(feature = "screenshot", feature = "perf"))]
 mod harness;
 mod i18n;

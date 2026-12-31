@@ -2,6 +2,10 @@ use gpui::{AnyView, App, AppContext as _, Entity, SharedString, Window};
 
 mod account;
 mod current_modpack;
+// The entry's page shows them once there is one.
+#[cfg(feature = "launcher")]
+#[cfg_attr(not(feature = "screenshot"), allow(dead_code))]
+mod entry_tabs;
 mod install_location;
 mod installed_content;
 #[cfg(feature = "launcher")]
@@ -23,6 +27,9 @@ pub use account::minecraft;
 #[cfg(all(feature = "launcher", feature = "screenshot"))]
 pub use account::minecraft::{MinecraftSection, Preview as MinecraftPreview};
 pub use current_modpack::{ChooseModpack, CurrentModpackPage};
+#[cfg(feature = "launcher")]
+#[cfg_attr(not(feature = "screenshot"), allow(unused_imports))]
+pub use entry_tabs::LogTab;
 pub use install_location::is_pack;
 pub use installed_content::InstalledContentPage;
 #[cfg(feature = "launcher")]
