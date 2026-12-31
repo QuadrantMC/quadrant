@@ -161,6 +161,7 @@ impl AccountPage {
         }
     }
 
+    #[cfg_attr(not(feature = "launcher"), expect(unused_variables))]
     pub fn title(&self, cx: &App) -> Option<SharedString> {
         match &self.part {
             Part::Account => None,

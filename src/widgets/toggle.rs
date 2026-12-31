@@ -74,6 +74,7 @@ pub fn checkbox(id: impl Into<ElementId>, checked: bool) -> Stateful<Div> {
 
 /// One choice of several, a ring with a dot in it while it is `chosen`. A
 /// screen reader reads `label`, since what it chooses is beside it.
+#[cfg_attr(not(feature = "launcher"), expect(dead_code))]
 pub fn radio(
     id: impl Into<ElementId>,
     chosen: bool,
