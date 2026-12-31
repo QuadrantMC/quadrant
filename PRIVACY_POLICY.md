@@ -252,7 +252,7 @@ The app does not use crash reporting, advertising or any other analytics service
 
 The app stores its settings, your installation ID and a download cache in its data folder on your computer. Cached files are removed after 30 days by default; you can change this in Settings.
 
-The app also creates and changes files in your Minecraft folder, which is how it installs mods, modpacks, resource packs and shaders. When you apply a modpack, the app replaces your `mods` folder with a link to that modpack, and backs up an existing `mods` folder first. The app prints its own logs to the console only. They are never saved to a file or uploaded.
+The app also creates and changes files in your Minecraft folder, which is how it installs mods, modpacks, resource packs and shaders. When you apply a modpack, the app replaces your `mods` folder with a link to that modpack, and backs up an existing `mods` folder first. It puts the modpack's resource packs and shaders beside your own, leaves a file of yours with the same name as it is, and takes only its own files back when you stop using the modpack. The app prints its own logs to the console only. They are never saved to a file or uploaded.
 
 A modpack, an installed pack, an instance, a world or a screenshot that you delete goes into a hidden folder on the same drive, so that you can put it back for 30 days. After that it is deleted for good, or sooner when the drive is nearly full or you say so.
 
