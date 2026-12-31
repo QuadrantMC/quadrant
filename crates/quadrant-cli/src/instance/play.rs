@@ -96,7 +96,7 @@ pub async fn run(args: PlayArgs, ctx: &Ctx) -> Result<Report> {
             _ = tokio::signal::ctrl_c() => Err(PlayError::Cancelled),
         }
     };
-    let game = started.map_err(in_words)?;
+    let game = started.map_err(|error| in_words(error, args.offline))?;
     ctx.out.note(describe(&game, args.offline));
     if args.detach {
         let log = launcher.game_folder(&id)?.join("logs").join("latest.log");
@@ -151,7 +151,7 @@ async fn unlock(ctx: &Ctx, id: &str, account: Option<Uuid>, password: Password) 
     Ok(())
 }
 
-fn in_words(error: PlayError) -> anyhow::Error {
+pub(super) fn in_words(error: PlayError, chose_offline: bool) -> anyhow::Error {
     let PlayError::Account(nobody) = error else {
         return error.into();
     };
@@ -164,6 +164,9 @@ fn in_words(error: PlayError) -> anyhow::Error {
         ),
         MinecraftError::NotConnected => anyhow!(
             "no Minecraft account is connected; connect one in the Quadrant app, or add --demo to try the game's demo"
+        ),
+        MinecraftError::PasswordRequired if chose_offline => anyhow!(
+            "this account was last checked over 30 days ago, and checking it again takes its Minecraft password; play once without --offline and with --password-stdin first"
         ),
         MinecraftError::PasswordRequired => anyhow!(
             "the Minecraft password is needed on this computer; unlock the account in the Quadrant app, or pass the password with --password-stdin"

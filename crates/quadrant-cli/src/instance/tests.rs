@@ -1,5 +1,6 @@
 use clap::Parser;
-use quadrant_core::{models::EnvVar, settings::Values};
+use quadrant_core::{account::minecraft::MinecraftError, models::EnvVar, settings::Values};
+use quadrant_host::launcher::PlayError;
 use serde_json::Value;
 
 use super::*;
@@ -179,6 +180,16 @@ async fn an_instance_can_have_its_own_minecraft_account() {
     failure(&ctx, "set a --account Notch").await;
     assert_eq!(json(&ctx, "set a --name b").await["account"], notch);
     assert!(json(&ctx, "set a --account default").await["account"].is_null());
+}
+
+#[test]
+fn a_missing_password_is_explained_by_what_can_be_typed() {
+    let said = |chose_offline| {
+        let nobody = MinecraftError::PasswordRequired.into();
+        play::in_words(PlayError::Account(nobody), chose_offline).to_string()
+    };
+    assert!(said(false).contains("pass the password with --password-stdin"));
+    assert!(said(true).contains("without --offline"));
 }
 
 #[tokio::test]

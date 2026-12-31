@@ -145,7 +145,7 @@ The options of `create` and `set` say how the game starts: `--java auto|MAJOR|VE
 
 Playing needs a Minecraft account that is connected in the app. The default one plays, unless the instance has one of its own (`set --account`) or `play --account` names another for this start. An account goes by its Minecraft name or `uuid`. When the one that was chosen is no longer connected, `play` fails instead of taking another. If the sign-in has a password that this computer doesn't know yet, unlock it in the app or pass it on stdin with `--password-stdin`.
 
-When Mojang's or Quadrant's servers can't be reached, whoever has played on this computer before plays offline. `--offline` plays that way on purpose, with your own name, and servers that check accounts don't let you in then. It takes one online start with the account on this computer first. After 30 days it checks the account again, if there is a connection. `--demo` needs no account. Minecraft has it since 1.6.
+When Mojang's or Quadrant's servers can't be reached, whoever has played on this computer before plays offline. `--offline` plays that way on purpose, with your own name, and servers that check accounts don't let you in then. It takes one online start with the account on this computer first. After 30 days it checks the account again, if there is a connection. If that takes a Minecraft password this computer doesn't have, play once without `--offline` and with `--password-stdin`. `--demo` needs no account. Minecraft has it since 1.6.
 
 ### Quadrant ID, Minecraft, notifications and Sync
 
