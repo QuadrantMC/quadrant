@@ -223,6 +223,12 @@ fn a_resource_pack_for_another_version_is_switched_on_as_such() {
             r#"{"pack": {"min_format": [104, 1], "max_format": [105, 0]}}"#,
             vec![],
         ),
+        // As Faithful for 1.21.1 has it.
+        (
+            r#"{"pack": {"pack_format": 34, "supported_formats":
+                {"min_inclusive": 34, "max_inclusive": 33}}}"#,
+            vec!["1.21.1"],
+        ),
         (
             r#"{"pack": {"pack_format": 34, "supported_formats": 34}}"#,
             vec!["1.21.1"],

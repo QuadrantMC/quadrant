@@ -322,19 +322,26 @@ impl About {
         {
             return (min.or_minor(0)..=max.or_minor(u32::MAX)).contains(&game);
         }
-        if game.0 >= 16
-            && let Some(formats) = &self.supported_formats
-        {
-            return match *formats {
-                Formats::One(format) => format == game.0,
+        let Some(main) = self.pack_format else {
+            return false;
+        };
+        let supported = match self.supported_formats {
+            Some(Formats::One(format)) => format..=format,
+            Some(
                 Formats::Between(min, max)
                 | Formats::Inclusive {
                     min_inclusive: min,
                     max_inclusive: max,
-                } => (min..=max).contains(&game.0),
-            };
+                },
+            ) => min..=max,
+            None => main..=main,
+        };
+        // The game goes by the main one alone when the others don't have it.
+        if game.0 >= 16 && supported.contains(&main) {
+            supported.contains(&game.0)
+        } else {
+            main == game.0
         }
-        self.pack_format == Some(game.0)
     }
 }
 

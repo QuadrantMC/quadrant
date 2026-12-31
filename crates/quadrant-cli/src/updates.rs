@@ -128,7 +128,7 @@ pub async fn updates(
         } else if some_failed {
             "No updates for the mods that could be checked.".to_string()
         } else {
-            "Every mod is up to date.".to_string()
+            "Everything is up to date.".to_string()
         }
     })?;
     Ok(report.failing_with(failure))
