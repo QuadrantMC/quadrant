@@ -103,7 +103,8 @@ enum Link {
     CurseForge(FileRef),
 }
 
-/// What an export would be made of.
+/// What an export would be made of. One read back from JSON doesn't say where
+/// the files are, so it can be shown and not written.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportPlan {
