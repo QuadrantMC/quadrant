@@ -170,7 +170,7 @@ pub(super) async fn get(
     minecraft: &str,
     wanted: &InstanceLoader,
 ) -> Result<InstalledGame> {
-    install(shared, minecraft, Some(wanted), Check::Quick, &|_| {}).await
+    install(shared, minecraft, Some(wanted), None, Check::Quick, &|_| {}).await
 }
 
 pub(super) async fn code(shared: &Shared, minecraft: &str, wanted: &InstanceLoader) -> String {

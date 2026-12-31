@@ -99,28 +99,41 @@ fn text(wrong: &WrongJava) -> SharedString {
     t_with(key, &[("needed", &needed), ("java", &chosen)])
 }
 
+/// The one that fits is of whose Java the instance has now.
 fn take_right(id: String, how: PlayOptions, window: &mut Window, cx: &mut App) {
+    let of = id.clone();
+    let vendor = Backend::global(cx).run(cx, move |host| async move {
+        let defaults = InstanceOptions::defaults(&host.config_values()?);
+        let own = host.launcher().get(&of)?.instance.options;
+        Ok(own.or(&defaults).java.and_then(|java| java.vendor()))
+    });
     let handle = window.window_handle();
-    let options = InstanceOptions {
-        java: Some(JavaChoice::Automatic),
-        ..Default::default()
-    };
-    let op = Op::Edit {
-        id: id.clone(),
-        change: Change::Options(Group::Java, Box::new(options)),
-    };
-    let then = move |result: &Result<Outcome, SharedString>, cx: &mut App| {
-        if result.is_ok() {
-            let _ = handle.update(cx, |_, window, cx| start(id, how, window, cx));
-        }
-    };
-    InFlight::start_then(op, then, cx);
+    cx.spawn(async move |cx| {
+        let vendor = vendor.await.unwrap_or_default();
+        cx.update(|cx| {
+            let options = InstanceOptions {
+                java: Some(JavaChoice::Automatic { vendor }),
+                ..Default::default()
+            };
+            let op = Op::Edit {
+                id: id.clone(),
+                change: Change::Options(Group::Java, Box::new(options)),
+            };
+            let then = move |result: &Result<Outcome, SharedString>, cx: &mut App| {
+                if result.is_ok() {
+                    let _ = handle.update(cx, |_, window, cx| start(id, how, window, cx));
+                }
+            };
+            InFlight::start_then(op, then, cx);
+        });
+    })
+    .detach();
 }
 
 #[cfg(test)]
 mod tests {
     use gpui::{Empty, Modifiers, TestAppContext, VisualTestContext};
-    use quadrant_core::launcher::instance::NewInstance;
+    use quadrant_core::{launcher::instance::NewInstance, models::JavaVendor};
 
     use super::*;
     use crate::test_app;
@@ -143,7 +156,7 @@ mod tests {
             loader: None,
             options: InstanceOptions {
                 java: Some(JavaChoice::Managed {
-                    vendor: Default::default(),
+                    vendor: JavaVendor::Zulu,
                     major: 17,
                 }),
                 ..Default::default()
@@ -173,7 +186,8 @@ mod tests {
         click("confirm", &mut cx);
         test_app::wait_for(&mut cx, "the right Java", |_| {
             let instance = host.launcher().get(&id).unwrap().instance;
-            instance.options.java == Some(JavaChoice::Automatic)
+            let vendor = Some(JavaVendor::Zulu);
+            instance.options.java == Some(JavaChoice::Automatic { vendor })
         });
     }
 

@@ -366,7 +366,8 @@ impl Launcher {
             self.tell(&slot.id, InstanceChange::Installing(progress));
         };
         let (minecraft, loader) = (&instance.minecraft_version, instance.loader.as_ref());
-        let game = loaders::install(shared, minecraft, loader, check, &report).await?;
+        let vendor = options.java.vendor();
+        let game = loaders::install(shared, minecraft, loader, vendor, check, &report).await?;
         let java = install_java(
             shared,
             &options.java,

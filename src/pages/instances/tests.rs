@@ -15,7 +15,10 @@ use quadrant_core::{
         instance::{Instance, InstanceLoader, LoaderVersion, NewInstance},
         options::InstanceOptions,
     },
-    models::{EnvVar, GameWindow, GraphicsChoice, InstallProgress, ModLoader, Step, Transfer},
+    models::{
+        EnvVar, GameWindow, GraphicsChoice, InstallProgress, JavaChoice, JavaVendor, ModLoader,
+        Step, Transfer,
+    },
 };
 use quadrant_host::{QuadrantHost, test_support};
 use serde_json::json;
@@ -564,8 +567,6 @@ fn assets() -> InstallProgress {
 mod games {
     use std::os::unix::fs::PermissionsExt as _;
 
-    use quadrant_core::models::JavaChoice;
-
     use super::*;
 
     const JAVA: &str = r#"#!/bin/sh
@@ -906,6 +907,46 @@ fn worlds_made_meanwhile_are_offered(cx: &mut TestAppContext) {
                 folder: "Castle".into(),
             })
     });
+}
+
+#[gpui::test]
+fn whose_java_it_is_can_be_chosen_with_and_without_a_version(cx: &mut TestAppContext) {
+    let (mut app, id) = App::details(InstanceOptions::default(), Tab::Java, cx);
+    app.click("follow-java");
+    app.wait_shown("java-provider");
+    let chosen = |app: &mut App, java: JavaChoice| {
+        app.wait("the Java", |app| {
+            app.instance(&id).options.java.as_ref() == Some(&java)
+        });
+    };
+    // Below Quadrant's own choice and Temurin.
+    app.pick("java-provider", 2);
+    let zulu = JavaVendor::Zulu;
+    chosen(&mut app, JavaChoice::Automatic { vendor: Some(zulu) });
+
+    // The newest version, once they are listed, still from the same vendor.
+    app.wait_shown("java-listed");
+    app.pick("java-choice", 1);
+    chosen(
+        &mut app,
+        JavaChoice::Managed {
+            vendor: zulu,
+            major: 25,
+        },
+    );
+    app.pick("java-provider", 1);
+    let vendor = JavaVendor::Semeru;
+    chosen(&mut app, JavaChoice::Managed { vendor, major: 25 });
+
+    // It is still the preferred one after a path, which has no vendor.
+    app.pick("java-choice", 5);
+    app.write("java-path", "/x/java");
+    let path = "/x/java".into();
+    chosen(&mut app, JavaChoice::Path { path });
+    app.click("java-choice");
+    app.cx.simulate_keystrokes("up up up up up up enter");
+    let vendor = Some(vendor);
+    chosen(&mut app, JavaChoice::Automatic { vendor });
 }
 
 #[gpui::test]

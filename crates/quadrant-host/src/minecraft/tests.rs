@@ -1,3 +1,4 @@
+mod again;
 mod several;
 mod wardrobe;
 
@@ -62,7 +63,7 @@ async fn connect_with(
     again: Option<ConnectionId>,
     password: Option<Password>,
     answer: &str,
-) -> Result<Connected, ConnectError> {
+) -> Result<Connection, ConnectError> {
     let listener = Loopback::on(0, Name::Localhost).await.unwrap();
     let port = listener.port();
     let (opened, open) = tokio::sync::oneshot::channel();
@@ -101,8 +102,7 @@ async fn connect(
     minecraft: &Minecraft,
     password: Option<Password>,
 ) -> Result<Connection, ConnectError> {
-    let connected = connect_with(minecraft, None, password, "code=code").await;
-    connected.map(|connected| connected.connection)
+    connect_with(minecraft, None, password, "code=code").await
 }
 
 async fn reconnect(
@@ -110,8 +110,7 @@ async fn reconnect(
     id: ConnectionId,
     password: Option<Password>,
 ) -> Result<Connection, ConnectError> {
-    let connected = connect_with(minecraft, Some(id), password, "code=code").await;
-    connected.map(|connected| connected.connection)
+    connect_with(minecraft, Some(id), password, "code=code").await
 }
 
 fn code(error: &MinecraftError) -> Option<ErrorCode> {
@@ -180,7 +179,7 @@ async fn an_account_without_minecraft_doesnt_stay_connected() {
     let refused = |outcome: &Result<Connection, ConnectError>| {
         matches!(
             outcome,
-            Err(ConnectError::Minecraft(MinecraftError::NoMinecraft))
+            Err(ConnectError::Unfit(MinecraftError::NoMinecraft))
         )
     };
     assert!(refused(&connect(minecraft, None).await));
@@ -247,7 +246,7 @@ async fn a_known_account_isnt_replaced_by_one_that_nobody_could_look_at() {
     assert!(
         matches!(
             refused,
-            Err(ConnectError::Minecraft(MinecraftError::NoXboxAccount))
+            Err(ConnectError::Unfit(MinecraftError::NoXboxAccount))
         ),
         "{refused:?}"
     );

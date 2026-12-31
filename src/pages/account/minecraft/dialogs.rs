@@ -246,23 +246,14 @@ pub fn connect(
         let (password, reason) = (password.clone(), reason.clone());
         move |_: &mut Window, cx: &mut App| {
             let protects = *protect.read(cx);
-            let (text, other) = match &reason {
-                Reason::Another => (t("minecraftConnectText"), None),
-                Reason::Again { whose, .. } => (
-                    whose.text("minecraftReplaceText"),
-                    // With a password it is refused.
-                    (!protects).then(|| whose.text("minecraftReplacesOther")),
-                ),
-                Reason::AddPassword(_) => (t("minecraftAddPasswordText"), None),
+            let text = match &reason {
+                Reason::Another => t("minecraftConnectText"),
+                Reason::Again { whose, .. } => whose.text("minecraftReplaceText"),
+                Reason::AddPassword(_) => t("minecraftAddPasswordText"),
             };
             v_flex()
                 .gap_4()
                 .child(text)
-                .children(other.map(|other| {
-                    div()
-                        .debug_selector(|| "minecraft-replaces-other".into())
-                        .child(other)
-                }))
                 .when(!adds_password, |this| {
                     this.child(switch(
                         "minecraft-protect",
