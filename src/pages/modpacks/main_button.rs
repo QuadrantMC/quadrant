@@ -200,11 +200,12 @@ pub fn split(subject: &Subject, at: At, prism: &Entity<PrismMenus>, cx: &mut App
             (button, tone)
         }
     };
-    let why = match (&main, subject) {
+    let tooltip = match (&main, subject) {
         (Main::Taken, _) => in_use(subject, cx),
         (Main::Unknown, Subject::Pack(pack)) if off == Some(Off::Unable) && changeable(pack) => {
             Instances::global(cx).read(cx).doubt()
         }
+        (Main::Apply(place), _) => Some(goes_to(subject.name(), place, prism, cx)),
         _ => None,
     };
     // An open menu stays, since it would come back by itself with its arrow.
@@ -212,7 +213,7 @@ pub fn split(subject: &Subject, at: At, prism: &Entity<PrismMenus>, cx: &mut App
     let button: Button = button
         .when(has_menu, |button| button.pr_3().rounded_r(px(0.)))
         .map(widgets::disabled_when(off == Some(Off::Unable)))
-        .when_some(why, |button, why| button.tooltip(why))
+        .when_some(tooltip, |button, text| button.tooltip(text))
         .when(off.is_none(), |button| {
             let (subject, prism) = (subject.clone(), prism.clone());
             button.on_click(move |event, window, cx| {
@@ -240,6 +241,29 @@ pub fn split(subject: &Subject, at: At, prism: &Entity<PrismMenus>, cx: &mut App
     .accessibility_label(t_with("moreWaysToPlayFor", &[("name", subject.name())]))
     .tooltip(t("moreWaysToPlay"));
     buttons.child(places::menu(prism, subject, arrow, anchor, cx).into_any_element())
+}
+
+/// Where the modpack `pack` is applied to, and what that changes there.
+pub fn goes_to(
+    pack: &str,
+    place: &Place,
+    prism: &Entity<PrismMenus>,
+    cx: &mut App,
+) -> SharedString {
+    if matches!(place, Place::Prism(_)) {
+        prism.update(cx, |menus, cx| menus.plan(pack, cx));
+    }
+    let menus = prism.read(cx);
+    let text = t_with("applyToPlace", &[("place", &places::name(place, menus))]);
+    let instance = match place {
+        Place::Prism(id) => menus.instance(id),
+        _ => None,
+    };
+    let hint = instance.and_then(|it| prism::switch_hint(it, pack, menus.plans_for(pack)));
+    match hint {
+        Some(hint) => format!("{text}\n{hint}").into(),
+        None => text,
+    }
 }
 
 /// Who plays with the instance of `subject`.
