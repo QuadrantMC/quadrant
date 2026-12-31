@@ -115,6 +115,13 @@ impl InstallStack {
         self.pages.retain(|(page, _)| !page.closing(cx));
     }
 
+    /// Takes every page away at once.
+    #[cfg(feature = "launcher")]
+    pub fn clear(&mut self, cx: &mut Context<Self>) {
+        self.pages.clear();
+        cx.notify();
+    }
+
     /// Where the page on top is in `pages`.
     fn open_one(&self, cx: &App) -> Option<usize> {
         self.pages.iter().rposition(|(page, _)| !page.closing(cx))

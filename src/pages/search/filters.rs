@@ -68,6 +68,9 @@ pub struct FiltersPanel {
     scroll: ScrollHandle,
     loading_categories: Task<()>,
     boot: Boot,
+    /// See [`Self::aim_at`].
+    #[cfg(feature = "launcher")]
+    aim: Option<String>,
 }
 
 impl EventEmitter<FiltersChanged> for FiltersPanel {}
@@ -129,6 +132,8 @@ impl FiltersPanel {
             scroll: ScrollHandle::new(),
             loading_categories: Task::ready(()),
             boot: Boot::Reading,
+            #[cfg(feature = "launcher")]
+            aim: None,
         };
         panel.offer_targets(window, cx);
         panel.offer_versions(window, cx);
@@ -185,7 +190,27 @@ impl FiltersPanel {
         self.load_locations(window, cx);
         self.sync_pickers(window, cx);
         self.load_categories(cx);
+        #[cfg(feature = "launcher")]
+        if let Some(pack) = self.aim.take() {
+            self.aim_at(pack, window, cx);
+        }
         cx.emit(FiltersChanged);
+    }
+
+    /// Has only mods for the modpack `pack` searched for, whatever was picked
+    /// before. The saved filters may still have to be read first.
+    #[cfg(feature = "launcher")]
+    pub fn aim_at(&mut self, pack: String, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.booted() {
+            self.aim = Some(pack);
+            return;
+        }
+        let modpack = self.pickable(&pack, cx);
+        self.change(window, cx, |filters| {
+            filters.clear_all();
+            filters.select_content(ContentType::Mods);
+            filters.select_target(modpack.as_deref());
+        });
     }
 
     /// Fills the target picker with the modpacks as they are now.

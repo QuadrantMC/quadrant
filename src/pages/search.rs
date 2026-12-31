@@ -146,6 +146,36 @@ impl SearchPage {
         .detach();
     }
 
+    /// Searches for the mod `name`, to install it into the modpack `pack`.
+    #[cfg(feature = "launcher")]
+    pub fn find_for(
+        &mut self,
+        pack: String,
+        name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.install_pages.update(cx, |pages, cx| pages.clear(cx));
+        self.filters
+            .update(cx, |filters, cx| filters.aim_at(pack, window, cx));
+        self.results
+            .update(cx, |results, cx| results.look_for(name, window, cx));
+    }
+
+    /// [`Self::open_link`] to install the mod into the modpack `pack`.
+    #[cfg(feature = "launcher")]
+    pub fn open_link_for(
+        &mut self,
+        pack: String,
+        link: ModLink,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.filters
+            .update(cx, |filters, cx| filters.aim_at(pack, window, cx));
+        self.open_link(link, window, cx);
+    }
+
     /// Opens the install page of what a link turned out to name.
     fn show_linked(
         &mut self,
@@ -243,6 +273,51 @@ mod tests {
         test_app::wait_for(&mut cx, "the link's error", |cx| {
             cx.update(|_, cx| snackbar::text(cx)) == Some(t("errorNotFound"))
         });
+    }
+
+    #[cfg(feature = "launcher")]
+    #[gpui::test]
+    fn a_mod_is_looked_for_into_a_modpack_whatever_was_picked(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let pack = dir.path().join("mc/modpacks/Alpha");
+        std::fs::create_dir_all(&pack).unwrap();
+        let manifest = r#"{"name":"Alpha","version":"1.20.1","modLoader":"Fabric","mods":[]}"#;
+        std::fs::write(pack.join("modConfigV2.json"), manifest).unwrap();
+        let (page, mut cx) = test_app::open(dir.path(), cx, SearchPage::new);
+        let aims = |cx: &mut gpui::VisualTestContext| {
+            page.read_with(cx, |page, cx| {
+                let filters = page.filters.read(cx).filters();
+                (
+                    filters.content,
+                    filters.target.clone(),
+                    filters.version.clone(),
+                )
+            })
+        };
+        let wanted = (
+            logic::ContentType::Mods,
+            Some("Alpha".to_string()),
+            Some("1.20.1".to_string()),
+        );
+        let find = |cx: &mut gpui::VisualTestContext| {
+            page.update_in(cx, |page, window, cx| {
+                page.find_for("Alpha".into(), "Sodium".into(), window, cx);
+            });
+            test_app::wait_for(cx, "the filters", |cx| {
+                let searched = page.read_with(cx, |page, cx| page.results.read(cx).searched());
+                searched == "Sodium" && aims(cx) == wanted
+            });
+        };
+        // The first time the page isn't ready yet.
+        find(&mut cx);
+        page.update_in(&mut cx, |page, window, cx| {
+            page.filters.update(cx, |filters, cx| {
+                filters.select_content(logic::ContentType::Shaders, window, cx);
+                filters.pick_target(None, window, cx);
+            });
+        });
+        assert_eq!(aims(&mut cx).0, logic::ContentType::Shaders);
+        find(&mut cx);
     }
 
     #[gpui::test]

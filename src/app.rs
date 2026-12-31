@@ -13,6 +13,8 @@ use gpui::{
     canvas, div, point, prelude::FluentBuilder as _, px, size,
 };
 use gpui_component::{Root, h_flex, v_flex};
+#[cfg(feature = "launcher")]
+use quadrant_core::links::ModLink;
 use quadrant_core::{links::Link, settings};
 use quadrant_host::{QuadrantHost, single_instance::Message};
 
@@ -132,6 +134,46 @@ pub fn show_instance(id: String, cx: &mut App) {
                 });
             });
         }
+    });
+}
+
+/// Searches for the mod `name`, to install it into the modpack `pack`.
+#[cfg(feature = "launcher")]
+pub fn find_mod(name: String, pack: String, window: &mut Window, cx: &mut App) {
+    on_search(window, cx, |page, window, cx| {
+        page.find_for(pack, name, window, cx);
+    });
+}
+
+/// Opens the install page of the mod `link` names, for the modpack `pack`.
+#[cfg(feature = "launcher")]
+pub fn open_mod(link: ModLink, pack: String, window: &mut Window, cx: &mut App) {
+    on_search(window, cx, |page, window, cx| {
+        page.open_link_for(pack, link, window, cx);
+    });
+}
+
+/// Opens the Search page and does `then` with it.
+#[cfg(feature = "launcher")]
+fn on_search(
+    window: &mut Window,
+    cx: &mut App,
+    then: impl FnOnce(
+        &mut crate::pages::SearchPage,
+        &mut Window,
+        &mut Context<crate::pages::SearchPage>,
+    ) + 'static,
+) {
+    window.defer(cx, |window, cx| {
+        let Some(app) = in_window(window, cx) else {
+            return;
+        };
+        app.update(cx, |app, cx| {
+            app.navigate(Route::Search, window, cx);
+            if let Page::Search(page) = app.page(Route::Search, window, cx) {
+                page.update(cx, |page, cx| then(page, window, cx));
+            }
+        });
     });
 }
 
