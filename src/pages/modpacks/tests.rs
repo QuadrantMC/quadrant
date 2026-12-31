@@ -241,6 +241,7 @@ fn press(button: &'static str, cx: &mut gpui::VisualTestContext) {
 fn pick(more: &'static str, entry: &'static str, cx: &mut gpui::VisualTestContext) {
     press(more, cx);
     press(entry, cx);
+    crate::test_app::at_rest(cx);
     assert!(cx.debug_bounds(entry).is_none(), "the menu stayed open");
 }
 
@@ -455,7 +456,7 @@ fn a_press_that_closes_a_menu_opens_no_modpack(cx: &mut gpui::TestAppContext) {
     let at = gpui::point(row.left() + gpui::px(30.), row.bottom() - gpui::px(8.));
     let title = |cx: &gpui::VisualTestContext| page.read_with(cx, |page, cx| page.title(cx));
     cx.simulate_click(at, Default::default());
-    cx.run_until_parked();
+    crate::test_app::at_rest(&mut cx);
     assert!(cx.debug_bounds("menu-details").is_none(), "the menu closed");
     assert_eq!(title(&cx), None);
     cx.simulate_click(at, Default::default());

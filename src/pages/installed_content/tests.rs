@@ -323,7 +323,7 @@ fn what_a_modpack_brought_is_updated_and_deleted_there(cx: &mut TestAppContext) 
     });
 
     test.click("menu-Look.zip");
-    assert!(test.shows("turn-off") && !test.shows("delete"));
+    assert!(test.shows("show-file") && !test.shows("delete"));
     test.cx.simulate_keystrokes("escape");
     test.click("select");
     test.click("file-Look.zip");
@@ -362,11 +362,10 @@ fn a_pack_is_copied_to_the_games_that_miss_it(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_pack_is_turned_off_from_its_menu(cx: &mut TestAppContext) {
+fn a_pack_is_turned_off_with_its_switch(cx: &mut TestAppContext) {
     let mut test = Test::open(&["resourcepacks/A.zip"], &[], cx);
     let packs = test.here().join("resourcepacks");
-    test.click("menu-A.zip");
-    test.click("turn-off");
+    test.click("switch-A.zip");
     test.wait("it to be off", |_| packs.join("A.zip.disabled").exists());
     test.wait("the row to say so", |test| {
         let is_on = |file: &quadrant_core::content::ContentFile| file.is_on;
@@ -374,8 +373,7 @@ fn a_pack_is_turned_off_from_its_menu(cx: &mut TestAppContext) {
             !page.listed()[0].sections[0].files.iter().any(is_on)
         })
     });
-    test.click("menu-A.zip");
-    test.click("turn-on");
+    test.click("switch-A.zip");
     test.wait("it to be on", |_| packs.join("A.zip").exists());
 }
 

@@ -49,6 +49,19 @@
 
   <releases>
 
+    <release date="2027-01-01" version="27.1.1~preview.8" type="development">
+      <description>
+        <p>Modpacks can carry resource packs and shaders. They are in the modpack's Mods tab, come along when you apply, share, sync, import or export it, and your own packs in the game stay as they are</p>
+        <p>An install into a modpack shows which resource packs and shaders come along</p>
+        <p>What you delete can be taken back even when one of the files couldn't be deleted, and a restored modpack says which games are still without it</p>
+        <p>An imported modpack appears in the list only once it is complete, and an import that was cut short is cleaned up</p>
+        <p>The Apply button says where it puts the modpack, and whether a Prism Launcher instance will be switched to another version or loader</p>
+        <p>A modpack keeps its group, icon and instance when only the case of its name changes</p>
+        <p>Prism Launcher's instances are also found in a Windows folder that its settings write with single backslashes</p>
+        <p>For those who have the launcher: deleting an instance names every world and modpack that loses something, and Play uses the worlds a modpack already has</p>
+        <p>The privacy policy says how to download a copy of your data and how long backups are kept</p>
+      </description>
+    </release>
     <release date="2026-12-31" version="27.1.1~preview.7" type="development">
       <description>
         <p>Mods of a modpack can be turned off without deleting them, several at once too, and Quadrant shows what a mod needs, what changed in an update, and beta versions if you want them</p>

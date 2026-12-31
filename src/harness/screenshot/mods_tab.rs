@@ -373,6 +373,9 @@ async fn shoot(stage: &Stage, camera: &Camera, tab: &Entity<ModsTab>, suffix: &s
     let picture = |name: &str| format!("mods-tab/{name}{suffix}.png");
 
     camera.take(stage, &picture("list")).await?;
+    stage.wheel(-450.)?;
+    camera.take(stage, &picture("scrolled")).await?;
+    stage.wheel(1_000_000.)?;
     // The ⋯ of the first row, which what is above it pushes down when that
     // takes another line.
     let down = match suffix {
@@ -397,6 +400,9 @@ async fn shoot(stage: &Stage, camera: &Camera, tab: &Entity<ModsTab>, suffix: &s
     on(&|tab, _, cx| tab.drop_switches(cx))?;
     press(Press::Select(&["Sodium", "Lithium"]))?;
     camera.take(stage, &picture("selection")).await?;
+    stage.wheel(-450.)?;
+    camera.take(stage, &picture("selection-scrolled")).await?;
+    stage.wheel(1_000_000.)?;
     press(Press::Delete(&["Fabric API", "Lithium"]))?;
     camera.take(stage, &picture("delete")).await?;
     stage.close_dialogs().await?;

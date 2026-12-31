@@ -161,6 +161,12 @@ impl LogText {
         self.list.is_following_tail()
     }
 
+    /// Where it is scrolled to: the first row on the screen, and how far into it.
+    pub fn place(&self) -> (usize, Pixels) {
+        let top = self.list.logical_scroll_top();
+        (top.item_ix, top.offset_in_item)
+    }
+
     /// Goes to the newest line and stays with those that follow.
     pub fn follow(&mut self, cx: &mut Context<Self>) {
         self.lines.clear_selection();

@@ -4,15 +4,14 @@
 use std::{collections::HashSet, sync::Arc};
 
 use gpui::{
-    Anchor, App, AppContext as _, ClickEvent, Context, Div, Entity, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
+    App, AppContext as _, ClickEvent, Context, Div, Entity, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, accesskit::Role, div,
     prelude::FluentBuilder as _, rems,
 };
 use gpui_component::{
     WindowExt as _, h_flex,
     input::{InputEvent, InputState},
-    menu::DropdownMenu as _,
     v_flex,
 };
 use quadrant_core::entries::{EntryKey, groups::group_name};
@@ -84,7 +83,7 @@ pub fn heading(
         menu::button(id, Tone::Control, Some(&name), false, cx)
             .size_8()
             .debug_selector(move || selector)
-            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+            .with_menu(move |menu, _, _| {
                 let (renamed, removed) = (name.clone(), name.clone());
                 menu.item(menu::entry(
                     "group-rename",

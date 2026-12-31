@@ -1,12 +1,12 @@
 //! The button over the list that says what it is ordered by, and its menu.
 
 use gpui::{
-    Anchor, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _,
-    div, rems,
+    Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _, div,
+    rems,
 };
 use gpui_component::{
     Icon, h_flex,
-    menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
+    menu::{PopupMenu, PopupMenuItem},
 };
 use quadrant_core::entries::order::Order;
 
@@ -56,7 +56,7 @@ pub fn button(cx: &mut Context<ModpackList>) -> impl IntoElement + use<> {
     .debug_selector(|| "order".into())
     .icon(Icon::new(MdIcon::ViewList).size_5())
     .accessibility_label(t_with("orderedBy", &[("order", &t(label))]))
-    .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
+    .with_menu(move |menu, _, cx| {
         let all = Order::ALL.into_iter();
         let offered = all.filter(|order| is_shown || *order != Order::TimePlayed);
         let menu = offered.fold(menu, |menu, each| {

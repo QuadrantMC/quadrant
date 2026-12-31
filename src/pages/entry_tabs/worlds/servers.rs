@@ -1,11 +1,11 @@
 //! The servers of the list. One is asked how it is while it is on screen.
 
 use gpui::{
-    Anchor, ClipboardItem, Context, Div, InteractiveElement as _, ObjectFit, ParentElement as _,
+    ClipboardItem, Context, Div, InteractiveElement as _, ObjectFit, ParentElement as _,
     SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
     radians,
 };
-use gpui_component::{Icon, h_flex, menu::DropdownMenu as _, tooltip::Tooltip};
+use gpui_component::{Icon, h_flex, tooltip::Tooltip};
 use quadrant_core::{
     launcher::servers::{
         Server, ServerRow,
@@ -158,7 +158,7 @@ impl Worlds {
         .debug_selector(move || format!("more-server-{index}"));
         let id = self.id.clone();
         let name = SharedString::from(server.name.clone());
-        let more = more.dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+        let more = more.with_menu(move |menu, _, _| {
             let move_to = |to: usize| {
                 let (of, row) = (id.clone(), row.clone());
                 move |_: &mut _, cx: &mut gpui::App| {

@@ -315,6 +315,7 @@ mod tests {
             modpack: None,
             made_for: None,
             stray_mods: None,
+            world_picture: None,
             state: InstanceState::Idle,
         }
     }

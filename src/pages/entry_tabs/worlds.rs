@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui::{
-    AnyElement, AnyView, AppContext as _, Context, Div, Entity, InteractiveElement as _,
+    AnyElement, AnyView, App, AppContext as _, Context, Div, Entity, InteractiveElement as _,
     IntoElement, ParentElement as _, Pixels, Render, SharedString, Styled as _, Window, div, list,
     px,
 };
@@ -58,6 +58,8 @@ const PICTURES: usize = 100;
 /// An item of the list.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Row {
+    /// The head of the page.
+    Top,
     /// Stands for all of it while it is read, or when that failed.
     Status,
     Worlds,
@@ -124,6 +126,7 @@ pub struct Worlds {
     rows: Vec<Row>,
     /// The data packs of one world, in place of the list.
     packs: Option<Entity<DataPacks>>,
+    top: Option<AnyView>,
     whose: Option<AnyView>,
     coming: Coming<()>,
 }
@@ -163,6 +166,7 @@ impl Worlds {
             list: HintedList::new(ROW_HINT),
             rows: Vec::new(),
             packs: None,
+            top: None,
             whose: None,
             coming: Coming::default(),
         };
@@ -175,6 +179,26 @@ impl Worlds {
     pub fn of(mut self, pack: Option<String>) -> Self {
         self.pack = pack;
         self
+    }
+
+    /// Has `top`, the head of the page, scroll away over the list.
+    pub fn below(mut self, top: AnyView) -> Self {
+        self.top = Some(top);
+        self
+    }
+
+    /// The list on the screen, for the page to have its head where the tab
+    /// before had it.
+    pub fn with_list<R>(&mut self, cx: &mut App, f: impl FnOnce(&mut HintedList) -> R) -> R {
+        match &self.packs {
+            Some(packs) => packs.update(cx, |packs, _| f(packs.list())),
+            None => f(&mut self.list),
+        }
+    }
+
+    /// Has all but the head come in, as another tab was shown until now.
+    pub fn come_in(&mut self) {
+        self.coming.come((), PART);
     }
 
     /// Has the list end with `whose`, which says who else has these worlds.
@@ -256,7 +280,8 @@ impl Worlds {
 
     fn open_packs(&mut self, world: World, window: &mut Window, cx: &mut Context<Self>) {
         let id = self.id.clone();
-        let packs = cx.new(|cx| DataPacks::new(id, world, window, cx));
+        let top = self.top.clone();
+        let packs = cx.new(|cx| DataPacks::new(id, world, window, cx).below(top));
         cx.subscribe(&packs, |this, _, _: &Back, cx| {
             this.back(cx);
         })
@@ -277,6 +302,9 @@ impl Worlds {
         let last = self.rows.get(ix + 1).is_none_or(|next| next.is_first());
         if let (Row::Whose, Some(whose)) = (row, &self.whose) {
             return whose.clone().into_any_element();
+        }
+        if let Row::Top = row {
+            return div().children(self.top.clone()).into_any_element();
         }
         let content: Div = match (row, &self.game) {
             (Row::Worlds, _) => self.render_worlds_head(cx),
@@ -329,7 +357,8 @@ impl Render for Worlds {
         }
         self.pictures
             .update(cx, |pictures, cx| pictures.next_drawing(cx));
-        let mut rows = Row::rows(&self.game);
+        let top = self.top.as_ref().map(|_| Row::Top);
+        let mut rows: Vec<_> = top.into_iter().chain(Row::rows(&self.game)).collect();
         rows.extend(self.whose.as_ref().map(|_| Row::Whose));
         self.list.show(&mut self.rows, rows);
         view.child(

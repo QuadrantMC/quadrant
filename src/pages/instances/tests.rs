@@ -54,6 +54,7 @@ mod options;
 mod play;
 mod prism_import;
 mod rollout;
+mod scroll;
 #[cfg(unix)]
 mod start;
 
