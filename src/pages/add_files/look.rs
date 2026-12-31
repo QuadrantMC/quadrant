@@ -184,8 +184,8 @@ impl Item {
                 };
                 file.misfit.is_none() && !is_twice
             }
-            // Only once the user has seen where else it downloads from.
-            Becomes::Modpack(pack) => pack.other_sites().is_empty(),
+            // Only once the user has seen what no website vouches for.
+            Becomes::Modpack(pack) => pack.other_sites().is_empty() && pack.unlisted == 0,
             Becomes::World | Becomes::DataPack | Becomes::Instance => true,
         }
     }
@@ -200,6 +200,13 @@ impl Item {
     }
 }
 
+/// Whether the files that a modpack brings for a game beside its mods have none
+/// to go into here. One of Quadrant's own brings none.
+pub fn is_without_game(pack: &PackFile, cx: &App) -> bool {
+    pack.kind != FileKind::QuadrantPack
+        && !crate::launcher::makes_game(pack.minecraft_version.as_deref(), pack.mod_loader, cx)
+}
+
 /// "Fabric · 1.21.1 · 42 files"
 pub fn pack_facts(pack: &PackFile) -> String {
     let loader = (pack.mod_loader != ModLoader::Unknown).then(|| pack.mod_loader.to_string());
@@ -210,10 +217,14 @@ pub fn pack_facts(pack: &PackFile) -> String {
 
 fn about_pack(pack: &PackFile) -> SharedString {
     let sites = pack.other_sites();
-    if !sites.is_empty() {
-        return t_with("packOtherSites", &[("sites", &sites.join(", "))]);
+    let sites =
+        (!sites.is_empty()).then(|| t_with("packOtherSites", &[("sites", &sites.join(", "))]));
+    let unlisted = (pack.unlisted > 0).then(|| t_count("importFileUnlisted", pack.unlisted, &[]));
+    match (sites, unlisted) {
+        (Some(sites), Some(unlisted)) => format!("{sites} {unlisted}").into(),
+        (Some(warning), None) | (None, Some(warning)) => warning,
+        (None, None) => t_with("filesPack", &[("facts", &pack_facts(pack))]),
     }
-    t_with("filesPack", &[("facts", &pack_facts(pack))])
 }
 
 fn about_part(file: &FoundFile, game: Option<&Game>) -> SharedString {

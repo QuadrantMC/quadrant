@@ -8,12 +8,11 @@ use gpui::{
 };
 use gpui_component::{WindowExt as _, h_flex, input::InputState, v_flex};
 use quadrant_core::{
-    events::HostEvent, give_up::GiveUp, identify::FileKind, local_files::FoundFile,
-    pack_file::PackFile,
+    events::HostEvent, give_up::GiveUp, local_files::FoundFile, pack_file::PackFile,
 };
 
 use super::{
-    look::pack_facts,
+    look::{is_without_game, pack_facts},
     op::{Add, Chosen, NewPack, Report},
 };
 #[cfg(feature = "launcher")]
@@ -215,8 +214,7 @@ impl Import {
             widgets::note(t_count("importFileUnlisted", pack.unlisted, &[]))
                 .debug_selector(|| "import-unlisted".into())
         });
-        let brings_settings = pack.kind != FileKind::QuadrantPack;
-        let without_game = (brings_settings && !crate::launcher::can_play(cx))
+        let without_game = is_without_game(pack, cx)
             .then(|| widgets::hint(t("packWithoutGame")).debug_selector(|| "without-game".into()));
         let notes = sites.into_iter().chain(unlisted);
         notes.chain(without_game).collect()
@@ -226,6 +224,8 @@ impl Import {
         let wrong_name = self.typed_name(cx).err();
         let wrong_name = wrong_name.filter(|_| self.importing.is_none());
         let optional = pack.optional_count();
+        let makes_game =
+            crate::launcher::makes_game(pack.minecraft_version.as_deref(), pack.mod_loader, cx);
         v_flex()
             .gap_4()
             .child(muted(pack_facts(pack)))
@@ -233,6 +233,7 @@ impl Import {
             .children(
                 self.memory
                     .as_ref()
+                    .filter(|_| makes_game)
                     .map(|memory| field(t("packMemory"), memory.field().max_w_full())),
             )
             .when(optional > 0, |this| {
