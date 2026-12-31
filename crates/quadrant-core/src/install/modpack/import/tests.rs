@@ -110,6 +110,31 @@ async fn a_modrinth_pack_takes_the_overrides_of_the_player_last() {
     assert_eq!(missing_files::count(&mc_folder, "Fast").unwrap(), 1);
 }
 
+/// The user agreed to what the first file had.
+#[tokio::test]
+async fn a_file_that_changed_since_it_was_read_is_not_imported() {
+    let server = modrinth(json!({})).await;
+    let (dir, mc_folder) = setup_mc_folder();
+    let file = modrinth_pack(dir.path(), &server, "00");
+    let import = import_of(&file, "Fast");
+    write_zip(
+        dir.path(),
+        &[("overrides/mods/other.jar", b"nobody was asked about it")],
+    );
+    let error = import_modpack(
+        &mc_folder,
+        import,
+        None,
+        &MemorySettings::default(),
+        &CollectingEvents::default(),
+    )
+    .await
+    .unwrap_err();
+    let code = ErrorCode::classify(&error);
+    assert_eq!(code, Some(ErrorCode::LocalFileChanged));
+    assert_eq!(names(&mc_folder.join("modpacks")), [".modpacks.lock"]);
+}
+
 #[tokio::test]
 async fn an_import_never_touches_a_pack_that_is_there() {
     let server = modrinth(json!({})).await;

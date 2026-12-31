@@ -1,12 +1,14 @@
 //! The manifest of a CurseForge modpack.
 
-use std::path::PathBuf;
-
 use serde::Deserialize;
 
 use super::{PackFile, PackFiles};
 use crate::{
-    Result, archive::relative, error::ErrorCode, identify::FileKind, models::ModLoader,
+    Result,
+    archive::{SeenFile, relative},
+    error::ErrorCode,
+    identify::FileKind,
+    models::ModLoader,
     providers::FileRef,
 };
 
@@ -62,7 +64,7 @@ pub(crate) struct CurseForgeFile {
     pub is_optional: bool,
 }
 
-pub(super) fn read(manifest: Manifest, path: PathBuf) -> Result<PackFile> {
+pub(super) fn read(manifest: Manifest, archive: SeenFile) -> Result<PackFile> {
     if manifest.manifest_version != 1 {
         return Err(ErrorCode::UnsupportedPackFile.into());
     }
@@ -105,7 +107,7 @@ pub(super) fn read(manifest: Manifest, path: PathBuf) -> Result<PackFile> {
                 .collect(),
         ),
         overrides: vec![format!("{overrides}/")],
-        path,
+        archive,
     })
 }
 

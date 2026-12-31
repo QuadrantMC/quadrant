@@ -135,7 +135,10 @@ pub async fn import_modpack(
         icon: _,
     } = import;
     validate_new_modpack_name(&name)?;
-    log::info!("Making the modpack \"{name}\" of {}", file.path.display());
+    log::info!(
+        "Making the modpack \"{name}\" of {}",
+        file.archive.path().display()
+    );
     let pack = PackDir::at(mc_folder, &name);
     let folder = pack.path();
     let is_taken = || folder.symlink_metadata().is_ok();

@@ -10,7 +10,7 @@ use futures::StreamExt as _;
 use super::super::DOWNLOAD_CONCURRENCY;
 use crate::{
     Result,
-    archive::{Archive, relative},
+    archive::relative,
     download::get_file,
     give_up::GiveUp,
     identify::FileKind,
@@ -53,7 +53,7 @@ pub(super) fn unpack(
     game: Option<&Path>,
     give_up: &GiveUp,
 ) -> Result<usize> {
-    let mut archive = Archive::open(&file.path)?;
+    let mut archive = file.archive.open()?;
     if file.kind == FileKind::QuadrantPack {
         let place = |path: &str| {
             let is_kept = !path.contains('/') && !is_own_file(path);
