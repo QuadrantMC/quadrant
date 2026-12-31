@@ -123,8 +123,8 @@ impl Chooser {
         let pack = self.entry.pack.clone();
         let started = match &self.chosen {
             Worlds::Own if self.entry.shared_with.is_empty() => true,
-            // Bound to none, it would be played with another that has its mods.
-            Worlds::Own | Worlds::New => {
+            Worlds::Own => InFlight::start(Op::Unshare(pack), cx),
+            Worlds::New => {
                 let new = Op::PlaceModpack {
                     pack,
                     to: None,
@@ -171,12 +171,7 @@ fn share(pack: String, id: String, cx: &mut App) -> bool {
 /// Whether something that runs gives the modpack `pack` other worlds, so that
 /// none can be chosen now.
 pub fn is_changing(pack: &str, cx: &App) -> bool {
-    let change = Op::PlaceModpack {
-        pack: pack.to_string(),
-        to: None,
-        take_game: false,
-        bind: Some(true),
-    };
+    let change = Op::Unshare(pack.to_string());
     InFlight::<Op>::is_any(cx, |running| change.waits_for(running))
 }
 
