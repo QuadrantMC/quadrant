@@ -4,7 +4,7 @@ Quadrant is built with [GPUI](https://www.gpui.rs) and [gpui-component](https://
 
 Its backend is the `quadrant-host` crate. It has taken over the Tauri app's identity: the data folder (`<data dir>/dev.mrquantumoff.mcmodpackmanager`), the bundle identifier, the binary name, the installers and the update feed. So it installs over the Tauri app and keeps its settings, modpacks and account.
 
-Every page works: Apply (with Quadrant Share, and Quadrant Sync once signed in), Current modpack, Search and mod install, Installed content, Account and Settings. The title bar's bell opens the notifications panel, and closing the window hides it in the tray (see "Tray").
+Every page works: Apply (with Quadrant Share, and Quadrant Sync once signed in), Current modpack, Search and mod install, Resource packs and shaders, Account and Settings. The title bar's bell opens the notifications panel, and closing the window hides it in the tray (see "Tray").
 
 On the Current modpack page, Update looks for newer versions of the pack's mods and lists the ones that have one. Each can be updated on its own. Update all opens one dialog with a tick for each mod, then updates the ticked ones four at a time. It goes on when one fails, and says at the end how many were updated, or which weren't and why. An updated mod leaves the list, and after the last one the page shows all the mods again, as Back to the mods does at any time.
 
@@ -319,9 +319,13 @@ A deleted modpack, resource pack, shader, instance, world, screenshot or data pa
 
 When the app starts it deletes for good what was there for 30 days, and with less than 2 GB free on the drive also the oldest of the rest, except for the last hour's. What was in an instance goes with the instance. Mods in a modpack and files replaced by an update aren't kept.
 
+The app lists all of it in a dialog, which `pages::recently_deleted::open` shows over any page. Whoever moves something there says so with `recently_deleted::offer_undo`, a snackbar with an Undo button. Views that list what can come back follow `InFlight<recently_deleted::Op>`.
+
 ## Loose packs
 
 No manifest lists resource packs, shaders and data packs. `loose.rs` in quadrant-core finds out by their hashes what they are, when somebody asks, and looks for newer files with the rule that mods have: a release before any prerelease, and never something older. What was decided about one, a lock or its prereleases, is in `.quadrantPack.json` beside the packs, in the form that modpacks have for their mods (`rules.rs`). A pack that is off has the ending `.disabled`, and of an unzipped one its `pack.mcmeta` or `shaders` has it, because the game takes any folder for a pack. After an update, `content/game_settings.rs` writes the new name into `options.txt` and into the settings of Iris, Oculus and OptiFine.
+
+The page Resource packs and shaders asks the websites only when the user checks for updates, because every file is hashed for that. It keeps the answers until the app closes, each for as long as its file has the same size and time (`pages/installed_content/known.rs`).
 
 ## Taskbar progress
 
