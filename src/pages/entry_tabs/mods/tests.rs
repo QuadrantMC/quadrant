@@ -222,9 +222,9 @@ fn only_mods_are_called_mods(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     write_mixed(dir.path());
     let (tab, mut cx) = open(dir.path(), cx);
-    for (picked, said) in [
-        (["mod-Look", "mod-Iris"], "2 files deleted"),
-        (["mod-Lithium", "mod-Sodium"], "2 mods deleted"),
+    for (picked, said, left) in [
+        (["mod-Look", "mod-Iris"], "2 files deleted", 5),
+        (["mod-Lithium", "mod-Sodium"], "2 mods deleted", 3),
     ] {
         click(&mut cx, "select");
         for row in picked {
@@ -234,6 +234,9 @@ fn only_mods_are_called_mods(cx: &mut TestAppContext) {
         click(&mut cx, "confirm");
         wait_until_idle(&tab, &mut cx);
         assert_eq!(cx.update(|_, cx| snackbar::text(cx)).unwrap(), said);
+        wait_for(&mut cx, "the list to be read again", |cx| {
+            names(&tab, cx).len() == left
+        });
     }
     assert_eq!(names(&tab, &cx), ["Faithful", "Glow", "Mine.zip"]);
 }
