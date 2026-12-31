@@ -1,6 +1,9 @@
 //! What was done about a crash so far, and what a note still offers.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    mem::discriminant,
+};
 
 use quadrant_core::{
     launcher::repair::{Lack, Repair},
@@ -109,7 +112,12 @@ impl Progress {
         let mut shown: Vec<Fix> = Vec::new();
         for fix in offers {
             let jar = fix.jar();
-            if jar.is_some_and(|jar| self.is_replaced(jar)) || shown.contains(&fix) {
+            // Two causes may have another name for the same jar.
+            let is_same = |it: &Fix| {
+                *it == fix
+                    || jar.is_some() && it.jar() == jar && discriminant(it) == discriminant(&fix)
+            };
+            if jar.is_some_and(|jar| self.is_replaced(jar)) || shown.iter().any(is_same) {
                 continue;
             }
             // Once it is off it may as well go.
@@ -198,6 +206,18 @@ mod tests {
         progress.deleted.insert(jar("iris.jar"));
         assert_eq!(progress.offers(&fixes), []);
         assert!(progress.lacking(&fixes).is_empty());
+    }
+
+    #[test]
+    fn a_jar_with_two_names_has_one_button() {
+        let mut progress = Progress::default();
+        let other_name = Fix::TurnOff {
+            jar: jar("iris.jar"),
+            name: "Iris Shaders".into(),
+        };
+        let fixes = [change("iris"), other_name];
+        ended(&mut progress, &fixes[0], Outcome::Lacks(Lack::NoneForGame));
+        assert_eq!(progress.offers(&fixes), [off("iris"), delete("iris")]);
     }
 
     #[test]

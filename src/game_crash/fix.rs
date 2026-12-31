@@ -200,7 +200,7 @@ impl<F: Fn(&str) -> Option<(String, Option<ModLink>)>> Can<'_, F> {
                 // Only the likeliest gets another version, since it may be
                 // none of them.
                 if nth == 0 {
-                    fixes.extend(self.change(file).filter(|fix| fix.repair().is_some()));
+                    fixes.extend(self.change(file, name).filter(|fix| fix.repair().is_some()));
                 }
                 fixes.extend(self.without(file, Some(name)));
             }
@@ -208,10 +208,12 @@ impl<F: Fn(&str) -> Option<(String, Option<ModLink>)>> Can<'_, F> {
         fixes
     }
 
-    /// Another version of the mod that has this jar.
-    fn change(&self, file: &str) -> Option<Fix> {
+    /// Another version of the mod that has this jar, which the crash calls
+    /// `name`.
+    fn change(&self, file: &str, name: &str) -> Option<Fix> {
         let pack = self.info.modpack.clone()?;
-        let (name, link) = (self.listed)(file)?;
+        let (_, link) = (self.listed)(file)?;
+        let name = name.to_string();
         Some(match link {
             Some(_) => Fix::Repair(ModRepair {
                 pack,
@@ -235,7 +237,7 @@ impl<F: Fn(&str) -> Option<(String, Option<ModLink>)>> Can<'_, F> {
         });
         let files: Vec<_> = files.collect();
         let change = |(file, name): &(&String, &str)| {
-            let change = self.change(file);
+            let change = self.change(file, name);
             change.or_else(|| self.without(file, Some(name)))
         };
         let mut fixes: Vec<_> = files.iter().filter_map(change).collect();
@@ -283,11 +285,13 @@ impl<F: Fn(&str) -> Option<(String, Option<ModLink>)>> Can<'_, F> {
                 return self.fix_for_game(needed_by, crash);
             }
             (NextStep::ChangeModVersion { id, file }, kind) => {
-                let change = file.as_deref().and_then(|file| self.change(file));
-                change.or_else(|| match kind {
-                    CauseKind::WrongVersion { name, .. } => find(name),
-                    _ => find(id),
-                })
+                let name = match kind {
+                    CauseKind::WrongVersion { name, .. } => name,
+                    _ => id,
+                };
+                let file = file.as_deref();
+                let change = file.and_then(|file| self.change(file, name));
+                change.or_else(|| find(name))
             }
             (NextStep::ChangeLoaderVersion, _) => {
                 let loader = self.info.instance.loader.as_ref();
