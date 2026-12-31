@@ -456,7 +456,7 @@ impl LogTab {
                     "menu-shared-logs",
                     "sharedLogsMenu",
                     MdIcon::Share,
-                    |window, cx| shared::open(window, cx),
+                    shared::open,
                 ))
                 .item(entry(
                     "menu-recordings",

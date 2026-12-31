@@ -33,6 +33,7 @@ use crate::{
     backend::Backend,
     events::HostEvents,
     i18n::{t, t_with},
+    instances::Instances,
     snackbar::{self, Offer},
 };
 
@@ -105,6 +106,12 @@ impl Crashes {
         {
             // Another game is the last one now.
             self.crashes.remove(&CrashId::last(instance));
+            // Its mods may have been switched elsewhere since.
+            let instances = Instances::global(cx);
+            let info = instances.read(cx).get(instance);
+            let pack = info.and_then(|info| info.modpack.clone());
+            self.turned_off
+                .retain(|jar, _| Some(&jar.pack) != pack.as_ref());
             cx.notify();
         }
     }

@@ -266,9 +266,7 @@ fn the_next_crash_is_read_anew(cx: &mut TestAppContext) {
     std::fs::remove_file(game.join("crash-reports/crash-1.txt")).unwrap();
     let id = CrashId::last(&app.id);
     app.cx.update(|_, cx| {
-        Crashes::global(cx).update(cx, |crashes, cx| {
-            let _ = crashes.look(&id, cx);
-        });
+        Crashes::global(cx).update(cx, |crashes, cx| drop(crashes.look(&id, cx)));
     });
     app.wait("the new reason", |app| {
         app.cx

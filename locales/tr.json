@@ -881,7 +881,7 @@
   "shareLogTitle": "Bu günlük bağlantı olarak paylaşılsın mı?",
   "shareLogConfirm": "Bağlantı oluştur",
   "shareLogText": "Quadrant onu Minecraft günlükleri için ücretsiz bir site olan mclo.gs'e gönderir. Bağlantıya sahip olan herkes okuyabilir.",
-  "shareLogPrivacy": "Önce oturum bilgileriniz, oyuncu adınız, bilgisayardaki kullanıcı adınız, IP adresleri ve e-posta adresleri çıkarılır. Site bir günlüğü son açılışından 90 gün sonra siler.",
+  "shareLogPrivacy": "Önce oturum bilgileriniz, oyuncu adınız, bilgisayardaki kullanıcı adınız, IP adresleri ve e-posta adresleri çıkarılır. Sohbet ve diğer oyuncuların adları kalır. Site bir günlüğü son açılışından 90 gün sonra siler.",
   "shareLogReport": "Çökme raporunu da gönder",
   "shareLogShow": "Gönderilecekleri gör",
   "shareLogHide": "Gizle",

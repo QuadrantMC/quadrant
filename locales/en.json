@@ -881,7 +881,7 @@
   "shareLogTitle": "Share this log as a link?",
   "shareLogConfirm": "Create a link",
   "shareLogText": "Quadrant sends it to mclo.gs, a free site for Minecraft logs. Anyone with the link can read it.",
-  "shareLogPrivacy": "Your sign-in, player name, computer user name, IP addresses and email addresses are taken out first. The site deletes a log 90 days after it was last opened.",
+  "shareLogPrivacy": "Your sign-in, player name, computer user name, IP addresses and email addresses are taken out first. Chat and the names of other players stay in. The site deletes a log 90 days after it was last opened.",
   "shareLogReport": "Also send the crash report",
   "shareLogShow": "See what is sent",
   "shareLogHide": "Hide what is sent",
