@@ -155,7 +155,6 @@ fn accounts(
         };
         let account = (!always).then_some(player.uuid);
         h_flex()
-            .gap_1()
             .child(div().flex_1().min_w_0().child(row(item.line(line), how)))
             .children(to.map(|id| pin(menus, id, at, account, name, cx)))
             .into_any_element()
@@ -189,7 +188,7 @@ fn pin(
     menu_item(selector.clone(), off)
         .w_auto()
         .flex_none()
-        .p_2()
+        .p_1p5()
         .debug_selector(move || selector.to_string())
         .aria_label(format!("{label}: {name}"))
         .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
