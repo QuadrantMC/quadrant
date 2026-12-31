@@ -435,10 +435,11 @@ async fn a_token_that_ran_out_is_renewed_once() {
     let here = computers.here();
     add(here, "Mine", 2);
     // The account goes on under the new token.
-    let mut api = computers.fake.api();
-    let account = api.accounts.remove("access").unwrap();
-    api.accounts.insert("second-access", account);
-    drop(api);
+    {
+        let mut api = computers.fake.api();
+        let account = api.accounts.remove("access").unwrap();
+        api.accounts.insert("second-access", account);
+    }
     computers.here.accept_sign_in("second-access");
     let synced = start(here, "Mine").await;
     assert_eq!(synced.files, ["Autumn.png", "Mine.png"]);
