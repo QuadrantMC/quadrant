@@ -276,7 +276,10 @@ pub fn connect(
                     this.child(
                         div()
                             .debug_selector(|| "minecraft-password-dropped".into())
-                            .child(widgets::warning_note(t("minecraftPasswordDropped"))),
+                            .child(widgets::caution(
+                                widgets::Caution::Note,
+                                t("minecraftPasswordDropped"),
+                            )),
                     )
                 })
         }

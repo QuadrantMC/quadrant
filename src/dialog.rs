@@ -1,8 +1,9 @@
-//! The app's dialogs: a heading, a body, and a confirm button beside Cancel.
+//! The app's dialogs: a heading, a body, and Cancel before a confirm button, in
+//! the middle of the window and no larger than they have to be.
 //!
 //! The keyboard works alike in all of them. Enter confirms, from a text field
 //! too, unless the focused control takes it: Cancel cancels, a select opens.
-//! Escape, the cross and a press outside the dialog cancel.
+//! Escape and a press outside the dialog cancel.
 //!
 //! An [`Ask`] owns its frame and its keyboard. [`Ask::open_form`] is for one that
 //! stays open while what it asked for runs.
@@ -10,7 +11,7 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    App, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
+    App, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Rems,
     SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{
@@ -21,7 +22,7 @@ use gpui_component::{
 use crate::{
     i18n::t,
     launcher,
-    theme::{self, Tone},
+    theme::{self, Tone, mix},
     widgets,
 };
 
@@ -49,7 +50,7 @@ pub struct Ask {
 }
 
 impl Ask {
-    /// With a green confirm button at the start of its row.
+    /// With a green confirm button.
     pub fn new(title: impl Into<SharedString>, confirm: impl Into<SharedString>) -> Self {
         Self {
             title: title.into(),
@@ -60,8 +61,7 @@ impl Ask {
         }
     }
 
-    /// Before an action that can't be undone: with a red confirm button that
-    /// shares the row with Cancel.
+    /// Before an action that can't be undone: with a red confirm button.
     pub fn destructive(title: impl Into<SharedString>, confirm: impl Into<SharedString>) -> Self {
         Self {
             destructive: true,
@@ -96,7 +96,8 @@ impl Ask {
     ) {
         let on_confirm = Cell::new(Some(on_confirm));
         let on_cancel = self.on_cancel.clone();
-        self.open_form(
+        self.open_as(
+            QUESTION,
             body,
             |_| Ready::Yes,
             move |id, window, cx| {
@@ -116,6 +117,18 @@ impl Ask {
     /// one it is given.
     pub fn open_form<B: IntoElement>(
         self,
+        body: impl Fn(&mut Window, &mut App) -> B + 'static,
+        ready: impl Fn(&App) -> Ready + 'static,
+        on_confirm: impl Fn(DialogId, &mut Window, &mut App) + 'static,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.open_as(FORM, body, ready, on_confirm, window, cx)
+    }
+
+    fn open_as<B: IntoElement>(
+        self,
+        wide: Rems,
         body: impl Fn(&mut Window, &mut App) -> B + 'static,
         ready: impl Fn(&App) -> Ready + 'static,
         on_confirm: impl Fn(DialogId, &mut Window, &mut App) + 'static,
@@ -156,15 +169,15 @@ impl Ask {
                 Tone::Positive
             };
             let ready = ready(cx);
+            let p = theme::palette();
             let (entered, pressed) = (confirm.clone(), confirm.clone());
             let (dismissed, cancelled) = (on_cancel.clone(), on_cancel.clone());
-            let confirm_button =
-                widgets::pill_button("confirm", tone, self.confirm.clone(), None, cx)
-                    .debug_selector(|| "confirm".into())
-                    .loading(ready == Ready::Working)
-                    .map(widgets::disabled_when(ready != Ready::Yes))
-                    .on_click(move |_, window, cx| pressed(window, cx));
-            let cancel_button = widgets::cancel_button("cancel", t("cancel"), cx)
+            let confirm_button = widgets::dialog_button("confirm", tone, self.confirm.clone(), cx)
+                .debug_selector(|| "confirm".into())
+                .loading(ready == Ready::Working)
+                .map(widgets::disabled_when(ready != Ready::Yes))
+                .on_click(move |_, window, cx| pressed(window, cx));
+            let cancel_button = widgets::dialog_button("cancel", Tone::Control, t("cancel"), cx)
                 .debug_selector(|| "cancel".into())
                 .on_click(move |_, window, cx| {
                     if let Some(on_cancel) = cancelled.take() {
@@ -172,18 +185,20 @@ impl Ask {
                         on_cancel(window, cx);
                     }
                 });
-            let footer = DialogFooter::new().flex_wrap();
             dialog
-                .bg(theme::palette().surface)
-                .border_0()
-                .p_8()
-                .w(width(window))
+                .centered()
+                .close_button(false)
+                .bg(p.surface)
+                .border_color(mix(p.surface, p.text, 0.16))
+                .rounded(theme::radius(1.25))
+                .p_5()
+                .w(width(wide, window))
                 .title(
                     widgets::heading(self.title.clone())
-                        .text_xl()
-                        .font_weight(FontWeight::BLACK),
+                        .text_lg()
+                        .font_weight(FontWeight::BOLD),
                 )
-                .child(body(window, cx))
+                .child(div().min_w_0().text_sm().child(body(window, cx)))
                 // `true` would close the dialog and go on to `on_close`.
                 .on_ok(move |_, window, cx| {
                     entered(window, cx);
@@ -194,17 +209,12 @@ impl Ask {
                         on_cancel(window, cx);
                     }
                 })
-                .footer(if self.destructive {
-                    footer
-                        .w_full()
-                        .child(confirm_button.flex_1())
-                        .child(cancel_button.flex_1())
-                } else {
-                    footer
-                        .justify_start()
-                        .child(confirm_button)
+                .footer(
+                    DialogFooter::new()
+                        .flex_wrap()
                         .child(cancel_button)
-                })
+                        .child(confirm_button),
+                )
         });
         id.set(Some(opened));
     }
@@ -216,10 +226,15 @@ pub fn text(message: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) 
     move |_, _| div().min_w_0().child(message.clone())
 }
 
+/// How wide a question is.
+const QUESTION: Rems = rems(27.);
+/// How wide a dialog with something to fill in or to choose from is.
+const FORM: Rems = rems(31.);
+
 /// A width that scales with the UI scale and stays inside the window.
-fn width(window: &Window) -> Pixels {
+fn width(width: Rems, window: &Window) -> Pixels {
     let rem = window.rem_size();
-    (rems(35.) * rem).min((window.viewport_size().width - rems(2.) * rem).max(px(0.)))
+    (width * rem).min((window.viewport_size().width - rems(2.) * rem).max(px(0.)))
 }
 
 #[cfg(test)]
@@ -318,13 +333,6 @@ mod tests {
                 cx.run_until_parked();
             };
             assert_eq!(answers(&outside), ["cancelled"]);
-            let cross = |cx: &mut VisualTestContext| {
-                let dialog = cx.debug_bounds("dialog-0").unwrap();
-                let at = dialog.top_right() + gpui::point(px(-35.), px(35.));
-                cx.simulate_click(at, Modifiers::default());
-                cx.run_until_parked();
-            };
-            assert_eq!(answers(&cross), ["cancelled"]);
         }
     }
 

@@ -24,12 +24,13 @@ mod toggle;
 
 pub use badge::{badge, synced_badge};
 pub use button::{
-    Button, Glow, Round, block_button, cancel_button, colored, disabled_when, filled, filled_light,
-    glow, panel_button, pill_button, round_button, search_button, small_pill_button, wide_button,
+    Button, Glow, Round, block_button, cancel_button, colored, dialog_button, disabled_when,
+    filled, filled_light, glow, panel_button, pill_button, round_button, search_button,
+    small_pill_button, wide_button,
 };
 pub use empty::empty_state;
 pub use heading::heading;
-pub use panel::{fold_arrow, panel, warning_box, warning_note};
+pub use panel::{Caution, caution, fold_arrow, panel, warning_box, warning_note};
 pub use picker::{Choice, Picker};
 pub use progress::{circular_progress, progress_bar, spinner};
 #[cfg(feature = "launcher")]

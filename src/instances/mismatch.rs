@@ -53,7 +53,10 @@ pub fn text(pack: &str, game: &str, instance: &Instance) -> SharedString {
 pub fn older_warning() -> impl IntoElement {
     div()
         .debug_selector(|| "older-version".into())
-        .child(widgets::warning_note(t("olderVersionWarning")))
+        .child(widgets::caution(
+            widgets::Caution::Note,
+            t("olderVersionWarning"),
+        ))
 }
 
 /// Asks whether `instance` is to become what its modpack needs, `minecraft` and
@@ -73,7 +76,7 @@ pub fn ask(
     let body = move |_: &mut Window, cx: &mut App| {
         let keep = keep.clone();
         let label = t("modpackKeepGame");
-        let button = widgets::pill_button("keep-game", Tone::Control, label, None, cx)
+        let button = widgets::dialog_button("keep-game", Tone::Control, label, cx)
             .debug_selector(|| "keep-game".into())
             .on_click(move |_, window, cx| {
                 window.close_dialog(cx);

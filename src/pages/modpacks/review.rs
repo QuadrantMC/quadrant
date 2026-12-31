@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 
 use gpui::{
-    ElementId, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    ElementId, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, rems,
 };
 use gpui_component::v_flex;
@@ -14,7 +14,11 @@ use quadrant_core::{
     modpacks::review::review_incoming_mods,
 };
 
-use crate::{i18n::t, theme};
+use crate::{
+    i18n::t,
+    theme,
+    widgets::{self, Caution},
+};
 
 /// A mod a warning names, and the host its file downloads from (empty when
 /// the link doesn't parse).
@@ -82,28 +86,20 @@ fn line(mod_: &Reviewed, with_host: bool) -> SharedString {
 pub fn warnings(id: &str, review: &Review) -> impl IntoElement + use<> {
     let section = |which: &str, title: SharedString, mods: &[Reviewed], with_host: bool| {
         (!mods.is_empty()).then(|| {
-            let p = theme::palette();
             v_flex()
                 .w_full()
-                .p_3()
-                .rounded(theme::radius_card())
-                .border_1()
-                .border_color(p.warning_border)
-                .bg(p.warning_fill)
-                .text_color(p.warning_text)
-                .text_sm()
-                .child(div().font_weight(FontWeight::BOLD).child(title))
+                .child(widgets::caution(Caution::Note, title))
                 .child(
                     v_flex()
                         .id(ElementId::Name(format!("{id}-{which}").into()))
                         .mt_1()
-                        .pl_4()
+                        // Under the text beside the icon.
+                        .pl_6()
+                        .text_sm()
+                        .text_color(theme::palette().text_muted)
                         .max_h(rems(10.))
                         .overflow_y_scroll()
-                        .children(
-                            mods.iter()
-                                .map(|mod_| div().child(format!("• {}", line(mod_, with_host)))),
-                        ),
+                        .children(mods.iter().map(|mod_| div().child(line(mod_, with_host)))),
                 )
         })
     };

@@ -1296,11 +1296,11 @@ fn every_sync_the_cloud_refused_is_asked_about(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn enter_on_cancel_only_closes_the_dialog(cx: &mut gpui::TestAppContext) {
     for (name, open, stops) in [
-        ("install", INSTALL, 2),
-        ("sync", SYNC, 2),
-        ("invite", INVITE, 3),
+        ("install", INSTALL, 1),
+        ("sync", SYNC, 1),
+        ("invite", INVITE, 2),
         ("create", CREATE, 4),
-        ("edit", EDIT, 5),
+        ("edit", EDIT, 4),
     ] {
         let keys = vec!["tab"; stops].join(" ");
         let running = enter_runs(open, &keys, cx);

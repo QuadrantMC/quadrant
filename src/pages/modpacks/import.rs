@@ -143,7 +143,7 @@ pub fn ask(packed: Packed, window: &mut Window, cx: &mut App) {
                     this.child(
                         div()
                             .debug_selector(|| "import-unlisted".into())
-                            .child(widgets::warning_box(text)),
+                            .child(widgets::caution(widgets::Caution::Note, text)),
                     )
                 })
                 .when(!review.is_empty(), |this| {

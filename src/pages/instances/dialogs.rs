@@ -157,20 +157,18 @@ impl Deleted {
         let shared = shared.map(|names| t_with("deleteWorldsShared", &[("names", &names)]));
         let body = move |_: &mut Window, _: &mut App| {
             v_flex()
-                .gap_4()
+                .gap_3()
+                .child(self.text.clone())
                 .when(!worlds.is_empty(), |this| {
-                    this.child(
-                        div()
-                            .debug_selector(|| "lost-worlds".into())
-                            .child(widgets::warning_box(lost_worlds(&worlds))),
-                    )
+                    this.child(div().debug_selector(|| "lost-worlds".into()).child(
+                        widgets::caution(widgets::Caution::Loss, lost_worlds(&worlds)),
+                    ))
                 })
                 .children(shared.clone().map(|shared| {
                     div()
                         .debug_selector(|| "lost-for-others".into())
-                        .child(widgets::warning_box(shared))
+                        .child(widgets::caution(widgets::Caution::Loss, shared))
                 }))
-                .child(self.text.clone())
                 .children(stays.clone().map(ui::hint))
         };
         Ask::destructive(self.title, self.confirm)
