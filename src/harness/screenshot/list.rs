@@ -32,7 +32,7 @@ const SMALLEST: Size<Pixels> = size(px(800.), px(500.));
 const ORDER: Point<Pixels> = point(px(300.), px(129.));
 
 /// The menu of the entry on top, from the left.
-const MORE_ON_TOP: Point<Pixels> = point(px(411.), px(330.));
+const MORE_ON_TOP: Point<Pixels> = point(px(544.), px(335.));
 
 /// The menu of the first entry in a group, from the right.
 const MORE: Point<Pixels> = point(px(102.), px(475.));
@@ -218,6 +218,7 @@ async fn make(host: &QuadrantHost) -> Result<String> {
     let made = made.id().to_string();
     let now = Utc::now();
     launcher.edit(&made, |instance| instance.played(now, 40 * 3600))?;
+    launcher.apply_modpack(&made, ALPHA_PACK, false).await?;
     launcher.bind_modpack(ALPHA_PACK, Some(&made))?;
 
     let picture = host.pictures().with_extension("example.png");

@@ -820,7 +820,7 @@
   "onlyInSync": "У Quadrant Sync, але не на цьому комп'ютері",
   "orderedBy": "Порядок: {{order}}",
   "orderLastPlayed": "Востаннє зіграно",
-  "orderLastSynced": "Востаннє синхронізовано",
+  "orderLastSynced": "Синхронізовано",
   "orderTimePlayed": "Час гри",
   "showGroups": "Показувати групи",
   "showGroupsHint": "Вимкнено: один суцільний список",
