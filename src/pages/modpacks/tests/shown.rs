@@ -26,14 +26,26 @@ fn open(dir: &Path, cx: &mut TestAppContext) -> (Entity<ModpacksPage>, VisualTes
 fn write_packs(dir: &Path) {
     with_an_instance(dir);
     for name in ["Pack", "Zeta"] {
-        let folder = dir.join("mc/modpacks").join(name);
-        std::fs::create_dir_all(&folder).unwrap();
-        let manifest = serde_json::json!({
-            "modConfigVersion": "2", "quadrantVersion": "", "name": name,
-            "version": "1.21.1", "modLoader": "Fabric", "mods": [],
-        });
-        std::fs::write(folder.join("modConfigV2.json"), manifest.to_string()).unwrap();
+        write_pack(dir, name);
     }
+}
+
+fn write_pack(dir: &Path, name: &str) {
+    let folder = dir.join("mc/modpacks").join(name);
+    std::fs::create_dir_all(&folder).unwrap();
+    let manifest = serde_json::json!({
+        "modConfigVersion": "2", "quadrantVersion": "", "name": name,
+        "version": "1.21.1", "modLoader": "Fabric", "mods": [],
+    });
+    std::fs::write(folder.join("modConfigV2.json"), manifest.to_string()).unwrap();
+}
+
+/// Has the instance "Plain" play `pack`.
+fn play_with_plain(pack: &str, cx: &mut VisualTestContext) {
+    make("Plain", cx);
+    let host = cx.update(|_, cx| Backend::global(cx).host());
+    host.launcher().bind_modpack(pack, Some("Plain")).unwrap();
+    cx.update(|_, cx| Instances::changed(cx));
 }
 
 /// The app started again.
@@ -201,10 +213,7 @@ fn what_was_used_last_is_on_top_and_a_search_looks_everywhere(cx: &mut TestAppCo
 fn an_open_page_stays_as_its_modpack_is_renamed(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (page, mut cx) = open(dir.path(), cx);
-    make("Plain", &mut cx);
-    let host = cx.update(|_, cx| Backend::global(cx).host());
-    host.launcher().bind_modpack("Pack", Some("Plain")).unwrap();
-    cx.update(|_, cx| Instances::changed(cx));
+    play_with_plain("Pack", &mut cx);
     wait_for(&mut cx, "the worlds", |cx| !is_shown("entry-2", cx));
     press("pack-0", &mut cx);
     at_rest(&mut cx);
@@ -223,6 +232,22 @@ fn an_open_page_stays_as_its_modpack_is_renamed(cx: &mut TestAppContext) {
     wait_for(&mut cx, "its worlds", |cx| {
         is_shown("tabGameSettings", cx) && is_shown("worlds", cx)
     });
+}
+
+#[gpui::test]
+fn the_large_card_opens_how_its_game_starts(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, mut cx) = open(dir.path(), cx);
+    go("where-0", "place-minecraft", &mut cx);
+    wait_shown(&mut cx, "applied-0");
+    let button = "open-game-settings";
+    assert!(!is_shown(button, &mut cx), "Quadrant doesn't start it");
+    play_with_plain("Pack", &mut cx);
+    wait_shown(&mut cx, button);
+    at_rest(&mut cx);
+    press(button, &mut cx);
+    at_rest(&mut cx);
+    wait_shown(&mut cx, "follow-java");
 }
 
 #[gpui::test]
@@ -300,12 +325,22 @@ fn the_buttons_of_an_entry_stay_on_its_card() {
         let (_, mut cx) = open(dir.path(), &mut cx);
         cx.simulate_resize(size(width, px(1500.)));
         make("Minecraft with a name that is rather long", &mut cx);
-        let long = applied("Better Minecraft Plus Extended");
+        let long = "Better Minecraft Plus Extended";
+        write_pack(dir.path(), long);
+        play_with_plain(long, &mut cx);
+        let long = applied(long);
         show_local(vec![long, (*local("Other", None)).clone()], &mut cx);
+        wait_shown(&mut cx, "open-game-settings");
         for (card, buttons) in [
             (
                 "on-top",
-                vec!["play-pack-0", "where-0", "see-mods", "more-0"],
+                vec![
+                    "play-pack-0",
+                    "where-0",
+                    "see-mods",
+                    "open-game-settings",
+                    "more-0",
+                ],
             ),
             ("pack-1", vec!["play-pack-1", "where-1", "more-1"]),
             ("entry-2", vec!["play-pack-2", "where-2", "more-2"]),

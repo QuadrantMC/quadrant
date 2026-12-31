@@ -80,6 +80,8 @@ pub(super) struct Parts {
     /// The button that plays it or puts it where it is played. The large card
     /// has none while the launcher is hidden.
     pub main: Option<AnyElement>,
+    /// The button for how its game starts, if the large card has one.
+    pub settings: Option<AnyElement>,
     /// What its game or the install of it does.
     pub activity: Option<AnyElement>,
 }
@@ -230,6 +232,7 @@ impl Cards {
                 large_buttons()
                     .children(parts.main)
                     .child(mods)
+                    .children(parts.settings)
                     .children(self.newer_copy(place, modpack, cloud, cx))
                     .children(self.first_sync(place, modpack, cloud, cx))
                     .children(runs_in)
@@ -263,6 +266,7 @@ impl Cards {
             facts: local_facts(modpack),
             lines: line.into_iter().collect(),
             main,
+            settings: None,
             activity: None,
         }
     }
