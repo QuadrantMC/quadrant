@@ -173,8 +173,8 @@ impl ModsTab {
         let select_all = widgets::tick_row("select-all", t("installedContentSelectAll"), state)
             .debug_selector(|| "select-all".into())
             .w_auto()
-            .ml_4()
-            .mr_auto()
+            .h_10()
+            .ml(rems(1.2))
             .child(div().font_weight(FontWeight::EXTRA_BOLD).child(count))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.selection = Some(if all { Vec::new() } else { every.clone() });
@@ -230,12 +230,19 @@ impl ModsTab {
         );
         h_flex()
             .debug_selector(|| "selection-bar".into())
-            .flex_wrap()
+            .items_start()
             .gap_2()
             .px_4()
             .pb_4()
             .child(select_all)
-            .children([switch, update, lock, delete, done])
+            .child(
+                h_flex()
+                    .flex_1()
+                    .flex_wrap()
+                    .justify_end()
+                    .gap_2()
+                    .children([switch, update, lock, delete, done]),
+            )
             .into_any_element()
     }
 
