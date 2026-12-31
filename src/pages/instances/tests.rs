@@ -46,6 +46,7 @@ use crate::{
 };
 
 mod entry;
+mod listed;
 mod play;
 mod prism_import;
 mod rollout;

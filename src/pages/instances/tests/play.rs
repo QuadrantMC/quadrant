@@ -6,7 +6,7 @@ use super::*;
 
 const MS: Duration = Duration::from_millis(1);
 
-impl App {
+impl<V: Render> App<V> {
     /// The instances that `pack` is always played with.
     pub(super) fn bound(&mut self, pack: &str) -> Vec<String> {
         let list = self.host().launcher().list().unwrap();
@@ -46,7 +46,7 @@ impl App {
 }
 
 /// Every folder in which a game could have its worlds.
-pub(super) fn folders(app: &App) -> Vec<String> {
+pub(super) fn folders<V>(app: &App<V>) -> Vec<String> {
     let folders = std::fs::read_dir(app.dir.path().join("data/instances")).unwrap();
     let names = folders.map(|folder| folder.unwrap().file_name().into_string().unwrap());
     let mut names: Vec<_> = names.filter(|name| !name.starts_with('.')).collect();
@@ -139,6 +139,7 @@ fn modpacks_share_worlds_and_part_again(cx: &mut TestAppContext) {
     app.change_worlds("more-1", 1);
     app.wait("the share", |app| app.bound("Beta") == ["Alpha"]);
     assert_eq!(app.bound("Alpha"), ["Alpha"]);
+    app.wait("what became of it", |app| app.told().is_some());
     let told = app.told().unwrap();
     assert!(told.contains("Alpha") && told.contains("Beta"), "{told}");
     app.report("Alpha", InstanceChange::Installing(assets()));
