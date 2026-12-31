@@ -56,16 +56,32 @@ quadrantmc modpack edit NAME [--rename NEW] [--version V] [--loader L]
 quadrantmc modpack delete NAME [--yes]
 quadrantmc modpack apply NAME
 quadrantmc modpack clear
-quadrantmc modpack export NAME [-o PATH] [--yes]
+quadrantmc modpack export NAME [--format quadrant|modrinth|curseforge] [-o PATH] [--yes]
+                      [--plan] [--pack-version V] [--no-settings] [--no-content] [--with-off] [--with-blocked]
 quadrantmc modpack updates NAME [--apply]
 quadrantmc modpack identify NAME
 quadrantmc modpack register NAME --id ID --source modrinth --download-url URL
 quadrantmc modpack share NAME
-quadrantmc modpack import CODE_OR_LINK [--name NAME] [--yes]
+quadrantmc modpack import CODE_OR_LINK_OR_FILE [--name NAME] [--with-optional] [--memory MB] [--yes]
+quadrantmc modpack install ID --source S [--file-id F] [--name NAME] [--with-optional] [--memory MB] [--yes]
+quadrantmc modpack add-file NAME FILE... [--dry-run]
+quadrantmc modpack missing NAME [--take FILE]... [--look FOLDER] [--leave-out]
 quadrantmc modpack folder [--open]
 ```
 
 `list` orders modpacks as the app does: the applied one first, then the most recently synced, then by name. `create` defaults to the latest release. `clear` applies the empty `free` modpack, as the app's "Stop using" button does. `export` writes `./NAME.quadrantExport.zip` unless `-o` says otherwise, and asks before overwriting a file that is already there. `updates` lists the mods with another file to install, and beside them the links and the uploaded files, which nobody can check. With the setting `showUnupgradeableMods` on it lists every mod. It names every mod it couldn't look up or check, and exits with status 1 when there was one, after `--apply` has installed the updates it did find. `identify` matches files the modpack doesn't track and prints a `register` command for each candidate. `delete` asks first, and without a terminal to ask on it needs `--yes`. So does `import` when a local modpack already has the name it installs under, since installing over it deletes the files of its mods the imported copy lacks.
+
+#### Modpacks as files
+
+`import` also takes a file: a `.mrpack`, a CurseForge `.zip` or what `export` wrote. It always makes a new modpack, under the name the file has, with a number if that is taken, or under `--name`. `install` does the same with a modpack from Modrinth or CurseForge, found with `mod search --type modpack`; without `--file-id` it takes the newest release. Either leaves all of the modpack or, when it fails or is stopped with Ctrl+C, nothing. Mods that the modpack leaves to the player come turned off unless `--with-optional` is given. When a modpack downloads from websites other than Modrinth and CurseForge, both name them and ask first.
+
+Settings, resource packs and shaders of an imported modpack belong in a game's folder. Whoever has the [launcher](#instances) gets an instance for it that has them, with the modpack's version and loader; `--memory` sets how much memory it gets, otherwise what the modpack asks for, and never more than three quarters of what the computer has. For anybody else they are left out, and the command says how many there were.
+
+Some authors on CurseForge don't let other apps download their files. Quadrant then looks for the same file on Modrinth, by its hash. The files it finds nowhere are listed with their pages, for you to download them in the browser. `missing` lists them again. `--look` takes every one of them that is in a folder, such as your downloads, and `--take` a single file. A file is only taken when its hash is the expected one, whatever it is called. `--leave-out` stops asking for the rest.
+
+`add-file` copies mods, resource packs and shaders into the modpack, or into the games that play it, and leaves the files where they are. It says of each what it is, whether it is made for another loader or Minecraft version, and what is there already. One that Modrinth or CurseForge has is listed in the modpack like any other mod; the rest stay on this computer, without updates, and aren't shared. `--dry-run` only looks. The command exits with status 1 when a file couldn't be added.
+
+`export --format` writes a file for other launchers. `--plan` first shows what goes in as a link and what has to go in as a file because nobody publishes it. A file that is only published on the other site is left out with a warning, unless `--with-blocked` puts a copy in, for which you need its author's permission if you publish the export. Mods that are turned off are left out; `--with-off` adds them as optional ones. The settings, resource packs and shaders come from the game that plays the modpack. The same modpack gives the same file, byte for byte.
 
 ### Mods and packs
 

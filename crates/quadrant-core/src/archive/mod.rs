@@ -338,8 +338,8 @@ mod tests {
         zip.finish().unwrap();
 
         let archive = Archive::open(&path).unwrap();
-        let names: Vec<_> = archive.entries().iter().map(Entry::name).collect();
-        assert_eq!(names, ["file.txt"]);
+        let paths: Vec<_> = archive.entries().iter().map(|entry| &entry.path).collect();
+        assert_eq!(paths, ["file.txt"]);
     }
 
     #[test]

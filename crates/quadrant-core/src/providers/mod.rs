@@ -21,7 +21,7 @@ mod modrinth;
 mod pack_files;
 mod provider;
 
-pub use files::{FilePage, FileQuery, ProjectFile, ReleaseType};
+pub use files::{FilePage, FileQuery, ProjectFile, ReleaseType, newest_release};
 pub use pack_files::FileRef;
 pub(crate) use pack_files::{
     NamedFile, Published, curseforge_files, modrinth_projects, on_curseforge, on_modrinth,
