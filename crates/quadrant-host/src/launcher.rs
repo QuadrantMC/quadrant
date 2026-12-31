@@ -24,6 +24,7 @@ mod play;
 mod process;
 mod record;
 mod run;
+mod servers;
 mod slot;
 #[cfg(all(test, unix))]
 mod tests;

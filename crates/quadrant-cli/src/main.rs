@@ -22,6 +22,8 @@ mod mods;
 mod notifications;
 mod output;
 mod prism;
+#[cfg(feature = "launcher")]
+mod server;
 mod settings;
 mod sync;
 mod uploads;
@@ -116,6 +118,10 @@ enum Command {
     #[cfg(feature = "launcher")]
     #[command(subcommand, hide = true)]
     World(world::WorldCommand),
+    /// Manage the servers of an instance.
+    #[cfg(feature = "launcher")]
+    #[command(subcommand, hide = true)]
+    Server(server::ServerCommand),
     /// Manage the data packs of a world.
     #[cfg(feature = "launcher")]
     #[command(name = "datapack", subcommand, hide = true)]
@@ -299,6 +305,11 @@ async fn dispatch(command: Command, ctx: &Ctx) -> Result<Report> {
             world::run(command, ctx).await
         }
         #[cfg(feature = "launcher")]
+        Command::Server(command) => {
+            launcher::require(&ctx.host).await?;
+            server::run(command, ctx).await
+        }
+        #[cfg(feature = "launcher")]
         Command::DataPack(command) => {
             launcher::require(&ctx.host).await?;
             datapack::run(command, ctx).await
@@ -356,6 +367,7 @@ mod tests {
             "minecraft",
             "instance",
             "world",
+            "server",
             "datapack",
         ] {
             let is_there = command.find_subcommand(name).is_some();
