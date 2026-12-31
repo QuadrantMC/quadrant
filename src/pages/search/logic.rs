@@ -18,13 +18,15 @@ pub const PAGE_SIZE: usize = 25;
 /// What kind of content the search is for.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ContentType {
+    Modpacks,
     Mods,
     ResourcePacks,
     Shaders,
 }
 
 impl ContentType {
-    pub const ALL: [ContentType; 3] = [
+    pub const ALL: [ContentType; 4] = [
+        ContentType::Modpacks,
         ContentType::Mods,
         ContentType::ResourcePacks,
         ContentType::Shaders,
@@ -32,6 +34,7 @@ impl ContentType {
 
     pub fn mod_type(self) -> ModType {
         match self {
+            ContentType::Modpacks => ModType::Modpack,
             ContentType::Mods => ModType::Mod,
             ContentType::ResourcePacks => ModType::ResourcePack,
             ContentType::Shaders => ModType::ShaderPack,
@@ -40,6 +43,7 @@ impl ContentType {
 
     pub fn label_key(self) -> &'static str {
         match self {
+            ContentType::Modpacks => "contentModpacks",
             ContentType::Mods => "contentMods",
             ContentType::ResourcePacks => "contentResourcePacks",
             ContentType::Shaders => "contentShaders",
@@ -48,15 +52,21 @@ impl ContentType {
 
     pub fn icon(self) -> MdIcon {
         match self {
+            ContentType::Modpacks => MdIcon::Archive,
             ContentType::Mods => MdIcon::Extension,
             ContentType::ResourcePacks => MdIcon::GridView,
             ContentType::Shaders => MdIcon::WbSunny,
         }
     }
 
-    /// Only mods have a loader.
+    /// Whether it is made for a loader.
     pub fn has_loader(self) -> bool {
-        self == ContentType::Mods
+        matches!(self, ContentType::Mods | ContentType::Modpacks)
+    }
+
+    /// Whether it goes into a modpack or the game that plays one.
+    pub fn has_target(self) -> bool {
+        self != ContentType::Modpacks
     }
 }
 
@@ -216,12 +226,14 @@ impl Filters {
     /// The filters `saved` holds, with the settings' source toggles.
     pub fn restore(saved: SavedFilters, curseforge: bool, modrinth: bool) -> Self {
         let named = |name: String| Some(name).filter(|name| !name.is_empty());
+        let content = match saved.content_type.as_str() {
+            "Modpack" => ContentType::Modpacks,
+            "ResourcePack" => ContentType::ResourcePacks,
+            "ShaderPack" | "Shader" => ContentType::Shaders,
+            _ => ContentType::Mods,
+        };
         Self {
-            content: match saved.content_type.as_str() {
-                "ResourcePack" => ContentType::ResourcePacks,
-                "ShaderPack" | "Shader" => ContentType::Shaders,
-                _ => ContentType::Mods,
-            },
+            content,
             sort: SortBy::ALL
                 .into_iter()
                 .find(|sort| sort.value() == saved.sort_by)
@@ -234,12 +246,13 @@ impl Filters {
                 .filter(|loader| *loader != ModLoader::Unknown),
             selected: saved.selected,
             open_source: saved.open_source,
-            target: named(saved.target_modpack),
+            target: named(saved.target_modpack).filter(|_| content.has_target()),
         }
     }
 
     pub fn to_saved(&self, collapsed: bool) -> SavedFilters {
         let content = match self.content {
+            ContentType::Modpacks => "Modpack",
             ContentType::Mods => "Mod",
             ContentType::ResourcePacks => "ResourcePack",
             ContentType::Shaders => "ShaderPack",
@@ -333,6 +346,9 @@ impl Filters {
         self.content = content;
         self.selected.clear();
         self.set_loader(None, None);
+        if !content.has_target() {
+            self.target = None;
+        }
     }
 
     /// Picks the modpack results install into and adopts its version and
@@ -413,7 +429,8 @@ impl Filters {
     /// Whether what the search finds suits `target`, so a result can go into it
     /// without the install page.
     pub fn suit(&self, target: &LocalModpack) -> bool {
-        stated_version(&target.version).is_some()
+        self.content.has_target()
+            && stated_version(&target.version).is_some()
             && self.version.as_ref() == Some(&target.version)
             && (!self.content.has_loader() || self.loader == Some(target.mod_loader))
     }
@@ -628,6 +645,24 @@ pub mod tests {
         assert_eq!(requests[0].1.mod_type, ModType::ShaderPack);
         assert_eq!(requests[0].1.mod_loader, None);
         assert!(filters.chips(&[]).is_empty());
+    }
+
+    #[test]
+    fn modpacks_have_a_loader_and_go_into_no_modpack() {
+        let pack = modpack("Alpha", "1.21.1", ModLoader::Fabric);
+        let mut filters = Filters::default();
+        filters.select_target(Some(&pack));
+        filters.select_content(ContentType::Modpacks);
+        assert_eq!(filters.target, None);
+        filters.set_version(Some("1.21.1".into()), None);
+        filters.set_loader(Some(ModLoader::Fabric), None);
+        assert!(!filters.suit(&pack));
+        for (_, query) in filters.requests("", &[], &[]) {
+            assert_eq!(query.mod_type, ModType::Modpack);
+            assert_eq!(query.mod_loader, Some(ModLoader::Fabric));
+        }
+        let restored = Filters::restore(filters.to_saved(false), filters.curseforge, true);
+        assert_eq!(restored, filters);
     }
 
     #[test]

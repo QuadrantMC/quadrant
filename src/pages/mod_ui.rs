@@ -127,8 +127,7 @@ pub struct CardActions {
 /// installed since the card appeared, which retires its download button.
 pub fn card_actions(card: &ModCard, installed: bool, finished: bool) -> CardActions {
     let ModCard { project, offer, .. } = card;
-    let can_download =
-        project.distributable && !matches!(project.mod_type, ModType::Modpack | ModType::DataPack);
+    let can_download = project.distributable && project.mod_type != ModType::DataPack;
     let primary = match offer {
         Offer::Install if can_download && installed => Some(Primary::Installed),
         Offer::Install if can_download && !finished => Some(Primary::Download),
@@ -608,11 +607,14 @@ pub mod tests {
     }
 
     #[test]
-    fn modpacks_and_installed_mods_are_not_downloadable() {
-        let mut pack = result("Pack", ModSource::Modrinth, 0, "");
-        pack.mod_type = ModType::Modpack;
-        let pack = ModCard::new(pack, Offer::Install);
-        assert_eq!(card_actions(&pack, false, false).primary, None);
+    fn data_packs_and_installed_mods_are_not_downloadable() {
+        let primary_of = |mod_type| {
+            let mut pack = result("Pack", ModSource::Modrinth, 0, "");
+            pack.mod_type = mod_type;
+            card_actions(&ModCard::new(pack, Offer::Install), false, false).primary
+        };
+        assert_eq!(primary_of(ModType::DataPack), None);
+        assert_eq!(primary_of(ModType::Modpack), Some(Primary::Download));
 
         let mut installed = result("Lithium", ModSource::Modrinth, 0, "");
         installed.url = String::new();
