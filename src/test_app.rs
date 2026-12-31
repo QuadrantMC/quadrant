@@ -479,8 +479,9 @@ pub fn frame(cx: &mut VisualTestContext, after: Duration) -> bool {
 /// Presses `keys` as a keyboard does, which lets each go too.
 #[cfg(feature = "launcher")]
 pub fn press_keys(keys: &'static str, cx: &mut VisualTestContext) {
+    let os = cx.read(|cx| cx.platform_info().os);
     for key in keys.split(' ') {
-        let keystroke = gpui::Keystroke::parse(key).unwrap();
+        let keystroke = gpui::Keystroke::parse_with_os(key, os).unwrap();
         cx.simulate_event(gpui::KeyDownEvent {
             keystroke: keystroke.clone(),
             is_held: false,

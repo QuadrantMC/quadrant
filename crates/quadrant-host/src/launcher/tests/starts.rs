@@ -188,6 +188,10 @@ async fn a_start_is_recorded_when_java_can() {
     }
 }
 
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "a script has the name of its shell there, so it is no Java"
+)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_profiler_is_opened_on_the_running_game() {
     let mut games = Games::new();

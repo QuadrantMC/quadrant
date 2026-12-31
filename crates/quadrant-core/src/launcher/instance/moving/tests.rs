@@ -207,6 +207,8 @@ fn a_copy_is_whole_or_not_there() {
     let times = FileTimes::new().set_modified(long_ago);
     let file = File::options().write(true).open(&level).unwrap();
     file.set_times(times).unwrap();
+    // Windows renames no folder with an open file in it.
+    drop(file);
     #[cfg(unix)]
     std::os::unix::fs::symlink("/somewhere/mods", from.join("b/minecraft/mods")).unwrap();
     let names = names_in(from).unwrap();
@@ -238,4 +240,26 @@ fn a_copy_is_whole_or_not_there() {
     let old = put_aside(from).unwrap();
     assert_eq!(names_in(&old).unwrap(), names);
     assert!(names_in(from).unwrap().is_empty());
+}
+
+#[test]
+fn the_size_is_known_while_a_game_writes() {
+    let fixture = fixture();
+    let game = fixture.instances.default_place().join("a/minecraft");
+    let before = fixture.instances.usage().unwrap().bytes;
+    let is_done = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !is_done.load(std::sync::atomic::Ordering::Relaxed) {
+                std::fs::create_dir(game.join("new")).unwrap();
+                std::fs::write(game.join("new/a.tmp"), "").unwrap();
+                std::fs::remove_dir_all(game.join("new")).unwrap();
+            }
+        });
+        let sizes: Vec<_> = (0..500).map(|_| fixture.instances.usage()).collect();
+        is_done.store(true, std::sync::atomic::Ordering::Relaxed);
+        for size in sizes {
+            assert_eq!(size.unwrap().bytes, before);
+        }
+    });
 }
