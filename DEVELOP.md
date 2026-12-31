@@ -168,7 +168,11 @@ Each connected account has a row with the player's head and name and whether a p
 
 - Check renews the sign-in with Microsoft and Minecraft, even while a session is good. Where the password is asked for every time, it takes the password. It is the row's "Try again" while the player's name is unknown.
 - A computer that doesn't have the key yet offers Unlock, and so does one whose key is from before another computer changed the password. The dialog stays open after a wrong password or a lost connection.
-- "Add a password" and "Connect again" both go through Microsoft again, for the same connection. Connecting again is also the way out of a forgotten password, and says so when the new connection would lose the password it had. With a password, the sign-in has to be to the same Minecraft account. Without one the API stores it before Quadrant learns whose it is, so another account takes the place of the old one. The dialog says so beforehand, and afterwards the app says who was replaced by whom. If the new account has no Minecraft, the connection is gone, and the app says that too.
+- "Add a password" and "Connect again" both go through Microsoft again. Connecting again is also the way out of a forgotten password, and says so when the new connection would lose the password it had. The sign-in has to be to the same Minecraft account. Otherwise it is refused, and the old one stays as it was.
+  - With a password, Quadrant sees whose the sign-in is before it stores it under the same connection.
+  - Without one the API stores it before that, so it becomes a second connection for a moment. Another player's is disconnected again. Once the API is told that it is the same player's, it deletes the older one and gives the new one its place in the list and the default. If only this computer knew whose the old one is, it tells the API first. Where nobody knows, there is nothing to compare with, and the new sign-in replaces the old one at once.
+  - If Quadrant ends in between, or the API can't be told, both are there. The new one has no name yet, and its "Try again" does the rest.
+  - With 10 connections there is no room for the second one. The app then says to disconnect the account and to add it again.
 - Changing the password and turning it off take the current one, whether or not this computer is unlocked.
 - Disconnect asks first, because it is for all computers, and waits while something else is done to the account.
 

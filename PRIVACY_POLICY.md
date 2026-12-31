@@ -294,7 +294,7 @@ No system is perfectly secure. If you find a vulnerability, please report it as 
 - **Banned files:** the record described in section 5 is kept until the ban is lifted. The file itself is not kept.
 - **Reports:** the emails are kept for as long as we need them to handle the report and any dispute about it.
 - **Connected GitHub, Discord and Microsoft accounts:** kept until you disconnect them or delete your account.
-- **Connected Minecraft accounts:** the saved sign-in, name and ID of each are kept until you disconnect it or delete your account. Renewing or connecting again replaces the saved sign-in. An account that turns out not to have Minecraft is disconnected again straight away.
+- **Connected Minecraft accounts:** the saved sign-in, name and ID of each are kept until you disconnect it or delete your account. Renewing or connecting again replaces the saved sign-in. An account that turns out not to have Minecraft is disconnected again straight away, and so is one that turns out not to be the account you wanted to connect again.
 - **Unfinished Minecraft connections:** stop working after 10 minutes.
 - **Unfinished GitHub, Discord or Microsoft sign-ins:** held in server memory only and never written to our database. They stop working after 10 to 15 minutes and are cleared from memory when the next such sign-in starts or the server restarts. This includes the provider details of an account you have not finished creating. Wrong two-factor codes entered during a provider sign-in are counted in memory per account for 15 minutes.
 - **App authorization codes:** deleted after 10 minutes.
