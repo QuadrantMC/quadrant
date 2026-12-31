@@ -16,7 +16,7 @@ use super::{
     offers::Outcome,
     op::Op,
     open_log,
-    words::{self, Detail},
+    words::{self, Detail, NAMED},
 };
 use crate::{
     assets::MdIcon,
@@ -85,7 +85,11 @@ impl CrashNote {
             None => (t("crashLooking"), Vec::new()),
         };
         if let Some(found) = crashes.found(&self.id) {
-            let lacking = crashes.progress.lacking(&found.fixes).into_iter();
+            let lacking = crashes
+                .progress
+                .lacking(&found.fixes)
+                .into_iter()
+                .take(NAMED);
             details.extend(lacking.map(|(repair, lack)| Detail::Ours(words::lack(repair, lack))));
         }
         let details = details.into_iter().map(|line| {

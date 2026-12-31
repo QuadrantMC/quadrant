@@ -98,8 +98,8 @@ impl Progress {
                 offers.push(fix.clone());
                 continue;
             };
-            match self.outcome(repair) {
-                Some(Outcome::Lacks(_)) => offers.extend(repair.instead(are_several)),
+            match &self.outcome(repair) {
+                Some(Outcome::Lacks(lack)) => offers.extend(repair.instead(*lack, are_several)),
                 Some(Outcome::Done) if !are_several => offers.push(fix.clone()),
                 None if !are_several && left.contains(repair) => offers.push(fix.clone()),
                 _ => {}
@@ -125,6 +125,11 @@ impl Progress {
             shown.push(fix);
             shown.extend(delete);
         }
+        // What is off isn't in the way any more, so it makes room for the rest.
+        shown.sort_by_key(|fix| {
+            fix.jar()
+                .is_some_and(|jar| self.turned_off.contains_key(jar))
+        });
         shown.truncate(MOST);
         shown
     }
@@ -146,6 +151,7 @@ mod tests {
             pack: "Alpha".into(),
             name: name.into(),
             minecraft: "1.21.1".into(),
+            loader: None,
             repair,
             link: None,
         })
@@ -225,6 +231,21 @@ mod tests {
         assert_eq!(progress.offers(&fixes).len(), 2);
         progress.forget("Alpha");
         assert_eq!(progress.offers(&fixes), [all(&[a, b, c])]);
+    }
+
+    #[test]
+    fn the_mods_that_are_still_on_come_before_those_that_are_off() {
+        let mut progress = Progress::default();
+        let fixes = ["a", "b", "c"].map(change);
+        for fix in &fixes {
+            ended(&mut progress, fix, Outcome::Lacks(Lack::NoneForGame));
+        }
+        for name in ["a", "b"] {
+            let jar = jar(&format!("{name}.jar"));
+            progress.turned_off.insert(jar, Vec::new());
+        }
+        let offers = progress.offers(&fixes);
+        assert_eq!(offers, [off("c"), off("a"), delete("a"), off("b")]);
     }
 
     #[test]

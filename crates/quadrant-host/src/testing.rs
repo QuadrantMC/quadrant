@@ -235,6 +235,16 @@ pub(crate) fn named_mod(id: &str) -> InstalledMod {
     }
 }
 
+/// The jar of a Fabric mod that says `about` of itself.
+#[cfg(feature = "launcher")]
+pub(crate) fn jar_about(about: &Value) -> Vec<u8> {
+    let mut jar = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    jar.start_file("fabric.mod.json", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    jar.write_all(about.to_string().as_bytes()).unwrap();
+    jar.finish().unwrap().into_inner()
+}
+
 pub(crate) fn jar() -> Vec<u8> {
     let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     zip.start_file(

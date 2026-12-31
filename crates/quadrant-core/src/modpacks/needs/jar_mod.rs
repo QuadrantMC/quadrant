@@ -10,7 +10,7 @@ use std::{
 use crate::{
     archive::Archive,
     jar::{
-        about::{About, Format, Range},
+        about::{About, Format},
         inner::{Budget, inner_jars},
     },
     models::ModLoader,
@@ -27,13 +27,15 @@ pub(super) struct JarMod {
     name: Option<String>,
     pub version: Option<String>,
     /// The lowercase ids that the jar itself has.
+    #[cfg(feature = "launcher")]
     pub own: Vec<String>,
     /// Those and what the jars inside it have.
     pub brings: Vec<String>,
     pub needs: Vec<Need>,
     /// Which versions it asks for of what it needs, by lowercase ids. The game
     /// is one of them.
-    pub versions: Vec<(String, Vec<Range>)>,
+    #[cfg(feature = "launcher")]
+    pub versions: Vec<(String, Vec<crate::jar::about::Range>)>,
 }
 
 /// Something a mod needs: one of these ids.
@@ -91,11 +93,12 @@ impl From<About> for JarMod {
     fn from(about: About) -> Self {
         let ids = about.mods.iter().map(|it| &it.id).chain(&about.provides);
         let own: Vec<_> = ids.map(|id| id.to_lowercase()).collect();
-        let versions = about.versions.into_iter();
         Self {
             brings: own.clone(),
+            #[cfg(feature = "launcher")]
             own,
-            versions: versions
+            #[cfg(feature = "launcher")]
+            versions: (about.versions.into_iter())
                 .map(|(id, ranges)| (id.to_lowercase(), ranges))
                 .collect(),
             name: about.mods.first().and_then(|it| it.name.clone()),

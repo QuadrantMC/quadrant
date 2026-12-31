@@ -9,8 +9,9 @@ use quadrant_core::launcher::{
 use super::fix::ModRepair;
 use crate::i18n::{t, t_count, t_with};
 
-/// How many causes are named. The rest is counted.
-const NAMED: usize = 3;
+/// How many causes are named. The rest is counted. Of the mods that nothing
+/// repairs no more are named either.
+pub const NAMED: usize = 3;
 
 /// What most likely was the reason, or none when nothing says it.
 pub fn headline(crash: &Explanation) -> Option<SharedString> {
@@ -65,11 +66,14 @@ pub fn lack(repair: &ModRepair, lack: Lack) -> SharedString {
         (Lack::Unknown, _) => "crashLackUnknown",
         (Lack::NoneForGame, Repair::Change { .. }) => "crashLackForGame",
         (Lack::NoneFits, Repair::Change { .. }) => "crashLackFits",
+        (Lack::Barred, _) => "crashLackBarred",
         (_, Repair::Install { .. }) => "crashLackToInstall",
     };
+    let loader = repair.loader.map(|loader| loader.to_string());
     let args = [
         ("name", repair.name.as_str()),
         ("minecraft", &repair.minecraft),
+        ("loader", loader.as_deref().unwrap_or("Minecraft")),
     ];
     t_with(key, &args)
 }

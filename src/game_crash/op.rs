@@ -12,7 +12,7 @@ use super::{
     Crashes,
     fix::{Fix, ModRepair},
     offers::Outcome,
-    words,
+    words::{self, NAMED},
 };
 use crate::{
     i18n::{t, t_count, t_with},
@@ -110,18 +110,20 @@ impl ops::Op for Op {
     async fn perform(self, host: QuadrantHost) -> anyhow::Result<Done> {
         match self {
             Self::Repair { repairs, tried } => {
-                if let [ModRepair { pack, repair, .. }] = repairs.as_slice() {
-                    let done = host.repair_mod(pack, repair, &tried).await?;
-                    return Ok(Done::Repaired(vec![Ok(done)]));
+                let Some(ModRepair { pack, loader, .. }) = repairs.first() else {
+                    return Ok(Done::Repaired(Vec::new()));
+                };
+                let all: Vec<_> = repairs.iter().map(|it| it.repair.clone()).collect();
+                let mut done = host.repair_mods(pack, &all, *loader, &tried).await;
+                if let [_] = repairs.as_slice()
+                    && let Some(only) = done.pop()
+                {
+                    return Ok(Done::Repaired(vec![Ok(only?)]));
                 }
-                let mut done = Vec::new();
-                // One after the other: what one brings along may be the next.
-                for ModRepair { pack, repair, .. } in &repairs {
-                    let repaired = host.repair_mod(pack, repair, &tried).await;
-                    if let Err(error) = &repaired {
+                for (repair, done) in all.iter().zip(&done) {
+                    if let Err(error) = done {
                         log::warn!("Couldn't do {repair:?} in {pack}: {error:#}");
                     }
-                    done.push(repaired);
                 }
                 Ok(Done::Repaired(done))
             }
@@ -204,9 +206,9 @@ impl Op {
                         Err(_) => continue,
                     };
                     progress.repairs.insert(repair.key(), outcome);
-                    if let Ok(Repaired::Installed { tried, .. }) = done {
+                    if let Ok(Repaired::Installed { replaced, .. }) = done {
                         let known = crashes.tried.entry(repair.pack.clone()).or_default();
-                        known.extend(tried.iter().cloned());
+                        known.extend(replaced.clone());
                     }
                 }
             }
@@ -236,14 +238,27 @@ fn told(repairs: &[ModRepair], done: &[anyhow::Result<Repaired>]) -> (SnackbarKi
     let count = done.iter().filter(|done| is_done(done)).count();
     let failed = repairs.iter().zip(done).filter(|(_, done)| !is_done(done));
     let failed: Vec<_> = failed.map(|(repair, _)| repair.name.as_str()).collect();
-    let repaired = t_count("crashRepaired", count, &[]);
+    let plans = done.iter().filter_map(|done| match done {
+        Ok(Repaired::Installed { plan, .. }) => Some(&**plan),
+        _ => None,
+    });
+    let (kind, repaired) = installs::all_installed(plans, t_count("crashRepaired", count, &[]));
     if failed.is_empty() {
-        return (SnackbarKind::Success, repaired);
+        return (kind, repaired);
     }
-    let failed = t_with("crashNotRepaired", &[("names", &failed.join(", "))]);
+    let mut names = failed
+        .iter()
+        .take(NAMED)
+        .copied()
+        .collect::<Vec<_>>()
+        .join(", ");
+    if failed.len() > NAMED {
+        names.push('…');
+    }
+    let failed = t_with("crashNotRepaired", &[("names", &names)]);
     let text = match count {
         0 => failed,
-        _ => format!("{repaired}. {failed}").into(),
+        _ => format!("{}. {failed}", repaired.trim_end_matches('.')).into(),
     };
     (SnackbarKind::Warning, text)
 }

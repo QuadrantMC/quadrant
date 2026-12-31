@@ -91,6 +91,17 @@ pub enum Outcome {
     OlderThanCloud,
 }
 
+/// Whether its mods are changed after a crash.
+#[cfg(feature = "launcher")]
+fn is_repaired(modpack: &str, cx: &App) -> bool {
+    crate::game_crash::is_repairing(modpack, cx)
+}
+
+#[cfg(not(feature = "launcher"))]
+fn is_repaired(_: &str, _: &App) -> bool {
+    false
+}
+
 impl ops::Op for Op {
     type Done = Outcome;
 
@@ -111,6 +122,7 @@ impl ops::Op for Op {
         };
         InFlight::<ModOp>::is_any(cx, |op| op.modpack() == Some(name))
             || InFlight::<FileOp>::is_any(cx, |op| op.modpack == *name)
+            || is_repaired(name, cx)
     }
 
     fn same(&self, running: &Self) -> bool {

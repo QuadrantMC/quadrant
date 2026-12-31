@@ -95,7 +95,7 @@ impl About {
     pub fn minecraft(&self) -> &[Range] {
         let mut versions = self.versions.iter();
         versions
-            .find(|(id, _)| id == "minecraft")
+            .find(|(id, _)| id.eq_ignore_ascii_case("minecraft"))
             .map_or(&[], |(_, ranges)| ranges)
     }
 }

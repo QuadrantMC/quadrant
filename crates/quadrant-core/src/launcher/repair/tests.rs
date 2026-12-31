@@ -122,7 +122,7 @@ impl Pack {
     async fn find(&self, repair: Repair, tried: &[&str]) -> Remedy {
         let pack = PackDir::open(&self.mc_folder, "alpha").unwrap();
         let tried: Vec<_> = tried.iter().map(|it| it.to_string()).collect();
-        find(&repair, &tried, &pack, false).await.unwrap()
+        find(&repair, None, &tried, &pack, false).await.unwrap()
     }
 }
 
@@ -241,4 +241,24 @@ async fn a_mod_without_a_version_for_the_game_is_told_apart() {
     );
     let found = pack.find(change("lib"), &[]).await;
     assert_eq!(found, Remedy::None(Lack::NoneForGame));
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn a_version_that_may_only_be_downloaded_by_hand_is_named_as_such() {
+    let pack = Pack::with(&[("lib", "1", jar("lib", "1", json!({})))]).await;
+    pack.server.mock(|when, then| {
+        when.path("/v2/project/lib/version");
+        then.status(200).json_body(json!([{
+            "id": "lib-2", "project_id": "lib", "version_number": "2.0",
+            "date_published": "2026-01-01T00:00:00Z", "dependencies": [],
+            "game_versions": ["1.20.1"], "loaders": ["fabric"],
+            "files": [{
+                "hashes": {"sha1": "", "sha512": ""}, "url": "",
+                "filename": "lib.jar", "primary": true, "size": 1
+            }]
+        }]));
+    });
+    let found = pack.find(change("lib"), &[]).await;
+    assert_eq!(found, Remedy::None(Lack::Barred));
 }

@@ -229,6 +229,34 @@ fn a_mod_that_is_off_is_deleted_after_a_question(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn mods_for_another_game_than_the_instance_has_arent_changed(cx: &mut TestAppContext) {
+    let mut app = App::open(cx, |dir, host| {
+        write_pack(&dir.join("mc/modpacks/Alpha"));
+        let made = host.launcher().new_for_modpack("Alpha").unwrap();
+        // The user kept the instance's own game when it got the modpack.
+        let manifest = dir.join("mc/modpacks/Alpha/modConfigV2.json");
+        let old = std::fs::read_to_string(&manifest).unwrap();
+        std::fs::write(manifest, old.replace("\"1.21.1\"", "\"1.20.1\"")).unwrap();
+        leave_game(host, made.id(), LOG, Some(NAMES_IRIS));
+        made.id().to_string()
+    });
+    assert_eq!(
+        app.labels(),
+        ["Use the modpack's version", "Turn off Iris Shaders"]
+    );
+    click(&mut app.cx, "fix-0");
+    app.wait("the question", |app| {
+        app.cx.debug_bounds("keep-game").is_some()
+    });
+    click(&mut app.cx, "confirm");
+    app.wait("the change", |app| {
+        let host = app.cx.update(|_, cx| Backend::global(cx).host());
+        let info = host.launcher().get(&app.id).unwrap();
+        info.instance.minecraft_version == "1.20.1"
+    });
+}
+
+#[gpui::test]
 fn the_right_java_is_chosen(cx: &mut TestAppContext) {
     let log = "java.lang.UnsupportedClassVersionError: a/B has been compiled by a more recent \
         version of the Java Runtime (class file version 65.0), this version of the Java Runtime \

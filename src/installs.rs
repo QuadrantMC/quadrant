@@ -298,7 +298,22 @@ impl Op for UndoInstall {
 
 /// How to say that the installs of `plan` are `done`, with what else it did.
 pub fn installed(plan: &InstallPlan, done: SharedString) -> (SnackbarKind, SharedString) {
-    Brought::of(plan).message(done)
+    all_installed([plan], done)
+}
+
+/// [`installed`] for several, one after the other.
+pub fn all_installed<'a>(
+    plans: impl IntoIterator<Item = &'a InstallPlan>,
+    done: SharedString,
+) -> (SnackbarKind, SharedString) {
+    let mut all = Brought::default();
+    for brought in plans.into_iter().map(Brought::of) {
+        all.came.extend(brought.came);
+        all.turned_on.extend(brought.turned_on);
+        all.missing.extend(brought.missing);
+        all.clashes.extend(brought.clashes);
+    }
+    all.message(done)
 }
 
 /// Says that two mods don't work together.

@@ -38,6 +38,7 @@ use crate::{
     i18n::t_with,
     instances::Instances,
     log_window,
+    ops::InFlight,
     pages::EntryTab,
     snackbar::{self, Action},
 };
@@ -81,8 +82,8 @@ pub struct Crashes {
     crashes: HashMap<CrashId, Crash>,
     asked: usize,
     progress: Progress,
-    /// The files that a modpack had or was given while its game crashed, by
-    /// the ids their providers have for them. A repair takes none of them again.
+    /// The files that repairs took out of a modpack, by the ids their providers
+    /// have for them. Its game crashed with them, so none is taken again.
     tried: HashMap<String, Vec<String>>,
 }
 
@@ -174,6 +175,11 @@ impl Crashes {
         let tried = pack.and_then(|pack| self.tried.get(pack));
         tried.cloned().unwrap_or_default()
     }
+}
+
+/// Whether the mods of the modpack `pack` are changed after a crash.
+pub fn is_repairing(pack: &str, cx: &App) -> bool {
+    InFlight::<op::Op>::is_any(cx, |op| op.pack() == pack)
 }
 
 /// Has no version fit the mods that the crash `id` is about.

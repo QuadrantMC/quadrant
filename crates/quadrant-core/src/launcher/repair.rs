@@ -13,7 +13,7 @@ use crate::{
     download::get_file,
     error::ErrorCode,
     install::{FileChoice, ProjectRef, plan::Wish},
-    models::{InstalledMod, InstalledModpack, ModType},
+    models::{InstalledMod, InstalledModpack, ModLoader, ModType},
     modpacks::{
         items::{PackItem, entry_of_file},
         needs::{Fit, PackNeeds, Wanted},
@@ -23,7 +23,7 @@ use crate::{
 };
 
 /// How many files of a project are looked into.
-const MAX_LOOKS: usize = 6;
+const MAX_LOOKS: usize = 10;
 
 /// Something to do about a mod.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
@@ -60,20 +60,29 @@ pub enum Lack {
     Unknown,
     /// The mod has no version for the pack's Minecraft and loader.
     NoneForGame,
-    /// It has some, but none that works here or that wasn't tried.
+    /// It has some, but none was found that works here and wasn't tried.
     NoneFits,
+    /// Nor was one among these, but its author bars other apps from
+    /// downloading some, which may.
+    Barred,
 }
 
-/// Finds out how to do `repair` in `pack`. The files with the ids in `tried`
+/// Finds out how to do `repair` in `pack`, whose game has the loader `runs_on`,
+/// which counts if the pack names none. The files with the ids in `tried`
 /// didn't help. Changes nothing.
 pub async fn find(
     repair: &Repair,
+    runs_on: Option<ModLoader>,
     tried: &[String],
     pack: &PackDir,
     prereleases: bool,
 ) -> Result<Remedy> {
+    let mut manifest = pack.manifest()?.ok_or(ErrorCode::ModpackMissing)?;
+    if let (ModLoader::Unknown, Some(loader)) = (manifest.mod_loader, runs_on) {
+        manifest.mod_loader = loader;
+    }
     let search = Search {
-        manifest: pack.manifest()?.ok_or(ErrorCode::ModpackMissing)?,
+        manifest,
         needs: PackNeeds::read(pack).await?,
         tried,
         pack,
@@ -111,7 +120,9 @@ impl Search<'_> {
             match self.fitting(&project, &wanted, None).await? {
                 Ok(release) => return Ok(remedy(project, release, None)),
                 // Another project may still have the id.
-                Err(_) => lack = Lack::NoneFits,
+                Err(Lack::Barred) => lack = Lack::Barred,
+                Err(_) if lack != Lack::Barred => lack = Lack::NoneFits,
+                Err(_) => {}
             }
         }
         Ok(Remedy::None(lack))
@@ -189,10 +200,16 @@ impl Search<'_> {
             return Ok(Err(Lack::NoneForGame));
         }
         releases.retain(|release| {
-            !release.file.is_barred()
-                && !self.tried.contains(&release.listed.id)
+            !self.tried.contains(&release.listed.id)
                 && !now.is_some_and(|now| is_file_of(provider, now, release))
         });
+        let may_help =
+            |release: &Release| release.file.is_barred() && wanted.may_fit(&release.listed.version);
+        let lack = match releases.iter().any(may_help) {
+            true => Lack::Barred,
+            false => Lack::NoneFits,
+        };
+        releases.retain(|release| !release.file.is_barred());
         releases.sort_by_key(|release| {
             let may_fit = wanted.may_fit(&release.listed.version);
             (!may_fit, std::cmp::Reverse(release.listed.published))
@@ -207,7 +224,7 @@ impl Search<'_> {
                 Fit::No => {}
             }
         }
-        Ok(second.ok_or(Lack::NoneFits))
+        Ok(second.ok_or(lack))
     }
 
     fn target(&self, now: Option<&InstalledMod>) -> FileTarget {

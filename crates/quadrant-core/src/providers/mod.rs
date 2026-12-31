@@ -35,6 +35,7 @@ pub use pack_files::FileRef;
 pub(crate) use pack_files::{NamedFile, Published, curseforge_files, on_curseforge, on_modrinth};
 pub use provider::Provider;
 pub use related::Related;
+#[cfg(feature = "launcher")]
 pub(crate) use release::candidates;
 pub use release::{
     DependencyKind, FileDependency, FileTarget, Release, UpdateCheck, check_update, newer_release,

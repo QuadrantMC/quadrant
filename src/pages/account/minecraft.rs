@@ -300,7 +300,12 @@ impl MinecraftSection {
                     Err(error) => return log::warn!("Couldn't see a player's skin: {error:#}"),
                 };
                 let _ = this.update(cx, |this, cx| {
-                    if let (Some(head), Loadable::Ready(accounts)) = (head, &mut this.accounts) {
+                    let Some(head) = head else {
+                        return;
+                    };
+                    // A reading that began before this one ended doesn't have it.
+                    this.asked_for.remove(&id);
+                    if let Loadable::Ready(accounts) = &mut this.accounts {
                         accounts.show_head(id, head);
                         cx.notify();
                     }

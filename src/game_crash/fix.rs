@@ -11,10 +11,10 @@ use quadrant_core::{
         instance::{InstanceLoader, LoaderVersion},
         options::InstanceOptions,
         platform::{suggested_memory, total_memory},
-        repair::Repair,
+        repair::{Lack, Repair},
     },
     links::ModLink,
-    models::{JavaChoice, JavaVendor},
+    models::{JavaChoice, JavaVendor, ModLoader},
     modpacks::{items::PackItem, needs::RelatedMod},
 };
 use quadrant_host::{QuadrantHost, launcher::InstanceInfo};
@@ -28,7 +28,7 @@ use crate::{
     backend::Backend,
     dialog::Ask,
     i18n::{t, t_count, t_with},
-    instances::{self, Change, Group, Instances},
+    instances::{self, Change, Group, Instances, mismatch},
     ops::InFlight,
 };
 
@@ -41,6 +41,8 @@ pub enum Fix {
     /// The instance runs with this one from now on.
     Java(JavaChoice),
     NewestLoader(InstanceLoader),
+    /// The instance becomes what its modpack is made for.
+    PackGame,
     /// It gets at most this much, in MB.
     Memory(u64),
     /// Looks for the mod, to install it into the modpack.
@@ -76,8 +78,9 @@ pub enum Fix {
 pub struct ModRepair {
     pub pack: String,
     pub name: String,
-    /// The version of the game it is for.
+    /// The game it is for.
     pub minecraft: String,
+    pub loader: Option<ModLoader>,
     pub repair: Repair,
     /// Its page, for one that is there.
     pub link: Option<ModLink>,
@@ -102,7 +105,7 @@ impl ModRepair {
     /// What the user can do when there is no version to take: be without the
     /// mod, for good or until it has one, or look for themselves. `briefly`
     /// where others need room too.
-    pub fn instead(&self, briefly: bool) -> Vec<Fix> {
+    pub fn instead(&self, lack: Lack, briefly: bool) -> Vec<Fix> {
         let (pack, name) = (self.pack.clone(), self.name.clone());
         let Some(jar) = self.jar() else {
             return vec![Fix::FindMod { pack, name }];
@@ -111,15 +114,20 @@ impl ModRepair {
             jar: jar.clone(),
             name: name.clone(),
         };
+        let link = self.link.clone();
+        let other = link.map(|link| Fix::OtherVersion {
+            pack,
+            name: name.clone(),
+            link,
+        });
+        if lack == Lack::Barred {
+            // It is on the mod's page.
+            return other.into_iter().chain([turn_off]).collect();
+        }
         if briefly {
             return vec![turn_off];
         }
-        let delete = Fix::Delete {
-            jar,
-            name: name.clone(),
-        };
-        let link = self.link.clone();
-        let other = link.map(|link| Fix::OtherVersion { pack, name, link });
+        let delete = Fix::Delete { jar, name };
         [turn_off, delete].into_iter().chain(other).collect()
     }
 }
@@ -168,6 +176,17 @@ struct Can<'a, F> {
 
 impl<F: Fn(&str) -> Option<(String, Option<ModLink>)>> Can<'_, F> {
     fn fix(&self, crash: &Explanation) -> Vec<Fix> {
+        let mut fixes = self.fix_all(crash);
+        // The mods are for another game than this, which no other version of
+        // theirs for the modpack's own would change.
+        if self.info.made_for.is_some() && fixes.iter().any(|fix| fix.repair().is_some()) {
+            fixes.retain(|fix| fix.repair().is_none());
+            fixes.insert(0, Fix::PackGame);
+        }
+        fixes
+    }
+
+    fn fix_all(&self, crash: &Explanation) -> Vec<Fix> {
         let mut fixes = Vec::new();
         for cause in &crash.causes {
             fixes.extend(self.fix_cause(cause, crash));
@@ -198,6 +217,7 @@ impl<F: Fn(&str) -> Option<(String, Option<ModLink>)>> Can<'_, F> {
                 pack,
                 name,
                 minecraft: self.info.instance.minecraft_version.clone(),
+                loader: self.info.instance.loader.as_ref().map(|loader| loader.kind),
                 repair: Repair::Change {
                     file: file.to_string(),
                 },
@@ -214,7 +234,11 @@ impl<F: Fn(&str) -> Option<(String, Option<ModLink>)>> Can<'_, F> {
             Some((file, crash.name_of(id)))
         });
         let files: Vec<_> = files.collect();
-        let mut fixes: Vec<_> = files.iter().filter_map(|it| self.change(it.0)).collect();
+        let change = |(file, name): &(&String, &str)| {
+            let change = self.change(file);
+            change.or_else(|| self.without(file, Some(name)))
+        };
+        let mut fixes: Vec<_> = files.iter().filter_map(change).collect();
         if let [(file, name)] = files.as_slice() {
             fixes.extend(self.without(file, Some(name)));
         }
@@ -248,6 +272,7 @@ impl<F: Fn(&str) -> Option<(String, Option<ModLink>)>> Can<'_, F> {
                     pack,
                     name: name.clone(),
                     minecraft: self.info.instance.minecraft_version.clone(),
+                    loader: self.info.instance.loader.as_ref().map(|loader| loader.kind),
                     repair: Repair::Install { id: id.clone() },
                     link: None,
                 })
@@ -361,6 +386,7 @@ impl Fix {
             Self::NewestLoader(loader) => {
                 t_with("crashNewestLoader", &[("loader", &loader.kind.to_string())])
             }
+            Self::PackGame => t("modpackTakeGame"),
             Self::Memory(most) => t_with("crashSetMemory", &[("amount", &amount(*most))]),
             Self::FindMod { name, .. } => t_with("crashFindMod", &[("name", name)]),
             Self::OtherVersion { name, .. } => t_with("crashOtherVersion", &[("name", name)]),
@@ -381,6 +407,7 @@ impl Fix {
         match self {
             Self::Java(java) => instance.options.java.as_ref() == Some(java),
             Self::NewestLoader(loader) => instance.loader.as_ref() == Some(loader),
+            Self::PackGame => info.made_for.is_none(),
             Self::Memory(most) => instance.options.max_memory == Some(*most),
             _ => false,
         }
@@ -404,6 +431,15 @@ impl Fix {
                     ..Default::default()
                 };
                 Change::Options(Group::Memory, Box::new(options))
+            }
+            Self::PackGame => {
+                let op = mismatch::take_game(info);
+                let then = move |takes: bool, _: &mut Window, cx: &mut App| {
+                    if takes {
+                        Instances::change(op.clone(), cx);
+                    }
+                };
+                return mismatch::ask_about(info, then, window, cx);
             }
             Self::NewestLoader(loader) => Change::Game {
                 minecraft_version: instance.minecraft_version.clone(),

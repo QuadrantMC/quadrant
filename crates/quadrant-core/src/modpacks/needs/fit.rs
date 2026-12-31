@@ -35,11 +35,12 @@ impl PackNeeds {
         asking.map(|it| &it.items[0]).collect()
     }
 
-    /// A mod of the pack that is off and brings `id`.
+    /// A mod of the pack that is off and is `id` itself. One that only has it
+    /// inside may be off for a reason of its own.
     pub(crate) fn off_with(&self, id: &str) -> Option<&PackItem> {
         let id = id.to_lowercase();
         let mut off = self.mods.iter().filter(|it| !it.is_on);
-        off.find(|it| it.jar.brings.contains(&id))
+        off.find(|it| it.jar.own.contains(&id))
             .map(|it| &it.items[0])
     }
 
