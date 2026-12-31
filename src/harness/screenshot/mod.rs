@@ -24,6 +24,7 @@ mod log_text;
 mod minecraft;
 mod modpacks;
 mod mods;
+mod mods_tab;
 mod motion;
 mod samples;
 mod settings;
@@ -63,6 +64,8 @@ enum Scene {
     Snackbars,
     /// Search, an install page and the update check of Current modpack.
     Mods,
+    /// The mods of a modpack with everything that is done to them.
+    ModsTab,
     /// Search for modpacks, the page of one, and the files only the player can
     /// download.
     Packs,
@@ -113,6 +116,7 @@ impl Scene {
         Scene::Modpacks,
         Scene::Snackbars,
         Scene::Mods,
+        Scene::ModsTab,
         Scene::Packs,
         Scene::Widths,
         Scene::Busy,
@@ -145,6 +149,7 @@ impl Scene {
             Scene::Modpacks => "modpacks",
             Scene::Snackbars => "snackbars",
             Scene::Mods => "mods",
+            Scene::ModsTab => "mods-tab",
             Scene::Packs => "packs",
             Scene::Widths => "widths",
             Scene::Busy => "busy",
@@ -204,6 +209,7 @@ impl Scene {
             Scene::Modpacks => modpacks::list(stage, camera).await,
             Scene::Snackbars => title_bar::snackbars(stage, camera).await,
             Scene::Mods => mods::pages(stage, camera).await,
+            Scene::ModsTab => mods_tab::tab(stage, camera).await,
             Scene::Packs => mods::packs(stage, camera).await,
             Scene::Widths => mods::widths(stage, camera).await,
             Scene::Busy => mods::busy(stage, camera).await,

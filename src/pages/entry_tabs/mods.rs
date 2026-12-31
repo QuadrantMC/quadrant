@@ -59,6 +59,9 @@ mod versions;
 #[cfg(test)]
 mod tests;
 
+#[cfg(feature = "screenshot")]
+pub use preview::Press;
+
 use op::{Change, PackOp};
 use rows::{ModRow, Part};
 use unlisted::Unlisted;

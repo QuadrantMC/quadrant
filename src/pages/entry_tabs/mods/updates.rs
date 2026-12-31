@@ -187,6 +187,11 @@ impl Updates {
         self.found.is_some() || self.checking.is_some()
     }
 
+    #[cfg(test)]
+    pub fn is_settled(&self) -> bool {
+        self.found.is_some() && self.checking.is_none()
+    }
+
     pub fn count(&self) -> usize {
         self.found().iter().filter_map(release).count()
     }
