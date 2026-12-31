@@ -59,24 +59,29 @@ pub fn bind_keys(cx: &mut App) {
 
 /// Shows the log of the instance `id` in its own window, in front of the others.
 pub fn open(id: String, cx: &mut App) {
+    if !launcher::is_shown(cx) || !cx.default_global::<LogWindows>().opening.insert(id.clone()) {
+        return;
+    }
     // The window may be what is updated now.
     cx.defer(move |cx| {
-        if !launcher::is_shown(cx) {
-            return;
+        let window = cx.global::<LogWindows>().open.get(&id).copied();
+        let is_back = window.is_some_and(|window| {
+            let raised = window.update(cx, |_, window, cx| tray::raise(window, cx));
+            raised.is_ok()
+        });
+        if is_back {
+            cx.global_mut::<LogWindows>().opening.remove(&id);
+        } else {
+            open_new(id, cx);
         }
-        let windows = cx.default_global::<LogWindows>();
-        if windows.opening.contains(&id) {
-            return;
-        }
-        if let Some(window) = windows.open.get(&id).copied()
-            && window
-                .update(cx, |_, window, cx| tray::raise(window, cx))
-                .is_ok()
-        {
-            return;
-        }
-        open_new(id, cx);
     });
+}
+
+/// Whether one is open or about to be.
+#[cfg(target_os = "macos")]
+pub fn is_any(cx: &App) -> bool {
+    let windows = cx.try_global::<LogWindows>();
+    windows.is_some_and(|windows| !windows.open.is_empty() || !windows.opening.is_empty())
 }
 
 fn open_new(id: String, cx: &mut App) {
@@ -93,7 +98,6 @@ fn open_new(id: String, cx: &mut App) {
             }
         }
     }
-    cx.global_mut::<LogWindows>().opening.insert(id.clone());
     let opened = cx.open_window(options, {
         let id = id.clone();
         move |window, cx| {

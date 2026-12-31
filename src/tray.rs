@@ -346,11 +346,15 @@ mod platform {
                 let _ = unsafe { ShowWindow(hwnd, SW_HIDE) };
             }
         }
-        // A log beside a game stays, and only the app as a whole can be hidden.
         #[cfg(target_os = "macos")]
-        if cx.windows().len() > 1 {
-            window.minimize_window();
-        } else {
+        {
+            #[cfg(feature = "launcher")]
+            if crate::log_window::is_any(cx) {
+                // It stays beside the game, and only the app as a whole can be
+                // hidden.
+                return window.minimize_window();
+            }
+            let _ = window;
             cx.hide();
         }
     }

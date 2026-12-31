@@ -406,10 +406,11 @@ fn the_button_copies_what_is_selected_or_else_the_log(cx: &mut TestAppContext) {
     let mut app = App::open(cx, |host| {
         leave_game(host, ID, LOG, None);
     });
+    let log = LOG.replace('\t', "    ");
     let says_so =
         |app: &mut App| -> bool { app.tab.read_with(&app.cx, |tab, _| tab.copied.is_some()) };
     app.click("copy-log");
-    assert_eq!(app.copied(), LOG);
+    assert_eq!(app.copied(), log);
     assert!(says_so(&mut app));
     app.cx.executor().advance_clock(COPIED);
     app.cx.run_until_parked();
@@ -422,7 +423,7 @@ fn the_button_copies_what_is_selected_or_else_the_log(cx: &mut TestAppContext) {
     assert_eq!(app.copied(), LOG.lines().last().unwrap());
     press_keys("escape", &mut app.cx);
     app.click("copy-log");
-    assert_eq!(app.copied(), LOG);
+    assert_eq!(app.copied(), log);
 }
 
 #[gpui::test]
