@@ -230,6 +230,16 @@ Zink draws the game's OpenGL through Vulkan. On Linux it is part of the system's
 
 To see whether it is used, look at the renderer in F3 or in the log: it starts with `zink Vulkan`.
 
+## A modpack's mods
+
+A mod that is turned off keeps its place in the modpack, and its file gets `.disabled` after its name, as other launchers do it. That counts on this computer only. Sync keeps the mod for the others, share codes and exports leave it out unless asked not to, and an update of it stays off.
+
+What was decided about single mods, no updates or betas always or never, is in `.quadrantPack.json` in the modpack's folder and is never synced.
+
+Which file is installed is one rule for installs, updates and the CLI: the newest release for the version and loader. Betas and alphas count too when the setting `modPrereleases` or the mod's own choice says so, or while there is no release, and are marked. An update is only a file its provider published after the installed one.
+
+Installing a mod plans first. What its file needs comes along without a question, also from the other provider, as far as the modpack doesn't have it; what the modpack has turned off is turned on. The install page shows this, with what goes well with the mod to tick and what it doesn't work with. Before a mod is turned off or deleted, the modpack's jars say which others need it.
+
 ## Taskbar progress
 
 An update download, an export and a modpack download show their progress on the app's taskbar button. Windows draws it through `ITaskbarList3`. On Linux the app sends Unity's `com.canonical.Unity.LauncherEntry` signal for `quadrant_next.desktop`, which KDE's task manager and GNOME's Dash to Dock read. On macOS the app draws the bar over its icon in the dock tile, which has none of its own. Screenshot and perf runs leave the taskbar alone.
