@@ -28,6 +28,18 @@ impl SessionLock {
         }
         Ok(Self(Some(file)))
     }
+
+    /// [`Self::take`] for a world that is only read, which also works where
+    /// nobody may write, such as in a backup. No game can have it open there.
+    pub fn take_to_read(world: &Path) -> Result<Self> {
+        Self::take(world).or_else(|error| {
+            let kind = error.downcast_ref().map(std::io::Error::kind);
+            match kind {
+                Some(ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem) => Ok(Self(None)),
+                _ => Err(error),
+            }
+        })
+    }
 }
 
 /// The kind of lock that Java takes, which `flock` knows nothing of.
