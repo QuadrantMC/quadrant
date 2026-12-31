@@ -320,6 +320,7 @@ pub(crate) async fn identify_jars(
 
 /// A file nobody has said the origin of, such as a `.jar` in a pack folder that
 /// no manifest entry installs, with the hashes the providers identify files by.
+#[derive(Clone)]
 pub(crate) struct UnknownJar {
     pub file_name: String,
     pub size: u64,

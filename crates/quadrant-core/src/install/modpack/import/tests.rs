@@ -393,12 +393,8 @@ async fn an_archive_that_leaves_its_folder_is_refused_as_a_whole() {
 async fn an_export_of_quadrant_comes_back_with_what_is_what_it_says() {
     let _cache = set_cache_dir();
     let (dir, mc_folder) = setup_mc_folder();
-    let server = modrinth(json!({})).await;
-    server.mock(|when, then| {
-        when.method(POST).path("/v1/fingerprints/432");
-        then.status(200)
-            .json_body(json!({"data": {"exactMatches": []}}));
-    });
+    // CurseForge doesn't answer, and none of the mods is from there.
+    let _server = modrinth(json!({})).await;
     let gone = InstalledMod {
         name: "Gone".to_string(),
         sha512: Some(sha512_hex(b"link")),

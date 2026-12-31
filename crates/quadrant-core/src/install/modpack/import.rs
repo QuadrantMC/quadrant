@@ -326,10 +326,25 @@ async fn keep_brought(
             .collect::<std::io::Result<Vec<_>>>()
     })
     .await??;
-    let sha1s: Vec<_> = jars.iter().map(|jar| jar.sha1.as_str()).collect();
+    // Each site only about its own, so that one that is down keeps out nothing
+    // but those.
+    let of = |site| {
+        let from: HashSet<_> = names
+            .iter()
+            .zip(mods.iter())
+            .filter(|(_, entry)| entry.source.site() == Some(site))
+            .map(|(name, _)| name.as_str())
+            .collect();
+        let jars = jars.iter();
+        let jars = jars.filter(|jar| from.contains(jar.file_name.as_str()));
+        jars.cloned().collect::<Vec<_>>()
+    };
+    let from_modrinth = of(Provider::Modrinth);
+    let sha1s: Vec<_> = from_modrinth.iter().map(|jar| jar.sha1.as_str()).collect();
     let on_modrinth = on_modrinth(&sha1s).await?;
+    let from_curseforge = of(Provider::CurseForge);
     let on_curseforge = if Provider::CurseForge.is_available() {
-        on_curseforge(&jars).await?
+        on_curseforge(&from_curseforge).await?
     } else {
         HashMap::new()
     };
