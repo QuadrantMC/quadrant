@@ -20,26 +20,14 @@ pub struct Lock {
     pub ask_every_time: bool,
 }
 
-/// What came of connecting.
-#[derive(Debug)]
-pub struct Connected {
-    pub connection: Connection,
-    pub player: Profile,
-    /// Whose the connection was until now, if the sign-in was to another
-    /// Minecraft account than theirs.
-    pub instead_of: Option<String>,
-}
-
 /// Why connecting didn't work. Each program has its own words for these.
 #[derive(Debug)]
 pub enum ConnectError {
     /// The browser brought no code, so nothing changed.
     NoAnswer(NoAnswer),
-    /// The sign-in was to an account without Minecraft, and took the place of
-    /// this player's. Neither is connected now.
-    Lost(String),
     /// The connection may have been stored nonetheless, for example when Xbox
     /// Live wants something from the user first. [`Minecraft::status`] tells.
+    /// One that was to be connected again is still there then.
     Minecraft(MinecraftError),
 }
 
@@ -80,10 +68,14 @@ impl Minecraft {
     /// the rest.
     ///
     /// An account without Minecraft is disconnected again. If the Minecraft
-    /// account is connected already, this replaces that connection. A sign-in
-    /// to another account than the one of `again` is refused with a `lock`.
-    /// Without one the API has stored it before anybody knows whose it is, so
-    /// it takes that one's place, and [`Connected::instead_of`] says so.
+    /// account is connected already, this replaces that connection.
+    ///
+    /// The connection `again` stays as it is until the new sign-in is seen to
+    /// be the same player's, and anybody else's is refused. Without a `lock`
+    /// the API stores a sign-in before that, so it becomes another connection,
+    /// which then takes the place of `again`: the id is a new one afterwards.
+    /// Only where nobody knows whose `again` is, its sign-in is replaced at
+    /// once.
     pub async fn connect(
         &self,
         again: Option<ConnectionId>,
@@ -91,7 +83,7 @@ impl Minecraft {
         open: impl FnOnce(&Url),
         cancelled: impl Future<Output = ()>,
         pages: AnswerPages,
-    ) -> Result<Connected, ConnectError> {
+    ) -> Result<Connection, ConnectError> {
         let listener = Loopback::start(Name::Localhost).await?;
         self.connect_on(listener, again, lock, open, cancelled, pages)
             .await
@@ -105,13 +97,23 @@ impl Minecraft {
         open: impl FnOnce(&Url),
         cancelled: impl Future<Output = ()>,
         pages: AnswerPages,
-    ) -> Result<Connected, ConnectError> {
+    ) -> Result<Connection, ConnectError> {
         let sign_in = self.kept.sign_in();
-        // Both before the browser opens, so a failure costs no sign-in there.
-        let before = match again {
-            Some(id) => self.player_of(self.connection(id).await?),
-            None => None,
-        };
+        // All before the browser opens, so a failure costs no sign-in there.
+        let mut known = None;
+        let mut replaces = again;
+        if let Some(id) = again {
+            let connection = self.connection(id).await?;
+            if let Some(player) = self.player_of(&connection) {
+                known = Some(player.uuid);
+                if lock.is_none() {
+                    // The API replaces the older connection of a player, so it
+                    // has to know whose this one is.
+                    self.store_profile(&player, &connection).await?;
+                    replaces = None;
+                }
+            }
+        }
         let sealing = match lock {
             Some(lock) => Some(Sealing {
                 lock,
@@ -126,7 +128,7 @@ impl Minecraft {
         };
         let start = self
             .account
-            .start_minecraft_connection(listener.port(), again)
+            .start_minecraft_connection(listener.port(), replaces)
             .await?;
         open(&start.authorize_url);
         let code = Secret::new(listener.code(&start.state, &pages, cancelled).await?);
@@ -137,43 +139,37 @@ impl Minecraft {
             state: start.state,
         };
         let working = self.work.lock().await;
-        let is_locked = sealing.is_some();
-        let stored = match sealing {
-            None => self.store_open(sign_in).await,
-            Some(sealing) => {
-                let known = before.as_ref().map(|player| player.uuid);
-                self.store_locked(sign_in, sealing, known).await
-            }
-        };
+        let (session, connection) = match sealing {
+            None => self.store_open(sign_in, known).await,
+            Some(sealing) => self.store_locked(sign_in, sealing, known).await,
+        }?;
         drop(working);
-        let (session, connection) = match (stored, &before) {
-            (Err(MinecraftError::NoMinecraft), Some(before)) if !is_locked => {
-                return Err(ConnectError::Lost(before.name.clone()));
-            }
-            (stored, _) => stored?,
-        };
         self.keep_skin(&session).await;
-        let other = before.filter(|before| before.uuid != session.profile.uuid);
-        Ok(Connected {
-            connection,
-            player: session.profile,
-            instead_of: other.map(|before| before.name),
-        })
+        Ok(connection)
     }
 
     /// Whose a connection is, as far as the API or this computer knows.
-    fn player_of(&self, connection: Connection) -> Option<Profile> {
-        match (connection.uuid, connection.name) {
-            (Some(uuid), Some(name)) => Some(Profile { uuid, name }),
+    fn player_of(&self, connection: &Connection) -> Option<Profile> {
+        match (connection.uuid, &connection.name) {
+            (Some(uuid), Some(name)) => Some(Profile {
+                uuid,
+                name: name.clone(),
+            }),
             _ => {
                 let mut players = self.kept.players().into_iter();
-                let proven = players.find(|proven| proven.id == connection.id)?;
+                let proven = players.find(|proven| proven.is_of(connection))?;
                 Some(proven.profile)
             }
         }
     }
 
-    async fn store_open(&self, new: SignIn) -> Result<(MinecraftSession, Connection)> {
+    /// Stores the sign-in, beside the connection of the player `known` if there
+    /// is one, which goes once this is seen to be theirs too.
+    async fn store_open(
+        &self,
+        new: SignIn,
+        known: Option<Uuid>,
+    ) -> Result<(MinecraftSession, Connection)> {
         let (tokens, connection) = self
             .account
             .finish_minecraft_connection(&new.code, &new.state)
@@ -182,16 +178,40 @@ impl Minecraft {
             return Err(bad_response());
         }
         self.kept.forget_connection(new.sign_in, new.id);
-        match self.log_in(&tokens.access_token).await {
-            Err(MinecraftError::NoMinecraft) => {
+        match fitting(self.log_in(&tokens.access_token).await, known) {
+            Err(refusal) => {
                 // Another account's connection isn't this one's to delete.
                 self.kept.require(new.sign_in)?;
                 if let Err(error) = self.account.disconnect_minecraft(new.id).await {
-                    log::warn!("Couldn't disconnect an account without Minecraft: {error}");
+                    log::warn!("Couldn't disconnect a refused Minecraft account: {error}");
                 }
-                Err(MinecraftError::NoMinecraft)
+                Err(refusal)
             }
-            session => self.start(new.sign_in, session?, connection).await,
+            Ok(session) if known.is_some() => {
+                let session = session?;
+                let connection = self.replace_older(&session.profile, connection).await?;
+                self.kept
+                    .keep_session(new.sign_in, session.clone(), &connection)?;
+                Ok((session, connection))
+            }
+            Ok(session) => self.start(new.sign_in, session?, connection).await,
+        }
+    }
+
+    /// Tells the API whose the new connection is, for which it deletes the
+    /// player's older one and hands over its place and its default.
+    ///
+    /// Fails when the API has both afterwards. Neither is deleted from here
+    /// then, because without a clear answer the new one can be all that is
+    /// left. It has no name yet, and [`Minecraft::check`] of it does the rest.
+    async fn replace_older(&self, profile: &Profile, new: Connection) -> Result<Connection> {
+        let stored = self.store_profile(profile, &new).await;
+        // This drops what is kept of the older one. It is also how a change is
+        // seen whose answer got lost.
+        match (stored, self.connection(new.id).await) {
+            (_, Ok(now)) if now.is_of(profile) => Ok(now),
+            (Ok(named), _) => Ok(named.unwrap_or(new)),
+            (Err(error), _) => Err(error),
         }
     }
 
@@ -206,18 +226,8 @@ impl Minecraft {
             .redeem_minecraft_code(&new.code, &new.state)
             .await?;
         let refresh_token = tokens.refresh_token.ok_or_else(bad_response)?;
-        let session = self.log_in(&tokens.access_token).await;
-        // Nothing is stored yet, so an older connection stays. One whose player
-        // is known is only replaced by a sign-in that is seen to be theirs.
-        match (&session, known) {
-            (Ok(session), Some(known)) if session.profile.uuid != known => {
-                return Err(MinecraftError::OtherAccount);
-            }
-            (Err(MinecraftError::NoMinecraft), _) | (Err(_), Some(_)) => {
-                return Err(session.unwrap_err());
-            }
-            _ => {}
-        }
+        // Nothing is stored yet, so after a refusal an older connection stays.
+        let session = fitting(self.log_in(&tokens.access_token).await, known)?;
         let owner = Owner::new(&sealing.account_id, new.id);
         let (envelope, key) = seal(refresh_token, sealing.lock.password, &owner).await?;
         self.kept.require(new.sign_in)?;
@@ -243,5 +253,21 @@ impl Minecraft {
             .keep_session(sign_in, session.clone(), &connection)?;
         let connection = self.introduce(&session.profile, connection).await;
         Ok((session, connection))
+    }
+}
+
+/// The outcome of a new sign-in's first session, or why the sign-in must not be
+/// kept: it is to an account without Minecraft, or not seen to be to the one of
+/// the player `known`.
+fn fitting(
+    session: Result<MinecraftSession>,
+    known: Option<Uuid>,
+) -> Result<Result<MinecraftSession>> {
+    match (session, known) {
+        (Ok(session), Some(known)) if session.profile.uuid != known => {
+            Err(MinecraftError::OtherAccount)
+        }
+        (Err(error @ MinecraftError::NoMinecraft), _) | (Err(error), Some(_)) => Err(error),
+        (session, _) => Ok(session),
     }
 }

@@ -45,7 +45,7 @@ use crate::{
     keyring::{Account, KeyringSecretStore},
 };
 
-pub use connect::{ConnectError, Connected, Lock};
+pub use connect::{ConnectError, Lock};
 use kept::{AccountKey, Kept};
 pub use player::{NoPlayer, PlayAs, Player};
 pub use wardrobe::{Outfit, Wardrobe};

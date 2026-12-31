@@ -83,9 +83,18 @@ struct Verified {
 /// A player who may play offline.
 pub(super) struct Proven {
     pub(super) id: ConnectionId,
+    /// As in [`Held`].
+    connected_at: DateTime<Utc>,
     pub(super) profile: Profile,
     /// Whether the proof counts only while no new one can be got.
     pub(super) is_old: bool,
+}
+
+impl Proven {
+    /// Whether the proof is from this sign-in, not only from this id.
+    pub(super) fn is_of(&self, connection: &Connection) -> bool {
+        self.id == connection.id && self.connected_at == connection.connected_at
+    }
 }
 
 /// Whose envelope a data key opens, and the key.
@@ -275,6 +284,7 @@ impl Kept {
             let age = Utc::now() - player.at;
             (player.login == state.login).then_some(Proven {
                 id,
+                connected_at: player.connected_at,
                 profile: Profile {
                     uuid: player.uuid,
                     name: player.name,

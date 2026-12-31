@@ -28,13 +28,13 @@ use gpui::{
 };
 use gpui_component::{h_flex, v_flex};
 use quadrant_core::{
-    account::minecraft::{ConnectionId, MinecraftError, Protection},
+    account::minecraft::{Connection, ConnectionId, MinecraftError, Protection},
     error::is_signed_out,
     events::HostEvent,
 };
 use quadrant_host::{
     QuadrantHost,
-    minecraft::{ConnectError, Connected, ConnectedAccount, Lock},
+    minecraft::{ConnectError, ConnectedAccount, Lock},
 };
 use tokio::sync::oneshot;
 use url::Url;
@@ -47,7 +47,6 @@ use crate::{
     loadable::Loadable,
     motion,
     ops::{Ended, InFlight},
-    prefs::Prefs,
     sign_in,
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
@@ -140,10 +139,9 @@ impl Accounts {
         }
     }
 
-    fn revision(&self, id: ConnectionId) -> Option<i64> {
-        let connections = self.all().iter().map(|shown| &shown.account.connection);
-        let mut connections = connections.filter(|connection| connection.id == id);
-        Some(connections.next()?.revision)
+    fn connection(&self, id: ConnectionId) -> Option<&Connection> {
+        let mut connections = self.all().iter().map(|shown| &shown.account.connection);
+        connections.find(|connection| connection.id == id)
     }
 }
 
@@ -245,8 +243,8 @@ impl MinecraftSection {
         match (result, &self.accounts) {
             (Ok(accounts), _) => {
                 self.problems.retain(|id, problem| {
-                    let revision = accounts.revision(*id);
-                    revision.is_some_and(|revision| {
+                    accounts.connection(*id).is_some_and(|connection| {
+                        let revision = connection.revision;
                         *problem.seen_at.get_or_insert(revision) == revision
                     })
                 });
@@ -346,45 +344,47 @@ impl MinecraftSection {
         }
     }
 
-    fn connected(&mut self, result: Result<Connected, ConnectError>, cx: &mut Context<Self>) {
-        let mut again = self
+    fn connected(&mut self, result: Result<Connection, ConnectError>, cx: &mut Context<Self>) {
+        let again = self
             .connecting
             .take()
             .and_then(|connecting| connecting.again);
+        // Such an account is only replaced by a sign-in that is seen to be the
+        // same player's, so after a failure it is as it was.
+        let is_named = again.is_some_and(|id| match &self.accounts {
+            Loadable::Ready(accounts) => accounts
+                .connection(id)
+                .is_some_and(|connection| connection.name.is_some()),
+            _ => false,
+        });
         let problem = match result {
-            Ok(connected) => {
-                self.problems.remove(&connected.connection.id);
-                match connected.instead_of {
-                    None => snackbar::show(cx, SnackbarKind::Success, t("minecraftConnected")),
-                    Some(before) => {
-                        let now = Prefs::hide(&connected.player.name, cx);
-                        let before = Prefs::hide(&before, cx);
-                        let names = [("name", now.as_ref()), ("before", before.as_ref())];
-                        let text = t_with("minecraftNowAnother", &names);
-                        snackbar::show(cx, SnackbarKind::Warning, text);
-                    }
-                }
+            Ok(connection) => {
+                self.problems.remove(&connection.id);
+                snackbar::show(cx, SnackbarKind::Success, t("minecraftConnected"));
                 None
-            }
-            Err(ConnectError::Lost(name)) => {
-                // Its row goes, and what is said in there with it.
-                again = None;
-                let name = Prefs::hide(&name, cx);
-                let text = t_with("errorMinecraftLost", &[("name", &name)]);
-                Some(Problem::new(text, None))
             }
             Err(ConnectError::NoAnswer(reason)) => {
                 sign_in::describe(reason.into()).map(|text| Problem::new(text, None))
+            }
+            // Another one can be connected once this one is gone.
+            Err(ConnectError::Minecraft(MinecraftError::TooManyAccounts)) if again.is_some() => {
+                Some(Problem::new(t("errorMinecraftNoRoomToConnectAgain"), None))
+            }
+            Err(ConnectError::Minecraft(MinecraftError::NoMinecraft)) if is_named => {
+                Some(Problem::new(t("errorMinecraftNoMinecraftThere"), None))
             }
             Err(ConnectError::Minecraft(error)) => {
                 let remedy = op::lasting(&error).map(|(_, remedy)| remedy);
                 Some(Problem::new(op::words(error), remedy))
             }
         };
-        if let Some(problem) = problem {
+        if let Some(mut problem) = problem {
             snackbar::show(cx, SnackbarKind::Error, problem.text.clone());
             match again {
                 Some(id) => {
+                    if is_named {
+                        problem.remedy = self.problems.get(&id).and_then(|before| before.remedy);
+                    }
                     self.problems.insert(id, problem);
                 }
                 None => self.problem = Some(problem.text),
