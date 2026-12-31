@@ -14,6 +14,8 @@
 mod account;
 mod actions;
 mod camera;
+#[cfg(feature = "launcher")]
+mod entry_tabs;
 #[cfg(windows)]
 mod hit_test;
 #[cfg(feature = "launcher")]
@@ -88,6 +90,12 @@ enum Scene {
     /// The lines of a log, searched and selected.
     #[cfg(feature = "launcher")]
     Log,
+    /// The worlds, servers and data packs of a game.
+    #[cfg(feature = "launcher")]
+    Worlds,
+    /// The pictures taken in a game.
+    #[cfg(feature = "launcher")]
+    Screenshots,
     /// Quadrant Sync and Quadrant Share on the list of modpacks.
     Cloud,
     /// Frames from the page transitions.
@@ -128,6 +136,10 @@ impl Scene {
         Scene::Instances,
         #[cfg(feature = "launcher")]
         Scene::Log,
+        #[cfg(feature = "launcher")]
+        Scene::Worlds,
+        #[cfg(feature = "launcher")]
+        Scene::Screenshots,
         Scene::Cloud,
         Scene::Motion,
         Scene::Buttons,
@@ -160,6 +172,10 @@ impl Scene {
             Scene::Instances => "instances",
             #[cfg(feature = "launcher")]
             Scene::Log => "log",
+            #[cfg(feature = "launcher")]
+            Scene::Worlds => "worlds",
+            #[cfg(feature = "launcher")]
+            Scene::Screenshots => "screenshots",
             Scene::Cloud => "cloud",
             Scene::Motion => "motion",
             Scene::Buttons => "buttons",
@@ -174,7 +190,10 @@ impl Scene {
 
     fn needs_launcher(self) -> bool {
         #[cfg(feature = "launcher")]
-        return matches!(self, Scene::Instances | Scene::Log);
+        return matches!(
+            self,
+            Scene::Instances | Scene::Log | Scene::Worlds | Scene::Screenshots
+        );
         #[cfg(not(feature = "launcher"))]
         false
     }
@@ -219,6 +238,10 @@ impl Scene {
             Scene::Instances => instances::page(stage, camera).await,
             #[cfg(feature = "launcher")]
             Scene::Log => log_text::log(stage, camera).await,
+            #[cfg(feature = "launcher")]
+            Scene::Worlds => entry_tabs::worlds(stage, camera).await,
+            #[cfg(feature = "launcher")]
+            Scene::Screenshots => entry_tabs::screenshots(stage, camera).await,
             Scene::Cloud => account::cloud(stage, camera).await,
             Scene::Motion => motion::transitions(stage, camera).await,
             Scene::Buttons => motion::buttons(stage, camera).await,
