@@ -58,6 +58,7 @@ impl SearchPage {
     }
 
     /// Lists the files on the install page on top.
+    #[cfg(feature = "screenshot")]
     pub fn show_files(&mut self, cx: &mut Context<Self>) {
         if let Some(page) = self.install_pages.read(cx).top(cx).cloned() {
             page.update(cx, |page, cx| page.show_files(cx));

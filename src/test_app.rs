@@ -204,6 +204,7 @@ pub fn wait_for(
 }
 
 /// Clicks `part` once it is there and at rest.
+#[cfg(feature = "launcher")]
 #[track_caller]
 pub fn click(cx: &mut VisualTestContext, part: &'static str) {
     let mut bounds = None;

@@ -125,7 +125,7 @@ impl InstallStack {
     }
 
     /// The page on top, if it is one of a mod or a pack.
-    #[cfg(any(test, feature = "screenshot", feature = "perf"))]
+    #[cfg(any(test, feature = "screenshot"))]
     pub(super) fn top(&self, cx: &App) -> Option<&Entity<ModInstallView>> {
         match self.top_page(cx)? {
             Page::Mod(page) => Some(page),
