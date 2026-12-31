@@ -3,7 +3,10 @@
 use crate::{
     Result,
     error::ErrorCode,
-    fs::hash_file,
+    fs::{
+        folders::{free_path, numbered},
+        hash_file,
+    },
     game_dir::GameDir,
     models::{InstalledMod, InstalledModpack, LocalModpack, ModLoader, ModSource, SyncInfo},
     modpacks::{
@@ -29,13 +32,10 @@ pub fn create_modpack(
     log::info!("Creating modpack \"{name}\" (version={version}, mod_loader={mod_loader:?})");
     let pack = PackDir::at(mc_folder, name);
     let lock = pack.lock()?;
-    std::fs::create_dir(pack.path()).map_err(|error| {
-        if error.kind() == std::io::ErrorKind::AlreadyExists {
-            anyhow::Error::from(ErrorCode::ModpackExists)
-        } else {
-            error.into()
-        }
-    })?;
+    if pack.is_taken()? {
+        return Err(anyhow::Error::from(ErrorCode::ModpackExists));
+    }
+    std::fs::create_dir(pack.path())?;
     let manifest = InstalledModpack {
         version: version.to_string(),
         mod_loader,
@@ -92,7 +92,7 @@ fn rename_modpack(pack: &PackDir, prism_instances: Option<&Path>, name: &str) ->
         (new_folder.canonicalize(), old_folder.canonicalize()),
         (Ok(new_folder), Ok(old_folder)) if new_folder == old_folder
     );
-    if !is_same_folder && (new_folder.try_exists()? || new_folder.is_symlink()) {
+    if !is_same_folder && renamed.is_taken()? {
         return Err(anyhow::Error::from(ErrorCode::ModpackExists));
     }
 
@@ -206,8 +206,14 @@ pub fn restore_modpack(mc_folder: &Path, id: &str) -> Result<RestoredModpack> {
     let lock = lock_packs(mc_folder)?;
     let restored = RecentlyDeleted::of(mc_folder).restore(id)?;
     let name = restored.path.file_name().unwrap_or_default();
+    let mut pack = PackDir::at(mc_folder, &name.to_string_lossy());
+    if pack.is_importing()? {
+        let free = free_path(&mc_folder.join("modpacks"), pack.name(), numbered);
+        std::fs::rename(pack.path(), &free)?;
+        let name = free.file_name().unwrap_or_default();
+        pack = PackDir::at(mc_folder, &name.to_string_lossy());
+    }
     // It is back from here on, whatever else fails.
-    let pack = PackDir::at(mc_folder, &name.to_string_lossy());
     if let Err(error) = keep_one_cloud_copy(mc_folder, &lock, &pack) {
         log::warn!(
             "Couldn't unlink {:?} from the cloud: {error:#}",

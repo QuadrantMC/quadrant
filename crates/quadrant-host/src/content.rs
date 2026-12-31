@@ -591,8 +591,12 @@ impl QuadrantHost {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{Folders, PACK, write_components};
+    #[cfg(not(target_os = "windows"))]
+    use crate::testing::write_components;
+    use crate::testing::{Folders, PACK};
+    #[cfg(not(target_os = "windows"))]
     use quadrant_core::modpacks::items::PackItem;
+    #[cfg(not(target_os = "windows"))]
     use serde_json::json;
     use std::fs;
 

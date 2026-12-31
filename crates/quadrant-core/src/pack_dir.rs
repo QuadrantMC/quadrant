@@ -21,6 +21,7 @@ use std::{
 };
 
 pub(crate) mod files;
+pub(crate) mod importing;
 pub(crate) mod rules;
 
 pub(crate) const MANIFEST: &str = "modConfigV2.json";
@@ -30,6 +31,8 @@ pub(crate) const SYNC_INFO: &str = "quadrantSync.json";
 /// What the folder of a pack that is being imported is called at first, which
 /// is no pack yet.
 pub(crate) const IMPORTING: &str = ".quadrant-import-";
+/// And that of one that is copied, of which there is only ever one.
+pub(crate) const COPYING: &str = ".quadrant-import-copy";
 
 /// Whether `name` is of a file that only Quadrant writes in a pack's folder, or
 /// of a hidden one, so none that an archive may bring.
@@ -150,6 +153,12 @@ impl PackDir {
         Ok(packs)
     }
 
+    /// Whether the folder of a pack is called exactly this. Where case doesn't
+    /// count, a pack is also found by names that it doesn't have.
+    pub fn is_listed(mc_folder: &Path, name: &str) -> std::io::Result<bool> {
+        Ok(Self::all(mc_folder)?.iter().any(|pack| pack.name == name))
+    }
+
     pub(crate) fn mc_folder(&self) -> &Path {
         &self.mc_folder
     }
@@ -185,15 +194,19 @@ impl PackDir {
     pub(crate) fn manifest_or_empty(&self) -> Result<InstalledModpack> {
         match self.manifest()? {
             Some(manifest) => Ok(manifest),
-            None if self.path().is_dir() => Ok(InstalledModpack {
-                mod_config_version: String::new(),
-                quadrant_version: String::new(),
-                name: self.name.clone(),
-                version: NO_VERSION.to_string(),
-                mod_loader: ModLoader::Unknown,
-                mods: Vec::new(),
-            }),
+            None if self.path().is_dir() => Ok(self.empty_manifest()),
             None => Err(anyhow::Error::from(ErrorCode::ModpackMissing)),
+        }
+    }
+
+    pub(crate) fn empty_manifest(&self) -> InstalledModpack {
+        InstalledModpack {
+            mod_config_version: String::new(),
+            quadrant_version: String::new(),
+            name: self.name.clone(),
+            version: NO_VERSION.to_string(),
+            mod_loader: ModLoader::Unknown,
+            mods: Vec::new(),
         }
     }
 

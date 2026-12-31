@@ -340,6 +340,7 @@ mod tests {
         files.iter().map(|file| file.file_name.as_str()).collect()
     }
 
+    #[cfg(unix)]
     fn names_of(dir: &Path) -> Vec<String> {
         list(dir).into_iter().map(|file| file.file_name).collect()
     }

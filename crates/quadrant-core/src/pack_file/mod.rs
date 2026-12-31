@@ -7,14 +7,14 @@ mod curseforge;
 pub mod missing;
 mod modrinth;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 pub(crate) use curseforge::CurseForgeFile;
 pub(crate) use modrinth::{ModrinthFile, download as allowed_link};
 
 use crate::{
     Result,
-    archive::Archive,
+    archive::{Archive, SeenFile},
     error::ErrorCode,
     identify::{CURSEFORGE_MANIFEST, FileKind, MODRINTH_INDEX, QUADRANT_MANIFESTS, identify},
     models::{
@@ -45,7 +45,7 @@ pub struct PackFile {
     /// The folders in the archive whose files go to the game as they are. A
     /// later one wins.
     pub(crate) overrides: Vec<String>,
-    pub(crate) path: PathBuf,
+    pub(crate) archive: SeenFile,
 }
 
 /// The files that the pack names and that have to be downloaded.
@@ -65,20 +65,18 @@ impl PackFile {
         if !kind.is_modpack() {
             return Err(ErrorCode::UnsupportedPackFile.into());
         }
-        let mut archive = Archive::open(path)?;
+        let (mut archive, seen) = Archive::open_seen(path)?;
         let mut pack = match kind {
-            FileKind::ModrinthPack => {
-                modrinth::read(archive.read_json(MODRINTH_INDEX)?, path.to_path_buf())?
-            }
+            FileKind::ModrinthPack => modrinth::read(archive.read_json(MODRINTH_INDEX)?, seen)?,
             FileKind::CurseForgePack => {
-                curseforge::read(archive.read_json(CURSEFORGE_MANIFEST)?, path.to_path_buf())?
+                curseforge::read(archive.read_json(CURSEFORGE_MANIFEST)?, seen)?
             }
             _ => {
                 let manifest = QUADRANT_MANIFESTS
                     .into_iter()
                     .find(|name| archive.has(name))
                     .ok_or(ErrorCode::UnsupportedPackFile)?;
-                read_quadrant(archive.read_json(manifest)?, path.to_path_buf())
+                read_quadrant(archive.read_json(manifest)?, seen)
             }
         };
         if pack.name.trim().is_empty() {
@@ -186,7 +184,7 @@ fn host(url: &str) -> Option<String> {
     Some(reqwest::Url::parse(url).ok()?.host_str()?.to_string())
 }
 
-fn read_quadrant(manifest: InstalledModpack, path: PathBuf) -> PackFile {
+fn read_quadrant(manifest: InstalledModpack, archive: SeenFile) -> PackFile {
     PackFile {
         kind: FileKind::QuadrantPack,
         name: manifest.name,
@@ -198,7 +196,7 @@ fn read_quadrant(manifest: InstalledModpack, path: PathBuf) -> PackFile {
         unlisted: 0,
         files: PackFiles::Quadrant(manifest.mods),
         overrides: Vec::new(),
-        path,
+        archive,
     }
 }
 

@@ -86,10 +86,7 @@ fn is_copy_of(pack: &PackDir, cloud_id: &str) -> bool {
 /// refused.
 fn validate_install_modpack_name(mc_folder: &Path, name: &str) -> Result<()> {
     validate_modpack_name(name)?;
-    let exists = PackDir::all(mc_folder)?
-        .iter()
-        .any(|pack| pack.name() == name);
-    if exists {
+    if PackDir::is_listed(mc_folder, name)? {
         Ok(())
     } else {
         validate_new_modpack_name(name)
@@ -237,7 +234,14 @@ async fn install_files(
 
     let pack = PackDir::at(mc_folder, &mod_config.name);
     let modpack_folder = pack.path();
-    let mut new_folder = NewPackFolder::create(&modpack_folder)?;
+    let mut new_folder = {
+        let _lock = pack.lock()?;
+        let new_folder = NewPackFolder::create(&modpack_folder)?;
+        if new_folder.is_some() && pack.is_importing()? {
+            return Err(ErrorCode::ModpackExists.into());
+        }
+        new_folder
+    };
     let old_mod_config = pack.manifest()?;
 
     enrich_unnamed_mods(&mut mod_config).await;
