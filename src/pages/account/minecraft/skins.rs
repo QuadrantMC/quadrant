@@ -16,8 +16,8 @@ mod view;
 use std::collections::HashMap;
 
 use gpui::{
-    App, AppContext as _, Context, EventEmitter, ParentElement as _, PathPromptOptions,
-    SharedString, Styled as _, Task, Window,
+    App, AppContext as _, Context, EventEmitter, InteractiveElement as _, ParentElement as _,
+    PathPromptOptions, SharedString, Styled as _, Task, Window, div,
 };
 use gpui_component::{WindowExt as _, v_flex};
 use quadrant_core::account::minecraft::{
@@ -561,7 +561,11 @@ fn delete(skin: &Skin, is_worn: bool, is_synced: bool, window: &mut Window, cx: 
         .of_launcher()
         .open_form(
             move |_, _| {
-                let synced = is_synced.then(|| t("skinDeleteSyncedText"));
+                let synced = is_synced.then(|| {
+                    div()
+                        .debug_selector(|| "skin-delete-synced".into())
+                        .child(t("skinDeleteSyncedText"))
+                });
                 v_flex().min_w_0().gap_3().child(t(text)).children(synced)
             },
             move |cx| ready_if(true, waits(cx)),

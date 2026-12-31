@@ -31,6 +31,12 @@ impl Picture {
         img(self.0.clone()).flex_none()
     }
 
+    /// Whether this is `other` itself, not one that looks the same.
+    #[cfg(test)]
+    pub fn is(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
     /// Frees what the windows keep of it, once nothing shows it any more.
     pub fn forget(self, cx: &mut App) {
         // While a window is being updated it can't be told.

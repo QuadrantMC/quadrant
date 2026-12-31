@@ -1,3 +1,5 @@
+mod synced;
+
 use gpui::{Entity, TestAppContext};
 use httpmock::{
     Method::{GET, POST, PUT},
