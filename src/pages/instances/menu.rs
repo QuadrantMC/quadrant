@@ -22,7 +22,7 @@ pub fn is_busy(info: &InstanceInfo, cx: &App) -> bool {
     InFlight::<Op>::is_any(cx, |op| {
         let does = matches!(
             op,
-            Op::Duplicate { .. } | Op::Delete(_) | Op::ApplyModpack { .. }
+            Op::Duplicate { .. } | Op::Delete { .. } | Op::ApplyModpack { .. }
         );
         does && op.instance() == Some(info.instance.id())
     })

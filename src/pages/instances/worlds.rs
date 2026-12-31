@@ -122,10 +122,11 @@ impl Worlds {
                 doubt.unwrap_or_else(|| t("worldsAtFirstPlay"))
             }
         };
-        let changes = Op::Bind {
+        let changes = Op::PlaceModpack {
             pack: pack.to_string(),
             to: None,
-            keep: None,
+            take_game: false,
+            bind: Some(true),
         };
         let busy = InFlight::<Op>::global(cx).read(cx).waits(&changes);
         let can_change = can_change_worlds(pack, cx);

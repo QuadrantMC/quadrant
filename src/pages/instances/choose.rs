@@ -24,8 +24,7 @@ use crate::{
 
 #[derive(Clone, Debug, PartialEq)]
 enum Worlds {
-    /// Only for this modpack: those it has, or new ones once it is played if it
-    /// shared them.
+    /// Only for this modpack: those it has, or new ones if it shared them.
     Own,
     /// New ones in place of its own.
     New,
@@ -118,15 +117,8 @@ impl Chooser {
         let pack = self.entry.pack.clone();
         match &self.chosen {
             Worlds::Own if self.entry.shared_with.is_empty() => {}
-            Worlds::Own => {
-                let bind = Op::Bind {
-                    pack,
-                    to: None,
-                    keep: None,
-                };
-                InFlight::start(bind, cx);
-            }
-            Worlds::New => {
+            // Bound to none, it would be played with another that has its mods.
+            Worlds::Own | Worlds::New => {
                 let new = Op::PlaceModpack {
                     pack,
                     to: None,
@@ -153,7 +145,7 @@ fn share(pack: String, id: String, cx: &mut App) {
     });
     let bind = Op::Bind {
         pack: pack.clone(),
-        to: Some(id),
+        to: id,
         keep: keep.cloned(),
     };
     let then = move |result: &Result<_, SharedString>, cx: &mut App| {

@@ -237,7 +237,7 @@ impl Instances {
         };
         let keep = Op::Bind {
             pack: pack.to_string(),
-            to: Some(plays.instance.id().to_string()),
+            to: plays.instance.id().to_string(),
             keep: None,
         };
         let then = |result: &Result<Outcome, SharedString>, cx: &mut App| {

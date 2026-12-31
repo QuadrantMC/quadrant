@@ -186,11 +186,9 @@ fn modpacks_share_worlds_and_part_again(cx: &mut TestAppContext) {
 
     // The one whose worlds they were can leave as well.
     app.change_worlds("more-0", 0);
-    app.wait("the end of it", |app| app.bound("Alpha").is_empty());
+    app.wait("its own", |app| app.bound("Alpha") == ["Alpha-2"]);
     assert_eq!(app.bound("Beta"), ["Alpha"]);
-    assert_eq!(folders(&app), ["Alpha"]);
-    app.try_playing("play-pack-0");
-    assert_eq!(app.bound("Alpha"), ["Alpha-2"]);
+    assert_eq!(folders(&app), ["Alpha", "Alpha-2"]);
 
     // New ones, which leave the old in the list.
     app.wait("both", |app| app.shown("Alpha-2").is_some());
@@ -269,6 +267,56 @@ fn a_modpack_keeps_its_worlds_when_a_copy_has_its_mods(cx: &mut TestAppContext) 
     app.click("confirm");
     app.wait_shown("entry-1");
     assert_eq!(app.played_with("Zeta"), Some(id));
+}
+
+impl App {
+    /// Has "Alpha" and "Beta" share worlds, of which there is a copy with the
+    /// mods of Beta.
+    fn shares_what_has_a_copy(&mut self) {
+        self.shares(InstanceOptions::default());
+        self.click("more-1");
+        self.click("menu-duplicate");
+        self.write("instance-name", "Backup");
+        self.click("confirm");
+        self.wait_shown("entry-2");
+        self.wait_idle();
+    }
+}
+
+#[gpui::test]
+fn a_copy_isnt_taken_for_worlds_that_are_deleted(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.shares_what_has_a_copy();
+    let fails = Op::Delete {
+        id: "gone".into(),
+        packs: vec!["Beta".into()],
+    };
+    app.cx.update(|_, cx| InFlight::start(fails, cx));
+    app.wait_idle();
+    assert_eq!(folders(&app), ["Backup", "Survival"], "nothing is left");
+    assert_eq!(app.bound("Beta"), ["Survival"]);
+
+    app.click("more-0");
+    app.click("menu-delete-worlds");
+    app.click("confirm");
+    app.wait("them to go", |app| app.shown("Survival").is_none());
+    app.wait_idle();
+    assert_eq!(app.played_with("Alpha"), None);
+    assert_eq!(app.played_with("Beta").as_deref(), Some("Beta"));
+    assert!(app.shows("entry-2"), "the copy is still in the list");
+    assert_eq!(folders(&app), ["Backup", "Beta"]);
+}
+
+#[gpui::test]
+fn a_copy_isnt_taken_for_worlds_of_its_own(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.shares_what_has_a_copy();
+    app.change_worlds("more-1", 0);
+    app.wait("its own", |app| app.bound("Beta") == ["Beta"]);
+    app.wait_idle();
+    assert_eq!(app.played_with("Beta").as_deref(), Some("Beta"));
+    assert!(app.shows("entry-2"), "the copy is still in the list");
+    assert_eq!(folders(&app), ["Backup", "Beta", "Survival"]);
 }
 
 #[gpui::test]

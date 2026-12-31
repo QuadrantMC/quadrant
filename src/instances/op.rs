@@ -15,7 +15,7 @@ use quadrant_core::{
 };
 use quadrant_host::{
     QuadrantHost,
-    launcher::{GiveUp, PlayError, PlayOptions, Stop},
+    launcher::{GiveUp, Launcher, PlayError, PlayOptions, Stop},
     minecraft::NoPlayer,
 };
 
@@ -65,11 +65,10 @@ pub enum Op {
         /// Binds the modpack to the instance, or to none any more.
         bind: Option<bool>,
     },
-    /// Has the modpack always played with this instance, or with none in
-    /// particular.
+    /// Has the modpack always played with the instance `to`.
     Bind {
         pack: String,
-        to: Option<String>,
+        to: String,
         /// Another modpack to bind to it first. It is played with it too, but
         /// would no longer be once the instance is bound to others only.
         keep: Option<String>,
@@ -89,7 +88,13 @@ pub enum Op {
         id: String,
         name: String,
     },
-    Delete(String),
+    Delete {
+        id: String,
+        /// The modpacks that are played with it. None of them goes on with
+        /// another instance that has its mods, such as a copy: it gets a new one
+        /// if there is any.
+        packs: Vec<String>,
+    },
     /// Writes these parts of it to an archive that Prism Launcher imports.
     Export {
         id: String,
@@ -115,7 +120,7 @@ impl Op {
             | Self::Repair(id)
             | Self::Edit { id, .. }
             | Self::Duplicate { id, .. }
-            | Self::Delete(id)
+            | Self::Delete { id, .. }
             | Self::Export { id, .. }
             | Self::ApplyModpack { id, .. }
             | Self::DetachModpack(id) => Some(id),
@@ -203,9 +208,9 @@ impl ops::Op for Op {
             }
             Self::Bind { pack, to, keep } => {
                 if let Some(keep) = keep {
-                    launcher.bind_modpack(&keep, to.as_deref())?;
+                    launcher.bind_modpack(&keep, Some(&to))?;
                 }
-                launcher.bind_modpack(&pack, to.as_deref())?;
+                launcher.bind_modpack(&pack, Some(&to))?;
             }
             Self::Play { id, demo } => {
                 let options = PlayOptions {
@@ -257,7 +262,7 @@ impl ops::Op for Op {
                 let copy = launcher.duplicate(&id, name).await?;
                 return Ok(Outcome::Made(copy.id().to_string()));
             }
-            Self::Delete(id) => launcher.delete(&id).await?,
+            Self::Delete { id, packs } => delete(launcher, &id, packs).await?,
             Self::Export {
                 id,
                 parts,
@@ -303,7 +308,7 @@ impl ops::Op for Op {
             (Self::Repair(_), Ok(Outcome::Done)) => {
                 snackbar::show(cx, SnackbarKind::Success, t("instanceRepaired"))
             }
-            (Self::Delete(_), Ok(_)) => {
+            (Self::Delete { .. }, Ok(_)) => {
                 snackbar::show(cx, SnackbarKind::Deleted, "");
             }
             (Self::Create(new), Ok(_)) => {
@@ -326,4 +331,30 @@ impl ops::Op for Op {
             _ => {}
         }
     }
+}
+
+/// Deletes the instance `id`, and has those of `packs` that another one has the
+/// mods of played with new ones.
+async fn delete(launcher: &Launcher, id: &str, packs: Vec<String>) -> anyhow::Result<()> {
+    // Made first, so that nothing is deleted if one can't be.
+    let mut made = Vec::new();
+    let deleted = async {
+        let all = launcher.list()?.instances;
+        for pack in packs {
+            let mut others = all.iter().filter(|info| info.instance.id() != id);
+            if others.any(|info| info.modpack.as_ref() == Some(&pack)) {
+                let new = launcher.new_for_modpack(&pack)?.id().to_string();
+                made.push((pack, new));
+            }
+        }
+        launcher.delete(id).await
+    };
+    let deleted = deleted.await;
+    for (pack, new) in made {
+        match &deleted {
+            Ok(()) => launcher.bind_modpack(&pack, Some(&new))?,
+            Err(_) => launcher.delete(&new).await?,
+        }
+    }
+    deleted
 }
