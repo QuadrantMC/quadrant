@@ -105,7 +105,7 @@ impl SearchResults {
                 }
             }),
             cx.subscribe(&ops, |this, _, ended: &Ended<ModOp>, cx| {
-                if let (ModOp::Install(request), Ok(())) = (&ended.op, &ended.result)
+                if let (ModOp::Install(request), Ok(_)) = (&ended.op, &ended.result)
                     && !request.is_update()
                 {
                     this.retire(request, cx);
@@ -799,7 +799,10 @@ pub mod tests {
             cx.update(|_, cx| {
                 InFlight::<ModOp>::global(cx).update(cx, |_, cx| {
                     let op = ModOp::Install(request);
-                    cx.emit(Ended { op, result: Ok(()) })
+                    cx.emit(Ended {
+                        op,
+                        result: Ok(None),
+                    })
                 });
             });
             assert_eq!(page.read_with(&cx, first_card).finished, taken);

@@ -106,7 +106,7 @@ impl ModInstallView {
         self.fill_pickers(&versions, &modpacks, &choices.saved, window, cx);
         self.fill_locations(choices.locations, &modpacks, window, cx);
         self.pickers = Loadable::Ready(());
-        self.list_files(cx);
+        self.target_changed(cx);
         self.progress = self.download(cx).unwrap_or_default();
     }
 
@@ -270,7 +270,7 @@ impl ModInstallView {
             self.offer_loaders(modpack.mod_loader, window, cx);
         }
         remember(cx, LastUsed::Pack(&modpack));
-        self.list_files(cx);
+        self.target_changed(cx);
         self.progress = self.download(cx).unwrap_or_default();
         cx.notify();
     }

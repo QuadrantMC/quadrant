@@ -10,7 +10,7 @@ use quadrant_core::models::ModType;
 use super::ModInstallView;
 use crate::{
     assets::MdIcon,
-    i18n::{t, t_with},
+    i18n::{t, t_count, t_with},
     installs::ModOp,
     loadable::Loadable,
     motion,
@@ -112,6 +112,7 @@ impl ModInstallView {
                 this.child(widgets::warning_note(t("thirdPartyDownloadDisabled")))
             })
             .children(self.misfit_note(cx).map(widgets::warning_note))
+            .children(self.needed_notes().into_iter().map(widgets::warning_note))
             .when_some(note, |this, note| this.child(widgets::warning_note(note)))
             .when(showing_progress, |this| {
                 this.child(
@@ -132,7 +133,11 @@ impl ModInstallView {
                         let button = widgets::wide_button(
                             "install",
                             install_tone,
-                            t(if reinstall { "reinstall" } else { "download" }),
+                            match self.needed.downloads() {
+                                0 | 1 if reinstall => t("reinstall"),
+                                0 | 1 => t("download"),
+                                mods => t_count("downloadMods", mods, &[]),
+                            },
                             MdIcon::Download,
                             cx,
                         );

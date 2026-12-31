@@ -15,7 +15,7 @@ use gpui::{
 use gpui_component::{Icon, h_flex, spinner::Spinner, v_flex};
 use quadrant_core::{
     models::{InstalledMod, LocalModpack, ModSource, ModType, UniversalModFile},
-    providers::Project,
+    providers::{Project, ReleaseType},
     search::SearchResult,
 };
 
@@ -500,6 +500,18 @@ fn card_icon_button(id: impl Into<ElementId>, icon: MdIcon, cx: &App) -> Button 
         // the icon out of it at a larger UI scale.
         .p_0()
         .child(Icon::new(icon).size_4())
+}
+
+/// Marks a file its author doesn't call finished.
+pub fn release_badge(kind: ReleaseType) -> Option<Div> {
+    let p = theme::palette();
+    let key = match kind {
+        ReleaseType::Release => return None,
+        ReleaseType::Beta => "releaseBeta",
+        ReleaseType::Alpha => "releaseAlpha",
+    };
+    let (fill, text) = (p.curseforge_pill_fill, p.curseforge_pill_text);
+    Some(widgets::badge(t(key), None, fill, text))
 }
 
 /// A mod's icon, or a gradient tile with the name's first letter, which

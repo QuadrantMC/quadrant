@@ -6,6 +6,7 @@ mod details;
 mod files;
 mod form;
 mod last_used;
+mod needed;
 mod source;
 mod transition;
 
@@ -28,7 +29,9 @@ use quadrant_core::{
 };
 
 pub use self::last_used::{LastUsed, remember};
-use self::{choices::Choices, details::Details, files::Files, transition::Transition};
+use self::{
+    choices::Choices, details::Details, files::Files, needed::Needed, transition::Transition,
+};
 use crate::{
     i18n::t,
     installs::{InstallRequest, Installs, ModOp, Progress},
@@ -90,6 +93,7 @@ pub struct ModInstallView {
     /// opener picked.
     keeps_source: bool,
     files: Files,
+    needed: Needed,
     explicit_target: Option<String>,
     /// The file a link named, which the page then installs.
     file_id: Option<String>,
@@ -153,7 +157,7 @@ impl ModInstallView {
                 };
                 let version: &String = version;
                 remember(cx, LastUsed::Version(Some(version)));
-                this.list_files(cx);
+                this.target_changed(cx);
                 cx.notify();
             }),
             cx.subscribe(&loader, |this, _, event: &SelectEvent<_>, cx| {
@@ -161,12 +165,14 @@ impl ModInstallView {
                     return;
                 };
                 remember(cx, LastUsed::Loader(Some(*loader)));
-                this.list_files(cx);
+                this.target_changed(cx);
                 cx.notify();
             }),
             cx.subscribe_in(&modpack, window, Self::modpack_picked),
             cx.observe_in(&packs, window, |this, _, window, cx| {
                 this.offer(window, cx);
+                this.drop_installed_extras(cx);
+                this.keep_plan(cx);
                 cx.notify();
             }),
             cx.observe_in(&versions, window, |this, _, window, cx| {
@@ -179,6 +185,7 @@ impl ModInstallView {
             twin: what.twin,
             keeps_source: what.keeps_source,
             files: Files::new(),
+            needed: Needed::new(),
             explicit_target: what.target,
             file_id: match what.from {
                 OpenedFrom::Link { file_id } => file_id,
@@ -319,8 +326,16 @@ impl ModInstallView {
                 .read(cx)
                 .selected(cx)
                 .filter(|_| is_pack(self.item.mod_type)),
+            extras: self.extra_wishes(cx),
             one_of_many: false,
         })
+    }
+
+    /// Asks again for what depends on the picked version, loader, modpack and
+    /// provider.
+    fn target_changed(&mut self, cx: &mut Context<Self>) {
+        self.list_files(cx);
+        self.plan_again(cx);
     }
 
     /// Whether the pickers are filled.
@@ -387,6 +402,7 @@ impl Render for ModInstallView {
                             .gap_3()
                             .child(details)
                             .children(self.render_files(cx))
+                            .children(self.render_needed(cx))
                             .children(self.render_deps(window_width, cx)),
                     )
                     .child(
