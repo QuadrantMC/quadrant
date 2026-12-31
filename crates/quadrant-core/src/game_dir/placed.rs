@@ -14,7 +14,7 @@ mod asked;
 mod record;
 mod wanted;
 
-use std::{collections::HashSet, ffi::OsString, path::Path};
+use std::path::Path;
 
 pub use asked::AbsentContent;
 pub(crate) use record::FILE;
@@ -100,6 +100,14 @@ impl GameDir {
                 })
             })
             .collect();
+        // One that was cut short while it respelled a name says both.
+        let ours: Vec<_> = ours
+            .iter()
+            .filter(|mine| {
+                let mut others = ours.iter().filter(|it| it.file != mine.file);
+                !others.any(|it| it.file.key() == mine.file.key()) || is_spelled_so(&mine.there)
+            })
+            .collect();
 
         let mut record = Record {
             placed: Vec::new(),
@@ -108,11 +116,9 @@ impl GameDir {
         let mut missing = Vec::new();
         for file in &wanted {
             let is_there = find_file(&file.file.folder_in(root), &file.file.name).is_some();
-            let exactly = ours.iter().find(|mine| mine.file == file.file);
-            let mine = exactly.or_else(|| {
-                ours.iter()
-                    .find(|it| is_one_file(root, &it.file, &file.file))
-            });
+            let mut mine = ours.iter().copied();
+            let exactly = mine.clone().find(|mine| mine.file == file.file);
+            let mine = exactly.or_else(|| mine.find(|it| is_one_file(root, &it.file, &file.file)));
             match mine {
                 None if is_there => log::warn!(
                     "{} isn't put into {}, which has another one of that name",
@@ -139,12 +145,16 @@ impl GameDir {
             intent.write(root)?;
         }
 
-        let is_wanted = |mine: &&Ours| {
+        let is_wanted = |mine: &Ours| {
             let mut wanted = wanted.iter();
             wanted.any(|it| is_one_file(root, &mine.file, &it.file))
         };
         // Asked before anything is put there, which changes who has which name.
-        let stale: Vec<_> = ours.iter().filter(|mine| !is_wanted(mine)).collect();
+        let stale: Vec<_> = ours
+            .iter()
+            .copied()
+            .filter(|mine| !is_wanted(mine))
+            .collect();
         let mut first_error = None;
         for (file, mine) in missing {
             let replaced = mine.or_else(|| {
@@ -250,19 +260,20 @@ fn is_one_file(root: &Path, one: &FileInPack, other: &FileInPack) -> bool {
         return false;
     }
     let folder = one.folder_in(root);
-    let find = |file: &FileInPack| {
-        find_file(&folder, &file.name)?
-            .path
-            .file_name()
-            .map(Into::into)
-    };
-    let (Some(one), Some(other)): (Option<OsString>, Option<OsString>) = (find(one), find(other))
-    else {
-        return false;
-    };
-    let names = std::fs::read_dir(&folder).into_iter().flatten().flatten();
-    let names: HashSet<_> = names.map(|entry| entry.file_name()).collect();
-    !(names.contains(&one) && names.contains(&other))
+    match (
+        find_file(&folder, &one.name),
+        find_file(&folder, &other.name),
+    ) {
+        (Some(one), Some(other)) => !(is_spelled_so(&one) && is_spelled_so(&other)),
+        _ => false,
+    }
+}
+
+/// Whether the folder has the file under exactly this name.
+fn is_spelled_so(there: &DiskFile) -> bool {
+    let names = there.path.parent().map(std::fs::read_dir);
+    let mut names = names.into_iter().flatten().flatten().flatten();
+    names.any(|entry| Some(&*entry.file_name()) == there.path.file_name())
 }
 
 /// Puts the file into the game's folder: as another name of the modpack's, or as

@@ -740,10 +740,12 @@ mod tests {
         let pack = ("of-game", "1.21.1", ModLoader::Unknown);
         apply(&mc_folder, &instance, pack, None).unwrap();
 
-        detach_instance(&mc_folder, &instance).unwrap();
+        // The first one's, which it takes along.
+        assert!(without_its_modpack(&mc_folder).is_empty());
         settle_content(&mc_folder, Some(&instances_dir)).unwrap();
         assert!(shared.join("Look.zip").exists());
-        assert!(without_its_modpack(&mc_folder).is_empty());
+        detach_instance(&mc_folder, &instance).unwrap();
+        assert!(!shared.join("Look.zip").exists());
     }
 
     #[cfg(not(target_os = "windows"))]

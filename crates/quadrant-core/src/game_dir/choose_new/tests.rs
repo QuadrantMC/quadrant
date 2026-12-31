@@ -360,6 +360,12 @@ fn what_the_player_turned_off_stays_off_whoever_it_is_from() {
     stays_off();
     fs::write(&manifest, before).unwrap();
     stays_off();
+    // Renamed by hand, and only its bytes say what it is.
+    list(None);
+    stays_off();
+    let look = |name: &str| game.root().join("modpacks/pack/resourcepacks").join(name);
+    fs::rename(look("Look.zip"), look("Renamed.zip")).unwrap();
+    stays_off();
 }
 
 /// Some keep one file of settings for several games.
