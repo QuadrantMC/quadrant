@@ -188,8 +188,9 @@ pub struct HintedList {
     /// How tall the first item was when it was last on screen. It can be the
     /// head of a page, which is much taller than `hint`.
     first: Option<Pixels>,
-    /// Where in the first item the next [`Self::show`] begins.
-    start: Option<Pixels>,
+    /// How much of the first item to begin above the screen, and whether that
+    /// was tried already. It goes on until there are rows enough for it.
+    start: Option<(Pixels, bool)>,
 }
 
 impl HintedList {
@@ -232,14 +233,19 @@ impl HintedList {
         if let Some(first) = self.state.bounds_for_item(0) {
             self.first = Some(first.size.height);
         }
-        if let Some(offset_in_item) = self.start.take() {
-            let top = ListOffset {
-                item_ix: 0,
-                offset_in_item,
-            };
-            self.reset(rows.len(), top);
-            *shown = rows;
-            return;
+        if let Some((offset_in_item, tried)) = self.start {
+            if tried && self.state.max_offset_for_scrollbar().y >= offset_in_item {
+                self.start = None;
+            } else if !tried || rows != *shown {
+                let top = ListOffset {
+                    item_ix: 0,
+                    offset_in_item,
+                };
+                self.reset(rows.len(), top);
+                *shown = rows;
+                self.start = Some((offset_in_item, true));
+                return;
+            }
         }
         if rows == *shown && !self.stale() {
             return;
@@ -286,7 +292,17 @@ impl HintedList {
     /// the screen.
     #[cfg(feature = "launcher")]
     pub fn start_into_first(&mut self, offset: Pixels) {
-        self.start = Some(offset);
+        self.start = Some((offset, false));
+    }
+
+    /// Scrolls to where `left` of the first item is still on the screen.
+    pub fn leave_of_first(&mut self, left: Pixels) {
+        if let Some(first) = self.first {
+            self.state.scroll_to(ListOffset {
+                item_ix: 0,
+                offset_in_item: (first - left).max(px(0.)),
+            });
+        }
     }
 
     /// An invisible element to lay after the list. In the frame where the

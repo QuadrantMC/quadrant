@@ -16,8 +16,8 @@ use std::{cell::Cell, collections::HashMap, rc::Rc, sync::Arc};
 
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Context, Entity, Focusable as _,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, list,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, ScrollEvent,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, canvas, div, list,
     prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{
@@ -164,6 +164,8 @@ pub struct ModsTab {
     parts: Vec<Part>,
     /// How high the bar was drawn last.
     bar_height: Rc<Cell<Pixels>>,
+    /// Whether other rows were asked for, which are shown from the first on.
+    has_other_rows: bool,
     /// Whether the bar is at the top of the screen and not among the parts.
     bar_is_held: bool,
     coming: Coming<New>,
@@ -173,8 +175,9 @@ impl ModsTab {
     /// The mods of the modpack `name`, for as long as it has that name.
     pub fn new(name: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).clean_on_escape());
-        cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
+        cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
+                this.has_other_rows = true;
                 cx.notify();
             }
         })
@@ -262,6 +265,7 @@ impl ModsTab {
             list: HintedList::new(ROW_HINT),
             parts: Vec::new(),
             bar_height: Rc::default(),
+            has_other_rows: false,
             bar_is_held: false,
             coming,
             name,
@@ -556,6 +560,7 @@ impl ModsTab {
         }
         self.selection = None;
         self.shown = shown;
+        self.has_other_rows = true;
         self.coming.come(self.newest(), PART);
         cx.notify();
     }
@@ -789,9 +794,14 @@ impl ModsTab {
             Shown::Updates => self.updates_bar(cx),
             Shown::Uploads => self.uploads_bar(cx),
         };
-        let height = self.bar_height.clone();
+        let (height, view) = (self.bar_height.clone(), cx.entity_id());
         let measure = canvas(
-            move |bounds, _, _| height.set(bounds.size.height),
+            move |bounds, window, _| {
+                // The rows under it have to know.
+                if height.replace(bounds.size.height) != bounds.size.height {
+                    window.on_next_frame(move |_, cx| cx.notify(view));
+                }
+            },
             |_, _, _, _| {},
         );
         let bar = div()
@@ -858,7 +868,13 @@ impl ModsTab {
             )
             .children(self.bar_is_held.then(|| {
                 let bar = div().absolute().top_0().left_0().right_0();
-                bar.pt(OVER_BAR).child(self.bar(cx))
+                let rows = self.list.state.clone();
+                bar.pt(OVER_BAR).child(self.bar(cx)).on_scroll(cx.listener(
+                    move |_, event: &ScrollEvent, window, cx| {
+                        rows.scroll_by(-event.delta.pixel_delta(window.line_height()).y);
+                        cx.notify();
+                    },
+                ))
             }))
             .child(self.list.probe(cx.entity_id()))
             .vertical_scrollbar(&self.list.state)
@@ -891,7 +907,12 @@ impl Render for ModsTab {
                 };
                 let top = self.top.as_ref().map(|_| Part::Top);
                 let parts = top.into_iter().chain([Part::Bar]).chain(rows).collect();
+                let was_past_bar = self.is_past_bar(window);
                 self.list.show(&mut self.parts, parts);
+                if std::mem::take(&mut self.has_other_rows) && was_past_bar {
+                    self.list
+                        .leave_of_first(OVER_BAR.to_pixels(window.rem_size()));
+                }
                 self.bar_is_held = self.holds_bar(window, cx) && self.is_past_bar(window);
                 self.render_parts(window, cx)
             }

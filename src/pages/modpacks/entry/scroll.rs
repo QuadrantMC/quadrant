@@ -23,8 +23,29 @@ pub(super) struct Top(pub WeakEntity<EntryPage>);
 
 impl Render for Top {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let top = self.0.update(cx, |page, cx| page.render_top(cx)).ok();
-        div().w_full().px_4().pt_4().pb_4().children(top.flatten())
+        let page = self.0.update(cx, |page, cx| {
+            (page.render_top(cx), page.scroll.folding.height.clone())
+        });
+        let (top, height) = page.ok().unzip();
+        // Whichever tab is opened next has to know.
+        let measure = height.map(|height| {
+            canvas(
+                move |bounds, _, _| height.set(bounds.size.height),
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+        });
+        div()
+            .relative()
+            .w_full()
+            .px_4()
+            .pt_4()
+            .pb_4()
+            .children(top.flatten())
+            .children(measure)
     }
 }
 
@@ -175,7 +196,7 @@ impl EntryPage {
                     .size_full()
                     .overflow_y_scroll()
                     .track_scroll(page)
-                    .child(self.measured_top())
+                    .child(self.top_in_place())
                     .child(self.coming_in(div().w_full().children(shown))),
             )
             .vertical_scrollbar(page)
@@ -192,23 +213,13 @@ impl EntryPage {
             .size_full()
             .overflow_hidden()
             .child(folding.follow_wheel(cx.entity(), log.clone()))
-            .child(self.measured_top().mt(-folding.folded.get()))
+            .child(self.top_in_place().mt(-folding.folded.get()))
             .child(self.coming_in(body.child(log.clone())))
             .into_any_element()
     }
 
-    fn measured_top(&self) -> Div {
-        let height = self.scroll.folding.height.clone();
-        let measure = canvas(
-            move |bounds, _, _| height.set(bounds.size.height),
-            |_, _, _, _| {},
-        );
-        div()
-            .relative()
-            .flex_none()
-            .w_full()
-            .child(self.top.clone())
-            .child(measure.absolute().size_full())
+    fn top_in_place(&self) -> Div {
+        div().flex_none().w_full().child(self.top.clone())
     }
 
     /// `body`, which comes in unless the page does, with the tab on it.

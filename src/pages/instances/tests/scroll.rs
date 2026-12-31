@@ -1,6 +1,6 @@
 //! All of an entry's page scrolls, whatever is open on it.
 
-use gpui::{Pixels, ScrollDelta, ScrollEvent, point};
+use gpui::{Pixels, Point, ScrollDelta, ScrollEvent, point};
 
 use super::*;
 use crate::test_app::{at_rest, leave_game};
@@ -32,8 +32,12 @@ impl App {
     }
 
     fn wheel(&mut self, down: f32) {
+        self.wheel_at(point(px(500.), px(280.)), down);
+    }
+
+    fn wheel_at(&mut self, position: Point<Pixels>, down: f32) {
         self.cx.simulate_event(ScrollEvent {
-            position: point(px(500.), px(450.)),
+            position,
             delta: ScrollDelta::Pixels(point(px(0.), px(-down))),
             ..Default::default()
         });
@@ -130,4 +134,50 @@ fn a_tab_that_was_opened_keeps_the_keyboard(cx: &mut TestAppContext) {
     app.press("shift-tab");
     app.press("enter");
     app.wait_shown("add-mods");
+}
+
+/// Other rows begin under the bar that stays, not behind it.
+#[gpui::test]
+fn a_search_from_further_down_shows_the_first_it_finds(cx: &mut TestAppContext) {
+    let mut app = App::with_many_mods(cx);
+    let page = app.page.clone();
+    page.update_in(&mut app.cx, |page, window, cx| {
+        page.focus_search(window, cx)
+    });
+    app.wheel(1000.);
+    app.cx.simulate_input("mod");
+    at_rest(&mut app.cx);
+    assert_eq!(app.top("entry-header"), None);
+    let bar = app.cx.debug_bounds("add-mods").unwrap();
+    let first = app.top("mod-Mod 0").unwrap();
+    assert!(
+        bar.bottom() <= first && first < bar.bottom() + px(60.),
+        "{first:?}"
+    );
+}
+
+#[gpui::test]
+fn the_log_opened_from_a_list_has_the_header_where_they_had_it(cx: &mut TestAppContext) {
+    let (mut app, id) = App::with_long_log(cx);
+    app.show(&id, Tab::Worlds);
+    let header = app.top("entry-header").unwrap();
+    app.cx.simulate_resize(size(px(1082.), px(300.)));
+    app.wheel(40.);
+    let scrolled = app.top("entry-header").unwrap();
+    assert!(scrolled < header);
+    app.click("tabLog");
+    app.wait_shown("log-lines");
+    assert_eq!(app.top("entry-header"), Some(scrolled));
+}
+
+/// The bar that stays over the mods takes the wheel to them.
+#[gpui::test]
+fn the_wheel_over_the_bar_scrolls_the_mods(cx: &mut TestAppContext) {
+    let mut app = App::with_many_mods(cx);
+    let header = app.top("entry-header");
+    app.click("select");
+    app.wheel(1000.);
+    let bar = app.cx.debug_bounds("selection-bar").unwrap().center();
+    app.wheel_at(bar, -5000.);
+    assert_eq!(app.top("entry-header"), header);
 }

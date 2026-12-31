@@ -152,9 +152,7 @@ impl LookForm {
                 Icon::World => ("icon-world", t("iconFromWorld")),
                 _ => ("icon-name", t("iconFromName")),
             };
-            // The first is what it has while nothing is chosen.
-            let icon = (!choices.is_empty()).then_some(icon);
-            choices.push((icon, name.to_string(), label));
+            choices.push((Some(icon), name.to_string(), label));
         }
         for number in 0..TO_CHOOSE {
             let shown = (number + 1).to_string();

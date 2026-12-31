@@ -414,5 +414,7 @@ fn a_modpack_can_have_the_icons_of_its_mods(cx: &mut TestAppContext) {
     pick("more-0", "menu-look", &mut cx);
     press("icon-mods", &mut cx);
     press("confirm", &mut cx);
-    wait_for(&mut cx, "its own icon", |cx| chosen(cx).is_none());
+    wait_for(&mut cx, "its mods' icons", |cx| {
+        chosen(cx) == Some(Icon::Mods)
+    });
 }

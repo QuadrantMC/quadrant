@@ -145,6 +145,13 @@ impl ops::Op for Op {
             Ok(outcome) => outcome,
             Err(error) => return snackbar::show(cx, SnackbarKind::Error, error.clone()),
         };
+        if matches!(
+            self.act,
+            Act::Import(_) | Act::Delete { .. } | Act::Copy { .. }
+        ) {
+            // The game's icon can be the picture of a world.
+            Instances::changed(cx);
+        }
         match (outcome, &self.act) {
             (Outcome::Imported(worlds), _) => {
                 let text = match &worlds[..] {
