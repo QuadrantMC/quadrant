@@ -61,6 +61,18 @@ pub enum At {
     Page,
 }
 
+impl At {
+    /// What a button has that is not for something the user should do. The
+    /// header of a page is as light as such a button on a card.
+    pub fn quiet(self) -> Tone {
+        match self {
+            Self::Row(_) | Self::OnTop(_) => Tone::Neutral,
+            #[cfg(feature = "launcher")]
+            Self::Page => Tone::Control,
+        }
+    }
+}
+
 impl fmt::Display for At {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {

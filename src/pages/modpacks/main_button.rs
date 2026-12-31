@@ -183,7 +183,7 @@ pub fn split(subject: &Subject, at: At, prism: &Entity<PrismMenus>, cx: &mut App
             (button, tone)
         }
         Main::Applied(_) => {
-            let tone = Tone::Neutral;
+            let tone = at.quiet();
             let id = SharedString::from(format!("applied:{}", subject.name()));
             let icon = Some(MdIcon::Check);
             let button = widgets::pill_button(id, tone, t("applied"), icon, cx)

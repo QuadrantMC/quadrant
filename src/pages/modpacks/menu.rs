@@ -454,8 +454,8 @@ pub(super) fn instance_menu(
     let id = self::id("own-more", info.instance.id());
     let busy = instances::menu::is_busy(info, cx);
     let list = cx.entity();
-    let button = button(id, Tone::Neutral, Some(name), busy, cx)
-        .debug_selector(move || format!("more-{at}"));
+    let button =
+        button(id, at.quiet(), Some(name), busy, cx).debug_selector(move || format!("more-{at}"));
     let info = info.clone();
     button.dropdown_menu_with_anchor(Anchor::TopRight, move |menu, window, cx| {
         let shown = Shown::Own(info.instance.id().to_string());
