@@ -110,6 +110,7 @@ mod pictures {
         }
 
         /// Opens the dialog about `modpack` that `what` names.
+        #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
         pub fn preview_dialog(
             &mut self,
             what: Dialog,
