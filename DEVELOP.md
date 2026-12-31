@@ -250,7 +250,7 @@ Under the Prism Launcher folder on the Settings page, "Import from Prism Launche
 
 ### Exports for Prism Launcher
 
-"Export for Prism Launcher" in an instance's menu asks what to export and writes a zip archive that Prism Launcher's "Add Instance" imports (`src/pages/instances/export.rs`, `launcher::to_prism` in quadrant-core). `quadrantmc instance export` does the same. What there is to pick, with its size, comes from `launcher::export_parts`, which knows nothing of Prism Launcher's format.
+"Export for Prism Launcher" in an instance's menu asks what to export and writes a zip archive that Prism Launcher's "Add Instance" imports (`src/pages/instances/export.rs`, `launcher::to_prism` in quadrant-core). `quadrantmc instance export` does the same. What there is to pick, with its size, comes from `export_parts`, which knows nothing of Prism Launcher's format.
 
 - The name, the Minecraft version and the loader are always in it. A loader that shall be the latest is written as the version the instance starts with. Prism Launcher can't install Legacy Fabric, Ornithe and Babric itself, so their version file goes along as a patch.
 - Prism Launcher's server can lack the newest Forge or NeoForge, and an instance with a version that isn't there doesn't start. So an instance on the latest or the recommended version gets the newest that is there. An exact version stays, and the user is told to choose another one in Prism Launcher.

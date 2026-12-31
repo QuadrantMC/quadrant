@@ -88,6 +88,8 @@ fn seed(mc_folder: &Path) -> PackDir {
     );
     std::fs::create_dir_all(mc_folder.join("config/deep")).unwrap();
     std::fs::write(mc_folder.join("config/deep/a.toml"), "a = 1").unwrap();
+    // Whoever gets the export must not get to sign in as the player.
+    std::fs::write(mc_folder.join("config/ias.json"), "token").unwrap();
     std::fs::create_dir_all(mc_folder.join("resourcepacks")).unwrap();
     std::fs::write(mc_folder.join("resourcepacks/Look.zip"), "look").unwrap();
     PackDir::open(mc_folder, "alpha").unwrap()

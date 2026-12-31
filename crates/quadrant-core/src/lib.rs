@@ -50,6 +50,7 @@
 //! - [`install_defaults`]: the modpack, game version and loader a mod is installed for
 //! - [`modpacks`]: listing, applying, editing and exporting the local modpacks
 //! - [`pack_file`]: modpacks as one file, from Modrinth, CurseForge or Quadrant
+//! - [`export_parts`]: what of a game's folder can be in an export, and what never is
 //! - [`pack_export`]: a modpack as a file for Modrinth's and CurseForge's launchers
 //! - [`missing_files`]: what an imported modpack needs and only the player can get
 //! - [`install`]: installing a mod, a resource or shader pack, or a whole modpack
@@ -134,6 +135,7 @@ pub mod content;
 pub mod download;
 pub mod error;
 pub mod events;
+pub mod export_parts;
 pub mod fs;
 pub mod game_dir;
 pub mod give_up;

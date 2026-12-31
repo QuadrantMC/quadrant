@@ -9,14 +9,12 @@ use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
 
-use super::{
-    Instance, InstanceLoader, Instances, LoaderVersion, MAX_NAME, NewInstance,
-    folders::{Links, Tree},
-    is_about_the_past,
-};
+use super::{Instance, InstanceLoader, Instances, LoaderVersion, MAX_NAME, NewInstance};
 use crate::{
     Result,
     error::ErrorCode,
+    export_parts::is_about_the_past,
+    fs::tree::{Links, Tree},
     game_dir::GameDir,
     launcher::options::InstanceOptions,
     models::GameWindow,

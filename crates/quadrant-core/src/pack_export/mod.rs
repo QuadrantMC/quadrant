@@ -19,6 +19,7 @@ pub use write::write;
 use crate::{
     Result,
     error::ErrorCode,
+    export_parts::{ExportFile, ExportPart, find_files},
     game_dir::{ContentKind, GameDir},
     give_up::GiveUp,
     identify::jar_info::JarInfo,
@@ -30,9 +31,6 @@ use crate::{
     prism::components::resolve_loader_version,
     providers::{FileRef, Provider, Published, UnknownJar, on_curseforge, on_modrinth},
 };
-
-/// The folders of a game with what the player and the modpack set.
-const SETTINGS: [&str; 4] = ["config", "defaultconfigs", "kubejs", "scripts"];
 
 /// Whose launchers and website the file is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -192,7 +190,7 @@ pub async fn plan(
     let (found, settings) = tokio::task::spawn_blocking(move || {
         let found = collect(&folder, own_game.as_ref(), &give_up)?;
         let settings = own_game.as_ref().map_or(Ok(0), |game| {
-            settings_files(game.root()).map(|files| files.len())
+            settings_files(game.root(), &give_up).map(|files| files.len())
         })?;
         Ok::<_, crate::Error>((found, settings))
     })
@@ -350,31 +348,11 @@ fn own_link(entry: &InstalledMod, sha512: &str) -> Option<String> {
     Some(link.url)
 }
 
-/// The files with settings in the folder `game`, by their paths in it.
-fn settings_files(game: &Path) -> Result<Vec<String>> {
-    let mut files = Vec::new();
-    let mut folders: Vec<_> = SETTINGS.iter().map(ToString::to_string).collect();
-    while let Some(folder) = folders.pop() {
-        let Ok(entries) = std::fs::read_dir(game.join(&folder)) else {
-            continue;
-        };
-        for entry in entries {
-            let entry = entry?;
-            let Ok(name) = entry.file_name().into_string() else {
-                continue;
-            };
-            let path = format!("{folder}/{name}");
-            // A link can lead to anything on this computer.
-            let kind = entry.file_type()?;
-            if kind.is_dir() {
-                folders.push(path);
-            } else if kind.is_file() {
-                files.push(path);
-            }
-        }
-    }
-    files.sort();
-    Ok(files)
+/// The files in the folder `game` with what the player and the modpack set.
+fn settings_files(game: &Path, give_up: &GiveUp) -> Result<Vec<ExportFile>> {
+    let scripts = ["kubejs", "scripts"].map(|name| ExportPart::Other(name.to_string()));
+    let parts = scripts.into_iter().chain([ExportPart::Config]).collect();
+    find_files(game, &parts, &mut || give_up.check())
 }
 
 #[cfg(all(test, feature = "curseforge"))]

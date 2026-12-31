@@ -26,12 +26,16 @@ use super::{java::WrongJava, options::InstanceOptions};
 use crate::{
     Result,
     error::ErrorCode,
-    fs::is_portable_file_name,
+    export_parts::is_about_the_past,
+    fs::{
+        is_portable_file_name,
+        tree::{Links, Tree},
+    },
     game_dir::GameDir,
     models::ModLoader,
     pack_dir::{PackDir, lock_packs},
 };
-use folders::{Leftover, Links, Tree};
+use folders::Leftover;
 pub use from_prism::PrismGame;
 pub use moving::{MovePlan, Moved, OnCopied, Usage};
 pub use place::Chosen;
@@ -379,12 +383,6 @@ impl Instances {
         game_dir.restore_mods(&lock)?;
         Ok(())
     }
-}
-
-/// Whether `path` in a game folder only tells of games that are over, which no
-/// copy needs.
-pub(super) fn is_about_the_past(path: &Path) -> bool {
-    path == Path::new("logs") || path == Path::new("crash-reports")
 }
 
 #[cfg(test)]

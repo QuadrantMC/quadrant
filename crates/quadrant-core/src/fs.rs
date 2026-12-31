@@ -2,6 +2,9 @@
 //! and the names they can have. Whole folders are in [`folders`].
 
 pub(crate) mod folders;
+// Only instances are copied with it.
+#[cfg_attr(not(feature = "launcher"), expect(dead_code))]
+pub(crate) mod tree;
 
 use std::{
     io::{Read, Write},

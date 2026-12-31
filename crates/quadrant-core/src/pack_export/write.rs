@@ -41,7 +41,7 @@ pub fn write(
     let (links, copies): (Vec<_>, Vec<_>) =
         files.into_iter().partition(|file| file.way == Way::Link);
     let settings = match &plan.game {
-        Some(game) if options.with_settings => settings_files(game)?,
+        Some(game) if options.with_settings => settings_files(game, give_up)?,
         _ => Vec::new(),
     };
 
@@ -80,12 +80,10 @@ pub fn write(
         archive.add(&format!("overrides/{name}"), contents, give_up)?;
         advance();
     }
-    if let Some(game) = &plan.game {
-        for path in settings {
-            let contents = std::fs::File::open(game.join(&path))?;
-            archive.add(&format!("overrides/{path}"), contents, give_up)?;
-            advance();
-        }
+    for file in settings {
+        let contents = std::fs::File::open(&file.source)?;
+        archive.add(&format!("overrides/{}", file.name), contents, give_up)?;
+        advance();
     }
     archive.finish()?;
     events.publish(HostEvent::ExportProgress(Progress::DONE));

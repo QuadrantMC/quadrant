@@ -1,4 +1,4 @@
-//! What an export of an instance can have, for the user to pick from, whatever
+//! What an export of a game's folder can have, for the user to pick from, whatever
 //! the format is.
 
 use std::{
@@ -6,11 +6,11 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use super::instance::{
-    folders::{Item, Links, Tree},
-    is_about_the_past,
+use crate::{
+    Result,
+    fs::tree::{Item, Links, Tree},
+    pack_dir::SYNC_INFO,
 };
-use crate::{Result, pack_dir::SYNC_INFO};
 
 /// Something that an export can go without, in the order it is offered.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -79,6 +79,12 @@ impl ExportPart {
             _ => true,
         }
     }
+}
+
+/// Whether `path` in a game folder only tells of games that are over, which no
+/// copy needs.
+pub(crate) fn is_about_the_past(path: &Path) -> bool {
+    path == Path::new("logs") || path == Path::new("crash-reports")
 }
 
 fn is_unfinished(name: &str) -> bool {
