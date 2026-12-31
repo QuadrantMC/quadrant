@@ -23,6 +23,8 @@ mod notifications;
 mod output;
 mod prism;
 #[cfg(feature = "launcher")]
+mod screenshot;
+#[cfg(feature = "launcher")]
 mod server;
 mod settings;
 mod sync;
@@ -122,6 +124,10 @@ enum Command {
     #[cfg(feature = "launcher")]
     #[command(subcommand, hide = true)]
     Server(server::ServerCommand),
+    /// List and delete the screenshots of an instance.
+    #[cfg(feature = "launcher")]
+    #[command(subcommand, hide = true)]
+    Screenshot(screenshot::ScreenshotCommand),
     /// Manage the data packs of a world.
     #[cfg(feature = "launcher")]
     #[command(name = "datapack", subcommand, hide = true)]
@@ -310,6 +316,11 @@ async fn dispatch(command: Command, ctx: &Ctx) -> Result<Report> {
             server::run(command, ctx).await
         }
         #[cfg(feature = "launcher")]
+        Command::Screenshot(command) => {
+            launcher::require(&ctx.host).await?;
+            screenshot::run(command, ctx).await
+        }
+        #[cfg(feature = "launcher")]
         Command::DataPack(command) => {
             launcher::require(&ctx.host).await?;
             datapack::run(command, ctx).await
@@ -368,6 +379,7 @@ mod tests {
             "instance",
             "world",
             "server",
+            "screenshot",
             "datapack",
         ] {
             let is_there = command.find_subcommand(name).is_some();

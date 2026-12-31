@@ -29,6 +29,7 @@ mod paths;
 pub mod platform;
 mod png;
 pub mod rules;
+pub mod screenshots;
 pub mod servers;
 pub mod shared;
 pub mod sources;

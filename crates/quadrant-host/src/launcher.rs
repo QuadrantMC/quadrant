@@ -24,6 +24,7 @@ mod play;
 mod process;
 mod record;
 mod run;
+mod screenshots;
 mod servers;
 mod slot;
 #[cfg(all(test, unix))]
@@ -55,6 +56,7 @@ use quadrant_core::{
     recently_deleted::{DeletedItem, ModpackPlaces},
 };
 use serde::Serialize;
+use tokio::sync::Semaphore;
 
 use crate::{config_store::ConfigStore, events::Events, minecraft::Minecraft};
 
@@ -62,6 +64,7 @@ pub use play::{PlayError, PlayOptions};
 pub use slot::Stop;
 
 use output::Output;
+use screenshots::THUMBNAILS_AT_ONCE;
 use slot::Job;
 pub(crate) use slot::Slot;
 
@@ -130,6 +133,8 @@ struct Inner {
     /// The instances whose game another process started, and that are watched
     /// for its end.
     watched: Mutex<HashSet<String>>,
+    /// The turns of those who want a thumbnail made.
+    thumbnails: Arc<Semaphore>,
     /// Whether what is left of deleted instances was looked for.
     cleaned: Once,
     /// Whether [`Self::shown`] doesn't depend on the account.
@@ -161,6 +166,7 @@ impl Launcher {
                 jobs: Mutex::default(),
                 outputs: Mutex::default(),
                 watched: Mutex::default(),
+                thumbnails: Arc::new(Semaphore::new(THUMBNAILS_AT_ONCE)),
                 cleaned: Once::new(),
                 always_shown: development_features
                     .iter()

@@ -367,6 +367,10 @@ impl QuadrantHost {
         if let Err(error) = self.empty_recently_deleted().await {
             log::warn!("Couldn't empty what was recently deleted: {error:#}");
         }
+        #[cfg(feature = "launcher")]
+        if let Err(error) = quadrant_core::launcher::screenshots::prune_thumbnails() {
+            log::warn!("Couldn't delete old thumbnails: {error:#}");
+        }
         quadrant_core::cache::init_cache(self.setting(&settings::CACHE_KEEP_ALIVE)?).await
     }
 

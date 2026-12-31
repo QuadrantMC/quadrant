@@ -13,11 +13,12 @@ use quadrant_host::QuadrantHost;
 
 use crate::{Cli, GlobalArgs, build_host, data_folder};
 
-const COMMANDS: [&str; 5] = [
+const COMMANDS: [&str; 6] = [
     "minecraft",
     "instance",
     "world",
     "server",
+    "screenshot",
     "datapack",
 ];
 
@@ -94,6 +95,7 @@ mod tests {
         dispatch,
         instance::InstanceCommand,
         minecraft::MinecraftCommand,
+        screenshot::ScreenshotCommand,
         server::ServerCommand,
         world::WorldCommand,
     };
@@ -151,6 +153,7 @@ mod tests {
             "minecraft --help",
             "world list",
             "help server",
+            "screenshot",
             "datapack --help",
         ] {
             let refusal = answer(&told_no, words).unwrap_err().to_string();
@@ -191,6 +194,9 @@ mod tests {
                 crate::Command::Server(ServerCommand::List {
                     instance: instance(),
                     ping: false,
+                }),
+                crate::Command::Screenshot(ScreenshotCommand::List {
+                    instance: instance(),
                 }),
                 crate::Command::DataPack(DataPackCommand::List {
                     world: WorldRef {
