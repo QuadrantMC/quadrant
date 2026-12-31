@@ -5,7 +5,6 @@ use gpui_component::{WindowExt as _, dialog::DialogId, v_flex};
 use quadrant_core::error::ErrorCode;
 use quadrant_host::launcher::InstanceInfo;
 
-use super::ui;
 use crate::{
     backend::Backend,
     dialog::Ask,
@@ -97,7 +96,7 @@ impl Deleted {
             v_flex()
                 .gap_3()
                 .child(self.text.clone())
-                .children(stays.clone().map(ui::hint))
+                .children(stays.clone().map(widgets::hint))
         };
         let notes = move |_: &App| {
             let lost = (!worlds.is_empty()).then(|| {

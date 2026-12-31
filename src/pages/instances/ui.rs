@@ -125,16 +125,7 @@ pub fn switch(name: impl Into<SharedString>, label: SharedString, on: bool) -> S
         .child(widgets::setting_switch("track", on))
 }
 
-pub fn hint(text: impl Into<SharedString>) -> Div {
-    div()
-        .max_w(rems(40.))
-        .text_sm()
-        .font_weight(FontWeight::NORMAL)
-        .text_color(theme::palette().text_muted)
-        .child(text.into())
-}
-
-/// A note no wider than a [`hint`].
+/// A note no wider than a [`widgets::hint`].
 pub fn problem(text: impl Into<SharedString>) -> Div {
     widgets::note(text).max_w(rems(40.))
 }
@@ -174,7 +165,7 @@ pub fn fold(id: &'static str, title: SharedString, hint: SharedString, is_open: 
         .min_w_0()
         .gap_1()
         .child(div().font_weight(FontWeight::BOLD).child(title.clone()))
-        .child(self::hint(hint));
+        .child(widgets::hint(hint));
     let card = h_flex()
         .id(id)
         .debug_selector(move || id.into())

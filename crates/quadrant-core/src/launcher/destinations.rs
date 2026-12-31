@@ -6,7 +6,7 @@ use super::{manifest::is_older, servers, worlds};
 use crate::models::QuickPlay;
 
 /// The first release that opens a world by itself.
-const OPENS_WORLDS: &str = "1.20";
+pub const OPENS_WORLDS: &str = "1.20";
 
 /// A world or server, and what the user calls it.
 #[derive(Debug, Clone, PartialEq, Eq)]

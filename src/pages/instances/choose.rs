@@ -8,7 +8,6 @@ use gpui::{
 use gpui_component::v_flex;
 use quadrant_core::error::ErrorCode;
 
-use super::ui;
 use crate::{
     dialog::Ask,
     i18n::{t, t_with},
@@ -20,7 +19,7 @@ use crate::{
     ops::{InFlight, Op as _},
     pages::modpacks::in_words,
     snackbar::{self, SnackbarKind},
-    widgets::{Choice, Picker},
+    widgets::{self, Choice, Picker},
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -182,7 +181,7 @@ impl Render for Chooser {
         v_flex()
             .gap_2()
             .child(picker.debug_selector(|| "choose-worlds".into()))
-            .child(ui::hint(hint).debug_selector(|| "worlds-hint".into()))
+            .child(widgets::hint(hint).debug_selector(|| "worlds-hint".into()))
     }
 }
 

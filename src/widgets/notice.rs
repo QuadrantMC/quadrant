@@ -18,6 +18,16 @@ use crate::{
     theme::{self, Tone},
 };
 
+/// What there is to know about a setting or a choice, under it.
+pub fn hint(text: impl Into<SharedString>) -> Div {
+    div()
+        .max_w(rems(40.))
+        .text_sm()
+        .font_weight(FontWeight::NORMAL)
+        .text_color(theme::palette().text_muted)
+        .child(text.into())
+}
+
 /// A line about what is right above it. What follows its first sentence, often
 /// what to do, stands back.
 pub fn note(text: impl Into<SharedString>) -> Div {

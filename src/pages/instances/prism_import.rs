@@ -272,7 +272,9 @@ impl PrismImport {
                     .child(game.name.clone()),
             )
             .child(facts)
-            .when(!can, |this| this.child(ui::hint(t("prismImportNoVersion"))))
+            .when(!can, |this| {
+                this.child(widgets::hint(t("prismImportNoVersion")))
+            })
             .when(can && game.loses_parts, |this| {
                 this.child(widgets::note(t("prismImportLosesParts")))
             });
@@ -310,7 +312,7 @@ impl PrismImport {
 
     fn render_list(&self, list: &[PrismChoice], cx: &mut Context<Self>) -> AnyElement {
         if list.is_empty() {
-            return ui::hint(t("prismImportNone"))
+            return widgets::hint(t("prismImportNone"))
                 .debug_selector(|| "prism-none".into())
                 .into_any_element();
         }
@@ -448,7 +450,7 @@ impl Render for PrismImport {
                 .rounded(theme::radius_card())
                 .map(theme::card)
                 .bg(p.surface)
-                .child(ui::hint(t("prismImportStays")))
+                .child(widgets::hint(t("prismImportStays")))
                 .child(list)
         });
         v_flex()

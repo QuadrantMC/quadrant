@@ -164,7 +164,7 @@ impl OptionsForm {
         // Not to the last megabyte, some of which the system keeps to itself.
         let whole = |total: u64| amount((total + 512) / 1024 * 1024);
         let total = total.filter(|total| *total >= 1024).map(whole);
-        let total = total.map(|total| ui::hint(t_with("memoryTotal", &[("amount", &total)])));
+        let total = total.map(|total| widgets::hint(t_with("memoryTotal", &[("amount", &total)])));
         // The button comes and goes in the settings, where it has its room.
         let max_head = h_flex()
             .when(self.subject == Subject::Settings, |head| head.min_h_8())

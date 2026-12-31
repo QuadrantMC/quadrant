@@ -107,7 +107,7 @@ impl Render for Whose {
             let below = div().pl_6().pr_8().pb_6().children(whose);
             return below.into_any_element();
         }
-        let none = ui::hint(t("noWorldsYet")).debug_selector(|| "no-worlds".into());
+        let none = widgets::hint(t("noWorldsYet")).debug_selector(|| "no-worlds".into());
         let none = ui::card().child(none).into_any_element();
         ui::cards("worlds", [Some(none), whose].into_iter().flatten()).into_any_element()
     }
