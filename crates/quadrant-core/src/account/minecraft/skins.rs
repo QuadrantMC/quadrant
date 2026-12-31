@@ -1,10 +1,13 @@
 //! The skins kept on this computer, for every Minecraft account: the folder
 //! `skins` in the data folder. Each is a PNG that has the skin's name, and one
 //! that somebody puts there is a skin of the library too. `skins.json` beside
-//! them has what a picture doesn't tell, and what the players of this computer
-//! were last seen in.
+//! them has what a picture doesn't tell, what the players of this computer were
+//! last seen in, and which skins the account keeps too ([`Skins::sync`]).
 
+mod cloud;
 mod index;
+mod outcome;
+mod sync;
 
 use std::{
     fs::File,
@@ -16,6 +19,7 @@ use chrono::Utc;
 use uuid::Uuid;
 
 use super::{
+    cloud_skins::SkinId,
     looks::WornSkin,
     skin_image::{MAX_FILE, SkinImage, SkinModel},
 };
@@ -25,6 +29,8 @@ use crate::{
     fs::{is_portable_file_name, is_refused_in_names, lock_file, write_file_atomically},
 };
 use index::{Index, PAUSE, Seen};
+pub use outcome::{SkinSyncError, SyncedSkins};
+pub use sync::SyncChange;
 
 const INDEX: &str = "skins.json";
 const LOCK: &str = ".skins.lock";
@@ -44,6 +50,8 @@ pub struct Skin {
     pub model: SkinModel,
     /// The id of the cape it was last worn with. A player may not own that.
     pub cape: Option<String>,
+    /// Whether the account keeps it too, as of the last sync.
+    pub is_synced: bool,
     pub image: SkinImage,
 }
 
@@ -139,6 +147,8 @@ impl Skins {
         Ok(Skin {
             model: noted.model.unwrap_or_else(|| image.guessed_model()),
             cape: noted.cape,
+            is_synced: !index.cloud.links.is_empty()
+                && index.cloud.links.contains_key(&SkinId::of(&image)),
             image,
             file,
         })
@@ -191,36 +201,45 @@ impl Skins {
         self.read(file, index)
     }
 
+    /// A synced skin changes at the account with the next sync.
     pub fn change(&self, file: &str, change: SkinChange) -> Result<Skin> {
-        self.edit_index(|index| {
-            let mut file = self.existing(file)?;
-            if let Some(name) = change.name.filter(|name| name.trim() != name_of(&file)) {
-                let renamed = self.free_name(&name, Some(&file))?;
-                std::fs::rename(self.folder.join(&file), self.folder.join(&renamed))?;
-                if let Some(noted) = index.skins.remove(&file) {
-                    index.skins.insert(renamed.clone(), noted);
-                }
-                for seen in index.players.values_mut() {
-                    if seen.skin.as_ref() == Some(&file) {
-                        seen.skin = Some(renamed.clone());
-                    }
-                }
-                file = renamed;
-            }
-            if change.model.is_some() || change.cape.is_some() {
-                let noted = index.skins.entry(file.clone()).or_default();
-                noted.model = change.model.or(noted.model);
-                noted.cape = change.cape.unwrap_or(noted.cape.take());
-            }
-            self.read(file, index)
-        })
+        self.edit_index(|index| self.change_in(index, file, change))
     }
 
-    /// Deletes a skin from this computer. Whoever wears it goes on to.
+    fn change_in(&self, index: &mut Index, file: &str, change: SkinChange) -> Result<Skin> {
+        let mut file = self.existing(file)?;
+        if let Some(name) = change.name.filter(|name| name.trim() != name_of(&file)) {
+            let renamed = self.free_name(&name, Some(&file))?;
+            std::fs::rename(self.folder.join(&file), self.folder.join(&renamed))?;
+            if let Some(noted) = index.skins.remove(&file) {
+                index.skins.insert(renamed.clone(), noted);
+            }
+            for seen in index.players.values_mut() {
+                if seen.skin.as_ref() == Some(&file) {
+                    seen.skin = Some(renamed.clone());
+                }
+            }
+            file = renamed;
+        }
+        if change.model.is_some() || change.cape.is_some() {
+            let noted = index.skins.entry(file.clone()).or_default();
+            noted.model = change.model.or(noted.model);
+            noted.cape = change.cape.unwrap_or(noted.cape.take());
+        }
+        self.read(file, index)
+    }
+
+    /// Deletes a skin from this computer, and a synced one with the next sync
+    /// from the account too. Whoever wears it goes on to.
     pub fn delete(&self, file: &str) -> Result<()> {
         self.edit_index(|index| {
             let file = self.existing(file)?;
+            // A picture that was replaced by hand may not even be a skin.
+            let skin = self.read(file.clone(), index).ok();
             std::fs::remove_file(self.folder.join(&file))?;
+            if let Some(skin) = skin.filter(|skin| skin.is_synced) {
+                self.deleted(index, &SkinId::of(&skin.image))?;
+            }
             index.skins.remove(&file);
             let players = index.players.values_mut();
             players
@@ -289,13 +308,15 @@ impl Skins {
         })
     }
 
-    /// Forgets the players, for a sign-out. Their skins stay, and so does a
-    /// pause, which signing in again must not end.
+    /// Forgets the players and what is synced, for a sign-out. The skins stay,
+    /// and so does a pause, which signing in again must not end.
     pub fn forget_players(&self) -> Result<()> {
-        if self.index()?.players.is_empty() {
+        let index = self.index()?;
+        if index.players.is_empty() && index.cloud.is_empty() {
             return Ok(());
         }
         self.edit_index(|index| {
+            index.cloud = Default::default();
             index.players.values_mut().for_each(Seen::takes_off);
             Ok(())
         })

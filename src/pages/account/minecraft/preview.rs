@@ -216,6 +216,7 @@ fn sample(index: usize) -> Skin {
         file: format!("{name}.png"),
         model,
         cape: None,
+        is_synced: false,
         image: SkinImage::read(&png).expect("it has a skin's size"),
     }
 }

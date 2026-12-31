@@ -6,7 +6,7 @@ use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::super::skin_image::SkinModel;
+use super::{super::skin_image::SkinModel, cloud::Cloud};
 
 /// How long Minecraft isn't asked for a change after it said that there were
 /// too many.
@@ -17,6 +17,8 @@ pub(super) const PAUSE: Duration = Duration::minutes(5);
 pub(super) struct Index {
     pub(super) skins: BTreeMap<String, Noted>,
     pub(super) players: BTreeMap<Uuid, Seen>,
+    #[serde(skip_serializing_if = "Cloud::is_empty")]
+    pub(super) cloud: Cloud,
 }
 
 /// What is known of a skin beside its picture.
