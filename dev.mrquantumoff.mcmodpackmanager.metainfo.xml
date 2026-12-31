@@ -49,6 +49,22 @@
 
   <releases>
 
+    <release date="2026-12-31" version="27.1.1~preview.7" type="development">
+      <description>
+        <p>Mods of a modpack can be turned off without deleting them, several at once too, and Quadrant shows what a mod needs, what changed in an update, and beta versions if you want them</p>
+        <p>Modpacks can be imported and exported as Modrinth, CurseForge, Prism Launcher and Quadrant files, found in Search, or dropped on the window</p>
+        <p>The list of modpacks can be sorted and grouped, with an icon for each</p>
+        <p>What you delete is kept in Recently deleted for 30 days</p>
+        <p>You can pick Quadrant's fonts, use a proxy, and follow the system's language. Dialogs and messages are redrawn</p>
+        <p>An install page no longer shows through the page over it in a see-through color theme</p>
+        <p>For those who have the launcher: every modpack and Minecraft without mods has one page with its mods, worlds, screenshots, game settings and log</p>
+        <p>The log says why the game crashed where Quadrant knows, can be searched and shared, and opens in a window of its own</p>
+        <p>A game can start with another account, offline, or straight in a world or on a server</p>
+        <p>Skins can be synced with your Quadrant ID, and managed on mrquantumoff.dev too</p>
+        <p>Only play in Quadrant, in the settings, leaves Minecraft Launcher and Prism Launcher out</p>
+        <p>Signing in to Quadrant ID asks for access to your Minecraft accounts right away, so nobody has to sign in twice</p>
+      </description>
+    </release>
     <release date="2026-12-31" version="27.1.1~preview.6" type="development">
       <description>
         <p>Quadrant can start Minecraft itself. This is turned on for a few Quadrant IDs at first, and for more over time. Until it is on for yours, everything looks and works as before</p>
