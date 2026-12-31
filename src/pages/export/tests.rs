@@ -179,6 +179,7 @@ fn forget(sites: Vec<httpmock::Mock>) {
 }
 
 #[gpui::test]
+#[cfg_attr(not(feature = "curseforge"), ignore = "needs CurseForge")]
 fn what_is_off_or_barred_goes_in_when_asked(cx: &mut TestAppContext) {
     let sites = sites(&MAP);
     let mut app = App::open(&MAP, cx);
@@ -201,6 +202,7 @@ fn what_is_off_or_barred_goes_in_when_asked(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+#[cfg_attr(not(feature = "curseforge"), ignore = "needs CurseForge")]
 fn a_site_that_does_not_answer_is_asked_again(cx: &mut TestAppContext) {
     let mut app = App::open(&LATER, cx);
     app.wait_shown("export-again");
@@ -254,6 +256,7 @@ fn the_dialog_cancels_the_export_that_runs(cx: &mut TestAppContext) {
 /// The dialog in the smallest window, its form scrolled to the end.
 #[cfg(target_os = "linux")]
 #[test]
+#[cfg_attr(not(feature = "curseforge"), ignore = "needs CurseForge")]
 fn everything_can_be_reached_in_the_smallest_window() {
     let sites = sites(&MAP);
     test_app::at_every_size(|locale, _| {

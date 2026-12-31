@@ -271,8 +271,10 @@ mod tests {
         assert_eq!(shown[0].0, "quadrantnext://modrinth?modId=sodium");
         assert_eq!(shown[0].1, "SODIUM");
         assert_eq!(text(&shown[0], "subtext"), "Modrinth · Fast rendering");
-        assert_eq!(shown[1].0, "quadrantnext://curseforge?modId=394468");
-        assert_eq!(text(&shown[1], "subtext"), "CurseForge · Also fast");
+        if cfg!(feature = "curseforge") {
+            assert_eq!(shown[1].0, "quadrantnext://curseforge?modId=394468");
+            assert_eq!(text(&shown[1], "subtext"), "CurseForge · Also fast");
+        }
         assert!(actions(&shown[0]).is_empty());
         assert!(shown.windows(2).all(|pair| pair[0].4 > pair[1].4));
     }

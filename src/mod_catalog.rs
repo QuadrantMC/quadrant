@@ -280,7 +280,7 @@ mod tests {
 
         for (source, asked) in [
             (ModSource::Modrinth, true),
-            (ModSource::CurseForge, true),
+            (ModSource::CurseForge, cfg!(feature = "curseforge")),
             (ModSource::Quadrant, false),
             (ModSource::Online, false),
         ] {
