@@ -1,8 +1,8 @@
 use std::{fs, io::Write as _, path::Path};
 
-use quadrant_core::{
-    entries::icons::Icons, error::ErrorCode, identify::FileKind, models::ModLoader, settings,
-};
+use quadrant_core::{entries::icons::Icons, identify::FileKind, models::ModLoader};
+#[cfg(feature = "launcher")]
+use quadrant_core::{error::ErrorCode, settings};
 use zip::{ZipWriter, write::SimpleFileOptions};
 
 use super::*;
