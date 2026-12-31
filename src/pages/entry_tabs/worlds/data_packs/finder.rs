@@ -23,7 +23,7 @@ use super::{Act, DataPacks, Op};
 use crate::{
     assets::MdIcon,
     backend::Backend,
-    i18n::t,
+    i18n::{t, t_with},
     instances::Instances,
     loadable::Loadable,
     ops::{Ended, InFlight},
@@ -187,6 +187,10 @@ impl Finder {
     }
 
     fn search_further(&mut self, cx: &mut Context<Self>) {
+        // Another search is on its way, and this would take its place.
+        if !self.asking.is_ready() {
+            return;
+        }
         let Loadable::Ready(found) = &mut self.found else {
             return;
         };
@@ -346,11 +350,33 @@ impl Render for Finder {
                 .child(widgets::circular_progress("progress"))
                 .into_any_element(),
         };
+        let missing = match &self.found {
+            Loadable::Ready(found) => &found.missing[..],
+            _ => &[],
+        };
+        let missing = (!missing.is_empty()).then(|| {
+            let sources: Vec<_> = missing.iter().map(|provider| provider.label()).collect();
+            let sources = [("sources", &*sources.join(", "))];
+            div()
+                .debug_selector(|| "missing-packs".into())
+                .flex_none()
+                .child(widgets::warning_note(t_with(
+                    "resultsMissingFrom",
+                    &sources,
+                )))
+        });
         // As high whatever is found, so nothing moves while one types.
         let height = (window.viewport_size().height * 0.55).min(rems(28.) * window.rem_size());
         v_flex()
             .gap_3()
             .child(ui::search_field("data-pack-query", &self.input))
-            .child(div().w_full().h(height).child(content))
+            .child(
+                v_flex()
+                    .w_full()
+                    .h(height)
+                    .gap_2()
+                    .child(div().w_full().flex_1().min_h_0().child(content))
+                    .children(missing),
+            )
     }
 }
