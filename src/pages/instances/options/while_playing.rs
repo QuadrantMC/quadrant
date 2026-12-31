@@ -1,10 +1,6 @@
 //! What Quadrant does while the game runs.
 
-use gpui::{
-    Context, Div, InteractiveElement as _, ParentElement as _, StatefulInteractiveElement as _,
-    Styled as _, Window,
-};
-use gpui_component::v_flex;
+use gpui::{Context, Div, IntoElement as _, StatefulInteractiveElement as _, Window};
 use quadrant_core::models::WhilePlaying;
 
 use super::{OptionsForm, on_pick};
@@ -12,7 +8,7 @@ use crate::{
     i18n::t,
     instances::Group,
     pages::instances::ui,
-    while_playing, widgets,
+    while_playing,
     widgets::{Choice, Picker},
 };
 
@@ -59,26 +55,25 @@ impl OptionsForm {
 
     pub(super) fn render_while_playing(&self, cx: &mut Context<Self>) -> Div {
         let quits = self.own.while_playing == Some(WhilePlaying::Quit);
-        let hint = quits.then(|| widgets::hint(t("whilePlayingQuitHint")));
-        let picker = self.while_playing.field();
+        let style = self.style();
+        let hint = quits.then(|| style.hint(t("whilePlayingQuitHint")));
+        let picker = style.picker("while-playing", &self.while_playing);
+        let what = match style {
+            ui::Style::Cards => "Quadrant".into(),
+            ui::Style::Settings => t("optionsWhilePlaying"),
+        };
         let opens = self.own.open_log == Some(true);
         let label = t("openLogOnStart");
-        let log = ui::switch("opens-log", label.clone(), opens).on_click(cx.listener(
-            move |this, _, _, cx| {
+        let log = style
+            .switch("opens-log", label.clone(), opens)
+            .on_click(cx.listener(move |this, _, _, cx| {
                 this.change(
                     Group::WhilePlaying,
                     |options| options.open_log = Some(!opens),
                     cx,
                 )
-            },
-        ));
-        v_flex()
-            .gap_3()
-            .child(ui::row(
-                "Quadrant".into(),
-                hint,
-                ui::wide(picker.debug_selector(|| "while-playing".into())),
-            ))
-            .child(ui::row(label, None, log))
+            }));
+        let rows = [style.row(what, hint, picker), style.row(label, None, log)];
+        style.stack(rows.map(Div::into_any_element))
     }
 }

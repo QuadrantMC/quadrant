@@ -411,7 +411,7 @@ pub fn channel_field(window: &mut Window, cx: &mut App) -> Option<Div> {
                 cx,
             )
         });
-        Some(picker.field())
+        Some(picker.small_field())
     })
 }
 

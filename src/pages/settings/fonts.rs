@@ -1,19 +1,15 @@
 //! Which fonts Quadrant is written in: the app's, and that of the logs where
 //! they can be seen.
 
-use gpui::{
-    App, AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, SharedString, Styled as _, Window, prelude::FluentBuilder as _,
-};
-use gpui_component::v_flex;
+use gpui::{App, AppContext as _, Context, SharedString, Window};
 
-use super::setting;
 use crate::{
     color_theme::Themes,
     fonts,
     i18n::{t, t_with},
+    pages::setting_rows::{self, Row},
     prefs::Prefs,
-    widgets::{self, Choice, Picker},
+    widgets::{Choice, Picker},
 };
 
 type Family = Option<String>;
@@ -93,6 +89,22 @@ impl Fonts {
         cx.notify();
     }
 
+    pub fn rows(&self, cx: &App) -> Vec<Row> {
+        let prefs = Prefs::global(cx);
+        let row = |name: &'static str, label: &'static str, picker: &Picker<Family>, chosen| {
+            let lacking = self.lacking(chosen, cx).map(setting_rows::hint);
+            let picker = setting_rows::picker(name, picker);
+            Row::new([t(label)], setting_rows::row(t(label), lacking, picker))
+        };
+        let rows = vec![row("font", "font", &self.font, &prefs.font)];
+        #[cfg(feature = "launcher")]
+        if crate::launcher::is_shown(cx) {
+            let of_logs = row("log-font", "logFont", &self.log_font, &prefs.log_font);
+            return rows.into_iter().chain([of_logs]).collect();
+        }
+        rows
+    }
+
     /// Says so when the `chosen` font can't write the language in use. The list
     /// says it of one that isn't installed.
     fn lacking(&self, chosen: &Family, cx: &App) -> Option<SharedString> {
@@ -130,24 +142,10 @@ fn named(key: &'static str, with_font: &'static str, font: Option<SharedString>)
     }
 }
 
-impl Render for Fonts {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let prefs = Prefs::global(cx);
-        let field = |name: &'static str, picker: &Picker<Family>, chosen| {
-            v_flex()
-                .gap_2()
-                .child(picker.field().debug_selector(move || name.into()))
-                .children(self.lacking(chosen, cx).map(widgets::hint))
-        };
-        let font = field("font", &self.font, &prefs.font);
-        v_flex().child(setting(t("font"), font)).map(|this| {
-            #[cfg(feature = "launcher")]
-            if crate::launcher::is_shown(cx) {
-                let font = field("log-font", &self.log_font, &prefs.log_font);
-                return this.child(setting(t("logFont"), font));
-            }
-            this
-        })
+#[cfg(test)]
+impl gpui::Render for Fonts {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+        setting_rows::stack(self.rows(cx).into_iter().map(|row| row.element))
     }
 }
 

@@ -466,7 +466,7 @@ pub fn clear_search(id: &'static str) -> Glow {
 pub enum Round {
     /// `w-8 h-8` around a `w-4` icon, as in the window controls.
     Window,
-    /// `w-9 h-9` around a `w-5` icon, as the settings' UI scale steps.
+    /// `w-9 h-9` around a `w-5` icon, as on a game's recordings.
     Step,
     /// `w-10 h-10` around a `w-5` icon, as over the installed content and before a
     /// pack's name.

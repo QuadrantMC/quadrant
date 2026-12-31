@@ -3,9 +3,9 @@
 //! are. A change is saved as soon as it can be used.
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
-    Window, prelude::FluentBuilder as _,
+    AnyElement, App, AppContext as _, Context, Div, Entity, InteractiveElement as _,
+    IntoElement as _, ParentElement as _, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window, prelude::FluentBuilder as _,
 };
 use gpui_component::{
     h_flex,
@@ -163,6 +163,13 @@ impl OptionsForm {
         self.fill_while_playing(window, cx);
     }
 
+    fn style(&self) -> ui::Style {
+        match self.subject {
+            Subject::Instance(_) => ui::Style::Cards,
+            Subject::Settings => ui::Style::Settings,
+        }
+    }
+
     fn has_own(&self, group: Group) -> bool {
         self.subject == Subject::Settings || group == Group::QuickPlay || group.is_own(&self.own)
     }
@@ -225,8 +232,6 @@ impl OptionsForm {
             let goal = self.window.goal.field();
             let goal = goal.debug_selector(|| "quick-play".into());
             ui::section_with(title, ui::wide(goal))
-        } else if self.subject == Subject::Settings {
-            ui::section(title)
         } else {
             let same = t("sameAsSettings");
             // Several cards have one.
@@ -238,17 +243,7 @@ impl OptionsForm {
             ui::section_with(title, follow)
         };
         let body = if has_own {
-            match group {
-                Group::Java => Some(self.render_java(window, cx)),
-                Group::Memory => Some(self.render_memory(cx)),
-                Group::Arguments => Some(self.render_arguments(cx)),
-                Group::Environment => Some(self.render_environment(cx)),
-                Group::Commands => Some(self.render_commands(cx)),
-                Group::Window => Some(self.render_window(cx)),
-                Group::QuickPlay => self.render_quick_play(window, cx),
-                Group::Graphics => Some(self.render_graphics(cx)),
-                Group::WhilePlaying => Some(self.render_while_playing(cx)),
-            }
+            self.body(group, window, cx)
         } else {
             let summary = widgets::hint(self.summary(group));
             Some(summary.debug_selector(move || format!("summary-{name}")))
@@ -256,6 +251,26 @@ impl OptionsForm {
         // The line belongs to the heading.
         let card = card.when(!has_own, |card| card.gap_0());
         card.children(body).into_any_element()
+    }
+
+    /// What there is to choose of `group`.
+    pub fn body(
+        &mut self,
+        group: Group,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        match group {
+            Group::Java => Some(self.render_java(window, cx)),
+            Group::Memory => Some(self.render_memory(cx)),
+            Group::Arguments => Some(self.render_arguments(cx)),
+            Group::Environment => Some(self.render_environment(cx)),
+            Group::Commands => Some(self.render_commands(cx)),
+            Group::Window => Some(self.render_window(cx)),
+            Group::QuickPlay => self.render_quick_play(window, cx),
+            Group::Graphics => Some(self.render_graphics(cx)),
+            Group::WhilePlaying => Some(self.render_while_playing(cx)),
+        }
     }
 
     /// What following the settings comes to, in a line.
@@ -324,7 +339,7 @@ fn name(group: Group) -> &'static str {
     }
 }
 
-fn title(group: Group) -> &'static str {
+pub fn title(group: Group) -> &'static str {
     match group {
         Group::Java => "optionsJava",
         Group::Memory => "optionsMemory",

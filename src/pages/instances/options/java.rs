@@ -1,9 +1,9 @@
 //! The Java the game runs with: Quadrant's own, or one that is there already.
 
 use gpui::{
-    Context, Div, Entity, InteractiveElement as _, ParentElement as _, PathPromptOptions,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
-    prelude::FluentBuilder as _,
+    Context, Div, Entity, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    PathPromptOptions, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
+    Window, prelude::FluentBuilder as _,
 };
 use gpui_component::{h_flex, input::InputState, v_flex};
 use quadrant_core::{
@@ -291,6 +291,12 @@ impl OptionsForm {
 
     pub(super) fn render_java(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         self.find_javas(cx);
+        let style = self.style();
+        // No heading says there what these are of.
+        let (version_label, vendor_label) = match style {
+            ui::Style::Cards => ("javaVersion", "javaProvider"),
+            ui::Style::Settings => ("settingsJavaVersion", "settingsJavaProvider"),
+        };
         let own = self.own.java.clone().unwrap_or_default();
         let shown = match own {
             _ if self.java.by_path => Version::Own,
@@ -355,25 +361,20 @@ impl OptionsForm {
             about_vendor.push(t("javaOldForgeHint"));
         }
         let about_vendor = about_vendor.join(" ");
-        let about_vendor = (!about_vendor.is_empty()).then(|| widgets::hint(about_vendor));
+        let about_vendor = (!about_vendor.is_empty()).then(|| style.hint(about_vendor));
         let is_listed = matches!(self.java.javas, Loadable::Ready(_));
-        let version = self.java.version.field();
-        let version = ui::wide(version.debug_selector(|| "java-choice".into()));
-        let provider = self.java.vendor.field();
-        let provider = ui::wide(provider.debug_selector(|| "java-provider".into()));
+        let version = style.picker("java-choice", &self.java.version);
+        let provider = style.picker("java-provider", &self.java.vendor);
+        let version = style.row(t(version_label), Some(style.hint(about)), version);
+        let provider =
+            (shown != Version::Own).then(|| style.row(t(vendor_label), about_vendor, provider));
+        let rows = [version].into_iter().chain(provider);
         v_flex()
             .when(is_listed, |this| {
                 this.debug_selector(|| "java-listed".into())
             })
             .gap_3()
-            .child(ui::row(
-                t("javaVersion"),
-                Some(widgets::hint(about)),
-                version,
-            ))
-            .when(shown != Version::Own, |this| {
-                this.child(ui::row(t("javaProvider"), about_vendor, provider))
-            })
+            .child(style.stack(rows.map(Div::into_any_element)))
             .when(self.java.by_path, |this| this.child(self.render_path(cx)))
     }
 

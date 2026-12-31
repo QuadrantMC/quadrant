@@ -1,8 +1,9 @@
 //! How much memory the game gets, up to what the computer has.
 
 use gpui::{
-    AppContext as _, Context, Div, Entity, InteractiveElement as _, ParentElement as _,
-    SharedString, Styled as _, Subscription, Window, prelude::FluentBuilder as _,
+    AppContext as _, Context, Div, Entity, InteractiveElement as _, IntoElement as _,
+    ParentElement as _, SharedString, Styled as _, Subscription, Window,
+    prelude::FluentBuilder as _,
 };
 use gpui_component::{
     h_flex,
@@ -11,11 +12,11 @@ use gpui_component::{
 };
 use quadrant_core::launcher::platform::{suggested_memory, total_memory};
 
-use super::{OptionsForm, Subject};
+use super::OptionsForm;
 use crate::{
     i18n::{t, t_with},
     instances::Group,
-    pages::instances::ui,
+    pages::{instances::ui, setting_rows},
     theme::{self, Tone},
     widgets,
 };
@@ -128,6 +129,7 @@ impl OptionsForm {
 
     pub(super) fn render_memory(&self, cx: &mut Context<Self>) -> Div {
         let p = theme::palette();
+        let style = self.style();
         let value = |slider: &Entity<SliderState>| slider.read(cx).value().start() as u64;
         let (shown_max, shown_min) = (value(&self.memory.max), value(&self.memory.min));
         // While it is dragged it is no longer automatic.
@@ -149,10 +151,10 @@ impl OptionsForm {
                 .py_1()
                 .child(slider)
         };
-        let can_reset = self.subject == Subject::Settings && self.own.max_memory.is_some();
+        let can_reset = style == ui::Style::Settings && self.own.max_memory.is_some();
         let reset = can_reset.then(|| {
             let label = t("automatic");
-            widgets::small_pill_button("memory-automatic", Tone::Control, label, None, cx)
+            setting_rows::button("memory-automatic", Tone::Control, label, cx)
                 .debug_selector(|| "memory-automatic".into())
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.change(Group::Memory, |options| options.max_memory = None, cx);
@@ -164,17 +166,31 @@ impl OptionsForm {
         // Not to the last megabyte, some of which the system keeps to itself.
         let whole = |total: u64| amount((total + 512) / 1024 * 1024);
         let total = total.filter(|total| *total >= 1024).map(whole);
-        let total = total.map(|total| widgets::hint(t_with("memoryTotal", &[("amount", &total)])));
-        // The button comes and goes in the settings, where it has its room.
-        let max_head = h_flex()
-            .when(self.subject == Subject::Settings, |head| head.min_h_8())
-            .justify_between()
-            .gap_4()
-            .child(max_label.clone())
-            .children(reset);
+        let total = total.map(|total| t_with("memoryTotal", &[("amount", &total)]));
+        if style == ui::Style::Settings {
+            let about = v_flex()
+                .max_w_full()
+                .debug_selector(|| "memory-about".into())
+                .child(style.hint(max_label.clone()))
+                .children(total.map(|total| style.hint(total)));
+            let max = slider("memory-max", &max_label, &self.memory.max);
+            let max = h_flex()
+                .gap_3()
+                .children(reset)
+                .child(setting_rows::wide(max));
+            let max = v_flex()
+                .child(style.row(t("optionsMemory"), Some(about), max))
+                .when(is_much, |this| {
+                    this.child(widgets::note(t("memoryMuch")).pb_2())
+                });
+            let min = setting_rows::wide(slider("memory-min", &min_label, &self.memory.min));
+            let min = style.row(min_label, None, min);
+            return style.stack([max, min].map(Div::into_any_element));
+        }
+        let total = total.map(widgets::hint);
         let max = v_flex()
             .child(ui::field(
-                max_head,
+                max_label.clone(),
                 slider("memory-max", &max_label, &self.memory.max),
             ))
             .when(is_much, |this| this.child(widgets::note(t("memoryMuch"))));
