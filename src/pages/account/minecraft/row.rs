@@ -21,7 +21,7 @@ use crate::{
     pages::modpacks::menu::{button as menu_button, danger_entry, entry},
     prefs::Prefs,
     theme::{self, Tone},
-    widgets::{self, Button},
+    widgets::{self, Button, Inside},
 };
 
 /// What an account needs before it can be used, if anything.
@@ -107,7 +107,7 @@ impl MinecraftSection {
     fn needs(&self, shown: &Shown) -> Needs {
         let connection = &shown.account.connection;
         let problem = self.problems.get(&connection.id);
-        let remedy = problem.and_then(|problem| problem.remedy);
+        let remedy = problem.map(|problem| problem.remedy);
         if connection.needs_reconnect || remedy == Some(Remedy::Reconnect) {
             Needs::Reconnect
         } else if shown.account.password_needed {
@@ -119,12 +119,13 @@ impl MinecraftSection {
         }
     }
 
-    /// The problem, or what the server says is wrong with the connection.
+    /// Why it couldn't be connected again, the problem, or what the server says
+    /// is wrong with the connection.
     fn warning(&self, connection: &Connection) -> Option<SharedString> {
         let problem = self.problems.get(&connection.id);
         let ended = connection.needs_reconnect;
-        problem
-            .map(|problem| problem.text.clone())
+        self.refused(Some(connection.id))
+            .or_else(|| problem.map(|problem| problem.text.clone()))
             .or_else(|| ended.then(|| t("errorMinecraftReconnectNeeded")))
     }
 
@@ -197,6 +198,14 @@ impl MinecraftSection {
                 },
             ))
         });
+        let warning = self.warning(connection);
+        let mut remedy = self.remedy_button(index, shown, asks_every_time, cx);
+        // Beside what it mends, if that is said.
+        let mends = warning.is_some().then(|| remedy.take()).flatten();
+        let warning = warning.map(|warning| {
+            widgets::note_with(widgets::note(warning), mends)
+                .debug_selector(move || format!("minecraft-problem-{index}"))
+        });
         card()
             .debug_selector(move || format!("minecraft-account-{index}"))
             .child(
@@ -210,7 +219,7 @@ impl MinecraftSection {
                     .child(
                         h_flex()
                             .gap_2()
-                            .children(self.remedy_button(index, shown, asks_every_time, cx))
+                            .children(remedy)
                             .children(skins)
                             .child(self.menu(index, shown, asks_every_time, cx)),
                     ),
@@ -224,11 +233,11 @@ impl MinecraftSection {
                         .child(t("minecraftLocked")),
                 )
             })
-            .children(self.warning(connection).map(|warning| {
-                div()
-                    .debug_selector(move || format!("minecraft-problem-{index}"))
-                    .child(widgets::warning_box(warning))
-            }))
+            .children(widgets::strip_below(
+                warning,
+                Inside::all(0.75),
+                theme::radius_card(),
+            ))
     }
 
     /// The button for what the account needs.

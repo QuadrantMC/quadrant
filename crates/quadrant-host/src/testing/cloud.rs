@@ -201,6 +201,18 @@ impl Fixture {
         })
     }
 
+    /// Serves what everybody has to whoever asks without a sign-in, until the
+    /// mock is deleted.
+    #[cfg(feature = "launcher")]
+    pub(crate) fn serve_features_of_all(&self, features: &[&str]) -> httpmock::Mock<'_> {
+        self.server.mock(|when, then| {
+            when.method(GET)
+                .path("/features")
+                .header_missing("authorization");
+            then.status(200).json_body(json!({ "features": features }));
+        })
+    }
+
     #[cfg(feature = "launcher")]
     pub(crate) fn account_info(id: &str, features: &[&str]) -> Value {
         json!({

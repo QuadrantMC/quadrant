@@ -51,6 +51,13 @@ impl Button {
         self
     }
 
+    /// Where Tab reaches it. The one of `InteractiveElement` would be
+    /// overwritten when the button is drawn.
+    pub fn tab_index(mut self, index: isize) -> Self {
+        self.base = self.base.tab_index(index);
+        self
+    }
+
     pub fn tooltip(mut self, text: impl Into<SharedString>) -> Self {
         self.base = self.base.tooltip(text);
         self
@@ -360,7 +367,7 @@ pub fn pill_button(
     pill(id, tone, icon_last(label, icon), cx)
 }
 
-/// [`pill_button`] with a `text-sm` label, as on the Installed content page.
+/// [`pill_button`] with a `text-sm` label, as in the bar over a list.
 pub fn small_pill_button(
     id: impl Into<ElementId>,
     tone: Tone,
@@ -369,6 +376,18 @@ pub fn small_pill_button(
     cx: &App,
 ) -> Button {
     pill(id, tone, icon_last(label, icon).text_sm(), cx)
+}
+
+/// A button at the end of a dialog, less tall than those of a page.
+pub fn dialog_button(
+    id: impl Into<ElementId>,
+    tone: Tone,
+    label: impl Into<SharedString>,
+    cx: &App,
+) -> Button {
+    pill(id, tone, icon_last(label, None).text_sm(), cx)
+        .h(rems(2.25))
+        .font_weight(FontWeight::BOLD)
 }
 
 /// [`small_pill_button`] with the icon before the label, as on the mod
@@ -384,10 +403,9 @@ pub fn wide_button(
     pill(id, tone, icon_first(icon, label).text_sm(), cx)
 }
 
-/// The Cancel button: a back arrow before the label.
+/// The Cancel button of a page.
 pub fn cancel_button(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: &App) -> Button {
-    let icon = Icon::new(MdIcon::ArrowBack).size_6();
-    pill(id, Tone::Neutral, icon_first(icon, label).gap_1(), cx)
+    pill_button(id, Tone::Neutral, label, None, cx)
 }
 
 /// The Search button: sky-700, the search icon before the label.

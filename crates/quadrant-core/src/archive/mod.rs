@@ -14,7 +14,12 @@ use std::{
 use anyhow::{Context as _, anyhow};
 use serde::de::DeserializeOwned;
 
-use crate::{Result, error::ErrorCode, fs::is_portable_file_name, give_up::GiveUp};
+use crate::{
+    Result,
+    error::ErrorCode,
+    fs::{Hasher, copy_hashing, is_portable_file_name},
+    give_up::GiveUp,
+};
 
 pub(crate) use write::ArchiveWriter;
 
@@ -143,6 +148,17 @@ impl<R: Read + Seek> Archive<R> {
         serde_json::from_slice(&text)
             .with_context(|| format!("{path} can't be read"))
             .context(ErrorCode::ArchiveUnreadable)
+    }
+
+    pub fn sha512(&mut self, entry: &Entry) -> Result<String> {
+        let from = self
+            .zip
+            .by_index(entry.index)
+            .context(ErrorCode::ArchiveUnreadable)?;
+        // It can hold more than it says.
+        let hashes = copy_hashing::<Hasher>(&mut from.take(entry.size), &mut std::io::sink())
+            .context(ErrorCode::ArchiveUnreadable)?;
+        Ok(hashes.sha512)
     }
 
     /// Writes the file `entry` to `to`, whose folder has to be there. What is

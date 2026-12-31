@@ -13,8 +13,8 @@ use crate::{
     i18n::t_with,
     instances,
     ops::{self, InFlight},
+    pages::recently_deleted,
     snackbar::{self, SnackbarKind},
-    undo,
 };
 
 /// Something about the `world` of the instance `of`.
@@ -111,7 +111,7 @@ impl ops::Op for Op {
             }
             (Ok(deleted), Act::Delete { called, .. }) => {
                 let text = t_with("dataPackDeleted", &[("name", called)]);
-                undo::offer(deleted, text, cx);
+                recently_deleted::offer_undo(text, deleted.clone(), cx);
             }
             // The list shows these.
             _ => {}

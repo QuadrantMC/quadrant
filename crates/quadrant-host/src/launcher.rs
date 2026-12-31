@@ -18,8 +18,9 @@
 
 mod copying;
 mod data_packs;
+mod follow;
 mod from_prism;
-mod gate;
+pub(crate) mod gate;
 mod hooks;
 mod importing;
 mod logs;
@@ -53,7 +54,7 @@ use std::{
 use quadrant_core::{
     Result,
     error::ErrorCode,
-    events::{InstanceChange, InstanceEvent, RunningGame},
+    events::{InstanceChange, InstanceEvent, LauncherAccess, RunningGame},
     game_dir::StrayMods,
     launcher::{
         graphics_cards,
@@ -166,10 +167,10 @@ struct Inner {
     thumbnails: Arc<Semaphore>,
     /// Whether what is left of deleted instances was looked for.
     cleaned: Once,
-    /// Whether [`Self::shown`] doesn't depend on the account.
+    /// Whether [`Self::access`] doesn't depend on the account.
     always_shown: bool,
     /// What [`Launcher::decide`] last decided.
-    shown: Mutex<bool>,
+    access: Mutex<LauncherAccess>,
     /// Whether it is about to decide again.
     decides_again: AtomicBool,
 }
@@ -201,7 +202,7 @@ impl Launcher {
                 thumbnails: Arc::new(Semaphore::new(THUMBNAILS_AT_ONCE)),
                 cleaned: Once::new(),
                 always_shown: gate::names_it(development_features),
-                shown: Mutex::default(),
+                access: Mutex::default(),
                 decides_again: AtomicBool::default(),
             }),
         };
@@ -260,6 +261,7 @@ impl Launcher {
     }
 
     pub fn create(&self, new: NewInstance) -> Result<Instance> {
+        self.require_quadrant_id()?;
         self.inner.instances.create(new)
     }
 
@@ -271,6 +273,7 @@ impl Launcher {
 
     /// See [`Instances::duplicate`].
     pub async fn duplicate(&self, id: &str, name: String) -> Result<Instance> {
+        self.require_quadrant_id()?;
         let slot = self.claim(id).await?;
         let instances = self.inner.instances.clone();
         let from = id.to_string();
@@ -424,7 +427,7 @@ impl Launcher {
         let mc_folder = self.inner.config.minecraft_folder()?;
         let game = PackGame::of(&mc_folder, modpack)?;
         let instance = self.create(NewInstance {
-            name: modpack.chars().take(100).collect(),
+            name: instance_name(modpack),
             minecraft_version: game.minecraft_version,
             loader: game.loader.map(newest),
             options: InstanceOptions::default(),
@@ -453,14 +456,6 @@ impl Launcher {
             PackDir::open(&self.inner.config.minecraft_folder()?, modpack)?;
         }
         self.inner.instances.bind(modpack, id)
-    }
-
-    /// Keeps the binding of a modpack that was renamed `to` or deleted. Failing
-    /// at that is only logged, as in [`Self::follow_modpack`].
-    pub(crate) fn follow_binding(&self, modpack: &str, to: Option<&str>) {
-        if let Err(error) = self.inner.instances.follow_binding(modpack, to) {
-            log::warn!("The modpack {modpack:?} lost its instance: {error:#}");
-        }
     }
 
     /// What the app does once the instance's game runs.
@@ -508,19 +503,6 @@ impl Launcher {
         }
     }
 
-    /// The instances with this modpack, for [`Self::follow_modpack`].
-    pub(crate) fn running_pack(&self, modpack: &str) -> Vec<String> {
-        let running = self
-            .inner
-            .config
-            .minecraft_folder()
-            .and_then(|mc_folder| self.inner.instances.running_pack(&mc_folder, modpack));
-        running.unwrap_or_else(|error| {
-            log::warn!("Couldn't look for instances with {modpack:?}: {error:#}");
-            Vec::new()
-        })
-    }
-
     /// Fails with `InstanceRunning` while a game runs with this modpack.
     pub(crate) fn require_stopped(&self, modpack: &str) -> Result<()> {
         for id in self.running_pack(modpack) {
@@ -530,22 +512,12 @@ impl Launcher {
         }
         Ok(())
     }
+}
 
-    /// Keeps `instances` with their modpack after it got the name `to`, or
-    /// gives them their own mods back after it was deleted. As for Prism's
-    /// instances, one that can't follow is only logged.
-    pub(crate) fn follow_modpack(&self, instances: &[String], to: Option<&str>) {
-        for id in instances {
-            let mc_folder = self.inner.config.minecraft_folder();
-            let followed = mc_folder.and_then(|mc_folder| match to {
-                Some(name) => self.inner.instances.apply_modpack(id, &mc_folder, name),
-                None => self.inner.instances.detach_modpack(id, &mc_folder),
-            });
-            if let Err(error) = followed {
-                log::warn!("The instance {id:?} lost its modpack: {error:#}");
-            }
-        }
-    }
+/// What the instance that is made for a modpack is called.
+pub fn instance_name(modpack: &str) -> String {
+    let name: String = modpack.chars().take(100).collect();
+    name.trim().to_string()
 }
 
 fn newest(kind: ModLoader) -> InstanceLoader {

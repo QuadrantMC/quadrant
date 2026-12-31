@@ -8,11 +8,11 @@ use quadrant_host::QuadrantHost;
 
 use super::data_packs;
 use crate::{
-    i18n::{t, t_count, t_with},
+    i18n::{t_count, t_with},
     instances::{self, Instances},
     ops::{self, InFlight},
-    snackbar::{self, SnackbarKind},
-    undo,
+    pages::recently_deleted,
+    snackbar::{self, Action, SnackbarKind},
 };
 
 /// Something about the instance with the id `of`.
@@ -155,13 +155,13 @@ impl ops::Op for Op {
             }
             (Outcome::BackedUp(backup), Act::BackUp { called, .. }) => {
                 let text = t_with("worldBackedUp", &[("name", called)]);
-                let (kind, backup) = (SnackbarKind::Success, backup.clone());
-                let show = move |cx: &mut App| cx.reveal_path(&backup);
-                snackbar::offer(cx, kind, text, t("showInFolder"), show);
+                let backup = backup.clone();
+                let show = Action::new("showInFolder", move |_, cx| cx.reveal_path(&backup));
+                snackbar::offer(cx, SnackbarKind::Success, text, vec![show]);
             }
             (Outcome::Deleted(deleted), Act::Delete { called, .. }) => {
                 let text = t_with("worldDeleted", &[("name", called)]);
-                undo::offer(std::slice::from_ref(deleted), text, cx);
+                recently_deleted::offer_undo(text, vec![deleted.clone()], cx);
             }
             (_, Act::Copy { to, name, .. }) if *to == self.of => {
                 let text = t_with("worldCopiedHere", &[("name", name)]);

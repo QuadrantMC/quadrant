@@ -27,8 +27,7 @@ use crate::{
     local_images::LocalImages,
     motion::{Coming, PART},
     ops::{Ended, InFlight},
-    pages::mod_grid::HintedList,
-    undo::PutBack,
+    pages::{mod_grid::HintedList, recently_deleted},
     widgets,
 };
 pub use data_packs::DataPacks;
@@ -132,8 +131,8 @@ impl Worlds {
         let ops = InFlight::<Op>::follow(cx);
         cx.subscribe(&ops, |this, _, _: &Ended<Op>, cx| this.read_again(cx))
             .detach();
-        let undone = InFlight::<PutBack>::global(cx);
-        cx.subscribe(&undone, |this, _, _: &Ended<PutBack>, cx| {
+        let undone = InFlight::<recently_deleted::Op>::global(cx);
+        cx.subscribe(&undone, |this, _, _: &Ended<recently_deleted::Op>, cx| {
             this.read_again(cx)
         })
         .detach();
@@ -264,7 +263,7 @@ impl Worlds {
             (Row::Servers, _) => self.render_servers_head(cx),
             (Row::NoServers, Loadable::Ready(game)) => match &game.servers {
                 Ok(_) => ui::nothing(t("noServers")),
-                Err(error) => div().w_full().child(widgets::warning_box(error.clone())),
+                Err(error) => widgets::note(error.clone()).py_3(),
             },
             (
                 Row::Server(index),
@@ -277,7 +276,7 @@ impl Worlds {
                 self.render_server(index, count, server, cx)
             }
             (_, Loadable::Failed(error)) => {
-                let failed = div().px_4().child(widgets::warning_box(error.clone()));
+                let failed = div().px_4().child(widgets::failed_state(error));
                 return self.coming.place(failed, |_| true).into_any_element();
             }
             _ => {

@@ -29,6 +29,7 @@ pub mod natives;
 pub(crate) mod nbt;
 pub mod options;
 mod paths;
+pub mod places;
 pub mod platform;
 mod png;
 pub mod recording;

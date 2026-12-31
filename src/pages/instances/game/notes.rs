@@ -1,7 +1,7 @@
 //! What the user should know of the chosen loader.
 
 use gpui::{
-    AnyElement, App, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _, div,
+    AnyElement, App, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _,
 };
 use gpui_component::{h_flex, v_flex};
 use quadrant_core::{launcher::instance::LoaderVersion, models::ModLoader};
@@ -50,9 +50,7 @@ impl GameForm {
         });
         let beta = meant.filter(|meant| !meant.stable).map(|meant| {
             let values = [("loader", name.as_str()), ("version", &meant.version)];
-            div()
-                .debug_selector(|| "loader-beta".into())
-                .child(widgets::warning_note(t_with("loaderIsBeta", &values)))
+            widgets::note(t_with("loaderIsBeta", &values)).debug_selector(|| "loader-beta".into())
         });
         let forge = loader
             .is_some_and(|loader| loader.kind == ModLoader::Forge)

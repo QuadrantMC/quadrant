@@ -171,9 +171,7 @@ impl OptionsForm {
             .gap_4()
             .child(slider("memory-max", &max_label, &self.memory.max))
             .children(reset)
-            .when(is_much, |this| {
-                this.child(widgets::warning_note(t("memoryMuch")))
-            })
+            .when(is_much, |this| this.child(widgets::note(t("memoryMuch"))))
             .child(slider("memory-min", &min_label, &self.memory.min))
             .children(
                 total.map(|total| ui::hint(t_with("memoryTotal", &[("amount", &amount(total))]))),

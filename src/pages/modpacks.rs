@@ -4,27 +4,37 @@
 //! a pack's Details say of its copy there (`sync_panel`), the dialogs that make
 //! and edit a modpack (`form`), installing one (`install`, `review`), and the
 //! changes they all start (`op`).
+//!
+//! While the launcher is shown it is the Play page: the list is of all that can
+//! be played (`entry_cards`), each with a button that plays it or puts it where
+//! it is played (`main_button`, `places`) and a page of its own (`entry`), and a
+//! modpack can come from a file (`import`).
 
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, Styled, Subscription, Window, div,
-    prelude::FluentBuilder as _,
+    AnyElement, App, AppContext as _, Context, Entity, IntoElement as _, SharedString, Styled,
+    Subscription, Window,
 };
 use quadrant_core::{
     account::quadrant_sync::Modpack,
     models::{InstalledModpack, LocalModpack},
 };
 
+#[cfg(feature = "launcher")]
+use crate::{app, launcher, pages::Page, route::Route};
 use crate::{
     backend::Backend,
     dialog::{self, Ask},
     i18n::{self, t, t_with},
     local_packs::{LocalPacks, Watch},
-    motion::{FADE, Flight, GROW, PART, Ramp},
+    motion::{Flight, Ramp},
     ops::{Ended, InFlight},
-    pages::{modpack_view::ModpackView, pack_ui::Back},
+    pages::{
+        Target,
+        modpack_view::{Head, ModpackView},
+        pack_ui::Back,
+    },
     snackbar::{self, SnackbarKind},
     theme,
 };
@@ -32,11 +42,20 @@ use crate::{
 mod cards;
 mod cloud;
 mod details;
+#[cfg(feature = "launcher")]
+mod entry;
+#[cfg(feature = "launcher")]
+mod entry_cards;
 mod form;
 mod install;
+mod layers;
 mod list;
+#[cfg(feature = "launcher")]
+mod main_button;
 pub(super) mod menu;
 mod op;
+#[cfg(feature = "launcher")]
+mod places;
 #[cfg(any(feature = "screenshot", feature = "perf"))]
 mod preview;
 mod prism;
@@ -48,11 +67,17 @@ mod tests;
 use cards::OpenMods;
 use cloud::CloudPack;
 use details::{Origin, SharedPack};
+#[cfg(feature = "launcher")]
+use entry::EntryPage;
+#[cfg(feature = "launcher")]
+pub use entry::Tab;
 pub use form::create;
 use install::Installer;
 use list::{ModpackList, Shown};
 pub use op::is_installing;
 use op::{Op, Outcome};
+#[cfg(feature = "launcher")]
+pub(super) use places::in_words;
 
 /// A modpack of the list.
 type Pack = Modpack<Arc<LocalModpack>, CloudPack>;
@@ -70,6 +95,12 @@ enum View {
         view: Entity<SharedPack>,
         _events: Subscription,
     },
+    /// The page of an entry, while the launcher is shown.
+    #[cfg(feature = "launcher")]
+    Entry {
+        view: Entity<EntryPage>,
+        _events: [Subscription; 2],
+    },
 }
 
 impl View {
@@ -78,19 +109,34 @@ impl View {
             View::List => list.clone().into_any_element(),
             View::Details { view, .. } => view.clone().into_any_element(),
             View::Shared { view, .. } => view.clone().into_any_element(),
+            #[cfg(feature = "launcher")]
+            View::Entry { view, .. } => view.clone().into_any_element(),
         }
     }
 
-    /// The pack whose mods it shows.
-    fn pack(&self, cx: &App) -> Option<SharedString> {
+    /// What it is about.
+    fn name(&self, cx: &App) -> Option<SharedString> {
         match self {
             View::List => None,
             View::Details { view, .. } => Some(view.read(cx).modpack().name.clone().into()),
             View::Shared { view, .. } => Some(view.read(cx).name()),
+            #[cfg(feature = "launcher")]
+            View::Entry { view, .. } => view.read(cx).name(cx),
         }
     }
 
-    /// The pack in the list it was opened from. One a share code names isn't in
+    /// The view of a local pack's mods, if that is what it is about.
+    #[cfg_attr(not(feature = "launcher"), expect(unused_variables))]
+    fn mods(&self, cx: &App) -> Option<Entity<ModpackView>> {
+        match self {
+            View::Details { view, .. } => Some(view.clone()),
+            #[cfg(feature = "launcher")]
+            View::Entry { view, .. } => view.read(cx).mods().cloned(),
+            View::List | View::Shared { .. } => None,
+        }
+    }
+
+    /// The entry of the list it was opened from. One a share code names isn't in
     /// there.
     fn card(&self, cx: &App) -> Option<Shown> {
         match self {
@@ -100,6 +146,8 @@ impl View {
                 let id = view.read(cx).synced_as()?;
                 Some(Shown::Cloud(id.to_string()))
             }
+            #[cfg(feature = "launcher")]
+            View::Entry { view, .. } => Some(view.read(cx).shown(cx)),
         }
     }
 }
@@ -115,6 +163,9 @@ pub struct ModpacksPage {
     /// A pack's mods on their way out of its card in the list, or back into it.
     /// Those without one, as a link's, come up over the list instead.
     flight: Option<Flight>,
+    /// A press on the list opened what is shown, and the next one is a new press.
+    /// The rest of a double click isn't for what came under the mouse.
+    opened_by_press: bool,
     /// Held while the page is shown.
     watch: Option<Watch>,
     /// The syncs the cloud refused for being older, waiting for the page to be
@@ -128,20 +179,23 @@ impl ModpacksPage {
         cx.subscribe_in(&ops, window, Self::op_ended).detach();
         let installer = cx.new(Installer::new);
         let list = cx.new(|cx| ModpackList::new(installer.clone(), window, cx));
-        cx.subscribe_in(
-            &list,
-            window,
-            |this, _, open: &OpenMods, window, cx| match open {
+        cx.subscribe_in(&list, window, |this, _, open: &OpenMods, window, cx| {
+            this.opened_by_press = true;
+            match open {
                 OpenMods::Local(modpack) => this.open_details(modpack.clone(), window, cx),
                 OpenMods::Cloud(modpack, link) => {
                     let origin = Origin::Cloud(link.clone());
                     this.open_shared((**modpack).clone(), origin, window, cx);
                 }
-            },
-        )
+                #[cfg(feature = "launcher")]
+                OpenMods::Entry(shown, tab) => this.open_entry(shown.clone(), *tab, window, cx),
+            }
+        })
         .detach();
         cx.observe(&list, |this, _, cx| this.follow_details(cx))
             .detach();
+        #[cfg(feature = "launcher")]
+        launcher::observe_in(window, cx, Self::follow_launcher);
         let prism = list.read(cx).cards.prism.clone();
         cx.observe(&prism, |this, _, cx| this.follow_details(cx))
             .detach();
@@ -152,6 +206,7 @@ impl ModpacksPage {
             leaving: None,
             over: Ramp::default(),
             flight: None,
+            opened_by_press: false,
             watch: Some(LocalPacks::watch(cx)),
             sync_conflicts: Vec::new(),
         }
@@ -170,8 +225,8 @@ impl ModpacksPage {
         self.leaving = None;
         self.installer
             .update(cx, |installer, _| installer.drop_questions());
-        if let View::Details { view, .. } = &self.view {
-            view.update(cx, |view, cx| view.close_uploads(cx));
+        if let Some(mods) = self.view.mods(cx) {
+            mods.update(cx, |mods, cx| mods.close_uploads(cx));
         }
     }
 
@@ -230,8 +285,8 @@ impl ModpacksPage {
         self.installer
             .update(cx, |installer, _| installer.drop_questions());
         let left = std::mem::replace(&mut self.view, view);
-        if let View::Details { view, .. } = &left {
-            view.update(cx, |view, cx| view.close_uploads(cx));
+        if let Some(mods) = left.mods(cx) {
+            mods.update(cx, |mods, cx| mods.close_uploads(cx));
         }
         if std::mem::discriminant(&left) != std::mem::discriminant(&self.view) {
             if !matches!(left, View::List) && !matches!(self.view, View::List) {
@@ -259,7 +314,21 @@ impl ModpacksPage {
 
     /// What the title bar names while a pack's mods are open: the pack.
     pub fn title(&self, cx: &App) -> Option<SharedString> {
-        self.view.pack(cx)
+        self.view.name(cx)
+    }
+
+    /// What files that are dropped on the page are for: what is open, if it is
+    /// on this computer.
+    pub fn target(&self, cx: &mut App) -> Option<Target> {
+        let name = match self.view.card(cx)? {
+            Shown::Local(name) => name,
+            #[cfg(feature = "launcher")]
+            Shown::Own(id) => return Some(Target::of_instance(&id, cx)),
+            Shown::Cloud(_) => return None,
+        };
+        let packs = LocalPacks::global(cx);
+        let is_here = packs.read(cx).named(&name).is_some();
+        is_here.then(|| Target::of_modpack(&name, cx))
     }
 
     /// Goes back from a pack's mods to the list; false when already there.
@@ -284,36 +353,53 @@ impl ModpacksPage {
             View::Shared { view, .. } => {
                 view.update(cx, |view, cx| view.focus_search(window, cx));
             }
+            #[cfg(feature = "launcher")]
+            View::Entry { view, .. } => {
+                view.update(cx, |view, cx| view.focus_search(window, cx));
+            }
         }
     }
 
-    /// Has open Details say where else their pack is now.
+    /// Has a pack's open mods say where else it is now.
     fn follow_details(&mut self, cx: &mut Context<Self>) {
-        if let View::Details { view, .. } = &self.view {
-            let name = view.read(cx).modpack().name.clone();
-            let elsewhere = self.list.update(cx, |list, cx| list.elsewhere(&name, cx));
-            view.update(cx, |view, cx| view.show_elsewhere(elsewhere, cx));
-        }
+        let Some(mods) = self.view.mods(cx) else {
+            return;
+        };
+        let name = mods.read(cx).modpack().name.clone();
+        let elsewhere = self.list.update(cx, |list, cx| list.elsewhere(&name, cx));
+        let head = match &self.view {
+            #[cfg(feature = "launcher")]
+            View::Entry { .. } => Head::Tab(elsewhere),
+            _ => Head::Details(elsewhere),
+        };
+        mods.update(cx, |mods, cx| mods.show_head(head, cx));
     }
 
+    /// Shows the mods of `modpack`, on its page while the launcher is shown.
     pub fn open_details(
         &mut self,
         modpack: Arc<LocalModpack>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        #[cfg(feature = "launcher")]
+        if launcher::is_shown(cx) {
+            return self.open_pack(modpack, Tab::Mods, window, cx);
+        }
         let elsewhere = self
             .list
             .update(cx, |list, cx| list.elsewhere(&modpack.name, cx));
-        let view = cx.new(|cx| ModpackView::new(modpack, Some(elsewhere), window, cx));
+        let head = Head::Details(elsewhere);
+        let view = cx.new(|cx| ModpackView::new(modpack, head, window, cx));
+        self.show(Self::details_view(view, cx), cx);
+    }
+
+    fn details_view(view: Entity<ModpackView>, cx: &mut Context<Self>) -> View {
         let events = cx.subscribe(&view, |this, _, _: &Back, cx| this.show(View::List, cx));
-        self.show(
-            View::Details {
-                view,
-                _events: events,
-            },
-            cx,
-        );
+        View::Details {
+            view,
+            _events: events,
+        }
     }
 
     fn open_shared(
@@ -365,81 +451,27 @@ impl ModpacksPage {
     }
 }
 
+/// Has the window's page do something, such as open what a dialog made.
+#[cfg(feature = "launcher")]
+pub(super) fn in_page(
+    window: &mut Window,
+    cx: &mut App,
+    act: impl FnOnce(&mut ModpacksPage, &mut Window, &mut Context<ModpacksPage>) + 'static,
+) {
+    // The app may be what is updated now.
+    window.defer(cx, move |window, cx| {
+        let Some(app) = app::in_window(window, cx) else {
+            return;
+        };
+        app.update(cx, |app, cx| {
+            if let Page::Modpacks(page) = app.page(Route::Modpacks, window, cx) {
+                page.update(cx, |page, cx| act(page, window, cx));
+            }
+        });
+    });
+}
+
 /// The look of a text field or select: an `h-10` slate-700 pill.
 fn pill<E: Styled>(control: E) -> E {
     theme::field(control.h_10().rounded(theme::radius_pill()))
-}
-
-impl Render for ModpacksPage {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        for modpack in self.sync_conflicts.drain(..) {
-            let page = cx.entity();
-            window.defer(cx, move |window, cx| {
-                page.update(cx, |page, cx| page.confirm_sync_anyway(modpack, window, cx))
-            });
-        }
-        // A pack's mods grow out of its card over the list and shrink back into
-        // it, and turn back wherever they are.
-        let to_list = matches!(self.view, View::List);
-        let play = if self.flight.is_some() { GROW } else { PART };
-        let share = self.over.toward(!to_list, play, window, cx);
-        if !self.over.moving() {
-            self.leaving = None;
-            self.flight = None;
-        }
-        let pack = match &self.leaving {
-            Some(leaving) if to_list => leaving,
-            _ => &self.view,
-        };
-        // By now the card may be off screen or gone.
-        if self.flight.is_some() && self.list.read(cx).cards.were_drawn() {
-            let shown = pack.card(cx);
-            let card = self.list.update(cx, |list, cx| {
-                shown.and_then(|shown| list.card_of(&shown, cx))
-            });
-            self.flight = self
-                .flight
-                .take()
-                .filter(|it| Some(it.card()) == card.as_ref());
-        }
-        if let Some(flight) = &self.flight {
-            flight.moves(share, to_list);
-        }
-        let current = self.view.element(&self.list);
-        let Some(leaving) = &self.leaving else {
-            return current;
-        };
-        let leaving = leaving.element(&self.list);
-        let (under, over) = match to_list {
-            true => (current, leaving),
-            false => (leaving, current),
-        };
-        let layer = || div().absolute().inset_0();
-        // Hides what is under. Without a color that could, that fades instead.
-        let cover = theme::page_cover();
-        let covers = layer()
-            .occlude()
-            .when_some(cover, |this, cover| this.bg(cover));
-        let over = match &self.flight {
-            Some(flight) => {
-                let page = GROW.at(1.).reachable(!to_list).apply(layer().child(over));
-                layer().child(flight.page(page)).into_any_element()
-            }
-            None => {
-                let place = PART.at(share).reachable(!to_list);
-                place.apply(layer().child(over)).into_any_element()
-            }
-        };
-        div()
-            .size_full()
-            .relative()
-            .child(
-                layer()
-                    .when(cover.is_none(), |this| this.opacity(1. - share.min(1.)))
-                    .child(under),
-            )
-            .child(FADE.at(share).reachable(!to_list).apply(covers))
-            .child(over)
-            .into_any_element()
-    }
 }

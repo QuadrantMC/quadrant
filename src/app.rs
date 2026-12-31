@@ -7,15 +7,18 @@ use anyhow::Result;
 use futures::{StreamExt as _, channel::mpsc::UnboundedReceiver};
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, AsyncApp, Bounds, Context, Decorations,
-    DispatchPhase, Entity, InteractiveElement as _, IntoElement, KeyBinding, MouseButton,
-    NavigationDirection, ParentElement as _, Render, ScrollDelta, ScrollEvent, Styled as _, Task,
-    TitlebarOptions, Window, WindowBounds, WindowControlArea, WindowHandle, WindowOptions, actions,
-    canvas, div, point, prelude::FluentBuilder as _, px, size,
+    DispatchPhase, DragMoveEvent, Entity, ExternalPaths, InteractiveElement as _, IntoElement,
+    KeyBinding, MouseButton, NavigationDirection, ParentElement as _, Render, ScrollDelta,
+    ScrollEvent, Styled as _, Task, TitlebarOptions, Window, WindowBounds, WindowControlArea,
+    WindowHandle, WindowOptions, actions, canvas, div, point, prelude::FluentBuilder as _, px,
+    size,
 };
-use gpui_component::{Root, h_flex, v_flex};
+use gpui_component::{Root, WindowExt as _, h_flex, v_flex};
 use quadrant_core::{links::Link, settings};
 use quadrant_host::{QuadrantHost, single_instance::Message};
 
+#[cfg(feature = "launcher")]
+use crate::pages::EntryTab;
 use crate::{
     assets::MdIcon,
     backend::Backend,
@@ -23,7 +26,11 @@ use crate::{
     i18n::t,
     motion::{self, PAGE},
     notifications::panel::NotificationsPanel,
-    pages::{ChooseModpack, Page},
+    pages::{
+        ChooseModpack, Page, Target,
+        add_files::{self, AddFiles},
+        search::logic::ContentType,
+    },
     platform::backdrop,
     prefs::{self, Prefs},
     route::{History, Route},
@@ -96,10 +103,24 @@ pub fn open_window(
 }
 
 /// The app in `window`.
-#[cfg(any(feature = "launcher", feature = "screenshot", feature = "perf"))]
 pub fn in_window(window: &Window, cx: &App) -> Option<Entity<QuadrantApp>> {
     let root = window.root::<Root>()??;
     root.read(cx).view().clone().downcast::<QuadrantApp>().ok()
+}
+
+/// Opens Search for mods that go into `modpack`.
+pub fn add_mods(modpack: String, window: &mut Window, cx: &mut App) {
+    window.defer(cx, move |window, cx| {
+        let Some(app) = in_window(window, cx) else {
+            return;
+        };
+        app.update(cx, |app, cx| {
+            app.navigate(Route::Search, window, cx);
+            if let Page::Search(page) = app.page(Route::Search, window, cx) {
+                page.update(cx, |page, cx| page.search_mods_for(modpack, window, cx));
+            }
+        });
+    });
 }
 
 /// Opens `route`, once what is under way with the window is done.
@@ -112,24 +133,55 @@ pub fn go_to(route: Route, window: &mut Window, cx: &mut App) {
     });
 }
 
-/// Opens the instance's page.
+/// Opens Search for content of this kind, once what is under way with the window
+/// is done.
+pub fn search_for(content: ContentType, window: &mut Window, cx: &mut App) {
+    window.defer(cx, move |window, cx| {
+        let Some(app) = in_window(window, cx) else {
+            return;
+        };
+        app.update(cx, |app, cx| {
+            app.navigate(Route::Search, window, cx);
+            if let Page::Search(page) = app.page(Route::Search, window, cx) {
+                page.update(cx, |page, cx| page.select_content(content, window, cx));
+            }
+        });
+    });
+}
+
+/// Opens a tab of the page of the entry that the instance is in.
 #[cfg(feature = "launcher")]
-pub fn show_instance(id: String, cx: &mut App) {
+pub fn show_instance(id: String, tab: EntryTab, cx: &mut App) {
+    in_every_window(cx, move |app, window, cx| {
+        app.navigate(Route::Modpacks, window, cx);
+        if let Page::Modpacks(page) = app.page(Route::Modpacks, window, cx) {
+            page.update(cx, |page, cx| {
+                page.open_instance(id.clone(), tab, window, cx)
+            });
+        }
+    });
+}
+
+/// Opens the modpack's page, once the modpacks are read again.
+pub fn show_modpack(name: String, cx: &mut App) {
+    in_every_window(cx, move |app, window, cx| {
+        app.follow(vec![Link::LocalModpack(name.clone())], window, cx);
+    });
+}
+
+fn in_every_window(
+    cx: &mut App,
+    act: impl Fn(&mut QuadrantApp, &mut Window, &mut Context<QuadrantApp>) + 'static,
+) {
     cx.defer(move |cx| {
         for window in cx.windows() {
             let Some(window) = window.downcast::<Root>() else {
                 continue;
             };
             let _ = window.update(cx, |root, window, cx| {
-                let Ok(app) = root.view().clone().downcast::<QuadrantApp>() else {
-                    return;
-                };
-                app.update(cx, |app, cx| {
-                    app.navigate(Route::Instances, window, cx);
-                    if let Page::Instances(page) = app.page(Route::Instances, window, cx) {
-                        page.update(cx, |page, cx| page.open(id.clone(), window, cx));
-                    }
-                });
+                if let Ok(app) = root.view().clone().downcast::<QuadrantApp>() {
+                    app.update(cx, |app, cx| act(app, window, cx));
+                }
             });
         }
     });
@@ -179,18 +231,21 @@ pub fn follow_messages(
 /// While the launcher isn't shown, a shortcut only opens the app.
 fn play_for_shortcut(id: String, window: &mut Window, cx: &mut App) {
     #[cfg(feature = "launcher")]
-    if crate::launcher::is_shown(cx) {
+    if !sign_in::asks_first(window, cx) && crate::launcher::is_shown(cx) {
         crate::instances::play::play(id, false, window, cx);
     }
     #[cfg(not(feature = "launcher"))]
     let _ = (id, window, cx);
 }
 
-actions!(quadrant, [ZoomIn, ZoomOut, ResetZoom, FocusSearch]);
+actions!(
+    quadrant,
+    [ZoomIn, ZoomOut, ResetZoom, FocusSearch, PickFiles]
+);
 
 /// Binds the zoom shortcuts: Ctrl (or Cmd) with `+`, `-` and `0`, plus
-/// `Ctrl/Cmd+F` to focus the active modpack search box. Ctrl with the wheel is
-/// [`QuadrantApp::zoom_wheel`].
+/// `Ctrl/Cmd+F` to focus the active modpack search box and `Ctrl/Cmd+O` to pick
+/// files to add. Ctrl with the wheel is [`QuadrantApp::zoom_wheel`].
 pub fn bind_zoom_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("ctrl-=", ZoomIn, None),
@@ -199,6 +254,7 @@ pub fn bind_zoom_keys(cx: &mut App) {
         KeyBinding::new("ctrl-_", ZoomOut, None),
         KeyBinding::new("ctrl-0", ResetZoom, None),
         KeyBinding::new("ctrl-f", FocusSearch, None),
+        KeyBinding::new("ctrl-o", PickFiles, None),
     ]);
     #[cfg(target_os = "macos")]
     cx.bind_keys([
@@ -208,23 +264,31 @@ pub fn bind_zoom_keys(cx: &mut App) {
         KeyBinding::new("cmd-_", ZoomOut, None),
         KeyBinding::new("cmd-0", ResetZoom, None),
         KeyBinding::new("cmd-f", FocusSearch, None),
+        KeyBinding::new("cmd-o", PickFiles, None),
     ]);
     cx.on_action(|_: &ZoomIn, cx| Prefs::zoom(1, cx));
     cx.on_action(|_: &ZoomOut, cx| Prefs::zoom(-1, cx));
     cx.on_action(|_: &ResetZoom, cx| Prefs::set_ui_scale(prefs::DEFAULT_UI_SCALE.into(), cx));
-    cx.on_action(|_: &FocusSearch, cx| {
-        // The window is being updated while it dispatches the key.
-        cx.defer(|cx| {
-            if let Some(window) = cx.active_window() {
-                let _ = window.update(cx, |root, window, cx| {
-                    if let Ok(root) = root.downcast::<Root>()
-                        && let Ok(app) = root.read(cx).view().clone().downcast::<QuadrantApp>()
-                    {
-                        app.update(cx, |app, cx| app.focus_search(window, cx));
-                    }
-                });
-            }
-        });
+    cx.on_action(|_: &FocusSearch, cx| in_active_window(cx, QuadrantApp::focus_search));
+    cx.on_action(|_: &PickFiles, cx| in_active_window(cx, QuadrantApp::pick_files));
+}
+
+/// Does what a key asks of the window it was pressed in.
+fn in_active_window(
+    cx: &mut App,
+    act: impl FnOnce(&mut QuadrantApp, &mut Window, &mut Context<QuadrantApp>) + 'static,
+) {
+    // The window is being updated while it dispatches the key.
+    cx.defer(|cx| {
+        if let Some(window) = cx.active_window() {
+            let _ = window.update(cx, |root, window, cx| {
+                if let Ok(root) = root.downcast::<Root>()
+                    && let Ok(app) = root.read(cx).view().clone().downcast::<QuadrantApp>()
+                {
+                    app.update(cx, |app, cx| act(app, window, cx));
+                }
+            });
+        }
     });
 }
 
@@ -238,6 +302,7 @@ pub struct QuadrantApp {
     /// window on platforms without a native drag region.
     pressed_title_bar: bool,
     snackbar: Entity<Snackbar>,
+    add_files: Entity<AddFiles>,
     notifications: Entity<NotificationsPanel>,
     /// Counts page changes, so that each page plays its entrance afresh.
     entrances: usize,
@@ -251,27 +316,22 @@ pub struct QuadrantApp {
 }
 
 impl QuadrantApp {
-    /// Opens `start`, or the first page if that isn't there. A window can open
-    /// long after the app chose its page, out of the tray.
     pub fn new(start: Route, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // The first page has another name and icon while it is shown.
         #[cfg(feature = "launcher")]
-        crate::launcher::observe_in(window, cx, Self::follow_launcher);
+        crate::launcher::observe_in(window, cx, |_, _, cx| cx.notify());
         #[cfg(not(feature = "launcher"))]
         let _ = window;
         #[cfg(feature = "updater")]
         if let Some(updater) = crate::updater::Updater::global(cx) {
             cx.observe(&updater, |_, _, cx| cx.notify()).detach();
         }
-        let start = if Route::listed(cx).contains(&start) {
-            start
-        } else {
-            Route::Modpacks
-        };
         Self {
             history: History::new(start),
             pages: HashMap::new(),
             pressed_title_bar: false,
             snackbar: snackbar::view(cx),
+            add_files: add_files::view(cx),
             notifications: cx.new(NotificationsPanel::new),
             entrances: 0,
             from_above: false,
@@ -287,24 +347,22 @@ impl QuadrantApp {
         }
     }
 
-    /// The launcher is shown from now on, or hidden, which takes its page away.
-    #[cfg(feature = "launcher")]
-    fn follow_launcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !crate::launcher::is_shown(cx) {
-            let left = self.history.current();
-            self.history.replace(Route::Instances, Route::Modpacks);
-            if self.history.current() != left {
-                self.entered(left, window, cx);
-            }
-            self.pages.remove(&Route::Instances);
-        }
-        cx.notify();
-    }
-
     /// Focuses the open page's search box, when it has one.
     fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(page) = self.pages.get(&self.history.current()).cloned() {
             page.focus_search(window, cx);
+        }
+    }
+
+    /// What files are for that are added now.
+    fn target(&self, cx: &mut App) -> Option<Target> {
+        let page = self.pages.get(&self.history.current()).cloned();
+        page.and_then(|page| page.target(cx))
+    }
+
+    fn pick_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !window.has_active_dialog(cx) {
+            add_files::choose(self.target(cx), window, cx);
         }
     }
 
@@ -487,7 +545,7 @@ impl QuadrantApp {
         let route = self.history.current();
         let opened = page.title(cx);
         let place = (route, opened.is_some());
-        let title = opened.unwrap_or_else(|| route.label());
+        let title = opened.unwrap_or_else(|| route.label(cx));
         let title = self.title.render(title, place, window, cx);
         watched(h_flex(), "bar")
             .id("title-bar")
@@ -645,7 +703,24 @@ impl Render for QuadrantApp {
                             .child(self.render_page(page.view())),
                     ),
             )
+            .on_drag_move(
+                cx.listener(|this, drag: &DragMoveEvent<ExternalPaths>, window, cx| {
+                    // A dialog takes them itself, or none.
+                    if !window.has_active_dialog(cx) {
+                        let (paths, target) = (drag.drag(cx).paths().to_vec(), this.target(cx));
+                        this.add_files
+                            .update(cx, |files, cx| files.dragged_over(&paths, target, cx));
+                    }
+                }),
+            )
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                add_files::add(paths.paths().to_vec(), this.target(cx), window, cx);
+            }))
+            .on_file_drop_exit(cx.listener(|this, _, _, cx| {
+                this.add_files.update(cx, |files, cx| files.left(cx));
+            }))
             .child(self.snackbar.clone())
+            .child(self.add_files.clone())
             .child(Self::zoom_wheel());
         #[cfg(feature = "perf")]
         let root = root.child(crate::harness::perf::paint_marker());

@@ -15,9 +15,11 @@ pub(crate) use modrinth::{ModrinthFile, download as allowed_link};
 use crate::{
     Result,
     archive::Archive,
+    download::download_file_name,
     error::ErrorCode,
     identify::{CURSEFORGE_MANIFEST, FileKind, MODRINTH_INDEX, QUADRANT_MANIFESTS, identify},
-    models::{InstalledMod, InstalledModpack, ModLoader, stated_version},
+    jar::has_jar_extension,
+    models::{InstalledMod, InstalledModpack, ModLoader, ModSource, stated_version},
 };
 
 /// What a modpack's file says of itself.
@@ -34,6 +36,9 @@ pub struct PackFile {
     pub loader_version: Option<String>,
     /// How much memory it asks for, in MB.
     pub memory: Option<u64>,
+    /// How many mods come in the file itself without a website that they are
+    /// from. Say so before the pack is installed.
+    pub unlisted: usize,
     pub(crate) files: PackFiles,
     /// The folders in the archive whose files go to the game as they are. A
     /// later one wins.
@@ -80,7 +85,49 @@ impl PackFile {
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_default();
         }
+        pack.unlisted = pack.count_unlisted(&mut archive)?;
         Ok(pack)
+    }
+
+    fn count_unlisted(&self, archive: &mut Archive) -> Result<usize> {
+        let mut count = 0;
+        for entry in archive.entries().to_vec() {
+            let is_mod = match &self.files {
+                PackFiles::Quadrant(_) => !entry.path.contains('/'),
+                _ => {
+                    let mut folders = self.overrides.iter();
+                    folders.any(|folder| entry.path.starts_with(&format!("{folder}mods/")))
+                }
+            };
+            if !is_mod || !has_jar_extension(&entry.path) {
+                continue;
+            }
+            let mut listed = match &self.files {
+                PackFiles::Quadrant(mods) => mods.as_slice(),
+                _ => &[],
+            }
+            .iter()
+            .filter(|listed| {
+                download_file_name(&listed.download_url).as_deref() == Some(&*entry.path)
+            })
+            .peekable();
+            if listed.peek().is_some() {
+                let sha512 = archive.sha512(&entry)?;
+                let is_it = |listed: &InstalledMod| {
+                    // An uploaded file is named by its hash.
+                    let known = match listed.source {
+                        ModSource::Quadrant => Some(&listed.id),
+                        _ => listed.sha512.as_ref(),
+                    };
+                    known.is_none_or(|known| known.eq_ignore_ascii_case(&sha512))
+                };
+                if listed.any(is_it) {
+                    continue;
+                }
+            }
+            count += 1;
+        }
+        Ok(count)
     }
 
     /// How many files it names, beside those in its archive.
@@ -114,7 +161,7 @@ impl PackFile {
             PackFiles::CurseForge(_) => Vec::new(),
             PackFiles::Quadrant(mods) => mods
                 .iter()
-                .filter(|entry| entry.source == crate::models::ModSource::Online)
+                .filter(|entry| entry.source == ModSource::Online)
                 .filter_map(|entry| host(&entry.download_url))
                 .collect(),
         };
@@ -137,6 +184,7 @@ fn read_quadrant(manifest: InstalledModpack, path: PathBuf) -> PackFile {
         mod_loader: manifest.mod_loader,
         loader_version: None,
         memory: None,
+        unlisted: 0,
         files: PackFiles::Quadrant(manifest.mods),
         overrides: Vec::new(),
         path,

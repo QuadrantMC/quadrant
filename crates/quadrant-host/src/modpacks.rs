@@ -7,6 +7,7 @@ use quadrant_core::{
     Result,
     error::ErrorCode,
     events::HostEvent,
+    give_up::GiveUp,
     install::modpack::{
         CloudInstall, Replaced, install_modpack, install_synced_modpack, replaced_by_install,
     },
@@ -79,8 +80,7 @@ impl QuadrantHost {
         #[cfg(feature = "launcher")]
         if modpack != modpack_source && self.is_gone(&modpack_source)? {
             let launcher = &self.inner.launcher;
-            launcher.follow_modpack(&instances, Some(&modpack));
-            launcher.follow_binding(&modpack_source, Some(&modpack));
+            launcher.follow_modpack(&instances, &modpack_source, Some(&modpack));
         }
         updated?;
         self.inner.pushes.push_change(&modpack).await;
@@ -110,14 +110,10 @@ impl QuadrantHost {
             places.clone(),
         )?;
         #[cfg(feature = "launcher")]
-        self.forget_modpack(name, &places.instances);
+        let launcher = &self.inner.launcher;
+        #[cfg(feature = "launcher")]
+        launcher.follow_modpack(&places.instances, name, None);
         Ok(deleted)
-    }
-
-    #[cfg(feature = "launcher")]
-    fn forget_modpack(&self, name: &str, instances: &[String]) {
-        self.inner.launcher.follow_modpack(instances, None);
-        self.inner.launcher.follow_binding(name, None);
     }
 
     /// Deletes the modpack that stands for none, which nobody wants back.
@@ -130,7 +126,9 @@ impl QuadrantHost {
             FREE_MODPACK,
         )?;
         #[cfg(feature = "launcher")]
-        self.forget_modpack(FREE_MODPACK, &instances);
+        let launcher = &self.inner.launcher;
+        #[cfg(feature = "launcher")]
+        launcher.follow_modpack(&instances, FREE_MODPACK, None);
         Ok(())
     }
 
@@ -207,7 +205,7 @@ impl QuadrantHost {
     }
 
     /// [`Self::export_modpack_to`] with or without what is turned off, which
-    /// stays off in the archive.
+    /// stays off in the archive. Dropping the future gives up.
     pub async fn export_modpack_with(
         &self,
         modpack: String,
@@ -216,8 +214,17 @@ impl QuadrantHost {
     ) -> Result<()> {
         let mc_folder = self.get_minecraft_folder()?;
         let event_sink = self.inner.events.clone();
+        let give_up = GiveUp::default();
+        let _gives_up = give_up.when_dropped();
         tokio::task::spawn_blocking(move || {
-            export_modpack_to(&mc_folder, &modpack, &destination, with_off, &event_sink)
+            export_modpack_to(
+                &mc_folder,
+                &modpack,
+                &destination,
+                with_off,
+                &give_up,
+                &event_sink,
+            )
         })
         .await?
     }

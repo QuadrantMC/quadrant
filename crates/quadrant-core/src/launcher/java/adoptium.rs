@@ -82,7 +82,11 @@ pub(super) async fn find(
             Err(error) if crate::error::is_not_found(&error) => Vec::new(),
             assets => assets?,
         };
-        if let Some(asset) = assets.into_iter().next() {
+        // Semeru's list still has old builds of AdoptOpenJDK's, at times first.
+        let is_old = |asset: &Asset| {
+            publisher == Publisher::Semeru && !asset.binary.package.link.contains("semeru")
+        };
+        if let Some(asset) = assets.into_iter().min_by_key(is_old) {
             let package = asset.binary.package;
             let version = asset.release_name.trim_start_matches("jdk");
             return Ok(Some(Build {
@@ -166,7 +170,7 @@ mod tests {
             };
             java::install(
                 &shared,
-                &JavaChoice::Automatic,
+                &JavaChoice::default(),
                 &wanted,
                 &arm,
                 check,
@@ -201,17 +205,33 @@ mod tests {
         let dir = tempdir().unwrap();
         let shared = Shared::with_sources(dir.path(), Sources::at(&server.base_url()));
         let archive = archive();
-        let assets = json!([{"release_name": "jdk-21.0.13.0", "binary": {"package": {
-            "checksum": hex::encode(Sha256::digest(&archive)), "size": archive.len(),
-            "name": "jre.tar.gz", "link": server.url("/jre.tar.gz")}}}]);
+        let asset = |release: &str, path: &str| {
+            json!({"release_name": release, "binary": {"package": {
+                "checksum": hex::encode(Sha256::digest(&archive)), "size": archive.len(),
+                "name": "jre.tar.gz", "link": server.url(path)}}})
+        };
+        let assets = json!([
+            asset("jdk-21.0.1", "/openjdk/jre.tar.gz"),
+            asset("jdk-21.0.13.0", "/semeru/jre.tar.gz"),
+        ]);
         server.mock(|when, then| {
-            when.path("/jre.tar.gz");
+            when.path_suffix("/jre.tar.gz");
             then.status(200).body(&archive);
         });
         server.mock(|when, then| {
             when.path("/semeru/v3/assets/latest/21/openj9");
             then.status(200).body(assets.to_string());
         });
+        server.mock(|when, then| {
+            when.path("/java/all.json");
+            then.status(200).body("{\"linux\": {}}");
+        });
+        let temurin = |major: u32| {
+            server.mock(|when, then| {
+                when.path(format!("/adoptium/v3/assets/latest/{major}/hotspot"));
+                then.status(200).body(assets.to_string());
+            });
+        };
         let linux = Platform {
             os: Os::Linux,
             arch: Arch::X64,
@@ -226,6 +246,32 @@ mod tests {
         let java = install(JavaVendor::Semeru).await.unwrap();
         assert_eq!(java.vendor.as_deref(), Some("IBM Semeru"));
         assert_eq!(java.version, "21.0.13.0");
+        // One that is preferred is asked first, and others are when it has none.
+        let prefer = async |vendor, major| {
+            let choice = JavaChoice::Automatic {
+                vendor: Some(vendor),
+            };
+            let required = JavaRequirement {
+                major,
+                ..JavaRequirement::default()
+            };
+            let quick = Check::Quick;
+            java::install(&shared, &choice, &required, &linux, quick, &|_| {}).await
+        };
+        assert_eq!(prefer(JavaVendor::Semeru, 21).await.unwrap(), java);
+        temurin(17);
+        let other = prefer(JavaVendor::Semeru, 17).await.unwrap();
+        assert_eq!(other.vendor.as_deref(), Some("Eclipse Temurin"));
+        // Nor does it have to answer.
+        server.mock(|when, then| {
+            when.path("/semeru/v3/assets/latest/11/openj9");
+            then.status(503);
+        });
+        let refused = prefer(JavaVendor::Semeru, 11).await.unwrap_err();
+        assert!(crate::error::is_temporary(&refused), "{refused:#}");
+        temurin(11);
+        let other = prefer(JavaVendor::Semeru, 11).await.unwrap();
+        assert_eq!(other.vendor.as_deref(), Some("Eclipse Temurin"));
         // Its Java 21 is there, but another vendor's was wanted.
         for vendor in [JavaVendor::Temurin, JavaVendor::Zulu] {
             let refused = install(vendor).await.unwrap_err();

@@ -543,7 +543,7 @@ impl SettingsPage {
             .broken
             .iter()
             .map(|broken| {
-                widgets::warning_note(t_with(
+                widgets::note(t_with(
                     "brokenColorTheme",
                     &[("file", &broken.file), ("error", &broken.error)],
                 ))
@@ -790,14 +790,14 @@ impl SettingsPage {
         }
     }
 
-    /// The way to copy Prism Launcher's instances, while the launcher is shown.
-    /// Of a copy that runs, the way out stays when Prism Launcher is turned
-    /// `on` no longer.
+    /// The way to copy Prism Launcher's instances, while the launcher can make
+    /// some. Of a copy that runs, the way out stays when it no longer can and
+    /// when Prism Launcher is turned `on` no longer.
     fn prism_import(&self, on: bool, cx: &mut App) -> Option<AnyElement> {
         #[cfg(feature = "launcher")]
         return if !crate::launcher::is_shown(cx) {
             None
-        } else if on {
+        } else if on && crate::launcher::can_play(cx) {
             Some(self.prism_import.clone().into_any_element())
         } else {
             self.prism_import

@@ -212,7 +212,7 @@ fn a_world_is_renamed_copied_backed_up_and_deleted(cx: &mut TestAppContext) {
     tab.wait_until_told("Test world");
     assert!(!tab.game.join("saves/test").exists());
     tab.wait_until_gone("world-test");
-    tab.click("snackbar-offer");
+    tab.click("snackbar-undo");
     tab.wait_until_shown("world-test");
     assert!(tab.game.join("saves/test/level.dat").is_file());
 }
@@ -474,7 +474,7 @@ fn the_data_packs_of_a_world_are_switched_deleted_and_known(cx: &mut TestAppCont
     tab.wait_until_told("Terralith");
     tab.wait_until_gone("data-pack-terra.zip");
     assert!(!packs.join("terra.zip").exists());
-    tab.click("snackbar-offer");
+    tab.click("snackbar-undo");
     tab.wait_until_shown("data-pack-terra.zip");
     tab.click("worlds-back");
     assert!(tab.shows("world-hill"));

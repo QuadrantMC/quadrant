@@ -1,31 +1,37 @@
 //! What the pages that show one modpack share: the bar over its mods, where
 //! they say the pack is and when it was synced, and what they say of one whose
-//! manifest can't be read.
+//! manifest can't be read. Also the fields of the forms that make one.
 
 use chrono::{DateTime, Local, Utc};
 use gpui::{
-    Context, Div, EventEmitter, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, Styled as _, div, prelude::FluentBuilder as _, rems,
+    App, Context, Div, Entity, EventEmitter, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, rems,
 };
-use gpui_component::{h_flex, v_flex};
+use gpui_component::{
+    h_flex,
+    input::{Input, InputState},
+    v_flex,
+};
 use quadrant_core::models::{LocalModpack, ModLoader};
 
 use crate::{
     assets::MdIcon,
+    backend::Backend,
     i18n::{t, t_count, t_with},
     theme::{self, Tone},
-    widgets::{self, Button},
+    widgets::{self, Button, Choice, Inside, Picker},
 };
 
-/// The button back from a pack's mods was pressed.
+/// The button back to the list was pressed.
 pub struct Back;
 
-pub fn back_button<V: EventEmitter<Back>>(cx: &mut Context<V>) -> Button {
+/// That button, called `label` in the locales.
+pub fn back_button<V: EventEmitter<Back>>(label: &'static str, cx: &mut Context<V>) -> Button {
     let size = widgets::Round::Toolbar;
     widgets::round_button("back", Tone::Control, MdIcon::ArrowBack, size, cx)
         .debug_selector(|| "back".into())
-        .accessibility_label(t("backToModpacks"))
-        .tooltip(t("backToModpacks"))
+        .accessibility_label(t(label))
+        .tooltip(t(label))
         .on_click(cx.listener(|_, _, _, cx| cx.emit(Back)))
 }
 
@@ -54,15 +60,86 @@ pub fn muted(line: impl IntoElement) -> Div {
         .child(line)
 }
 
+/// `control` under its label.
+pub fn field(label: SharedString, control: impl IntoElement) -> Div {
+    v_flex()
+        .min_w_0()
+        .child(
+            div()
+                .pb_1p5()
+                .text_sm()
+                .font_weight(FontWeight::BOLD)
+                .child(label),
+        )
+        .child(control)
+}
+
+/// The name of a new modpack under its label.
+pub fn name_field(name: &Entity<InputState>) -> Div {
+    let label = t("name");
+    let input = Input::new(name)
+        .aria_label(label.clone())
+        .appearance(false)
+        .h_10()
+        .rounded(theme::radius_pill());
+    field(label, theme::field(input)).debug_selector(|| "pack-name".into())
+}
+
+/// Changes the name of a new modpack from `wanted` to one that no modpack has,
+/// unless the user already changed it.
+pub fn find_free_name(
+    name: &Entity<InputState>,
+    wanted: String,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let task = Backend::global(cx).run(cx, {
+        let wanted = wanted.clone();
+        move |host| async move { host.free_pack_name(&wanted) }
+    });
+    let name = name.downgrade();
+    window
+        .spawn(cx, async move |cx| {
+            let Ok(free) = task.await else { return };
+            let _ = name.update_in(cx, |name, window, cx| {
+                if name.value() == wanted.as_str() {
+                    name.set_value(free, window, cx);
+                }
+            });
+        })
+        .detach();
+}
+
+/// How much memory the instance gets, while the launcher makes one.
+pub fn memory_picker(window: &mut Window, cx: &mut App) -> Option<Picker<Option<u64>>> {
+    const GIGABYTES: [u64; 9] = [2, 3, 4, 5, 6, 8, 10, 12, 16];
+    crate::launcher::is_shown(cx).then(|| {
+        let amounts = GIGABYTES
+            .into_iter()
+            .map(|amount| Choice::new(format!("{amount} GB"), Some(amount * 1024)));
+        let asked = Choice::translated("packMemoryAsked", None);
+        let choices = std::iter::once(asked).chain(amounts).collect();
+        Picker::new(choices, &None, |_, _| {}, window, cx)
+    })
+}
+
 /// "Quadrant Sync version: Sat, 09/19/26, 14:11"
 pub fn cloud_date(synced_at: DateTime<Utc>) -> SharedString {
     t_with("cloudSyncDate", &[("date", &sync_date(synced_at))])
 }
 
 /// "Local version: Sat, 09/19/26, 14:11", once `modpack` was synced.
-pub fn local_date(modpack: &LocalModpack) -> Option<SharedString> {
+fn local_date(modpack: &LocalModpack) -> Option<SharedString> {
     let date = sync_date(modpack.synced_at()?);
     Some(t_with("localSyncDate", &[("date", &date)]))
+}
+
+/// When `modpack` was synced, and its copy in Quadrant Sync at `in_sync`, in one
+/// line.
+pub fn sync_dates(modpack: &LocalModpack, in_sync: Option<DateTime<Utc>>) -> Option<SharedString> {
+    let dates = [local_date(modpack), in_sync.map(cloud_date)];
+    let dates: Vec<_> = dates.into_iter().flatten().collect();
+    (!dates.is_empty()).then(|| dates.join(" · ").into())
 }
 
 /// "Sat, 09/19/26, 14:11", on this computer's clock.
@@ -136,7 +213,7 @@ pub fn about(
 pub fn header_bar(
     back: Option<Button>,
     about: impl IntoElement,
-    actions: impl IntoIterator<Item = Button>,
+    actions: impl IntoIterator<Item = impl IntoElement>,
 ) -> Div {
     let pack = h_flex()
         .flex_1()
@@ -175,13 +252,17 @@ pub fn changeable(modpack: &LocalModpack) -> bool {
 }
 
 /// Why a pack whose `modConfigV2.json` doesn't parse can't be changed or
-/// synced, as a warning box.
-pub fn unreadable_notice(modpack: &LocalModpack) -> Option<impl IntoElement + use<>> {
+/// synced.
+pub fn unreadable_notice(modpack: &LocalModpack) -> Option<Div> {
     let error = modpack.manifest_error.as_deref()?;
-    Some(widgets::warning_box(t_with(
-        "modpackUnreadable",
-        &[("error", error)],
-    )))
+    let note = widgets::note(t_with("modpackUnreadable", &[("error", error)]));
+    Some(note.debug_selector(|| "pack-unreadable".into()))
+}
+
+/// `notes` across the bottom of a [`header_bar`].
+pub fn header_notes(notes: impl IntoIterator<Item = Div>) -> Option<Div> {
+    let strip = widgets::strip_below(notes, Inside::all(1.25), theme::radius_card())?;
+    Some(strip.mt_5())
 }
 
 #[cfg(test)]
@@ -243,7 +324,7 @@ mod tests {
                 // The root fills the window; the bar inside keeps its own height.
                 div().child(
                     header_bar(
-                        Some(back_button(cx)),
+                        Some(back_button("backToModpacks", cx)),
                         about.debug_selector(|| "about".into()),
                         actions,
                     )

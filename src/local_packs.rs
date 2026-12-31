@@ -14,11 +14,12 @@ use std::{
     sync::Arc,
 };
 
-use gpui::{App, AppContext as _, Context, Entity, Global, Task};
-use quadrant_core::{models::LocalModpack, modpacks::FREE_MODPACK};
+use gpui::{App, AppContext as _, Context, Entity, Global, SharedString, Task};
+use quadrant_core::{models::LocalModpack, modpacks::FREE_MODPACK, pack_dir::clean_name};
 
 use crate::{
     backend::Backend,
+    i18n::t,
     loadable::{Loadable, Reload},
 };
 
@@ -31,7 +32,7 @@ pub struct LocalPacks {
     packs: Loadable<Vec<Arc<LocalModpack>>>,
     /// What the last read that worked found. A folder that can't be read for a
     /// moment is no reason to forget it.
-    last: Vec<Arc<LocalModpack>>,
+    last: Option<Vec<Arc<LocalModpack>>>,
     reading: Reload,
     folders: Weak<Task<()>>,
 }
@@ -53,7 +54,7 @@ impl LocalPacks {
         let packs = cx.new(|cx| {
             let mut packs = Self {
                 packs: Loadable::Loading,
-                last: Vec::new(),
+                last: None,
                 reading: Reload::default(),
                 folders: Weak::new(),
             };
@@ -92,7 +93,14 @@ impl LocalPacks {
     }
 
     fn all(&self) -> &[Arc<LocalModpack>] {
-        &self.last
+        self.last.as_deref().unwrap_or_default()
+    }
+
+    /// Whether the modpacks could be read yet. Until then it isn't known that
+    /// there are none.
+    #[cfg(feature = "launcher")]
+    pub fn were_read(&self) -> bool {
+        self.last.is_some()
     }
 
     /// The modpacks the user made, for a list to pick from.
@@ -102,6 +110,16 @@ impl LocalPacks {
 
     pub fn named(&self, name: &str) -> Option<&Arc<LocalModpack>> {
         self.all().iter().find(|pack| pack.name == name)
+    }
+
+    /// `typed` as the name of a new modpack, or why it can't be one.
+    pub fn name_for_new(&self, typed: &str) -> Result<String, SharedString> {
+        let name = clean_name(typed).ok_or_else(|| t("modpackNameRequired"))?;
+        let folder = name.to_lowercase();
+        if self.listed().any(|pack| pack.name.to_lowercase() == folder) {
+            return Err(t("errorModpackExists"));
+        }
+        Ok(name)
     }
 
     pub fn applied(&self) -> Option<&Arc<LocalModpack>> {
@@ -160,7 +178,7 @@ impl LocalPacks {
         let fresh = match read {
             Ok(None) => return,
             Ok(Some(packs)) => {
-                self.last.clone_from(&packs);
+                self.last = Some(packs.clone());
                 Loadable::Ready(packs)
             }
             Err(error) => Loadable::from_result(Err(error)),

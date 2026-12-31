@@ -229,9 +229,8 @@ impl SkinsPage {
                 place
                     .when(wardrobe.is_paused, |this| {
                         this.child(
-                            div()
-                                .debug_selector(|| "skins-paused".into())
-                                .child(widgets::warning_note(t("errorMinecraftTooManyChanges"))),
+                            widgets::note(t("errorMinecraftTooManyChanges"))
+                                .debug_selector(|| "skins-paused".into()),
                         )
                     })
                     .map(|this| match label {
@@ -320,10 +319,7 @@ impl SkinsPage {
             Loadable::Idle | Loadable::Loading => {
                 h_flex().p_4().justify_center().child(widgets::spinner())
             }
-            Loadable::Failed(error) => {
-                let failed = div().px_1().text_color(theme::palette().text_danger);
-                failed.child(error.clone())
-            }
+            Loadable::Failed(error) => widgets::note(error.clone()).px_1(),
             Loadable::Ready(library) if library.is_empty() => muted(t("skinsNone")).px_1(),
             Loadable::Ready(library) => {
                 let tiles = library.iter().enumerate();

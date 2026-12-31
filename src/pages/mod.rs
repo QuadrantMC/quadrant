@@ -1,13 +1,16 @@
 use gpui::{AnyView, App, AppContext as _, Entity, SharedString, Window};
 
 mod account;
+pub mod add_files;
 mod current_modpack;
-#[cfg(feature = "launcher")]
+// The entry's page takes its tabs from here once both have landed.
+#[allow(dead_code)]
+pub mod entry_tabs;
 #[cfg_attr(
     not(any(test, feature = "screenshot")),
-    expect(dead_code, reason = "the page of a game doesn't have them yet")
+    allow(dead_code, reason = "no page opens it yet")
 )]
-pub mod entry_tabs;
+pub mod export;
 mod install_location;
 mod installed_content;
 #[cfg(feature = "launcher")]
@@ -20,8 +23,10 @@ mod mod_uploads;
 mod modpack_view;
 mod modpacks;
 mod pack_ui;
+pub mod recently_deleted;
 pub mod search;
 mod settings;
+mod target;
 
 pub use account::AccountPage;
 #[cfg(feature = "launcher")]
@@ -32,16 +37,19 @@ pub use current_modpack::{ChooseModpack, CurrentModpackPage};
 pub use install_location::is_pack;
 pub use installed_content::InstalledContentPage;
 #[cfg(feature = "launcher")]
-pub use instances::{ChooseFor, InstancesPage, choose_instance};
+pub use instances::last_played;
 #[cfg(all(feature = "launcher", feature = "screenshot"))]
-pub use instances::{Tab as InstanceTab, prism_import::PrismImport};
+pub use instances::prism_import::PrismImport;
 #[cfg(feature = "screenshot")]
 pub use mod_install::OpenedFrom;
+#[cfg(feature = "launcher")]
+pub use modpacks::Tab as EntryTab;
 pub use modpacks::{ModpacksPage, is_installing};
 #[cfg(feature = "launcher")]
 pub use pack_ui::muted;
 pub use search::SearchPage;
 pub use settings::SettingsPage;
+pub use target::Target;
 
 use crate::route::Route;
 
@@ -49,8 +57,6 @@ use crate::route::Route;
 /// questions below, and every one answers all of them.
 #[derive(Clone)]
 pub enum Page {
-    #[cfg(feature = "launcher")]
-    Instances(Entity<InstancesPage>),
     Modpacks(Entity<ModpacksPage>),
     CurrentModpack(Entity<CurrentModpackPage>),
     Search(Entity<SearchPage>),
@@ -63,14 +69,14 @@ impl Page {
     /// Called once per route; the app keeps the page alive across navigation.
     pub fn build(route: Route, window: &mut Window, cx: &mut App) -> Self {
         match route {
-            #[cfg(feature = "launcher")]
-            Route::Instances => Self::Instances(cx.new(InstancesPage::new)),
             Route::Modpacks => Self::Modpacks(cx.new(|cx| ModpacksPage::new(window, cx))),
             Route::CurrentModpack => {
                 Self::CurrentModpack(cx.new(|cx| CurrentModpackPage::new(window, cx)))
             }
             Route::Search => Self::Search(cx.new(|cx| SearchPage::new(window, cx))),
-            Route::InstalledContent => Self::InstalledContent(cx.new(InstalledContentPage::new)),
+            Route::InstalledContent => {
+                Self::InstalledContent(cx.new(|cx| InstalledContentPage::new(window, cx)))
+            }
             Route::Account => Self::Account(cx.new(AccountPage::new)),
             Route::Settings => Self::Settings(cx.new(|cx| SettingsPage::new(window, cx))),
         }
@@ -78,8 +84,6 @@ impl Page {
 
     pub fn view(&self) -> AnyView {
         match self {
-            #[cfg(feature = "launcher")]
-            Self::Instances(page) => page.clone().into(),
             Self::Modpacks(page) => page.clone().into(),
             Self::CurrentModpack(page) => page.clone().into(),
             Self::Search(page) => page.clone().into(),
@@ -93,8 +97,6 @@ impl Page {
     /// pack's mods, a mod's install page); `None` for the route's own label.
     pub fn title(&self, cx: &App) -> Option<SharedString> {
         match self {
-            #[cfg(feature = "launcher")]
-            Self::Instances(page) => page.read(cx).title(cx),
             Self::Modpacks(page) => page.read(cx).title(cx),
             Self::Search(page) => page.read(cx).title(cx),
             Self::Account(page) => page.read(cx).title(cx),
@@ -102,28 +104,39 @@ impl Page {
         }
     }
 
+    /// What files that are dropped on the page are for.
+    pub fn target(&self, cx: &mut App) -> Option<Target> {
+        match self {
+            Self::Modpacks(page) => page.update(cx, |page, cx| page.target(cx)),
+            Self::CurrentModpack(_) => Target::applied(cx),
+            Self::Search(_) | Self::InstalledContent(_) | Self::Account(_) | Self::Settings(_) => {
+                None
+            }
+        }
+    }
+
     /// Closes the content the page shows of its own, which back does before it
     /// leaves the page; false when there is none.
     pub fn back(&self, cx: &mut App) -> bool {
         match self {
-            #[cfg(feature = "launcher")]
-            Self::Instances(page) => page.update(cx, |page, cx| page.back(cx)),
             Self::Modpacks(page) => page.update(cx, |page, cx| page.back(cx)),
             Self::Search(page) => page.update(cx, |page, cx| page.back(cx)),
             Self::Account(page) => page.update(cx, |page, cx| page.back(cx)),
-            Self::CurrentModpack(_) | Self::InstalledContent(_) | Self::Settings(_) => false,
+            Self::InstalledContent(page) => page.update(cx, |page, cx| page.back(cx)),
+            Self::CurrentModpack(_) | Self::Settings(_) => false,
         }
     }
 
-    /// Focuses the page's modpack search box, when it has one
+    /// Focuses the box that searches what the page lists, when it has one
     /// (`Ctrl/Cmd+F`).
     pub fn focus_search(&self, window: &mut Window, cx: &mut App) {
         match self {
-            #[cfg(feature = "launcher")]
-            Self::Instances(_) => {}
             Self::Modpacks(page) => page.update(cx, |page, cx| page.focus_search(window, cx)),
             Self::CurrentModpack(page) => page.update(cx, |page, cx| page.focus_search(window, cx)),
-            Self::Search(_) | Self::InstalledContent(_) | Self::Account(_) | Self::Settings(_) => {}
+            Self::InstalledContent(page) => {
+                page.update(cx, |page, cx| page.focus_search(window, cx))
+            }
+            Self::Search(_) | Self::Account(_) | Self::Settings(_) => {}
         }
     }
 
@@ -132,8 +145,6 @@ impl Page {
     /// stays until the answers replace it.
     pub fn shown(&self, window: &mut Window, cx: &mut App) {
         match self {
-            #[cfg(feature = "launcher")]
-            Self::Instances(page) => page.update(cx, |page, cx| page.revalidate(cx)),
             Self::Modpacks(page) => page.update(cx, |page, cx| page.revalidate(cx)),
             Self::CurrentModpack(page) => page.update(cx, |page, cx| page.revalidate(cx)),
             Self::Search(page) => page.update(cx, |page, cx| page.revalidate(window, cx)),
@@ -146,8 +157,6 @@ impl Page {
     /// The page's route is no longer shown.
     pub fn hidden(&self, cx: &mut App) {
         match self {
-            #[cfg(feature = "launcher")]
-            Self::Instances(page) => page.update(cx, |page, _| page.hidden()),
             Self::Modpacks(page) => page.update(cx, |page, cx| page.hidden(cx)),
             Self::CurrentModpack(page) => page.update(cx, |page, cx| page.hidden(cx)),
             Self::Search(page) => page.update(cx, |page, cx| page.hidden(cx)),

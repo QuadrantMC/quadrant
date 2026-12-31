@@ -25,6 +25,7 @@ pub(in super::super) struct ModFile {
     pub mod_id: u64,
     pub is_available: bool,
     file_name: String,
+    display_name: Option<String>,
     hashes: Vec<Hash>,
     pub file_date: DateTime<Utc>,
     file_length: u64,
@@ -44,6 +45,25 @@ impl ModFile {
         self.download_url
             .as_deref()
             .filter(|url| !url.trim().is_empty())
+    }
+
+    /// The nearest thing to a version, which CurseForge doesn't know: the name of
+    /// the file, without what only says that it is one.
+    pub fn version(&self) -> &str {
+        let name = self.name();
+        let is_zip = |end: &str| end.eq_ignore_ascii_case(".zip");
+        match name
+            .len()
+            .checked_sub(4)
+            .and_then(|at| name.split_at_checked(at))
+        {
+            Some((version, end)) if is_zip(end) && !version.is_empty() => version,
+            _ => name,
+        }
+    }
+
+    fn name(&self) -> &str {
+        self.display_name.as_deref().unwrap_or(&self.file_name)
     }
 
     pub fn sha1(&self) -> Option<&str> {
@@ -71,7 +91,6 @@ impl From<ModFile> for UniversalModFile {
 struct ListedFile {
     #[serde(flatten)]
     file: ModFile,
-    display_name: Option<String>,
     release_type: Option<u8>,
     download_count: Option<i64>,
     /// Minecraft versions, loaders, sides and Java versions, all in one list.
@@ -110,9 +129,8 @@ impl From<ListedFile> for Release {
         Self {
             listed: ProjectFile {
                 id: file.id.to_string(),
-                name: listed
-                    .display_name
-                    .unwrap_or_else(|| file.file_name.clone()),
+                name: file.name().to_string(),
+                version: file.version().to_string(),
                 file_name: file.file_name.clone(),
                 loaders: known_loaders(&tags),
                 minecraft_versions: tags
@@ -204,6 +222,23 @@ pub(in super::super) fn file_id_in(url: &url::Url) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_is_known_by_its_name_without_an_ending() {
+        let version = |display_name: Option<&str>| {
+            let file: ModFile = serde_json::from_value(serde_json::json!({
+                "id": 1, "modId": 2, "isAvailable": true, "fileName": "a.zip",
+                "displayName": display_name, "hashes": [], "fileLength": 3,
+                "fileDate": "2026-01-02T00:00:00Z", "downloadUrl": null
+            }))
+            .unwrap();
+            file.version().to_string()
+        };
+        assert_eq!(version(None), "a");
+        assert_eq!(version(Some("Fresh v1.ZIP")), "Fresh v1");
+        assert_eq!(version(Some("Свіжий")), "Свіжий");
+        assert_eq!(version(Some(".zip")), ".zip");
+    }
 
     #[test]
     fn the_address_of_a_file_names_it() {

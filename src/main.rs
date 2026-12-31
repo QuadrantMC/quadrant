@@ -44,8 +44,6 @@ mod taskbar;
 mod test_app;
 mod theme;
 mod tray;
-#[cfg(feature = "launcher")]
-mod undo;
 #[cfg(feature = "updater")]
 mod updater;
 mod web;

@@ -380,6 +380,10 @@ settings! {
             ProxyChoice::Own(own) => own.is_usable(),
             ProxyChoice::System | ProxyChoice::None => true,
         });
+    /// Where each modpack goes, which `launcher::places` reads. It names what is
+    /// on this computer, so it may never be synced.
+    #[cfg(feature = "launcher")]
+    PACK_PLACES: Values = Setting::new("packPlaces", Values::new).left_unset();
     SEARCH_FILTERS: SavedFilters =
         Setting::new("searchFilters", SavedFilters::default).left_unset();
 }
@@ -612,6 +616,7 @@ mod tests {
             "streamerMode",
             "proxy",
             "locale",
+            "packPlaces",
         ] {
             assert!(!synced(key), "{key}");
         }

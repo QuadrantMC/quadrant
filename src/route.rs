@@ -5,8 +5,6 @@ use crate::{assets::MdIcon, i18n::t, launcher};
 /// A top-level page, in rail order.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Route {
-    #[cfg(feature = "launcher")]
-    Instances,
     Modpacks,
     CurrentModpack,
     Search,
@@ -17,8 +15,6 @@ pub enum Route {
 
 impl Route {
     pub const ALL: &[Route] = &[
-        #[cfg(feature = "launcher")]
-        Route::Instances,
         Route::Modpacks,
         Route::CurrentModpack,
         Route::Search,
@@ -27,28 +23,11 @@ impl Route {
         Route::Settings,
     ];
 
-    /// The pages there are now, in rail order.
-    pub fn listed(cx: &App) -> Vec<Route> {
-        let shown = launcher::is_shown(cx);
-        let all = Route::ALL.iter().copied();
-        all.filter(|route| shown || !route.needs_launcher())
-            .collect()
-    }
-
-    /// Whether the page is only there while the launcher is shown.
-    pub fn needs_launcher(self) -> bool {
-        #[cfg(feature = "launcher")]
-        return self == Route::Instances;
-        #[cfg(not(feature = "launcher"))]
-        false
-    }
-
     /// The page's name, as the `lastPageName` setting keeps it. It is also
-    /// the key of the page's title.
+    /// the key of the page's title, but for that of the first page while the
+    /// launcher is shown.
     pub fn name(self) -> &'static str {
         match self {
-            #[cfg(feature = "launcher")]
-            Route::Instances => "instances",
             Route::Modpacks => "apply",
             Route::CurrentModpack => "currentModpack",
             Route::Search => "search",
@@ -59,6 +38,10 @@ impl Route {
     }
 
     pub fn from_name(name: &str) -> Option<Route> {
+        // A page of its own once, which is part of the first one now.
+        if name == "instances" {
+            return Some(Route::Modpacks);
+        }
         Route::ALL
             .iter()
             .copied()
@@ -66,14 +49,16 @@ impl Route {
     }
 
     /// The page title, in the chosen language.
-    pub fn label(self) -> SharedString {
-        t(self.name())
+    pub fn label(self, cx: &App) -> SharedString {
+        match self {
+            Route::Modpacks if launcher::is_shown(cx) => t("playPage"),
+            _ => t(self.name()),
+        }
     }
 
-    pub fn icon(self) -> MdIcon {
+    pub fn icon(self, cx: &App) -> MdIcon {
         match self {
-            #[cfg(feature = "launcher")]
-            Route::Instances => MdIcon::SportsEsports,
+            Route::Modpacks if launcher::is_shown(cx) => MdIcon::SportsEsports,
             Route::Modpacks => MdIcon::Check,
             Route::CurrentModpack => MdIcon::Description,
             Route::Search => MdIcon::Search,
@@ -119,23 +104,6 @@ impl History {
         true
     }
 
-    /// Has `other` in place of every `gone` page.
-    #[cfg(feature = "launcher")]
-    pub fn replace(&mut self, gone: Route, other: Route) {
-        let current = self.cursor;
-        let mut entries: Vec<Route> = Vec::new();
-        for (index, route) in std::mem::take(&mut self.entries).into_iter().enumerate() {
-            let route = if route == gone { other } else { route };
-            if entries.last() != Some(&route) {
-                entries.push(route);
-            }
-            if index == current {
-                self.cursor = entries.len() - 1;
-            }
-        }
-        self.entries = entries;
-    }
-
     pub fn back(&mut self) -> Option<Route> {
         self.cursor = self.cursor.checked_sub(1)?;
         Some(self.current())
@@ -163,6 +131,7 @@ mod tests {
             Route::from_name("currentModpack"),
             Some(Route::CurrentModpack)
         );
+        assert_eq!(Route::from_name("instances"), Some(Route::Modpacks));
         // A legacy numeric `lastPage` matches no name.
         assert_eq!(Route::from_name("2"), None);
     }
@@ -199,33 +168,17 @@ mod tests {
         assert_eq!(history.back(), None);
     }
 
-    #[cfg(feature = "launcher")]
-    #[test]
-    fn a_page_that_is_gone_leaves_the_history() {
-        let mut history = History::new(Route::Instances);
-        for route in [Route::Modpacks, Route::Instances, Route::Settings] {
-            history.navigate(route);
-        }
-        history.back();
-        history.replace(Route::Instances, Route::Modpacks);
-        assert_eq!(history.entries, [Route::Modpacks, Route::Settings]);
-        assert_eq!(history.current(), Route::Modpacks);
-        assert_eq!(history.back(), None);
-        assert_eq!(history.forward(), Some(Route::Settings));
-    }
-
-    #[test]
-    fn titles_come_from_the_desktop_strings() {
-        let titles: Vec<_> = Route::ALL.iter().map(|route| route.label()).collect();
+    #[gpui::test]
+    fn titles_come_from_the_desktop_strings(cx: &mut gpui::TestAppContext) {
+        let titles = |cx: &App| Route::ALL.iter().map(|route| route.label(cx)).collect();
+        let hidden: Vec<_> = cx.update(|cx| titles(cx));
         assert_eq!(
-            titles,
+            hidden,
             [
-                #[cfg(feature = "launcher")]
-                "Instances",
                 "Apply",
                 "Current modpack",
                 "Search",
-                "Installed content",
+                "Resource packs and shaders",
                 "Account",
                 "Settings"
             ]

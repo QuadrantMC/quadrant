@@ -8,12 +8,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 /// The Java an instance runs with.
-#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum JavaChoice {
     /// What the Minecraft version asks for, installed and updated by Quadrant.
-    #[default]
-    Automatic,
+    Automatic {
+        /// Whose build it is where they have one. `None` leaves it to Quadrant.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        vendor: Option<JavaVendor>,
+    },
     /// This major version from this vendor, installed and updated by Quadrant.
     Managed {
         #[serde(default)]
@@ -23,6 +26,23 @@ pub enum JavaChoice {
     /// The `java` program at this path, or the folder of a Java that has it in
     /// `bin`.
     Path { path: String },
+}
+
+impl JavaChoice {
+    /// The vendor that was chosen, with or without a version.
+    pub fn vendor(&self) -> Option<JavaVendor> {
+        match self {
+            Self::Automatic { vendor } => *vendor,
+            Self::Managed { vendor, .. } => Some(*vendor),
+            Self::Path { .. } => None,
+        }
+    }
+}
+
+impl Default for JavaChoice {
+    fn default() -> Self {
+        Self::Automatic { vendor: None }
+    }
 }
 
 /// Who built a Java that Quadrant can install.

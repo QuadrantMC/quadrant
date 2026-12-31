@@ -1,0 +1,629 @@
+//! The page of an entry while the launcher is shown: what it is and does, the
+//! buttons that its row has, and on tabs a modpack's mods, the worlds, how the
+//! game starts and what it prints. What each tab has is a view of its own, of
+//! which only [`EntryPage::body`] knows.
+
+use std::sync::Arc;
+
+use gpui::{
+    AnyElement, App, AppContext as _, Context, Div, Entity, EventEmitter, InteractiveElement as _,
+    IntoElement, ParentElement as _, Rems, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div, prelude::FluentBuilder as _, rems,
+};
+use gpui_component::{h_flex, v_flex};
+use quadrant_core::models::LocalModpack;
+use quadrant_host::launcher::InstanceInfo;
+
+use super::{
+    ModpacksPage, View,
+    entry_cards::Head,
+    list::{ModpackList, Shown},
+    op::Op,
+};
+use crate::{
+    i18n::{t, t_with},
+    instances::{self, Instances, entries::Entry, mismatch},
+    launcher,
+    loadable::Loadable,
+    local_packs::LocalPacks,
+    motion::{self, Ramp},
+    ops::{Ended, InFlight},
+    pages::{
+        instances::{GamePage, LogView, Worlds},
+        modpack_view::{self, ModpackView},
+        pack_ui::{Back, back_button, header_bar, header_notes, unreadable_notice},
+        search::controls::option_chip,
+    },
+    theme::Tone,
+    widgets,
+};
+
+/// What a tab gets of a low window. The header scrolls away for it.
+const MIN_BODY: Rems = rems(16.);
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Tab {
+    Mods,
+    Worlds,
+    GameSettings,
+    Log,
+}
+
+impl Tab {
+    /// What the tests call it, and what the locales do.
+    fn names(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Mods => ("tabMods", "mods"),
+            Self::Worlds => ("tabWorlds", "worlds"),
+            Self::GameSettings => ("tabGameSettings", "gameSettings"),
+            Self::Log => ("tabLog", "tabLog"),
+        }
+    }
+}
+
+/// The entry isn't in the list any more.
+pub struct Gone;
+
+enum Of {
+    /// The modpack whose mods these are.
+    Pack(Entity<ModpackView>),
+    /// The instance with this id, as it was read last. One that was made just
+    /// now may not have been read yet.
+    Own(String, Option<Box<InstanceInfo>>),
+}
+
+pub struct EntryPage {
+    of: Of,
+    /// Whether the list had the entry, which is gone if it hasn't any more.
+    seen: bool,
+    /// The name that the modpack has now, until the list has it too.
+    renamed: Option<String>,
+    tab: Tab,
+    /// Whether another tab was chosen, so that this one comes in. The first one
+    /// comes with the page.
+    changed_tab: bool,
+    list: Entity<ModpackList>,
+    /// The instance that the following are about.
+    plays: Option<String>,
+    worlds: Option<Entity<Worlds>>,
+    settings: Option<Entity<GamePage>>,
+    log: Option<Entity<LogView>>,
+}
+
+impl EventEmitter<Back> for EntryPage {}
+impl EventEmitter<Gone> for EntryPage {}
+
+/// The mods of `modpack`, as a tab of its page.
+fn mods_of(
+    modpack: Arc<LocalModpack>,
+    list: &Entity<ModpackList>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<ModpackView> {
+    let elsewhere = list.update(cx, |list, cx| list.elsewhere(&modpack.name, cx));
+    let head = modpack_view::Head::Tab(elsewhere);
+    cx.new(|cx| ModpackView::new(modpack, head, window, cx))
+}
+
+impl EntryPage {
+    fn new(
+        of: Of,
+        tab: Tab,
+        list: Entity<ModpackList>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let instances = Instances::global(cx);
+        cx.observe_in(&instances, window, |this, _, window, cx| {
+            this.follow(window, cx)
+        })
+        .detach();
+        let packs = LocalPacks::global(cx);
+        cx.observe_in(&packs, window, |this, _, window, cx| {
+            this.follow(window, cx)
+        })
+        .detach();
+        let ops = InFlight::<Op>::follow(cx);
+        cx.subscribe_in(&ops, window, Self::op_ended).detach();
+        InFlight::<instances::Op>::follow(cx);
+        // Its header is what the list has on a card.
+        cx.observe(&list, |_, _, cx| cx.notify()).detach();
+        let prism = list.read(cx).cards.prism.clone();
+        cx.observe(&prism, |_, _, cx| cx.notify()).detach();
+        let mut this = Self {
+            of,
+            seen: false,
+            renamed: None,
+            tab,
+            changed_tab: false,
+            list,
+            plays: None,
+            worlds: None,
+            settings: None,
+            log: None,
+        };
+        this.follow(window, cx);
+        this
+    }
+
+    pub fn shown(&self, cx: &App) -> Shown {
+        match &self.of {
+            Of::Pack(mods) => Shown::Local(mods.read(cx).modpack().name.clone()),
+            Of::Own(id, _) => Shown::Own(id.clone()),
+        }
+    }
+
+    pub fn name(&self, cx: &App) -> Option<SharedString> {
+        match &self.of {
+            Of::Pack(mods) => Some(mods.read(cx).modpack().name.clone().into()),
+            Of::Own(_, info) => Some(info.as_ref()?.instance.name.clone().into()),
+        }
+    }
+
+    /// The view of the modpack's mods, unless the entry has no modpack.
+    pub fn mods(&self) -> Option<&Entity<ModpackView>> {
+        match &self.of {
+            Of::Pack(mods) => Some(mods),
+            Of::Own(..) => None,
+        }
+    }
+
+    #[cfg(feature = "screenshot")]
+    pub fn settings(&self) -> Option<Entity<GamePage>> {
+        self.settings.clone()
+    }
+
+    pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab == Tab::Mods
+            && let Some(mods) = self.mods()
+        {
+            mods.update(cx, |mods, cx| mods.focus_search(window, cx));
+        }
+    }
+
+    /// The tabs that the entry has. A modpack that wasn't played yet has no game
+    /// to set up or to hear of.
+    fn tabs(&self) -> &'static [Tab] {
+        match (&self.of, &self.plays) {
+            (Of::Pack(_), None) => &[Tab::Mods, Tab::Worlds],
+            (Of::Pack(_), Some(_)) => &[Tab::Mods, Tab::Worlds, Tab::GameSettings, Tab::Log],
+            (Of::Own(..), _) => &[Tab::Worlds, Tab::GameSettings, Tab::Log],
+        }
+    }
+
+    pub fn show_tab(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
+        self.changed_tab |= self.tab != tab;
+        self.tab = tab;
+        if let Some(mods) = self.mods().filter(|_| tab != Tab::Mods) {
+            mods.update(cx, |mods, cx| mods.close_uploads(cx));
+        }
+        // The game makes worlds, and so does whoever copies them there.
+        match (tab, &self.worlds, &self.settings) {
+            (Tab::Worlds, Some(worlds), _) => worlds.update(cx, |worlds, cx| worlds.read(cx)),
+            (Tab::GameSettings, _, Some(settings)) => {
+                settings.update(cx, |settings, cx| settings.read_worlds(cx))
+            }
+            _ => {}
+        }
+        self.fill_tab(window, cx);
+        cx.notify();
+    }
+
+    /// Makes what the open tab shows. Some of it asks the network, so it isn't
+    /// made before.
+    fn fill_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.tabs().contains(&self.tab) {
+            self.changed_tab = true;
+            self.tab = self.tabs()[0];
+        }
+        let id = self.plays.clone();
+        match (self.tab, id) {
+            (Tab::Worlds, id) if self.worlds.is_none() => {
+                let pack = self.mods().map(|mods| mods.read(cx).modpack().name.clone());
+                self.worlds = Some(cx.new(|cx| Worlds::new(pack, id, cx)));
+            }
+            (Tab::GameSettings, Some(id)) if self.settings.is_none() => {
+                self.settings = Some(cx.new(|cx| GamePage::new(id, window, cx)));
+            }
+            (Tab::Log, Some(id)) if self.log.is_none() => {
+                self.log = Some(cx.new(|cx| LogView::new(id, cx)));
+            }
+            _ => {}
+        }
+    }
+
+    /// Shows the entry as it is now, which the user, another page or the command
+    /// line changed.
+    fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.notify();
+        let is_listed = match self.of {
+            Of::Pack(_) => self.follow_pack(window, cx),
+            Of::Own(..) => self.follow_own(window, cx),
+        };
+        if is_listed {
+            self.follow_instance(cx);
+        }
+        self.fill_tab(window, cx);
+    }
+
+    /// Says whether the modpack is in the list, which it can miss for a moment
+    /// while its name changes.
+    fn follow_pack(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(mods) = self.mods() else {
+            return false;
+        };
+        let known = &mods.read(cx).modpack().name;
+        let name = self.renamed.as_ref().unwrap_or(known).clone();
+        let packs = LocalPacks::global(cx);
+        let packs = packs.read(cx);
+        if let Some(modpack) = packs.named(&name).cloned() {
+            self.seen = true;
+            if self.renamed.take().is_some() {
+                self.of = Of::Pack(mods_of(modpack, &self.list, window, cx));
+                self.worlds = None;
+            }
+            return true;
+        }
+        let are_read = matches!(packs.packs(), Loadable::Ready(_));
+        let changes = self.renamed.is_some()
+            || InFlight::<Op>::is_any(
+                cx,
+                |op| matches!(op, Op::Update { from, .. } if *from == name),
+            );
+        if self.seen && are_read && !changes {
+            cx.emit(Gone);
+        }
+        false
+    }
+
+    /// Says whether the instance is in the list. One that a modpack is played
+    /// with by now is shown as that.
+    fn follow_own(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Of::Own(id, known) = &mut self.of else {
+            return false;
+        };
+        let instances = Instances::global(cx);
+        let instances = instances.read(cx);
+        if let Some(info) = instances.get(id) {
+            self.seen = true;
+            *known = Some(Box::new(info.clone()));
+        } else if self.seen && instances.is_ready() {
+            cx.emit(Gone);
+            return false;
+        }
+        let Some(Entry::Pack(entry)) = instances.entry_with(id) else {
+            // It is what the tabs are about, even before it is in the list.
+            return true;
+        };
+        let pack = entry.pack.clone();
+        let packs = LocalPacks::global(cx);
+        if let Some(modpack) = packs.read(cx).named(&pack).cloned() {
+            self.of = Of::Pack(mods_of(modpack, &self.list, window, cx));
+            self.worlds = None;
+        }
+        true
+    }
+
+    fn follow_instance(&mut self, cx: &mut Context<Self>) {
+        let instances = Instances::global(cx);
+        let instances = instances.read(cx);
+        let plays = match self.shown(cx) {
+            Shown::Own(id) => Some(id),
+            Shown::Local(name) => match instances.entry_for(&name) {
+                Entry::Pack(entry) => entry.plays,
+                Entry::Own(id) => Some(id),
+            },
+            Shown::Cloud(_) => None,
+        };
+        // A modpack's new name is known before the instances are read with it.
+        let is_unsure = plays.is_none() && !instances.is_known();
+        if plays == self.plays || is_unsure {
+            return;
+        }
+        self.plays = plays;
+        self.worlds = None;
+        self.settings = None;
+        self.log = None;
+    }
+
+    fn op_ended(
+        &mut self,
+        _: &Entity<InFlight<Op>>,
+        ended: &Ended<Op>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let (Op::Update { from, to }, Ok(_)) = (&ended.op, &ended.result)
+            && *from != to.name
+            && self.shown(cx) == Shown::Local(from.clone())
+        {
+            self.renamed = Some(to.name.clone());
+            self.follow(window, cx);
+        }
+    }
+
+    fn head(&self, cx: &mut Context<Self>) -> Option<Head> {
+        self.list.update(cx, |list, cx| match &self.of {
+            Of::Pack(mods) => {
+                let modpack = mods.read(cx).modpack().clone();
+                Some(list.pack_head(&modpack, cx))
+            }
+            Of::Own(_, info) => Some(list.cards.own_head(info.as_ref()?, cx)),
+        })
+    }
+
+    fn render_header(
+        &self,
+        head: Head,
+        notes: Vec<Div>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let back = back_button("backToList", cx);
+        let is_busy = head.activity.is_some();
+        // It comes in as the game does something.
+        let activity = div()
+            .when(is_busy, |line| line.pt_3())
+            .children(head.activity);
+        header_bar(Some(back), head.about, head.buttons)
+            .debug_selector(|| "entry-header".into())
+            .child(motion::arriving(
+                activity,
+                "activity",
+                is_busy,
+                motion::PART,
+            ))
+            .children(header_notes(notes))
+    }
+
+    /// What is wrong with the modpack, or with the mods that the game would
+    /// have.
+    fn render_notes(&self, cx: &mut Context<Self>) -> Vec<Div> {
+        let instances = Instances::global(cx);
+        let instances = instances.read(cx);
+        let info = self.plays.as_ref().and_then(|id| instances.get(id));
+        let (broken, info) = match &self.of {
+            // Another modpack that is played with the instance may have been last.
+            Of::Pack(mods) => {
+                let modpack = mods.read(cx).modpack();
+                let is_its = |info: &&InstanceInfo| info.modpack.as_ref() == Some(&modpack.name);
+                (unreadable_notice(modpack), info.filter(is_its))
+            }
+            Of::Own(..) => (None, info),
+        };
+        let info = info.cloned();
+        let mods = info.and_then(|info| render_mods_note(&info, cx));
+        broken.into_iter().chain(mods).collect()
+    }
+
+    fn render_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let tabs = self.tabs().iter().map(|&tab| {
+            let (name, label) = tab.names();
+            option_chip(name, t(label), None, tab == self.tab, false)
+                .debug_selector(move || name.into())
+                .on_click(cx.listener(move |this, _, window, cx| this.show_tab(tab, window, cx)))
+        });
+        h_flex().ml_2().mr_4().flex_wrap().gap_2().children(tabs)
+    }
+
+    /// What is on `tab`.
+    fn body(&self, tab: Tab) -> Option<AnyElement> {
+        Some(match tab {
+            Tab::Mods => self.mods()?.clone().into_any_element(),
+            Tab::Worlds => self.worlds.clone()?.into_any_element(),
+            Tab::GameSettings => self.settings.clone()?.into_any_element(),
+            Tab::Log => div()
+                .size_full()
+                .pt_4()
+                .pl_6()
+                .pr_8()
+                .pb_4()
+                .child(self.log.clone()?)
+                .into_any_element(),
+        })
+    }
+}
+
+impl Render for EntryPage {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(head) = self.head(cx) else {
+            return div().into_any_element();
+        };
+        let notes = self.render_notes(cx);
+        let body = div().flex_1().min_h(MIN_BODY).children(self.body(self.tab));
+        let body = match self.changed_tab {
+            true => {
+                motion::entering(body, ("tab", self.tab as usize), motion::PART).into_any_element()
+            }
+            false => body.into_any_element(),
+        };
+        v_flex()
+            .id("entry-page")
+            .size_full()
+            .overflow_y_scroll()
+            .child(
+                v_flex()
+                    .flex_none()
+                    .px_4()
+                    .pt_4()
+                    .child(self.render_header(head, notes, cx))
+                    .child(self.render_tabs(cx)),
+            )
+            .child(body)
+            .into_any_element()
+    }
+}
+
+/// What is wrong with the instance's mods, and how to mend it.
+fn render_mods_note(info: &InstanceInfo, cx: &mut Context<EntryPage>) -> Option<Div> {
+    let (name, text, button, label, op) = match mismatch::note(info) {
+        Some(text) => {
+            let op = mismatch::take_game(info);
+            ("other-game", text, "take-game", "modpackTakeGame", op)
+        }
+        None => {
+            let stray = info.stray_mods.as_ref()?;
+            let text = if stray.is_there {
+                let path = stray.target.display().to_string();
+                t_with("instanceModpackElsewhere", &[("path", &path)])
+            } else {
+                let name = stray.target.file_name().unwrap_or_default();
+                let name = name.to_string_lossy();
+                t_with("instanceModpackGone", &[("name", &name)])
+            };
+            let op = instances::Op::DetachModpack(info.instance.id().to_string());
+            ("stray-mods", text, "own-mods", "instanceOwnMods", op)
+        }
+    };
+    let busy = InFlight::<instances::Op>::global(cx).read(cx).waits(&op);
+    let info = info.clone();
+    let button = widgets::pill_button(button, Tone::Control, t(label), None, cx)
+        .debug_selector(move || button.into())
+        .loading(busy)
+        .on_click(move |_, window, cx| {
+            if info.made_for.is_none() {
+                InFlight::start(op.clone(), cx);
+                return;
+            }
+            let op = op.clone();
+            let then = move |take, _: &mut Window, cx: &mut App| {
+                if take {
+                    InFlight::start(op.clone(), cx);
+                }
+            };
+            mismatch::ask_about(&info, then, window, cx);
+        });
+    Some(
+        widgets::note_with(widgets::note_of_names(text), Some(button))
+            .debug_selector(move || name.into()),
+    )
+}
+
+impl ModpacksPage {
+    /// Shows a tab of the entry that the instance with this id is in.
+    pub fn open_instance(
+        &mut self,
+        id: String,
+        tab: Tab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let instances = Instances::global(cx);
+        let shown = match instances.read(cx).entry_with(&id) {
+            Some(Entry::Pack(entry)) => Shown::Local(entry.pack.clone()),
+            _ => Shown::Own(id),
+        };
+        self.open_entry(shown, tab, window, cx);
+    }
+
+    pub(super) fn open_entry(
+        &mut self,
+        shown: Shown,
+        tab: Tab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match shown {
+            Shown::Local(name) => {
+                let packs = LocalPacks::global(cx);
+                if let Some(modpack) = packs.read(cx).named(&name).cloned() {
+                    self.open_pack(modpack, tab, window, cx);
+                }
+            }
+            Shown::Own(id) => {
+                if !self.turn_to(&Shown::Own(id.clone()), tab, window, cx) {
+                    let view = self.entry_view(Of::Own(id, None), tab, window, cx);
+                    self.show(view, cx);
+                }
+            }
+            Shown::Cloud(_) => {}
+        }
+    }
+
+    pub(super) fn open_pack(
+        &mut self,
+        modpack: Arc<LocalModpack>,
+        tab: Tab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.turn_to(&Shown::Local(modpack.name.clone()), tab, window, cx) {
+            let mods = mods_of(modpack, &self.list, window, cx);
+            let view = self.entry_view(Of::Pack(mods), tab, window, cx);
+            self.show(view, cx);
+        }
+    }
+
+    /// Shows the tab if this entry's page is open, or says that it isn't.
+    fn turn_to(
+        &mut self,
+        shown: &Shown,
+        tab: Tab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let View::Entry { view, .. } = &self.view else {
+            return false;
+        };
+        let is_open = view.read(cx).shown(cx) == *shown;
+        if is_open {
+            view.update(cx, |view, cx| view.show_tab(tab, window, cx));
+        }
+        is_open
+    }
+
+    fn entry_view(
+        &mut self,
+        of: Of,
+        tab: Tab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> View {
+        let list = self.list.clone();
+        let view = cx.new(|cx| EntryPage::new(of, tab, list, window, cx));
+        let events = [
+            cx.subscribe(&view, |this, _, _: &Back, cx| this.show(View::List, cx)),
+            cx.subscribe(&view, |this, _, _: &Gone, cx| this.drop_view(cx)),
+        ];
+        View::Entry {
+            view,
+            _events: events,
+        }
+    }
+
+    /// Has a modpack's open mods be a tab of its page, or its Details again if
+    /// the launcher is hidden now, when what has no modpack has no page. The
+    /// rest stays as it is.
+    pub(super) fn follow_launcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.list
+            .update(cx, |list, cx| list.follow_launcher(window, cx));
+        let is_shown = launcher::is_shown(cx);
+        let mods = self.view.mods(cx);
+        match (&self.view, mods) {
+            (View::Details { .. }, Some(mods)) if is_shown => {
+                self.view = self.entry_view(Of::Pack(mods), Tab::Mods, window, cx);
+                self.follow_details(cx);
+            }
+            (View::Entry { .. }, Some(mods)) if !is_shown => {
+                self.view = Self::details_view(mods, cx);
+                self.follow_details(cx);
+            }
+            (View::Entry { .. }, None) if !is_shown => self.drop_view(cx),
+            _ => {}
+        }
+        if !is_shown && matches!(self.leaving, Some(View::Entry { .. })) {
+            self.leaving = None;
+            self.flight = None;
+        }
+        cx.notify();
+    }
+
+    /// Is at the list at once, since there is nothing left that could go back
+    /// into it.
+    fn drop_view(&mut self, cx: &mut Context<Self>) {
+        self.view = View::List;
+        self.leaving = None;
+        self.flight = None;
+        self.over = Ramp::default();
+        cx.notify();
+    }
+}

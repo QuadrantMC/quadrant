@@ -14,6 +14,9 @@ use quadrant_core::{
 use super::{review::Review, *};
 use crate::{minecraft_versions::MinecraftVersions, mod_catalog::ModCatalog, session::Session};
 
+#[cfg(feature = "launcher")]
+mod shown;
+
 pub fn cloud(name: &str, id: &str, last_synced: i64) -> SyncedModpack {
     SyncedModpack {
         name: name.into(),
@@ -58,6 +61,7 @@ fn local(name: &str, id: Option<&str>) -> Arc<LocalModpack> {
         mod_loader: ModLoader::Fabric,
         mods: Vec::new(),
         unknown_mods: false,
+        unlisted: Vec::new(),
         is_applied: false,
         last_synced: 0,
         modpack_id: id.map(Into::into),
@@ -262,6 +266,54 @@ fn a_row_and_its_menu_open_the_mods_of_the_modpack(cx: &mut gpui::TestAppContext
         press("menu-details", &mut cx);
         assert_eq!(title(&cx), Some(name.into()));
     }
+}
+
+#[gpui::test]
+fn a_double_click_presses_nothing_in_the_mods_it_opens(cx: &mut gpui::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (page, mut cx) = open_list(None, dir.path(), cx);
+    show_local(
+        vec![applied("Pack"), (*local("Other", None)).clone()],
+        &mut cx,
+    );
+    crate::test_app::at_rest(&mut cx);
+    let title = |cx: &gpui::VisualTestContext| page.read_with(cx, |page, cx| page.title(cx));
+    let click = |at: gpui::Point<gpui::Pixels>, count, cx: &mut gpui::VisualTestContext| {
+        cx.simulate_event(gpui::MouseDownEvent {
+            position: at,
+            button: gpui::MouseButton::Left,
+            click_count: count,
+            ..Default::default()
+        });
+        cx.simulate_event(gpui::MouseUpEvent {
+            position: at,
+            button: gpui::MouseButton::Left,
+            click_count: count,
+            ..Default::default()
+        });
+        cx.run_until_parked();
+    };
+    let card = cx.debug_bounds("applied-pack").unwrap();
+    let on_card = card.origin + gpui::point(gpui::px(30.), gpui::px(30.));
+    click(on_card, 1, &mut cx);
+    assert_eq!(title(&cx), Some("Pack".into()), "the large card is one too");
+
+    // The second press is at what came there.
+    page.update(&mut cx, |page, cx| page.back(cx));
+    crate::test_app::at_rest(&mut cx);
+    let row = cx.debug_bounds("pack-1").unwrap().center();
+    click(row, 1, &mut cx);
+    assert_eq!(title(&cx), Some("Other".into()));
+    crate::test_app::at_rest(&mut cx);
+    let back = cx.debug_bounds("back").expect("back").center();
+    click(back, 2, &mut cx);
+    assert_eq!(
+        title(&cx),
+        Some("Other".into()),
+        "the rest of the double click"
+    );
+    click(back, 1, &mut cx);
+    assert_eq!(title(&cx), None);
 }
 
 #[gpui::test]
@@ -721,6 +773,26 @@ fn a_modpack_that_isnt_in_quadrant_sync_has_a_sync_button(cx: &mut gpui::TestApp
     let sync = starts("first-sync-0", &mut cx);
     assert!(sync[0].starts_with("Sync {"), "{sync:?}");
     assert!(sync[0].ends_with("overwrite: false }"), "{sync:?}");
+}
+
+#[gpui::test]
+fn a_damaged_pack_says_so_wherever_it_is_shown(cx: &mut gpui::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, mut cx) = open_list(None, dir.path(), cx);
+    assert!(cx.debug_bounds("pack-unreadable").is_none());
+    for (is_applied, card) in [(false, "pack-0"), (true, "applied-pack")] {
+        let damaged = LocalModpack {
+            is_applied,
+            manifest_error: Some("expected value and more ".repeat(20)),
+            ..(*local("Pack", None)).clone()
+        };
+        show_local(vec![damaged], &mut cx);
+        let card = cx.debug_bounds(card).unwrap();
+        let note = cx.debug_bounds("pack-unreadable").unwrap();
+        assert!(card.contains(&note.bottom_right()), "{note:?} in {card:?}");
+        let window = cx.update(|window, _| window.viewport_size());
+        assert!(card.right() < window.width, "the words wrap");
+    }
 }
 
 #[gpui::test]
@@ -1246,11 +1318,11 @@ fn every_sync_the_cloud_refused_is_asked_about(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn enter_on_cancel_only_closes_the_dialog(cx: &mut gpui::TestAppContext) {
     for (name, open, stops) in [
-        ("install", INSTALL, 2),
-        ("sync", SYNC, 2),
-        ("invite", INVITE, 3),
-        ("create", CREATE, 4),
-        ("edit", EDIT, 5),
+        ("install", INSTALL, 1),
+        ("sync", SYNC, 1),
+        ("invite", INVITE, 2),
+        ("create", CREATE, 3),
+        ("edit", EDIT, 4),
     ] {
         let keys = vec!["tab"; stops].join(" ");
         let running = enter_runs(open, &keys, cx);

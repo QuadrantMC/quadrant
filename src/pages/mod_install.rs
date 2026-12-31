@@ -3,7 +3,7 @@
 
 mod choices;
 mod details;
-mod files;
+pub mod files;
 mod form;
 mod last_used;
 pub mod missing;

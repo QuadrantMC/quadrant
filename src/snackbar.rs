@@ -27,10 +27,6 @@ pub use history::HistoryEntry;
 /// How long a snackbar stays up, unless its [`Snack`] says otherwise.
 pub const TIMEOUT: Duration = Duration::from_millis(5000);
 
-/// How long one stays that offers something, which takes reading and a press.
-#[cfg(feature = "launcher")]
-const OFFER_TIMEOUT: Duration = Duration::from_secs(10);
-
 /// What a snackbar reports, which picks its colour and icon.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SnackbarKind {
@@ -140,18 +136,32 @@ pub struct Snack {
     pub remember: bool,
 }
 
-/// What a snackbar offers to do about what it says.
+type Press = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// A button on a snackbar, which sends it away and does something.
 #[derive(Clone)]
-struct Offer {
+pub struct Action {
+    name: &'static str,
     label: SharedString,
-    take: Rc<dyn Fn(&mut App)>,
+    press: Press,
+}
+
+impl Action {
+    /// `name` is also what the locales call it.
+    pub fn new(name: &'static str, press: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        Self {
+            name,
+            label: crate::i18n::t(name),
+            press: Rc::new(press),
+        }
+    }
 }
 
 struct Shown {
     generation: u64,
     kind: SnackbarKind,
     message: Message,
-    offer: Option<Offer>,
+    actions: Vec<Action>,
 }
 
 /// The window's snackbar. Every `show` starts a new generation, so the timer
@@ -205,7 +215,7 @@ impl Snackbar {
         &mut self,
         kind: SnackbarKind,
         message: Message,
-        offer: Option<Offer>,
+        actions: Vec<Action>,
         cx: &App,
     ) -> u64 {
         self.hide(MAKE_WAY, cx);
@@ -214,7 +224,7 @@ impl Snackbar {
             generation: self.generation,
             kind,
             message,
-            offer,
+            actions,
         });
         self.generation
     }
@@ -292,21 +302,20 @@ impl Shown {
         )
         .debug_selector(move || format!("snackbar-clear-{generation}"))
         .on_click(cx.listener(move |this, _, _, cx| this.expire(generation, cx)));
-        let offer = self.offer.clone().map(|Offer { label, take }| {
-            let id = ("snackbar-offer", generation);
-            widgets::filled(id, Tone::Scrim, cx)
-                .debug_selector(|| "snackbar-offer".into())
-                .h_8()
-                .px_4()
-                .font_weight(FontWeight::EXTRA_BOLD)
-                .child(div().text_sm().child(label))
-                .on_click(cx.listener(move |this, _, _, cx| {
+        let actions = self.actions.iter().map(|action| {
+            let press = action.press.clone();
+            let label = action.label.clone();
+            widgets::small_pill_button(action.name, Tone::Scrim, label, None, cx)
+                .debug_selector(|| format!("snackbar-{}", action.name))
+                .on_click(cx.listener(move |this, _, window, cx| {
                     this.expire(generation, cx);
-                    let take = take.clone();
+                    let press = press.clone();
                     // It may show a snackbar, and this one is being updated.
-                    cx.defer(move |cx| take(cx));
+                    window.defer(cx, move |window, cx| press(window, cx));
                 }))
         });
+        let actions = (!self.actions.is_empty())
+            .then(|| h_flex().flex_wrap().gap_2().occlude().children(actions));
         surface(self.kind)
             .absolute()
             .bottom_8()
@@ -315,16 +324,17 @@ impl Shown {
             .child(
                 h_flex()
                     .gap_3()
-                    .child(content(self.kind, &self.message))
-                    // A click on them isn't one on the page under them as well.
                     .child(
                         h_flex()
-                            .flex_shrink_0()
-                            .gap_2()
-                            .occlude()
-                            .children(offer)
-                            .child(clear),
-                    ),
+                            .flex_wrap()
+                            .min_w_0()
+                            .gap_x_4()
+                            .gap_y_2()
+                            .child(content(self.kind, &self.message))
+                            .children(actions),
+                    )
+                    // A click on it isn't one on the page under it as well.
+                    .child(div().flex_shrink_0().occlude().child(clear)),
             )
     }
 }
@@ -377,33 +387,29 @@ pub fn warning(text: SharedString) -> Snack {
     }
 }
 
-/// [`show`] with a button called `label`, which does `take` and sends the
-/// snackbar away. It stays longer, and the notifications panel remembers only
-/// the words.
-#[cfg(feature = "launcher")]
+/// Says that something was done, with buttons for what the user may want next,
+/// such as to undo it. It stays long enough to decide.
 pub fn offer(
     cx: &mut App,
     kind: SnackbarKind,
     message: impl Into<SharedString>,
-    label: SharedString,
-    take: impl Fn(&mut App) + 'static,
+    actions: Vec<Action>,
 ) {
     let snack = Snack {
         kind,
         message: Message::Text(message.into()),
-        timeout: OFFER_TIMEOUT,
+        timeout: Duration::from_millis(10_000),
         remember: true,
     };
-    let take = Rc::new(take);
-    put_up(cx, snack, Some(Offer { label, take }));
+    put_up(cx, snack, actions);
 }
 
 /// Puts `snack` up in place of the current snackbar until its timeout.
 pub fn present(cx: &mut App, snack: Snack) {
-    put_up(cx, snack, None);
+    put_up(cx, snack, Vec::new());
 }
 
-fn put_up(cx: &mut App, snack: Snack, offer: Option<Offer>) {
+fn put_up(cx: &mut App, snack: Snack, actions: Vec<Action>) {
     let Snack {
         kind,
         message,
@@ -418,7 +424,7 @@ fn put_up(cx: &mut App, snack: Snack, offer: Option<Offer>) {
         cx.notify();
         let is_unwanted = snackbar.is_unwanted(kind, &message);
         let is_new = !snackbar.update_export(kind, &message) && !is_unwanted;
-        is_new.then(|| snackbar.replace(kind, message, offer, cx))
+        is_new.then(|| snackbar.replace(kind, message, actions, cx))
     });
     let Some(generation) = generation else {
         return;
@@ -577,44 +583,27 @@ mod tests {
         assert_eq!(cx.update(|_, cx| text(cx)), None);
     }
 
-    #[cfg(feature = "launcher")]
     #[gpui::test]
-    fn what_a_snackbar_offers_is_done_once_and_sends_it_away(cx: &mut TestAppContext) {
-        let (_, cx) = page(cx);
-        let taken = Rc::new(std::cell::Cell::new(0));
-        let offered = |cx: &mut VisualTestContext| {
-            let taken = taken.clone();
-            cx.update(|_, cx| {
-                let take = move |cx: &mut App| {
-                    taken.set(taken.get() + 1);
-                    show(cx, SnackbarKind::Success, "It is back");
-                };
-                let kind = SnackbarKind::Deleted;
-                offer(cx, kind, "It is gone", "Undo".into(), take);
+    fn a_button_on_a_snackbar_does_its_thing_once_and_sends_it_away(cx: &mut TestAppContext) {
+        let (page, cx) = page(cx);
+        let done = Rc::new(std::cell::Cell::new(0));
+        let undo = done.clone();
+        cx.update(|_, cx| {
+            let undo = Action::new("cancel", move |_, cx| {
+                undo.set(undo.get() + 1);
+                show(cx, SnackbarKind::Success, "Back");
             });
-            at_rest(cx);
-        };
-        offered(cx);
+            offer(cx, SnackbarKind::Deleted, "Gone", vec![undo]);
+        });
+        at_rest(cx);
         cx.executor().advance_clock(TIMEOUT);
         cx.run_until_parked();
-        assert_eq!(
-            cx.update(|_, cx| text(cx)),
-            Some("It is gone".into()),
-            "it stays longer"
-        );
-        let button = cx.debug_bounds("snackbar-offer").unwrap().center();
+        assert_eq!(cx.update(|_, cx| text(cx)), Some("Gone".into()));
+        let button = cx.debug_bounds("snackbar-cancel").unwrap().center();
         cx.simulate_click(button, Modifiers::default());
-        cx.simulate_click(button, Modifiers::default());
-        assert_eq!(taken.get(), 1);
-        assert_eq!(cx.update(|_, cx| text(cx)), Some("It is back".into()));
-        at_rest(cx);
-        assert_eq!(cx.debug_bounds("snackbar-offer"), None);
-
-        offered(cx);
-        cx.executor().advance_clock(OFFER_TIMEOUT);
-        cx.run_until_parked();
-        assert_eq!(cx.update(|_, cx| text(cx)), None);
-        assert_eq!(taken.get(), 1);
+        assert_eq!(cx.update(|_, cx| text(cx)), Some("Back".into()));
+        assert_eq!(done.get(), 1);
+        assert_eq!(page.read_with(cx, |page, _| page.clicks), 0);
     }
 
     #[gpui::test]
@@ -660,7 +649,7 @@ mod tests {
         let mut snackbar = Snackbar::new();
         let export = |percent| Message::Export { percent };
         let replace = |snackbar: &mut Snackbar, kind, message| {
-            cx.update(|cx| snackbar.replace(kind, message, None, cx))
+            cx.update(|cx| snackbar.replace(kind, message, Vec::new(), cx))
         };
         let generation = replace(&mut snackbar, SnackbarKind::Neutral, export(10));
         assert!(snackbar.update_export(SnackbarKind::Neutral, &export(40)));

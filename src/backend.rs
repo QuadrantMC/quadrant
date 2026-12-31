@@ -6,6 +6,8 @@ use gpui::{
     http_client::{AsyncBody, HttpClient, Method, Request, Response, Url, http::HeaderValue},
 };
 use quadrant_core::events::HostEvent;
+#[cfg(feature = "launcher")]
+use quadrant_core::events::LauncherAccess;
 use quadrant_host::QuadrantHost;
 
 use crate::remote_images::is_trusted;
@@ -79,8 +81,9 @@ impl Backend {
     }
 
     /// For [`crate::launcher`]. The host has it in memory, so nothing waits.
-    pub fn shows_launcher(&self) -> bool {
-        self.host.shows_launcher()
+    #[cfg(feature = "launcher")]
+    pub fn launcher_access(&self) -> LauncherAccess {
+        self.host.launcher().access()
     }
 
     /// Has the host stop copying instances.

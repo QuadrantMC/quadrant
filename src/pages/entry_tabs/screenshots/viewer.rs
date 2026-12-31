@@ -12,14 +12,12 @@ use quadrant_core::launcher::screenshots::Screenshot;
 use super::{Op, Screenshots};
 use crate::{
     assets::MdIcon,
+    dialog,
     i18n::t,
-    instances,
+    instances, launcher,
     local_images::{Filling, LocalImages, Source},
     ops::InFlight,
-    pages::{
-        entry_tabs::{dates, ui},
-        pack_ui::muted,
-    },
+    pages::{entry_tabs::dates, pack_ui::muted},
     platform::clipboard,
     theme::{self, Tone},
     widgets::{self, Button, Round},
@@ -47,15 +45,27 @@ pub struct Viewer {
     focus: FocusHandle,
     dialog: Option<DialogId>,
     copy: Copy,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: Vec<Subscription>,
 }
 
 impl Viewer {
     pub fn open(page: &Entity<Screenshots>, file_name: String, window: &mut Window, cx: &mut App) {
         let viewer = cx.new(|cx| Self::new(page.clone(), file_name, window, cx));
         let shown = viewer.clone();
-        let dialog = ui::show_dialog(None, rems(WIDTH), move |_, _| shown.clone(), window, cx);
-        viewer.update(cx, |viewer, _| viewer.dialog = Some(dialog));
+        let dialog = window.open_dialog(cx, move |dialog, window, _| {
+            dialog::frame(dialog, rems(WIDTH), window)
+                .child(shown.clone())
+                // Enter presses what has the focus and closes nothing.
+                .on_ok(|_, _, _| false)
+        });
+        let closed = viewer.downgrade();
+        let hidden = launcher::on_hidden(window, cx, move |window, cx| {
+            let _ = closed.update(cx, |viewer, cx| viewer.close(window, cx));
+        });
+        viewer.update(cx, |viewer, _| {
+            viewer.dialog = Some(dialog);
+            viewer._subscriptions.push(hidden);
+        });
     }
 
     fn new(
@@ -65,7 +75,7 @@ impl Viewer {
         cx: &mut Context<Self>,
     ) -> Self {
         let pictures = cx.new(|cx| LocalImages::new(LARGE, 1, cx));
-        let subscriptions = [
+        let subscriptions = vec![
             cx.observe(&pictures, |_, _, cx| cx.notify()),
             // Something else can delete it.
             cx.observe_in(&page, window, |this, _, window, cx| {
@@ -195,8 +205,9 @@ impl Viewer {
         };
         // As high for all of them, so the buttons stay where they are.
         let (rem, view) = (window.rem_size(), window.viewport_size());
-        let width = (rems(WIDTH) * rem).min(view.width - rems(2.) * rem) - rems(3.) * rem;
-        let height = (width * (9. / 16.)).min(view.height - rems(12.) * rem);
+        let width =
+            (rems(WIDTH) * rem).min(view.width - rems(2.) * rem) - rems(2. * dialog::PADDING) * rem;
+        let height = (width * (9. / 16.)).min(view.height - rems(8.5) * rem);
         let side = |button: Button| h_flex().absolute().top_0().bottom_0().child(button);
         div()
             .relative()

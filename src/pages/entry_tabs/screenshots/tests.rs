@@ -110,7 +110,7 @@ fn a_deleted_picture_comes_back_with_undo(cx: &mut TestAppContext) {
         });
     };
     count(&mut tab, 1);
-    tab.click("snackbar-offer");
+    tab.click("snackbar-undo");
     count(&mut tab, 2);
 }
 

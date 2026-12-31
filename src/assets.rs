@@ -49,6 +49,12 @@ md_icons! {
     Settings => "settings",
     Share => "share",
     Sync => "sync",
+    // Resource packs, and what was recently deleted
+    Lock => "lock",
+    LockOpen => "lock-open",
+    PowerSettingsNew => "power-settings-new",
+    Image => "image",
+    Public => "public",
     // Search and mod pages
     ArrowForward => "arrow-forward",
     ChevronLeft => "chevron-left",
@@ -80,17 +86,16 @@ md_icons! {
     // Prism Launcher menu
     ViewList => "view-list",
     MoreHoriz => "more-horiz",
+    // A modpack's mods
+    History => "history",
+    Science => "science",
     // Instances
-    #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
     SportsEsports => "sports-esports",
     #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
     PlayArrow => "play-arrow",
     #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
     Stop => "stop",
-    #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
     Build => "build",
-    #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
-    Image => "image",
     // Title bar
     MarkEmailRead => "mark-email-read",
     #[cfg_attr(not(feature = "updater"), expect(dead_code))]

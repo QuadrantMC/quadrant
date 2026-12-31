@@ -25,6 +25,7 @@ use quadrant_core::{
 use self::{
     filters::FiltersPanel,
     install_stack::InstallStack,
+    logic::ContentType,
     results::{CardOpened, SearchResults},
 };
 use crate::{
@@ -86,12 +87,32 @@ impl SearchPage {
             .update(cx, |filters, cx| filters.revalidate(window, cx));
     }
 
+    /// Shows the results, for content of this kind from now on.
+    pub fn select_content(
+        &mut self,
+        content: ContentType,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        while self.back(cx) {}
+        self.filters.update(cx, |filters, cx| {
+            filters.select_content(content, window, cx)
+        });
+    }
+
     /// Once the page is hidden the folders needn't be watched for it, and an
     /// install page that was closing is gone.
     pub fn hidden(&mut self, cx: &mut Context<Self>) {
         self.watch = None;
         self.install_pages
             .update(cx, |pages, cx| pages.drop_closing(cx));
+    }
+
+    /// Shows what there is for the modpack `target`, with no install page open.
+    pub fn search_mods_for(&mut self, target: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.back(cx);
+        self.filters
+            .update(cx, |filters, cx| filters.pick_mods_for(target, window, cx));
     }
 
     /// Opens the install page of `card`'s mod, for the picked modpack and

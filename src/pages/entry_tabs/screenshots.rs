@@ -28,9 +28,9 @@ use crate::{
     pages::{
         mod_grid::{HintedList, WidthProbe, auto_fill_columns},
         pack_ui::muted,
+        recently_deleted,
     },
     theme::{self, Tone},
-    undo::PutBack,
     widgets,
 };
 use op::Op;
@@ -91,8 +91,8 @@ impl Screenshots {
         let ops = InFlight::<Op>::follow(cx);
         cx.subscribe(&ops, |this, _, _: &Ended<Op>, cx| this.revalidate(cx))
             .detach();
-        let undone = InFlight::<PutBack>::global(cx);
-        cx.subscribe(&undone, |this, _, _: &Ended<PutBack>, cx| {
+        let undone = InFlight::<recently_deleted::Op>::global(cx);
+        cx.subscribe(&undone, |this, _, _: &Ended<recently_deleted::Op>, cx| {
             this.revalidate(cx)
         })
         .detach();
@@ -237,7 +237,7 @@ impl Screenshots {
                     .children((0..empty).map(|_| div().flex_1()))
             }
             (_, Loadable::Failed(error)) => {
-                let failed = div().px_4().child(widgets::warning_box(error.clone()));
+                let failed = div().px_4().child(widgets::failed_state(error));
                 return self.coming.place(failed, |_| true).into_any_element();
             }
             _ => {

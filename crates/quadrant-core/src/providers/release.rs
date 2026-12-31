@@ -294,6 +294,7 @@ mod tests {
             listed: ProjectFile {
                 id: id.into(),
                 name: id.into(),
+                version: id.into(),
                 file_name: format!("{id}.jar"),
                 minecraft_versions: vec!["1.20.1".into()],
                 loaders: vec![ModLoader::Fabric],

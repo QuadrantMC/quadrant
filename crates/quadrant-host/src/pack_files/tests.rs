@@ -64,6 +64,24 @@ async fn without_the_launcher_an_import_is_a_modpack_alone() {
     assert!(pack.unknown_mods, "own.jar is there");
 }
 
+/// A modpack is everybody's, an instance needs somebody signed in.
+#[cfg(feature = "launcher")]
+#[tokio::test]
+async fn without_a_quadrant_id_an_import_is_a_modpack_alone() {
+    use crate::launcher::gate::FeaturesOf;
+
+    let folders = Folders::new();
+    let host = folders.host_with(&[]);
+    let all = ["launcher".to_string()];
+    host.launcher()
+        .keep_answer(FeaturesOf::All, None, 0, &all, || true)
+        .unwrap();
+    let host = folders.host_with(&[]);
+    assert_eq!(host.launcher().access(), LauncherAccess::NeedsQuadrantId);
+    let made = import(&host, folders.path()).await;
+    assert_eq!((made.instance, made.pack.left_out), (None, 1));
+}
+
 #[cfg(feature = "launcher")]
 #[tokio::test]
 async fn an_import_gets_an_instance_with_its_version_loader_and_settings() {

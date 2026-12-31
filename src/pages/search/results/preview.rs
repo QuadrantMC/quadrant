@@ -31,17 +31,6 @@ impl SearchPage {
 
 #[cfg(feature = "screenshot")]
 impl SearchPage {
-    pub fn select_content(
-        &mut self,
-        content: crate::pages::search::logic::ContentType,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.filters.update(cx, |filters, cx| {
-            filters.select_content(content, window, cx)
-        });
-    }
-
     pub fn pick_target(
         &mut self,
         name: Option<String>,

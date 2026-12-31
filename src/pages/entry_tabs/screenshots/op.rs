@@ -7,8 +7,8 @@ use quadrant_host::QuadrantHost;
 use crate::{
     i18n::t,
     ops,
+    pages::recently_deleted,
     snackbar::{self, SnackbarKind},
-    undo,
 };
 
 /// Deletes the picture `file_name` of the instance `of`. The game only writes
@@ -35,7 +35,9 @@ impl ops::Op for Op {
         match result {
             // Something else deleted it before.
             Ok(deleted) if deleted.is_empty() => {}
-            Ok(deleted) => undo::offer(deleted, t("screenshotDeleted"), cx),
+            Ok(deleted) => {
+                recently_deleted::offer_undo(t("screenshotDeleted"), deleted.clone(), cx)
+            }
             Err(error) => snackbar::show(cx, SnackbarKind::Error, error.clone()),
         }
     }

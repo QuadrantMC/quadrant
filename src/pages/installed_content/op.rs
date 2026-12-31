@@ -1,255 +1,442 @@
-//! Copying and deleting resource packs and shader packs.
-
-use std::mem::discriminant;
+//! What is done with resource packs and shaders.
 
 use gpui::{App, SharedString};
+use quadrant_core::{
+    identify::FileKind,
+    loose::{LooseFile, LooseFiles},
+    models::PrereleaseChoice,
+    recently_deleted::DeletedItem,
+    rules::Rules,
+};
 use quadrant_host::QuadrantHost;
+use std::path::PathBuf;
 
-use super::model::{Control, SectionFiles, SectionRef};
+use super::model::{CopyTarget, SectionFiles, SectionRef, count_files};
 use crate::{
-    i18n::{t_count, t_with},
+    i18n::{describe, t, t_count, t_with},
     ops,
+    pages::recently_deleted,
     snackbar::{self, SnackbarKind},
 };
 
-/// A copy or delete.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {
-    Copy {
-        control: Control,
-        to: String,
-        to_title: SharedString,
-        groups: Vec<SectionFiles>,
+    /// Asks the websites what these are and whether there are newer ones.
+    Check(Vec<SectionFiles>),
+    /// Puts the update of each in its place, which is another version of it.
+    Update(Vec<(SectionRef, LooseFile)>),
+    Switch {
+        files: Vec<SectionFiles>,
+        on: bool,
     },
-    Delete {
-        control: Control,
-        groups: Vec<SectionFiles>,
+    /// Decides about the updates of packs.
+    Rule {
+        files: Vec<(SectionRef, LooseFile)>,
+        change: RuleChange,
+    },
+    Copy(Vec<CopyTarget>),
+    Delete(Vec<SectionFiles>),
+    /// Adds files of this computer to games.
+    Add {
+        paths: Vec<PathBuf>,
+        to: Vec<Destination>,
     },
 }
 
-impl ops::Op for Op {
-    /// How many files it touched.
-    type Done = usize;
+/// A game that something goes to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Destination {
+    pub location: String,
+    pub title: SharedString,
+}
 
-    /// A section is read or written by one op at a time.
-    fn waits_for(&self, running: &Self) -> bool {
-        let theirs = running.sections();
-        self.sections()
-            .iter()
-            .any(|section| theirs.contains(section))
-    }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RuleChange {
+    Lock(bool),
+    Prereleases(PrereleaseChoice),
+}
 
-    fn same(&self, running: &Self) -> bool {
-        discriminant(self) == discriminant(running) && self.control() == running.control()
-    }
-
-    /// Runs one host call per group, in order, stopping at the first failure.
-    async fn perform(self, host: QuadrantHost) -> anyhow::Result<usize> {
-        let mut done = 0;
+impl RuleChange {
+    fn of(self, rules: Rules) -> Rules {
         match self {
-            Op::Copy { to, groups, .. } => {
-                for group in groups {
-                    done += host
-                        .copy_content(
-                            &group.section.location,
-                            &to,
-                            group.section.mod_type,
-                            group.file_names,
-                        )
-                        .await?;
+            Self::Lock(locked) => Rules { locked, ..rules },
+            Self::Prereleases(prereleases) => Rules {
+                prereleases,
+                ..rules
+            },
+        }
+    }
+}
+
+/// What came of an op.
+#[derive(Debug, Default)]
+pub struct Done {
+    /// How many files it touched.
+    count: usize,
+    /// What the websites say now.
+    pub told: Vec<(SectionRef, LooseFiles)>,
+    deleted: Vec<DeletedItem>,
+    /// What didn't work out, by name, while the rest did.
+    failed: Vec<(String, Option<SharedString>)>,
+}
+
+impl ops::Op for Op {
+    type Done = Done;
+
+    /// A game is changed by one op at a time, which the host insists on too.
+    /// What only asks or reads waits for nothing but itself.
+    fn waits_for(&self, running: &Self) -> bool {
+        match (self, running) {
+            (Self::Check(_), Self::Check(_)) => true,
+            (Self::Check(_), _) | (_, Self::Check(_)) => false,
+            // The host lets go of the game at once.
+            (Self::Rule { files, .. }, other) | (other, Self::Rule { files, .. }) => files
+                .iter()
+                .any(|(section, file)| other.is_about(section, &file.file_name)),
+            _ => {
+                let reads = |op: &Self| match op {
+                    Self::Copy(targets) => sources(targets),
+                    _ => Vec::new(),
+                };
+                let overlap = |some: &[String], others: &[String]| {
+                    some.iter().any(|location| others.contains(location))
+                };
+                let (ours, theirs) = (self.changes(), running.changes());
+                overlap(&ours, &theirs)
+                    || overlap(&reads(self), &theirs)
+                    || overlap(&ours, &reads(running))
+            }
+        }
+    }
+
+    async fn perform(self, host: QuadrantHost) -> anyhow::Result<Done> {
+        let mut done = Done::default();
+        match self {
+            Self::Check(groups) => {
+                for SectionFiles {
+                    section,
+                    file_names,
+                } in groups
+                {
+                    let found = host.check_content(&section.location, section.mod_type, file_names);
+                    done.told.push((section.clone(), found.await?));
                 }
             }
-            Op::Delete { groups, .. } => {
+            Self::Update(files) => {
+                for (section, file) in files {
+                    let SectionRef { location, mod_type } = &section;
+                    let name = match host.update_content(location, *mod_type, &file).await {
+                        Ok(name) => name,
+                        Err(error) => {
+                            log::warn!("Couldn't update {}: {error:#}", file.file_name);
+                            done.failed.push((title(&file), Some(describe(error))));
+                            continue;
+                        }
+                    };
+                    done.count += 1;
+                    done.look_again(&host, section, name).await;
+                }
+            }
+            Self::Switch { files, on } => {
+                for SectionFiles {
+                    section,
+                    file_names,
+                } in files
+                {
+                    let SectionRef { location, mod_type } = &section;
+                    host.switch_content(location, *mod_type, &file_names, on)
+                        .await?;
+                    done.count += file_names.len();
+                }
+            }
+            Self::Rule { files, change } => {
+                for (section, file) in files {
+                    let Some(project) = &file.project else {
+                        continue;
+                    };
+                    let rules = change.of(file.rules);
+                    let project = (&project.source, &project.id[..]);
+                    let SectionRef { location, mod_type } = &section;
+                    host.set_content_rules(location, *mod_type, project, rules)?;
+                    done.count += 1;
+                    // Nobody has to be asked about one that gets no updates.
+                    if rules.locked {
+                        let file = LooseFile {
+                            rules,
+                            update: None,
+                            ..file
+                        };
+                        done.tell(section, file);
+                    } else {
+                        let name = file.file_name.clone();
+                        // In case nobody answers now.
+                        done.tell(section.clone(), LooseFile { rules, ..file });
+                        done.look_again(&host, section, name).await;
+                    }
+                }
+            }
+            Self::Copy(targets) => {
+                for target in targets {
+                    for group in target.groups {
+                        let SectionRef { location, mod_type } = group.section;
+                        let copied = host.copy_content(
+                            &location,
+                            &target.location,
+                            mod_type,
+                            group.file_names,
+                        );
+                        done.count += copied.await?;
+                    }
+                }
+            }
+            Self::Delete(groups) => {
                 for group in groups {
-                    let deleted = host.delete_content(
-                        &group.section.location,
-                        group.section.mod_type,
-                        group.file_names,
-                    );
-                    done += deleted.await?.len();
+                    let SectionRef { location, mod_type } = group.section;
+                    let deleted = host.delete_content(&location, mod_type, group.file_names);
+                    done.deleted.extend(deleted.await?);
+                }
+            }
+            Self::Add { paths, to } => {
+                for Destination { location, .. } in to {
+                    done.add(&host, paths.clone(), &location).await?;
                 }
             }
         }
         Ok(done)
     }
 
-    fn ended(&self, result: &Result<usize, SharedString>, cx: &mut App) {
-        let (kind, text) = match result {
-            Ok(done) => (SnackbarKind::Success, self.done_text(*done)),
-            Err(error) => (SnackbarKind::Error, error.clone()),
+    fn ended(&self, result: &Result<Done, SharedString>, cx: &mut App) {
+        let done = match result {
+            Ok(done) => done,
+            Err(error) => return snackbar::show(cx, SnackbarKind::Error, error.clone()),
         };
-        snackbar::show(cx, kind, text);
+        if let Self::Delete(_) = self
+            && !done.deleted.is_empty()
+        {
+            let text = match &done.deleted[..] {
+                [only] => t_with("installedContentDeleted", &[("file", &only.name)]),
+                all => t_count("installedContentDeletedCount", all.len(), &[]),
+            };
+            return recently_deleted::offer_undo(text, done.deleted.clone(), cx);
+        }
+        if let Some((kind, text)) = self.done_text(done) {
+            snackbar::show(cx, kind, text);
+        }
     }
 }
 
-impl Op {
-    pub fn groups(&self) -> &[SectionFiles] {
-        match self {
-            Op::Copy { groups, .. } | Op::Delete { groups, .. } => groups,
+impl Done {
+    async fn add(
+        &mut self,
+        host: &QuadrantHost,
+        paths: Vec<PathBuf>,
+        to: &str,
+    ) -> anyhow::Result<()> {
+        let found = host.look_at_files(paths, None, Some(to)).await?;
+        let is_pack = |kind| matches!(kind, FileKind::ResourcePack | FileKind::ShaderPack);
+        let (packs, others): (Vec<_>, Vec<_>) =
+            found.into_iter().partition(|file| is_pack(file.kind));
+        for file in others {
+            self.fail(file.name, None);
         }
-    }
-
-    /// The sections it reads or writes.
-    pub fn sections(&self) -> Vec<SectionRef> {
-        let mut sections: Vec<_> = self
-            .groups()
-            .iter()
-            .map(|group| group.section.clone())
-            .collect();
-        if let Op::Copy { to, groups, .. } = self {
-            sections.extend(groups.iter().map(|group| SectionRef {
-                location: to.clone(),
-                mod_type: group.section.mod_type,
-            }));
-        }
-        sections
-    }
-
-    pub fn control(&self) -> &Control {
-        match self {
-            Op::Copy { control, .. } | Op::Delete { control, .. } => control,
-        }
-    }
-
-    fn done_text(&self, done: usize) -> SharedString {
-        match self {
-            Op::Copy { to_title, .. } => {
-                t_count("installedContentCopied", done, &[("name", to_title)])
-            }
-            Op::Delete { groups, .. } => match groups.as_slice() {
-                [only] if only.file_names.len() == 1 => {
-                    t_with("installedContentDeleted", &[("file", &only.file_names[0])])
+        for added in host.add_files(packs, None, Some(to)).await? {
+            match added.result {
+                Ok(_) => self.count += 1,
+                Err(error) => {
+                    let name = added.path.file_name().unwrap_or_default();
+                    self.fail(name.to_string_lossy().into_owned(), Some(describe(error)));
                 }
-                _ => t_count("installedContentDeletedCount", done, &[]),
-            },
+            }
+        }
+        Ok(())
+    }
+
+    /// Notes what didn't work out, once for all the games it was for.
+    fn fail(&mut self, name: String, why: Option<SharedString>) {
+        if !self.failed.iter().any(|(failed, _)| *failed == name) {
+            self.failed.push((name, why));
+        }
+    }
+
+    fn tell(&mut self, section: SectionRef, file: LooseFile) {
+        let files = LooseFiles {
+            files: vec![file],
+            provider_check_failed: false,
+        };
+        self.told.push((section, files));
+    }
+
+    /// Asks what is known of a file now. It is no failure of what was done to
+    /// it when nobody says.
+    async fn look_again(&mut self, host: &QuadrantHost, section: SectionRef, name: String) {
+        let found = host.check_content(&section.location, section.mod_type, vec![name]);
+        match found.await {
+            Ok(found) => self.told.push((section, found)),
+            Err(error) => log::warn!("Couldn't look a pack up again: {error:#}"),
+        }
+    }
+}
+
+fn title(file: &LooseFile) -> String {
+    let project = file.project.as_ref();
+    project.map_or_else(|| file.file_name.clone(), |project| project.name.clone())
+}
+
+fn sources(targets: &[CopyTarget]) -> Vec<String> {
+    let groups = targets.iter().flat_map(|target| &target.groups);
+    groups.map(|group| group.section.location.clone()).collect()
+}
+
+impl Op {
+    /// The locations in which it changes something.
+    pub fn changes(&self) -> Vec<String> {
+        let of = |section: &SectionRef| section.location.clone();
+        match self {
+            Self::Check(_) => Vec::new(),
+            Self::Update(files) | Self::Rule { files, .. } => {
+                files.iter().map(|(section, _)| of(section)).collect()
+            }
+            Self::Switch { files, .. } | Self::Delete(files) => {
+                files.iter().map(|group| of(&group.section)).collect()
+            }
+            Self::Copy(targets) => targets.iter().map(|it| it.location.clone()).collect(),
+            Self::Add { to, .. } => to.iter().map(|it| it.location.clone()).collect(),
+        }
+    }
+
+    /// Whether it does something with this pack, which its row shows.
+    pub fn is_about(&self, section: &SectionRef, file_name: &str) -> bool {
+        let has = |groups: &[SectionFiles]| groups.iter().any(|it| it.has(section, file_name));
+        match self {
+            Self::Check(_) | Self::Add { .. } => false,
+            Self::Update(files) | Self::Rule { files, .. } => files
+                .iter()
+                .any(|(each, file)| each == section && file.file_name == file_name),
+            Self::Switch { files, .. } | Self::Delete(files) => has(files),
+            Self::Copy(targets) => targets.iter().any(|target| has(&target.groups)),
+        }
+    }
+
+    /// What the user is told, unless the list says it already.
+    fn done_text(&self, done: &Done) -> Option<(SnackbarKind, SharedString)> {
+        let said = |text| Some((SnackbarKind::Success, text));
+        if !done.failed.is_empty() {
+            let names = done.failed.iter().map(|(name, _)| &name[..]);
+            let names = names.collect::<Vec<_>>().join(", ");
+            let why = done.failed.iter().find_map(|(_, why)| why.clone());
+            let (key, why) = match self {
+                Self::Add { .. } => ("packsNotAdded", why.unwrap_or_else(|| t("packsOnly"))),
+                _ => ("packsNotUpdated", why.unwrap_or_default()),
+            };
+            let text = t_with(key, &[("names", &names), ("reason", &why)]);
+            return Some((SnackbarKind::Error, text));
+        }
+        match self {
+            Self::Check(_) => {
+                let told = || done.told.iter().map(|(_, files)| files);
+                if told().any(|files| files.provider_check_failed) {
+                    return Some((SnackbarKind::Warning, t("packsPartlyChecked")));
+                }
+                let mut files = told().flat_map(|files| &files.files);
+                let has_update = files.any(|file| file.update.is_some());
+                (!has_update).then(|| said(t("packsNoUpdates"))).flatten()
+            }
+            Self::Update(files) => said(match &files[..] {
+                [(_, file)] => t_with("packUpdated", &[("name", &title(file))]),
+                _ => t_count("packsUpdated", done.count, &[]),
+            }),
+            Self::Copy(targets) => said(match &targets[..] {
+                [target] => {
+                    let name: &str = &target.title;
+                    t_count("installedContentCopied", done.count, &[("name", name)])
+                }
+                _ => t_count("packsCopiedToGames", targets.len(), &[]),
+            }),
+            Self::Add { to, .. } => said(match &to[..] {
+                [to] => t_count("packsAdded", done.count, &[("name", &to.title)]),
+                _ => t_count("packsAddedToGames", to.len(), &[]),
+            }),
+            // One that was gone already.
+            Self::Delete(files) => said(t_count(
+                "installedContentDeletedCount",
+                count_files(files),
+                &[],
+            )),
+            Self::Switch { .. } | Self::Rule { .. } => None,
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::{
-        ops::Op as _,
-        pages::installed_content::model::{copy_targets, location_title},
-    };
     use quadrant_core::models::ModType;
-    use quadrant_host::QuadrantHostOptions;
+
+    use super::*;
+    use crate::{ops::Op as _, pages::installed_content::model::tests::known_as};
+
+    const PACKS: ModType = ModType::ResourcePack;
+
+    fn delete(location: &str, name: &str) -> Op {
+        Op::Delete(vec![SectionFiles::of(location, PACKS, &[name])])
+    }
+
+    fn copy() -> Op {
+        Op::Copy(vec![CopyTarget {
+            location: "prism:one".into(),
+            title: "One".into(),
+            groups: vec![SectionFiles::of("minecraft", PACKS, &["a.zip"])],
+        }])
+    }
 
     #[test]
-    fn an_op_waits_only_for_the_sections_it_touches() {
-        let packs = ModType::ResourcePack;
-        let delete = |location: &str, mod_type, name: &str| Op::Delete {
-            control: Control::Selection,
-            groups: vec![SectionFiles::of(location, mod_type, &[name])],
+    fn an_op_waits_for_what_is_done_in_its_games() {
+        assert!(delete("minecraft", "b.zip").waits_for(&copy()));
+        assert!(copy().waits_for(&delete("prism:one", "b.zip")));
+        assert!(!delete("prism:two", "b.zip").waits_for(&copy()));
+
+        let check = Op::Check(vec![SectionFiles::of("minecraft", PACKS, &["a.zip"])]);
+        assert!(check.waits_for(&check));
+        assert!(!delete("minecraft", "a.zip").waits_for(&check));
+
+        let section = SectionFiles::of("minecraft", PACKS, &[]).section;
+        let lock = |name| Op::Rule {
+            files: vec![(section.clone(), known_as(name, "A"))],
+            change: RuleChange::Lock(true),
         };
-        let copy = Op::Copy {
-            control: Control::Selection,
-            to: "prism:one".into(),
-            to_title: "One".into(),
-            groups: vec![SectionFiles::of("minecraft", packs, &["a.zip"])],
-        };
-        assert!(delete("minecraft", packs, "b.zip").waits_for(&copy));
-        assert!(delete("prism:one", packs, "b.zip").waits_for(&copy));
-        assert!(!delete("prism:two", packs, "b.zip").waits_for(&copy));
-        assert!(!delete("minecraft", ModType::ShaderPack, "s.zip").waits_for(&copy));
+        assert!(lock("a.zip").waits_for(&delete("minecraft", "a.zip")));
+        assert!(!lock("b.zip").waits_for(&delete("minecraft", "a.zip")));
     }
 
     #[test]
     fn done_texts_count_and_name() {
-        let one = Op::Delete {
-            control: Control::Selection,
-            groups: vec![SectionFiles::of(
-                "minecraft",
-                ModType::ShaderPack,
-                &["s.zip"],
-            )],
+        let says = |op: Op, done: Done| op.done_text(&done).map(|(_, text)| text.to_string());
+        let done = |count| Done {
+            count,
+            ..Done::default()
         };
-        assert_eq!(one.done_text(1), "Deleted s.zip");
-        let copy = Op::Copy {
-            control: Control::Selection,
-            to: "prism:one".into(),
-            to_title: "One".into(),
-            groups: Vec::new(),
+        assert_eq!(
+            says(copy(), done(2)).as_deref(),
+            Some("Copied 2 packs to One")
+        );
+        let section = SectionFiles::of("minecraft", PACKS, &[]).section;
+        let update = |name| (section.clone(), known_as(name, "Fancy"));
+        assert_eq!(
+            says(Op::Update(vec![update("a.zip")]), done(1)).as_deref(),
+            Some("Updated Fancy")
+        );
+        let partly = Done {
+            count: 1,
+            failed: vec![("Fancy".into(), Some("No internet.".into()))],
+            ..Done::default()
         };
-        assert_eq!(copy.done_text(2), "Copied 2 packs to One");
-    }
-
-    /// Copies and deletes through the host between a throwaway Minecraft
-    /// folder and a throwaway Prism Launcher instance.
-    #[test]
-    fn ops_copy_and_delete_packs() {
-        let temp = tempfile::tempdir().unwrap();
-        let mc = temp.path().join("mc");
-        let packs = mc.join("resourcepacks");
-        std::fs::create_dir_all(&packs).unwrap();
-        std::fs::write(packs.join("a.zip"), "a").unwrap();
-        std::fs::write(packs.join("b.zip"), "b").unwrap();
-        let prism = temp.path().join("prism");
-        let instance = prism.join("instances").join("survival");
-        std::fs::create_dir_all(instance.join("minecraft")).unwrap();
-        std::fs::write(
-            instance.join("instance.cfg"),
-            "[General]
-name=Survival
-",
-        )
-        .unwrap();
-        std::fs::write(
-            instance.join("mmc-pack.json"),
-            r#"{"formatVersion":1,"components":[{"uid":"net.minecraft","version":"1.21.1"}]}"#,
-        )
-        .unwrap();
-        let mut options = QuadrantHostOptions::new(temp.path().join("data"), "", "", "");
-        options.mc_folder = Some(mc.clone());
-        options.keyring_service_name = "quadrant-gpui-tests".into();
-        let host = QuadrantHost::new(options).unwrap();
-        // Never the real Prism Launcher folder.
-        host.set_config_value("prismLauncherFolder", prism.to_string_lossy().into())
-            .unwrap();
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        let run = |op: Op| runtime.block_on(op.perform(host.clone()));
-
-        let listed = host.get_installed_content(true).unwrap();
-        let ids: Vec<_> = listed.iter().map(|location| location.id.as_str()).collect();
-        assert_eq!(ids, ["minecraft", "prism:survival"]);
-        assert_eq!(location_title(&listed[1]), "Survival");
-
-        let selection = [SectionFiles::of(
-            "minecraft",
-            ModType::ResourcePack,
-            &["a.zip", "b.zip"],
-        )];
-        let target = copy_targets(&listed, &selection).remove(0);
-        assert_eq!(target.count(), 2);
-        let copied = run(Op::Copy {
-            control: Control::Selection,
-            to: target.location,
-            to_title: target.title,
-            groups: target.groups,
-        })
-        .unwrap();
-        assert_eq!(copied, 2);
-        assert!(instance.join("minecraft/resourcepacks/b.zip").is_file());
-        let listed = host.get_installed_content(true).unwrap();
-        assert_eq!(copy_targets(&listed, &selection)[0].count(), 0);
-
-        let deleted = run(Op::Delete {
-            control: Control::Selection,
-            groups: selection.to_vec(),
-        })
-        .unwrap();
-        assert_eq!(deleted, 2);
-        assert!(!packs.join("a.zip").exists());
-        assert!(instance.join("minecraft/resourcepacks/a.zip").is_file());
-        let again = run(Op::Delete {
-            control: Control::Selection,
-            groups: vec![SectionFiles::of(
-                "minecraft",
-                ModType::ResourcePack,
-                &["a.zip"],
-            )],
-        });
-        assert_eq!(again.unwrap(), 0, "deleting what is gone is a no-op");
+        let text = says(Op::Update(vec![update("a.zip"), update("b.zip")]), partly).unwrap();
+        assert!(
+            text.contains("Fancy") && text.contains("No internet."),
+            "{text}"
+        );
+        assert_eq!(
+            says(Op::Check(Vec::new()), done(0)).as_deref(),
+            Some("No updates found")
+        );
     }
 }

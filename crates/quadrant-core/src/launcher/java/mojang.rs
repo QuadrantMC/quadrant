@@ -350,7 +350,7 @@ mod tests {
             "lib/deep/java": {"type": "link", "target": "../../bin/java"},
         });
         mojang.offer("21.0.1", files.clone());
-        let first = mojang.install(JavaChoice::Automatic, 21).await.unwrap();
+        let first = mojang.install(JavaChoice::default(), 21).await.unwrap();
         assert_eq!((first.major, first.version.as_str()), (21, "21.0.1"));
         let folder = first.program.parent().unwrap().parent().unwrap();
         assert!(folder.join("empty").is_dir());
@@ -379,14 +379,14 @@ mod tests {
             then.status(503);
         });
         assert_eq!(
-            mojang.install(JavaChoice::Automatic, 21).await.unwrap(),
+            mojang.install(JavaChoice::default(), 21).await.unwrap(),
             first
         );
         // One that can is taken.
         mojang.forget_lists();
         mojang.file("/java", "program");
         mojang.offer("21.0.3", files);
-        let updated = mojang.install(JavaChoice::Automatic, 21).await.unwrap();
+        let updated = mojang.install(JavaChoice::default(), 21).await.unwrap();
         assert_eq!(updated.version, "21.0.3");
         assert!(first.program.is_file());
     }
@@ -406,7 +406,7 @@ mod tests {
             }
             files[name] = entry;
             mojang.offer("21.0.1", files);
-            let refused = mojang.install(JavaChoice::Automatic, 21).await.unwrap_err();
+            let refused = mojang.install(JavaChoice::default(), 21).await.unwrap_err();
             let refused = crate::error::user_facing(refused);
             assert_eq!(refused.to_string(), "errorBadResponse", "{name}");
         }

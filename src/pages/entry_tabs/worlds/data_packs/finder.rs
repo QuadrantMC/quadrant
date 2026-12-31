@@ -8,8 +8,8 @@ use gpui::{
     list, prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{
-    Icon, h_flex,
-    input::{InputEvent, InputState},
+    Icon, WindowExt as _, h_flex,
+    input::{Enter, InputEvent, InputState},
     scroll::ScrollableElement as _,
     v_flex,
 };
@@ -23,6 +23,7 @@ use super::{Act, DataPacks, Op};
 use crate::{
     assets::MdIcon,
     backend::Backend,
+    dialog::{self, Ask, Ready},
     i18n::{t, t_with},
     instances::Instances,
     loadable::Loadable,
@@ -75,8 +76,13 @@ impl Finder {
     pub fn open(packs: &Entity<DataPacks>, window: &mut Window, cx: &mut App) -> Entity<Self> {
         let finder = cx.new(|cx| Self::new(packs.clone(), window, cx));
         let shown = finder.clone();
-        let title = Some(t("searchDataPacks"));
-        ui::show_dialog(title, rems(40.), move |_, _| shown.clone(), window, cx);
+        Ask::reading(t("searchDataPacks")).of_launcher().open_form(
+            move |_, _| shown.clone(),
+            |_| Ready::Yes,
+            |dialog, window, cx| window.close_dialog_by_id(dialog, cx),
+            window,
+            cx,
+        );
         finder
     }
 
@@ -343,7 +349,7 @@ impl Render for Finder {
                 .child(self.list.probe(cx.entity_id()))
                 .vertical_scrollbar(&self.list.state)
                 .into_any_element(),
-            Loadable::Failed(error) => widgets::warning_box(error.clone()).into_any_element(),
+            Loadable::Failed(error) => widgets::failed_state(error).into_any_element(),
             _ => h_flex()
                 .size_full()
                 .justify_center()
@@ -360,16 +366,18 @@ impl Render for Finder {
             div()
                 .debug_selector(|| "missing-packs".into())
                 .flex_none()
-                .child(widgets::warning_note(t_with(
-                    "resultsMissingFrom",
-                    &sources,
-                )))
+                .child(widgets::note(t_with("resultsMissingFrom", &sources)))
         });
         // As high whatever is found, so nothing moves while one types.
-        let height = (window.viewport_size().height * 0.55).min(rems(28.) * window.rem_size());
+        let rem = window.rem_size();
+        let search = rems(3.25) * rem;
+        let height = (dialog::room(window) - search).min(rems(26.) * rem);
         v_flex()
             .gap_3()
-            .child(ui::search_field("data-pack-query", &self.input))
+            .child(
+                // Enter in it doesn't press Close.
+                ui::search_field("data-pack-query", &self.input).on_action(|_: &Enter, _, _| {}),
+            )
             .child(
                 v_flex()
                     .w_full()

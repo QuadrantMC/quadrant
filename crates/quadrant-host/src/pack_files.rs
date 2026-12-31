@@ -3,6 +3,8 @@
 
 use std::path::PathBuf;
 
+#[cfg(feature = "launcher")]
+use quadrant_core::events::LauncherAccess;
 use quadrant_core::{
     Result,
     error::ErrorCode,
@@ -47,10 +49,10 @@ impl QuadrantHost {
         free_pack_name(&self.get_minecraft_folder()?, wanted)
     }
 
-    /// Makes a modpack of a file and, while the launcher is shown, an instance
-    /// that plays it with `memory` in MB and gets its settings, resource packs
-    /// and shaders. It is all of it or nothing, also when the future is
-    /// dropped.
+    /// Makes a modpack of a file and, while the launcher is shown and doesn't
+    /// wait for a Quadrant ID, an instance that plays it with `memory` in MB and
+    /// gets its settings, resource packs and shaders. It is all of it or
+    /// nothing, also when the future is dropped.
     pub async fn import_modpack(
         &self,
         import: PackImport,
@@ -77,7 +79,7 @@ impl QuadrantHost {
         #[cfg(feature = "launcher")]
         {
             let launcher = self.launcher().clone();
-            let prepared = if launcher.is_shown() {
+            let prepared = if launcher.access() == LauncherAccess::Shown {
                 launcher.prepare_for(&import, memory)?
             } else {
                 None

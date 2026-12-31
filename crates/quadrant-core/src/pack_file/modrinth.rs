@@ -121,6 +121,7 @@ pub(super) fn read(index: Index, path: PathBuf) -> Result<PackFile> {
             .map_or(ModLoader::Unknown, |(loader, _)| *loader),
         loader_version: loader.map(|(_, version)| version),
         memory: None,
+        unlisted: 0,
         files: PackFiles::Modrinth(files),
         overrides: vec!["overrides/".to_string(), "client-overrides/".to_string()],
         path,

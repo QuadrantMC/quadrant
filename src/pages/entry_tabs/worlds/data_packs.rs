@@ -37,10 +37,10 @@ use crate::{
         mod_grid::HintedList,
         mod_ui::{mod_icon, source_label},
         pack_ui::muted,
+        recently_deleted,
     },
     prefs::Prefs,
     theme::Tone,
-    undo::PutBack,
     web::open_external,
     widgets::{self, Round},
 };
@@ -107,8 +107,8 @@ impl DataPacks {
             }
         })
         .detach();
-        let undone = InFlight::<PutBack>::global(cx);
-        cx.subscribe(&undone, |this, _, _: &Ended<PutBack>, cx| {
+        let undone = InFlight::<recently_deleted::Op>::global(cx);
+        cx.subscribe(&undone, |this, _, _: &Ended<recently_deleted::Op>, cx| {
             this.revalidate(cx)
         })
         .detach();
@@ -273,9 +273,7 @@ impl DataPacks {
                 }
                 muted(SharedString::from(note)).w_full().pt_2()
             }
-            (_, Loadable::Failed(error)) => {
-                div().w_full().child(widgets::warning_box(error.clone()))
-            }
+            (_, Loadable::Failed(error)) => widgets::note(error.clone()).py_3(),
             _ => h_flex()
                 .w_full()
                 .py_8()
@@ -538,12 +536,14 @@ impl DataPacks {
                 ))
                 .separator()
             })
-            .item(
-                ui::danger_entry("data-pack-delete", "delete", move |_, cx| {
+            .item(ui::danger_entry_unless(
+                busy,
+                "data-pack-delete",
+                "delete",
+                move |_, cx| {
                     InFlight::start(delete.clone(), cx);
-                })
-                .disabled(busy),
-            )
+                },
+            ))
         })
     }
 

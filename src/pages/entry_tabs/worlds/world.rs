@@ -107,7 +107,7 @@ pub(super) fn play_into(
     .debug_selector(move || selector)
     .loading(starts)
     .map(widgets::disabled_when(!can_play && !starts))
-    .on_click(move |_, window, cx| play::start(id.clone(), how.clone(), window, cx))
+    .on_click(move |_, window, cx| play::play_with(id.clone(), how.clone(), window, cx))
 }
 
 /// The wide picture of a world.
@@ -183,7 +183,7 @@ impl Worlds {
         });
         div()
             .w_full()
-            .child(ui::head(t("tabWorlds"), [import]))
+            .child(ui::head(t("worlds"), [import]))
             .children(runs)
     }
 
@@ -278,10 +278,12 @@ impl Worlds {
                 act(open_folder),
             ))
             .separator()
-            .item(
-                ui::danger_entry("world-delete", "deleteEllipsis", act(dialogs::delete_world))
-                    .disabled(busy),
-            )
+            .item(ui::danger_entry_unless(
+                busy,
+                "world-delete",
+                "deleteEllipsis",
+                act(dialogs::delete_world),
+            ))
         });
         ui::row(format!("world-{folder}"))
             .child(picture(&world, &self.pictures, cx))

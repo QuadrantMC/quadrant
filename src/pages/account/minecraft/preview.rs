@@ -13,7 +13,7 @@ use quadrant_core::account::minecraft::{
 use quadrant_host::minecraft::{ConnectedAccount, Wardrobe};
 
 use super::{
-    Accounts, Connecting, HEAD_SCALE, MinecraftSection, Problem, Shown,
+    Accounts, Connecting, HEAD_SCALE, MinecraftSection, Problem, SeenAt, Shown,
     dialogs::{self, Reason, Whose},
     op,
     picture::Picture,
@@ -102,8 +102,13 @@ impl MinecraftSection {
         if matches!(preview, Preview::NoXboxAccount)
             && let Some((text, remedy)) = op::lasting(&MinecraftError::NoXboxAccount)
         {
-            self.problems
-                .insert(id(1), Problem::new(text, Some(remedy)));
+            let seen_at = SeenAt::default();
+            let problem = Problem {
+                text,
+                remedy,
+                seen_at,
+            };
+            self.problems.insert(id(1), problem);
         }
         cx.notify();
     }

@@ -532,6 +532,7 @@ pub mod tests {
             mod_loader: loader,
             mods: Vec::new(),
             unknown_mods: false,
+            unlisted: Vec::new(),
             is_applied: false,
             last_synced: 0,
             modpack_id: None,

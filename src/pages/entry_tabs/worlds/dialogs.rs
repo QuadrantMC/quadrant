@@ -1,8 +1,8 @@
 //! What is asked before something is done to a world or a server.
 
 use gpui::{
-    App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, SharedString,
-    Styled as _, Window, div, prelude::FluentBuilder as _, rems,
+    App, AppContext as _, Context, Div, Entity, IntoElement, ParentElement as _, Render,
+    SharedString, Styled as _, Window, div, rems,
 };
 use gpui_component::{WindowExt as _, input::InputState, v_flex};
 use quadrant_core::launcher::{
@@ -18,8 +18,10 @@ use crate::{
     instances::Instances,
     loadable::Loadable,
     ops::InFlight,
-    pages::{entry_tabs::ui, pack_ui::muted},
-    theme,
+    pages::{
+        entry_tabs::ui,
+        pack_ui::{field, muted},
+    },
     widgets::{self, Choice, Picker},
 };
 
@@ -117,11 +119,7 @@ pub fn describe_server(
             let typed = read(&address, cx);
             let wrong = servers::check_address(&typed).err();
             let wrong = wrong.filter(|_| !typed.is_empty()).map(describe);
-            let problem = div()
-                .min_h(rems(1.25))
-                .text_sm()
-                .text_color(theme::palette().text_danger)
-                .children(wrong);
+            let problem = div().min_h(rems(1.25)).children(wrong.map(widgets::note));
             v_flex()
                 .gap_4()
                 .child(ui::text_field("server-name", t("serverName"), &name))
@@ -164,7 +162,9 @@ pub fn copy_world(
     let title = t_with("copyWorldTitle", &[("name", &world.name)]);
     let form = cx.new(|cx| CopyForm::new(of, world.clone(), window, cx));
     let (shown, asked, confirmed) = (form.clone(), form.clone(), form.clone());
-    Ask::new(title, t("copyWorld")).of_launcher().open_form(
+    let noted = form.clone();
+    let ask = Ask::new(title, t("copyWorld")).of_launcher();
+    ask.notes(move |cx| noted.read(cx).notes(cx)).open_form(
         move |_, _| shown.clone(),
         move |cx| match asked.read(cx).act(cx) {
             Some(_) => Ready::Yes,
@@ -185,6 +185,7 @@ pub fn copy_world(
 /// Where a world is copied to and how the copy is called, with what it would
 /// lose there.
 pub struct CopyForm {
+    instances: Entity<Instances>,
     of: String,
     world: World,
     to: String,
@@ -222,6 +223,7 @@ impl CopyForm {
         };
         let name = copy_name(&world.name);
         Self {
+            instances,
             target: Picker::searchable(choices, &of, pick, window, cx),
             name: cx.new(|cx| InputState::new(window, cx).default_value(name)),
             to: of.clone(),
@@ -272,6 +274,20 @@ impl CopyForm {
         });
     }
 
+    fn notes(&self, cx: &App) -> Vec<Div> {
+        let there = self.instances.read(cx).get(&self.to);
+        let there = there.map_or("", |info| &info.instance.name);
+        let warnings = match &self.fit {
+            Loadable::Ready(fit) => warnings(fit, there),
+            // The copy can be made all the same.
+            Loadable::Failed(error) => vec![error.clone()],
+            Loadable::Idle | Loadable::Loading => Vec::new(),
+        };
+        // They hold names, which can look like the end of a sentence.
+        let warnings = warnings.into_iter();
+        warnings.map(widgets::note_of_names).collect()
+    }
+
     fn act(&self, cx: &App) -> Option<Act> {
         Some(Act::Copy {
             world: self.world.folder.clone(),
@@ -315,34 +331,15 @@ pub fn warnings(fit: &WorldFit, there: &str) -> Vec<SharedString> {
 }
 
 impl Render for CopyForm {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let instances = Instances::global(cx);
-        let there = instances.read(cx).get(&self.to);
-        let there = there.map_or("", |info| &info.instance.name);
-        let warnings = match &self.fit {
-            Loadable::Ready(fit) => warnings(fit, there),
-            // The copy can be made all the same.
-            Loadable::Failed(error) => vec![error.clone()],
-            Loadable::Idle | Loadable::Loading => Vec::new(),
-        };
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let stays = match &self.fit {
             Loadable::Loading => t("copyWorldChecking"),
             _ => t("copyWorldStays"),
         };
         v_flex()
             .gap_4()
-            .child(ui::labelled(
-                t("copyWorldTo"),
-                self.target.field().max_w_full(),
-            ))
+            .child(field(t("copyWorldTo"), self.target.field().max_w_full()))
             .child(ui::text_field("copy-name", t("name"), &self.name))
-            // The dialog doesn't move under the pointer when this is there.
-            .child(
-                v_flex()
-                    .gap_2()
-                    .when(self.to != self.of, |this| this.min_h(rems(7.)))
-                    .children(warnings.into_iter().map(widgets::warning_note))
-                    .child(muted(stays)),
-            )
+            .child(muted(stays))
     }
 }

@@ -73,7 +73,7 @@ impl Render for Frame {
                     .text_xl()
                     .font_weight(FontWeight::EXTRA_BOLD),
             );
-        let tabs = ["tabWorlds", "tabScreenshots", "tabLog"];
+        let tabs = ["worlds", "tabScreenshots", "tabLog"];
         h_flex()
             .size_full()
             .text_color(p.text)
@@ -298,7 +298,7 @@ pub async fn worlds(stage: &Stage, camera: &Camera) -> Result<()> {
             tab
         }
     };
-    in_frame(stage, "Alpha Pack", "tabWorlds", build, async |tab| {
+    in_frame(stage, "Alpha Pack", "worlds", build, async |tab| {
         let base = stage.update(|_, cx| Prefs::global(cx).clone())?;
         worlds_in(stage, camera, &tab, &other, "").await?;
         stage.resize(SMALLEST)?;
@@ -312,13 +312,13 @@ pub async fn worlds(stage: &Stage, camera: &Camera) -> Result<()> {
     .await?;
     let build = |window: &mut Window, cx: &mut Context<Worlds>| Worlds::new(other, window, cx);
     let name = "Skyblock with friends";
-    in_frame(stage, name, "tabWorlds", build, async |_| {
+    in_frame(stage, name, "worlds", build, async |_| {
         camera.take(stage, "worlds-empty.png").await
     })
     .await?;
     let build =
         |window: &mut Window, cx: &mut Context<Worlds>| Worlds::new("missing".into(), window, cx);
-    in_frame(stage, "Alpha Pack", "tabWorlds", build, async |_| {
+    in_frame(stage, "Alpha Pack", "worlds", build, async |_| {
         camera.take(stage, "worlds-failed.png").await
     })
     .await?;

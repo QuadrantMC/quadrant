@@ -220,13 +220,15 @@ impl Worlds {
                 .disabled(busy || index + 1 == count),
             )
             .separator()
-            .item(
-                ui::danger_entry("server-remove", "removeEllipsis", move |window, cx| {
+            .item(ui::danger_entry_unless(
+                busy,
+                "server-remove",
+                "removeEllipsis",
+                move |window, cx| {
                     let (id, server, row) = removed.clone();
                     dialogs::remove_server(id, &server, row, window, cx);
-                })
-                .disabled(busy),
-            )
+                },
+            ))
         });
         ui::row(format!("server-{index}"))
             .child(picture)

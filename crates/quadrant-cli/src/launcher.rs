@@ -120,9 +120,13 @@ mod tests {
 
     /// A data folder in which the server just said that the account has these.
     fn told(dir: &Path, features: &[&str]) {
+        told_of("accountFeatures", dir, features);
+    }
+
+    fn told_of(whose: &str, dir: &Path, features: &[&str]) {
         let now = chrono::Utc::now().timestamp_millis();
         let answer = serde_json::json!({ "login": null, "features": features, "at": now });
-        let config = serde_json::json!({ "accountFeatures": answer }).to_string();
+        let config = serde_json::json!({ whose: answer }).to_string();
         std::fs::create_dir_all(dir).unwrap();
         std::fs::write(dir.join("config.json"), config).unwrap();
     }
@@ -288,5 +292,28 @@ mod tests {
         let shown = Ctx::in_dir(dir.path());
         let [list, ..] = commands();
         assert!(dispatch(list, &shown).await.is_ok());
+    }
+
+    /// Everybody has the launcher then, and nobody is signed in.
+    #[tokio::test]
+    async fn without_a_quadrant_id_a_new_instance_is_refused_and_the_rest_works() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        told_of("featuresOfAll", &data, &["launcher"]);
+        assert!(names_them(&answer(&data, "--help").unwrap()));
+        let ctx = Ctx::showing(&[], dir.path());
+        let run = async |words: &str| {
+            let words = ["quadrantmc"].into_iter().chain(words.split_whitespace());
+            let command = <Cli as clap::Parser>::try_parse_from(words)
+                .unwrap()
+                .command;
+            dispatch(command, &ctx).await
+        };
+        run("instance list").await.unwrap();
+        let refusal = run("instance create Isles --minecraft 1.21.1").await;
+        assert_eq!(
+            crate::i18n::describe(refusal.err().unwrap()),
+            "This needs a Quadrant ID. Sign in first."
+        );
     }
 }

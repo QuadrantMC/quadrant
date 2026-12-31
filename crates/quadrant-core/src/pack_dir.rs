@@ -25,6 +25,9 @@ pub(crate) const MANIFEST: &str = "modConfigV2.json";
 /// The manifest of packs last saved before `modConfigV2.json`.
 pub(crate) const LEGACY_MANIFEST: &str = "modConfig.json";
 pub(crate) const SYNC_INFO: &str = "quadrantSync.json";
+/// What the folder of a pack that is being imported is called at first, which
+/// is no pack yet.
+pub(crate) const IMPORTING: &str = ".quadrant-import-";
 
 /// Whether `name` is of a file that only Quadrant writes in a pack's folder, or
 /// of a hidden one, so none that an archive may bring.
@@ -71,6 +74,15 @@ pub(crate) fn validate_new_modpack_name(name: &str) -> Result<()> {
         return Err(anyhow::Error::from(ErrorCode::InvalidModpackName));
     }
     Ok(())
+}
+
+/// The manifest `raw` of the pack `modpack`, by the name it has in there.
+pub(crate) fn parse_manifest(raw: &[u8], modpack: &str) -> Result<InstalledModpack> {
+    let manifest = serde_json::from_slice(raw).map_err(|error| UnreadableManifest {
+        modpack: modpack.to_string(),
+        reason: error.to_string(),
+    })?;
+    Ok(manifest)
 }
 
 /// `typed` without the characters a pack's name can't have.
@@ -128,6 +140,7 @@ impl PackDir {
                 continue;
             }
             match entry.file_name().into_string() {
+                Ok(name) if name.starts_with(IMPORTING) => {}
                 Ok(name) => packs.push(Self::at(mc_folder, &name)),
                 Err(name) => log::warn!("Skipping the modpack folder {name:?}: not Unicode"),
             }
@@ -154,11 +167,7 @@ impl PackDir {
         for file in [MANIFEST, LEGACY_MANIFEST] {
             match std::fs::read(folder.join(file)) {
                 Ok(raw) => {
-                    let mut manifest: InstalledModpack =
-                        serde_json::from_slice(&raw).map_err(|error| UnreadableManifest {
-                            modpack: self.name.clone(),
-                            reason: error.to_string(),
-                        })?;
+                    let mut manifest = parse_manifest(&raw, &self.name)?;
                     manifest.name.clone_from(&self.name);
                     return Ok(Some(manifest));
                 }

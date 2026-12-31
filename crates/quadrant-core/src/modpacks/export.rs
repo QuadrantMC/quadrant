@@ -3,6 +3,7 @@
 use crate::{
     Result,
     events::{HostEvent, Progress},
+    give_up::GiveUp,
     on_off::{entry_file, read_name},
     pack_dir::{LEGACY_MANIFEST, MANIFEST, PackDir, SYNC_INFO, validate_modpack_name},
     ports::EventSink,
@@ -18,12 +19,14 @@ use zip::write::{ExtendedFileOptions, FileOptions};
 /// `with_off` keeps the files that are turned off, still off. Without it the
 /// archive doesn't have them, and its manifest doesn't list them.
 ///
-/// Progress is emitted through [`HostEvent::ExportProgress`].
+/// Progress is emitted through [`HostEvent::ExportProgress`]. Given up, it
+/// leaves nothing, and an archive that was there stays.
 pub fn export_modpack_to(
     mc_folder: &Path,
     modpack: &str,
     destination: &Path,
     with_off: bool,
+    give_up: &GiveUp,
     event_sink: &impl EventSink,
 ) -> Result<()> {
     validate_modpack_name(modpack)?;
@@ -65,9 +68,10 @@ pub fn export_modpack_to(
         .to_string();
     let partial_destination = destination.with_file_name(format!("{file_name}.part"));
     event_sink.publish(HostEvent::ExportProgress(Progress::START));
-    let result = write_export_archive(&files, &partial_destination, event_sink).and_then(|()| {
-        std::fs::rename(&partial_destination, destination).map_err(anyhow::Error::from)
-    });
+    let result =
+        write_export_archive(&files, &partial_destination, give_up, event_sink).and_then(|()| {
+            std::fs::rename(&partial_destination, destination).map_err(anyhow::Error::from)
+        });
     if result.is_err() {
         let _ = std::fs::remove_file(&partial_destination);
         return result;
@@ -81,8 +85,8 @@ pub fn export_modpack_to(
 /// What an archive meant for other people leaves out: the sync link to this
 /// user's cloud pack, and hidden files, which are the leftovers of an
 /// interrupted atomic write (`.modConfigV2.json.<pid>.<n>.tmp`) or of the OS.
-fn is_exported_file(name: &str) -> bool {
-    name != SYNC_INFO && !name.starts_with('.')
+pub(crate) fn is_exported_file(name: &str) -> bool {
+    !name.eq_ignore_ascii_case(SYNC_INFO) && !name.starts_with('.')
 }
 
 /// The pack's manifest without the mods that are off, if it lists any. One
@@ -108,6 +112,7 @@ enum Contents {
 fn write_export_archive(
     files: &[(String, Contents)],
     archive_path: &Path,
+    give_up: &GiveUp,
     event_sink: &impl EventSink,
 ) -> Result<()> {
     let mut zip = zip::ZipWriter::new(std::fs::File::create(archive_path)?);
@@ -131,6 +136,7 @@ fn write_export_archive(
         } else {
             compressed.clone()
         };
+        give_up.check()?;
         zip.start_file(name.as_str(), options)?;
         match contents {
             Contents::File(path) => {
@@ -145,6 +151,7 @@ fn write_export_archive(
         )));
     }
 
+    give_up.check()?;
     zip.finish()?;
     Ok(())
 }
@@ -172,7 +179,15 @@ mod tests {
 
         let destination = mc_folder.join("alpha.quadrantExport.zip");
         let events = CollectingEvents::default();
-        export_modpack_to(&mc_folder, "alpha", &destination, false, &events).unwrap();
+        export_modpack_to(
+            &mc_folder,
+            "alpha",
+            &destination,
+            false,
+            &GiveUp::default(),
+            &events,
+        )
+        .unwrap();
 
         let file = std::fs::File::open(destination).unwrap();
         let mut archive = zip::ZipArchive::new(file).unwrap();
@@ -215,6 +230,7 @@ mod tests {
             "alpha",
             &destination,
             true,
+            &GiveUp::default(),
             &CollectingEvents::default(),
         )
         .unwrap();
@@ -240,12 +256,27 @@ mod tests {
                 "alpha",
                 &missing_parent,
                 false,
+                &GiveUp::default(),
                 &CollectingEvents::default(),
             )
             .is_err()
         );
         assert!(!missing_parent.exists());
         assert!(!mc_folder.join("missing").exists());
+    }
+
+    #[test]
+    fn an_export_that_is_given_up_keeps_the_archive_from_before() {
+        let (_dir, mc_folder) = setup_mc_folder();
+        create_modpack(&mc_folder, "alpha", "1.20.1", ModLoader::Fabric).unwrap();
+        let destination = mc_folder.join("alpha.zip");
+        std::fs::write(&destination, "before").unwrap();
+        let give_up = GiveUp::default();
+        give_up.now();
+        let events = CollectingEvents::default();
+        export_modpack_to(&mc_folder, "alpha", &destination, true, &give_up, &events).unwrap_err();
+        assert_eq!(std::fs::read(&destination).unwrap(), b"before");
+        assert!(!mc_folder.join("alpha.zip.part").exists());
     }
 
     #[test]
@@ -264,7 +295,15 @@ mod tests {
         let destination = mc_folder.join("alpha.zip");
         let exported = |with_off| {
             let events = CollectingEvents::default();
-            export_modpack_to(&mc_folder, "alpha", &destination, with_off, &events).unwrap();
+            export_modpack_to(
+                &mc_folder,
+                "alpha",
+                &destination,
+                with_off,
+                &GiveUp::default(),
+                &events,
+            )
+            .unwrap();
             let mut archive =
                 zip::ZipArchive::new(std::fs::File::open(&destination).unwrap()).unwrap();
             let names: Vec<_> = (0..archive.len())

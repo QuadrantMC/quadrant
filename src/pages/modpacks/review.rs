@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 
 use gpui::{
-    ElementId, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    Div, ElementId, FontWeight, InteractiveElement as _, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, rems,
 };
 use gpui_component::v_flex;
@@ -14,7 +14,7 @@ use quadrant_core::{
     modpacks::review::review_incoming_mods,
 };
 
-use crate::{i18n::t, theme};
+use crate::{i18n::t, theme, widgets};
 
 /// A mod a warning names, and the host its file downloads from (empty when
 /// the link doesn't parse).
@@ -77,58 +77,43 @@ fn line(mod_: &Reviewed, with_host: bool) -> SharedString {
     }
 }
 
-/// The warnings `review` earns, each with the mods it names in a list that
-/// scrolls past ten lines. `id` tells the lists of one screen apart.
-pub fn warnings(id: &str, review: &Review) -> impl IntoElement + use<> {
-    let section = |which: &str, title: SharedString, mods: &[Reviewed], with_host: bool| {
+/// The warnings `review` earns, each with the mods it names under it, which
+/// scroll where there are many. `id` tells those of one screen apart.
+pub fn warnings(id: &str, review: &Review) -> Vec<Div> {
+    let warning = |which: &str, text: SharedString, mods: &[Reviewed], with_host: bool| {
         (!mods.is_empty()).then(|| {
-            let p = theme::palette();
-            v_flex()
-                .w_full()
-                .p_3()
-                .rounded(theme::radius_card())
-                .border_1()
-                .border_color(p.warning_border)
-                .bg(p.warning_fill)
-                .text_color(p.warning_text)
-                .text_sm()
-                .child(div().font_weight(FontWeight::BOLD).child(title))
-                .child(
-                    v_flex()
-                        .id(ElementId::Name(format!("{id}-{which}").into()))
-                        .mt_1()
-                        .pl_4()
-                        .max_h(rems(10.))
-                        .overflow_y_scroll()
-                        .children(
-                            mods.iter()
-                                .map(|mod_| div().child(format!("• {}", line(mod_, with_host)))),
-                        ),
-                )
+            let names: Vec<_> = mods.iter().map(|mod_| line(mod_, with_host)).collect();
+            v_flex().w_full().child(widgets::note(text)).child(
+                div()
+                    .id(ElementId::Name(format!("{id}-{which}").into()))
+                    // Under the text beside the icon.
+                    .pl(rems(1.625))
+                    .max_h(rems(8.))
+                    .overflow_y_scroll()
+                    .text_left()
+                    .text_sm()
+                    .font_weight(FontWeight::NORMAL)
+                    .text_color(theme::palette().text_muted)
+                    .child(names.join(", ")),
+            )
         })
     };
-    v_flex()
-        .w_full()
-        .gap_3()
-        .text_left()
-        .children(section(
+    let warnings = [
+        warning(
             "unverified",
             t("reviewUnverifiedWarning"),
             &review.unverified,
             false,
-        ))
-        .children(section(
-            "online",
-            t("reviewOnlineWarning"),
-            &review.online,
-            true,
-        ))
-        .children(section(
+        ),
+        warning("online", t("reviewOnlineWarning"), &review.online, true),
+        warning(
             "uploaded",
             t("reviewUploadedWarning"),
             &review.uploaded,
             false,
-        ))
+        ),
+    ];
+    warnings.into_iter().flatten().collect()
 }
 
 #[cfg(test)]

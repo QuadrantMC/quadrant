@@ -1,15 +1,13 @@
 //! What the tabs are drawn with.
 
-use std::{cell::Cell, path::PathBuf, rc::Rc};
+use std::path::PathBuf;
 
 use gpui::{
-    App, Div, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Rems,
-    SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, px, rems,
+    App, Div, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 use gpui_component::{
-    Icon, WindowExt as _,
-    dialog::DialogId,
-    h_flex,
+    Icon, h_flex,
     input::{Input, InputState},
     menu::PopupMenuItem,
     v_flex,
@@ -21,13 +19,12 @@ use crate::{
     backend::Backend,
     i18n::t,
     instances::{self, Instances},
-    launcher,
     ops::InFlight,
-    pages::pack_ui::muted,
+    pages::pack_ui::{field, muted},
     theme, widgets,
 };
 
-pub use crate::pages::modpacks::menu::{button as menu_button, danger_entry};
+pub use crate::pages::modpacks::menu::{button as menu_button, danger_entry_unless};
 
 /// How long a name may be, as the host has it for worlds.
 pub const MAX_NAME: usize = 100;
@@ -158,10 +155,10 @@ pub fn text_field(name: &'static str, label: SharedString, state: &Entity<InputS
         .appearance(false)
         .h_10()
         .rounded(theme::radius_pill());
-    let field = div()
+    let input = div()
         .debug_selector(move || name.into())
         .child(theme::field(input));
-    labelled(label, field)
+    field(label, input)
 }
 
 /// A field to search in, called `name` in the tests.
@@ -178,15 +175,6 @@ pub fn search_field(name: &'static str, state: &Entity<InputState>) -> Div {
     div()
         .debug_selector(move || name.into())
         .child(theme::field(input))
-}
-
-/// `control` under its bold label.
-pub fn labelled(label: SharedString, control: impl IntoElement) -> Div {
-    v_flex()
-        .min_w_0()
-        .gap_2()
-        .child(div().font_weight(FontWeight::BOLD).child(label))
-        .child(control)
 }
 
 /// Opens what `find` makes of the game's folder.
@@ -208,47 +196,4 @@ pub fn open_folder(
         });
     })
     .detach();
-}
-
-/// Opens a dialog that asks nothing, only to look at or pick from its `body`,
-/// at most `width` wide. Like all about the launcher it closes when that is
-/// hidden.
-pub fn show_dialog<B: IntoElement>(
-    title: Option<SharedString>,
-    width: Rems,
-    body: impl Fn(&mut Window, &mut App) -> B + 'static,
-    window: &mut Window,
-    cx: &mut App,
-) -> DialogId {
-    let id = Rc::new(Cell::new(None));
-    let end = {
-        let id = id.clone();
-        launcher::on_hidden(window, cx, move |window, cx| {
-            if let Some(id) = id.take() {
-                window.close_dialog_by_id(id, cx);
-            }
-        })
-    };
-    let opened = window.open_dialog(cx, move |dialog, window, cx| {
-        // Lives as long as the dialog.
-        let _ = &end;
-        let rem = window.rem_size();
-        let room = window.viewport_size().width - rems(2.) * rem;
-        dialog
-            .bg(theme::palette().surface)
-            .border_0()
-            .p_6()
-            // One without a title has its own.
-            .close_button(title.is_some())
-            .w((width * rem).min(room.max(px(0.))))
-            .when_some(title.clone(), |this, title| {
-                let title = widgets::heading(title).text_xl();
-                this.title(title.font_weight(FontWeight::BLACK))
-            })
-            .child(body(window, cx))
-            // Enter presses what has the focus and closes nothing.
-            .on_ok(|_, _, _| false)
-    });
-    id.set(Some(opened));
-    opened
 }

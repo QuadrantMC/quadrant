@@ -71,7 +71,7 @@ impl ModType {
 }
 
 /// Source provider for a mod or downloadable file.
-#[derive(Serialize, Deserialize, Debug, Clone, Eq, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Clone, Eq, PartialEq, Hash)]
 pub enum ModSource {
     #[serde(rename = "ModSource.curseForge")]
     CurseForge,
