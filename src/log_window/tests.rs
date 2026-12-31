@@ -12,7 +12,7 @@ use crate::{
     app::QuadrantApp,
     backend::Backend,
     events,
-    i18n::Locale,
+    i18n::{Locale, tests::in_locale},
     ops::InFlight,
     route::Route,
     snackbar::SnackbarKind,
@@ -192,12 +192,15 @@ fn the_window_goes_with_its_game(cx: &mut TestAppContext) {
     wait_for(&mut desk.main, "the new name", |cx| {
         title(cx) == "Isles · Log"
     });
-    let old = desk.main.update(|_, cx| Prefs::global(cx).chosen_locale);
-    desk.main
-        .update(|_, cx| Prefs::set_locale(Some(Locale::Turkish), cx));
-    desk.main.run_until_parked();
-    assert_eq!(title(&mut desk.main), "Isles · Günlük");
-    desk.main.update(|_, cx| Prefs::set_locale(old, cx));
+    // Choosing the language would change it in every other test too.
+    in_locale(Locale::Turkish, || {
+        desk.main.update(|_, cx| {
+            let prefs = Prefs::global(cx).clone();
+            cx.set_global(prefs);
+        });
+        desk.main.run_until_parked();
+        assert_eq!(title(&mut desk.main), "Isles · Günlük");
+    });
 
     let op = crate::instances::Op::Delete(ID.to_string());
     desk.main.update(|_, cx| InFlight::start(op, cx));
