@@ -326,3 +326,19 @@ async fn a_game_goes_straight_into_what_it_is_told_once() {
     games.end().await;
     assert!(!printed(&games.launcher).contains("--server"));
 }
+
+#[tokio::test]
+async fn an_instance_that_gets_no_modpack_is_not_there_at_all() {
+    let both = TwoInstances::new();
+    let new = NewInstance {
+        name: "c".to_string(),
+        minecraft_version: "1.21.1".to_string(),
+        loader: None,
+        options: InstanceOptions::default(),
+    };
+    let launcher = both.host.launcher();
+    let made = launcher.create_with_modpack(new, "gone", false).await;
+    assert!(made.is_err());
+    assert_eq!(launcher.list().unwrap().instances.len(), 2);
+    assert!(both.host.recently_deleted().await.unwrap().is_empty());
+}

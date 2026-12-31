@@ -225,15 +225,11 @@ impl ops::Op for Op {
                 Err(error) => return Err(error.into()),
             },
             Self::Create { new, modpack } => {
-                let id = launcher.create(*new)?.id().to_string();
-                if let Some(pack) = modpack
-                    && let Err(error) = launcher.apply_modpack(&id, &pack, false).await
-                {
-                    // Without the modpack it is not what was asked for.
-                    launcher.delete(&id).await?;
-                    return Err(error);
-                }
-                return Ok(Outcome::Made(id));
+                let made = match modpack {
+                    Some(pack) => launcher.create_with_modpack(*new, &pack, false).await?,
+                    None => launcher.create(*new)?,
+                };
+                return Ok(Outcome::Made(made.id().to_string()));
             }
             Self::Edit { id, change } => {
                 launcher.edit(&id, |instance| match change {

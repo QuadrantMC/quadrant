@@ -347,22 +347,20 @@ async fn create(args: CreateArgs, ctx: &Ctx) -> Result<Report> {
         (Some(_), _) => "-".to_string(),
         (None, wanted) => minecraft_version(launcher, wanted.as_deref()).await?,
     };
-    let instance = launcher.create(NewInstance {
+    let new = NewInstance {
         name: args.name,
         minecraft_version,
         loader: args.loader.new_loader()?,
         options,
-    })?;
+    };
     let take_game = args.for_modpack.is_some();
-    if let Some(modpack) = args.for_modpack.or(args.modpack) {
-        let applied = launcher
-            .apply_modpack(instance.id(), &modpack, take_game)
-            .await;
-        if let Err(error) = applied {
-            launcher.delete(instance.id()).await?;
-            return Err(error);
+    let instance = match args.for_modpack.or(args.modpack) {
+        Some(modpack) => {
+            let made = launcher.create_with_modpack(new, &modpack, take_game);
+            made.await?
         }
-    }
+        None => launcher.create(new)?,
+    };
     shown(launcher, instance.id())
 }
 

@@ -396,6 +396,24 @@ impl Launcher {
         self.new_for_modpack(modpack)
     }
 
+    /// Makes an instance that plays the modpack, as [`Self::apply_modpack`]
+    /// has it, or none when that fails.
+    pub async fn create_with_modpack(
+        &self,
+        new: NewInstance,
+        modpack: &str,
+        take_game: bool,
+    ) -> Result<Instance> {
+        let instance = self.create(new)?;
+        let applied = self.apply_modpack(instance.id(), modpack, take_game);
+        if let Err(error) = applied.await {
+            // Without the modpack it is not what anybody asked for.
+            self.inner.instances.erase(instance.id())?;
+            return Err(error);
+        }
+        Ok(instance)
+    }
+
     /// Makes an instance of the modpack's name for its game, and gives it the
     /// modpack.
     pub fn new_for_modpack(&self, modpack: &str) -> Result<Instance> {
@@ -410,7 +428,6 @@ impl Launcher {
         })?;
         let applied = instances.apply_modpack(instance.id(), &mc_folder, modpack);
         if let Err(error) = applied {
-            // Without the modpack it is not what anybody asked for.
             instances.erase(instance.id())?;
             return Err(error);
         }
