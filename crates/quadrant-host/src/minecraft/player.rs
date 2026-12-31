@@ -98,21 +98,17 @@ impl Minecraft {
         if who.offline {
             return self.offline_player(who.account).await;
         }
-        let sign_in = self.kept.sign_in();
         let chosen = self.choose(who.account).await?;
         let error = match self.session_of(chosen.id, who.account).await {
             Ok(session) => return Ok(Player::Online(session)),
             Err(error) => error,
         };
-        match &error {
-            MinecraftError::Failed(reason) if is_unreachable(reason) => {
-                let mut players = self.kept.players().into_iter();
-                if let Some(proven) = players.find(|proven| proven.id == chosen.id) {
-                    log::warn!("Playing offline: {error}");
-                    return Ok(Player::Offline(proven.profile));
-                }
+        if matches!(&error, MinecraftError::Failed(reason) if is_unreachable(reason)) {
+            let mut players = self.kept.players().into_iter();
+            if let Some(proven) = players.find(|proven| proven.id == chosen.id) {
+                log::warn!("Playing offline: {error}");
+                return Ok(Player::Offline(proven.profile));
             }
-            _ => self.forget_refused(sign_in, chosen.id, &error),
         }
         Err(NoPlayer {
             error,
@@ -175,7 +171,6 @@ impl Minecraft {
         if !proven.is_old {
             return Ok(Player::Offline(proven.profile));
         }
-        let sign_in = self.kept.sign_in();
         let (id, name) = (proven.id, proven.profile.name.clone());
         match self.session_of(id, account).await {
             // The name can be another by now.
@@ -183,23 +178,11 @@ impl Minecraft {
             Err(MinecraftError::Failed(reason)) if is_unreachable(&reason) => {
                 Ok(Player::Offline(proven.profile))
             }
-            Err(error) => {
-                self.forget_refused(sign_in, id, &error);
-                Err(NoPlayer {
-                    error,
-                    connection: Some(id),
-                    name: Some(name),
-                })
-            }
-        }
-    }
-
-    fn forget_refused(&self, sign_in: u64, id: ConnectionId, error: &MinecraftError) {
-        if let MinecraftError::NotConnected
-        | MinecraftError::ReconnectNeeded
-        | MinecraftError::NoMinecraft = error
-        {
-            self.kept.forget_player(sign_in, id);
+            Err(error) => Err(NoPlayer {
+                error,
+                connection: Some(id),
+                name: Some(name),
+            }),
         }
     }
 }

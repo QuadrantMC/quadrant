@@ -156,7 +156,7 @@ impl Kept {
         self.state_of(sign_in).map(drop)
     }
 
-    /// Drops what belongs to connections that are gone or were made anew, as
+    /// Drops what belongs to connections that are gone, over or made anew, as
     /// `connections` are all there are.
     pub(super) fn follow(&self, changes: u64, connections: &[Connection]) {
         let mut state = self.state();
@@ -179,10 +179,10 @@ impl Kept {
             if is_other {
                 state.sessions.remove(&id);
             }
-            if self
-                .stored_player(id)
-                .is_some_and(|player| player.connected_at != connection.connected_at)
-            {
+            // Another computer may have been told that the sign-in is over.
+            if self.stored_player(id).is_some_and(|player| {
+                connection.needs_reconnect || player.connected_at != connection.connected_at
+            }) {
                 self.delete_player(id);
             }
         }

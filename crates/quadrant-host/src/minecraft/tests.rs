@@ -716,3 +716,47 @@ async fn disconnecting_ends_it_on_every_computer() {
     let again = minecraft.disconnect(id).await;
     assert!(matches!(again, Err(MinecraftError::NotConnected)));
 }
+#[tokio::test]
+async fn a_refusal_ends_offline_play_wherever_it_is_found() {
+    let setup = Setup::new();
+    let minecraft = setup.minecraft();
+    let id = connect(minecraft, Some(password("p"))).await.unwrap().id;
+    let can_play = || !minecraft.offline_players().is_empty();
+
+    setup.fake.cloud().revoked = true;
+    assert!(can_play());
+    let checked = minecraft.check(id).await;
+    assert!(matches!(checked, Err(MinecraftError::ReconnectNeeded)));
+    assert!(!can_play());
+
+    setup.fake.cloud().revoked = false;
+    minecraft.unlock(id, password("p")).await.unwrap();
+    assert!(can_play());
+    setup.fake.cloud().revoked = true;
+    let unlocked = minecraft.unlock(id, password("p")).await;
+    assert!(matches!(unlocked, Err(MinecraftError::ReconnectNeeded)));
+    assert!(!can_play());
+
+    // Minecraft's own word, while the session is good.
+    setup.fake.cloud().revoked = false;
+    minecraft.unlock(id, password("p")).await.unwrap();
+    setup.fake.cloud().has_no_profiles = true;
+    let looked = minecraft.wardrobe(id).await;
+    assert!(matches!(looked, Err(MinecraftError::NoMinecraft)));
+    assert!(!can_play());
+}
+
+#[tokio::test]
+async fn a_refusal_that_another_computer_got_ends_offline_play_too() {
+    let setup = Setup::new();
+    connect(setup.minecraft(), None).await.unwrap();
+    let (_folders, other) = other_computer();
+    setup.fake.cloud().revoked = true;
+    let ended = other.minecraft().session(setup.id()).await;
+    assert!(matches!(ended, Err(MinecraftError::ReconnectNeeded)));
+
+    assert!(!setup.minecraft().offline_players().is_empty());
+    setup.minecraft().status().await.unwrap();
+    assert!(setup.minecraft().offline_players().is_empty());
+}
+

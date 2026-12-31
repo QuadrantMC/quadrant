@@ -234,7 +234,9 @@ impl Minecraft {
         match self.current_session(id)? {
             Some(session) => Ok(session),
             None => {
-                let (session, connection) = self.renew(id).await?;
+                let sign_in = self.kept.sign_in();
+                let renewed = self.renew(id).await;
+                let (session, connection) = self.heed(sign_in, id, renewed)?;
                 self.introduce(&session.profile, connection).await;
                 Ok(session)
             }
@@ -255,7 +257,7 @@ impl Minecraft {
                 self.kept.lock(sign_in, id);
                 return Err(MinecraftError::PasswordRequired);
             }
-            renewed => renewed?,
+            renewed => self.heed(sign_in, id, renewed)?,
         };
         if self
             .store_profile(&session.profile, &connection)
@@ -273,9 +275,25 @@ impl Minecraft {
     /// ask for again unless [`Self::asks_every_time`].
     pub async fn unlock(&self, id: ConnectionId, password: Password) -> Result<MinecraftSession> {
         let _working = self.work.lock().await;
-        let (session, connection) = self.renew_with(id, password).await?;
+        let sign_in = self.kept.sign_in();
+        let renewed = self.renew_with(id, password).await;
+        let (session, connection) = self.heed(sign_in, id, renewed)?;
         self.introduce(&session.profile, connection).await;
         Ok(session)
+    }
+
+    /// Hands on what a server said of the account. Once that is that the game
+    /// isn't theirs, or no longer, there is no offline play either.
+    fn heed<T>(&self, sign_in: u64, id: ConnectionId, answer: Result<T>) -> Result<T> {
+        if let Err(
+            MinecraftError::NotConnected
+            | MinecraftError::ReconnectNeeded
+            | MinecraftError::NoMinecraft,
+        ) = answer
+        {
+            self.kept.forget_player(sign_in, id);
+        }
+        answer
     }
 
     async fn renew_with(

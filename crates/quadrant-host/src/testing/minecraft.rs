@@ -79,6 +79,8 @@ pub(crate) struct Cloud {
     pub(crate) api_down: bool,
     /// Whether names can't be stored.
     pub(crate) profile_down: bool,
+    /// Whether Minecraft knows none of the players any more.
+    pub(crate) has_no_profiles: bool,
     /// Xbox Live's refusal of the account.
     pub(crate) xbox_error: Option<u64>,
     /// What another computer does right before the next sign-in is stored.
@@ -117,6 +119,7 @@ impl FakeMinecraft {
             microsoft_down: false,
             api_down: false,
             profile_down: false,
+            has_no_profiles: false,
             xbox_error: None,
             meddle: None,
             before_renewal: None,
@@ -233,8 +236,10 @@ impl Cloud {
                     before(self);
                 }
                 match player {
-                    Some(player) => self.minecraft(method, path, player, request, base),
-                    None => refusal(404, ""),
+                    Some(player) if !self.has_no_profiles => {
+                        self.minecraft(method, path, player, request, base)
+                    }
+                    _ => refusal(404, ""),
                 }
             }
             _ => refusal(404, ""),

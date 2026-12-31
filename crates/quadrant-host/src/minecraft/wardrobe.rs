@@ -55,8 +55,9 @@ impl Minecraft {
     /// yet is added to it.
     pub async fn wardrobe(&self, id: ConnectionId) -> Result<Wardrobe> {
         let session = self.session(id).await?;
-        let look = self.mirror(&session).look().await?;
-        self.open_wardrobe(look).await
+        let sign_in = self.kept.sign_in();
+        let look = self.mirror(&session).look().await;
+        self.open_wardrobe(self.heed(sign_in, id, look)?).await
     }
 
     /// Puts on what of `outfit` the player doesn't wear yet. What they wore is
@@ -119,6 +120,7 @@ impl Minecraft {
         change: impl AsyncFnOnce(&Mirror<'_>, Look) -> Result<Look>,
     ) -> Result<Wardrobe> {
         let session = self.session(id).await?;
+        let sign_in = self.kept.sign_in();
         let player = session.profile.uuid;
         let _changing = self.skins.start_changing()?;
         if self.skins.is_paused(player) {
@@ -126,7 +128,7 @@ impl Minecraft {
         }
         let mirror = self.mirror(&session);
         let changed = async { change(&mirror, mirror.look().await?).await };
-        match changed.await {
+        match self.heed(sign_in, id, changed.await) {
             Ok(look) => self.open_wardrobe(look).await,
             Err(MinecraftError::Failed(error))
                 if error.downcast_ref() == Some(&ErrorCode::RateLimited) =>
