@@ -17,10 +17,12 @@ mod game_page;
 mod log_view;
 pub mod menu;
 mod options;
+mod performance;
+mod player;
 pub mod prism_import;
 #[cfg(test)]
 mod tests;
-mod ui;
+pub mod ui;
 mod worlds;
 
 pub use choose::open as choose_worlds;

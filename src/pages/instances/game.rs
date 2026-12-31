@@ -59,6 +59,9 @@ pub struct GameForm {
     version: Picker<String>,
     loader: Picker<Option<ModLoader>>,
     loader_version: Picker<LoaderVersion>,
+    /// On a page, where each choice has a line. In a dialog they are beside each
+    /// other.
+    in_rows: bool,
     /// Something the pickers offer or show changed since they were drawn.
     stale: bool,
 }
@@ -114,11 +117,17 @@ impl GameForm {
             version,
             loader,
             loader_version,
+            in_rows: false,
             stale: true,
         };
         this.read_versions(cx);
         this.read_loaders(cx);
         this
+    }
+
+    pub fn in_rows(mut self) -> Self {
+        self.in_rows = true;
+        self
     }
 
     fn changed(&mut self, cx: &mut Context<Self>) {
@@ -334,14 +343,16 @@ impl GameForm {
         self.loader_version.offer(choices, chosen, window, cx);
     }
 
+    fn show_snapshots(&mut self, show: bool, cx: &mut Context<Self>) {
+        self.snapshots = show;
+        self.changed(cx);
+    }
+
     fn render_snapshots(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let snapshots = self.snapshots;
         let switch = widgets::setting_switch("snapshots", snapshots)
             .debug_selector(|| "snapshots".into())
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.snapshots = !snapshots;
-                this.changed(cx);
-            }));
+            .on_click(cx.listener(move |this, _, _, cx| this.show_snapshots(!snapshots, cx)));
         ui::switch_row(switch, t("showSnapshots"))
     }
 
@@ -373,19 +384,36 @@ impl Render for GameForm {
         let loader = self.loader.field().debug_selector(|| "loader".into());
         let loader_version = self.game.loader.is_some().then(|| {
             let picker = self.loader_version.field();
-            let picker = picker.debug_selector(|| "loader-version".into());
-            ui::field(t("loaderVersion"), picker)
+            picker.debug_selector(|| "loader-version".into())
         });
-        v_flex()
-            .gap_4()
-            .child(
+        let form = v_flex().gap_4();
+        let form = if self.in_rows {
+            let label = t("showSnapshots");
+            let snapshots = self.snapshots;
+            let switch = ui::switch("snapshots", label.clone(), snapshots)
+                .on_click(cx.listener(move |this, _, _, cx| this.show_snapshots(!snapshots, cx)));
+            form.gap_3()
+                .child(ui::row(t("minecraftVersion"), None, ui::wide(version)))
+                .children(self.failed_versions(cx))
+                .child(ui::row(label, None, switch))
+                .child(ui::row(t("loader"), None, ui::wide(loader)))
+                .children(
+                    loader_version
+                        .map(|picker| ui::row(t("loaderVersion"), None, ui::wide(picker))),
+                )
+        } else {
+            form.child(
                 ui::columns()
                     .child(ui::field(t("minecraftVersion"), version))
                     .child(ui::field(t("loader"), loader)),
             )
             .children(self.failed_versions(cx))
             .child(self.render_snapshots(cx))
-            .children(loader_version.map(|version| ui::columns().child(version)))
-            .children(self.render_notes(cx))
+            .children(
+                loader_version
+                    .map(|picker| ui::columns().child(ui::field(t("loaderVersion"), picker))),
+            )
+        };
+        form.children(self.render_notes(cx))
     }
 }

@@ -143,39 +143,46 @@ impl OptionsForm {
                 .accessibility_label(label.clone())
                 .bg(p.primary)
                 .text_color(p.text_soft);
-            ui::field(
-                label.clone(),
+            v_flex().gap_2().child(
                 gpui::div()
                     .debug_selector(move || name.into())
-                    .max_w(gpui::rems(40.))
                     .px_2()
                     .py_1()
                     .child(slider),
             )
         };
-        let reset =
-            (self.subject == Subject::Settings && self.own.max_memory.is_some()).then(|| {
-                let label = t("automatic");
-                let button =
-                    widgets::small_pill_button("memory-automatic", Tone::Control, label, None, cx)
-                        .debug_selector(|| "memory-automatic".into())
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.change(Group::Memory, |options| options.max_memory = None, cx);
-                            this.fill_memory(window, cx);
-                        }));
-                h_flex().child(button)
-            });
+        let can_reset = self.subject == Subject::Settings && self.own.max_memory.is_some();
+        let reset = can_reset.then(|| {
+            let label = t("automatic");
+            widgets::small_pill_button("memory-automatic", Tone::Control, label, None, cx)
+                .debug_selector(|| "memory-automatic".into())
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.change(Group::Memory, |options| options.max_memory = None, cx);
+                    this.fill_memory(window, cx);
+                }))
+        });
         let total = total_memory();
         let is_much = total.is_some_and(|total| shown_max > total / 4 * 3);
+        // Not to the last megabyte, some of which the system keeps to itself.
+        let whole = |total: u64| amount((total + 512) / 1024 * 1024);
+        let total = total.filter(|total| *total >= 1024).map(whole);
+        let total = total.map(|total| ui::hint(t_with("memoryTotal", &[("amount", &total)])));
         v_flex()
             .gap_4()
-            .child(slider("memory-max", &max_label, &self.memory.max))
-            .children(reset)
-            .when(is_much, |this| this.child(widgets::note(t("memoryMuch"))))
-            .child(slider("memory-min", &min_label, &self.memory.min))
-            .children(
-                total.map(|total| ui::hint(t_with("memoryTotal", &[("amount", &amount(total))]))),
+            .child(
+                v_flex()
+                    .gap_1()
+                    .child(ui::row(max_label.clone(), None, h_flex().children(reset)))
+                    .child(slider("memory-max", &max_label, &self.memory.max))
+                    .when(is_much, |this| this.child(widgets::note(t("memoryMuch")))),
             )
+            .child(
+                v_flex()
+                    .gap_1()
+                    .child(ui::row(min_label.clone(), None, h_flex()))
+                    .child(slider("memory-min", &min_label, &self.memory.min)),
+            )
+            .children(total)
     }
 }
 

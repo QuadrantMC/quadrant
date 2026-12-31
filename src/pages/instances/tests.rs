@@ -803,7 +803,7 @@ fn own_memory_is_a_number(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_settings_have_what_every_instance_follows(cx: &mut TestAppContext) {
-    let mut app = App::with(cx, |_, _| LauncherDefaults::default());
+    let mut app = App::with(cx, |_, cx| LauncherDefaults::new(cx));
     assert!(!app.shows("jvmArguments"));
     app.click("launcher-defaults");
     app.write("jvmArguments", "-Xss4m");

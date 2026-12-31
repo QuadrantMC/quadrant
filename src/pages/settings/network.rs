@@ -230,7 +230,7 @@ impl Render for Network {
         let problem = self
             .problem
             .clone()
-            .map(|problem| hint(problem).text_color(theme::palette().text_danger));
+            .map(|problem| widgets::note(problem).max_w(rems(40.)));
         let field = v_flex()
             .gap_4()
             .child(self.kind.field())

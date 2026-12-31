@@ -173,6 +173,13 @@ impl EntryPage {
         self.settings.clone()
     }
 
+    /// The page is shown again.
+    pub fn revalidate(&mut self, cx: &mut Context<Self>) {
+        if let (Tab::GameSettings, Some(settings)) = (self.tab, &self.settings) {
+            settings.update(cx, |settings, cx| settings.revalidate(cx));
+        }
+    }
+
     pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.tab == Tab::Mods
             && let Some(mods) = self.mods()
@@ -201,7 +208,7 @@ impl EntryPage {
         match (tab, &self.worlds, &self.settings) {
             (Tab::Worlds, Some(worlds), _) => worlds.update(cx, |worlds, cx| worlds.read(cx)),
             (Tab::GameSettings, _, Some(settings)) => {
-                settings.update(cx, |settings, cx| settings.read_worlds(cx))
+                settings.update(cx, |settings, cx| settings.revalidate(cx))
             }
             _ => {}
         }
@@ -223,7 +230,8 @@ impl EntryPage {
                 self.worlds = Some(cx.new(|cx| Worlds::new(pack, id, cx)));
             }
             (Tab::GameSettings, Some(id)) if self.settings.is_none() => {
-                self.settings = Some(cx.new(|cx| GamePage::new(id, window, cx)));
+                let pack = self.mods().map(|mods| mods.read(cx).modpack().name.clone());
+                self.settings = Some(cx.new(|cx| GamePage::new(id, pack, window, cx)));
             }
             (Tab::Log, Some(id)) if self.log.is_none() => {
                 self.log = Some(cx.new(|cx| LogView::new(id, cx)));
@@ -261,6 +269,7 @@ impl EntryPage {
             if self.renamed.take().is_some() {
                 self.of = Of::Pack(mods_of(modpack, &self.list, window, cx));
                 self.worlds = None;
+                self.settings = None;
             }
             return true;
         }
@@ -300,6 +309,7 @@ impl EntryPage {
         if let Some(modpack) = packs.read(cx).named(&pack).cloned() {
             self.of = Of::Pack(mods_of(modpack, &self.list, window, cx));
             self.worlds = None;
+            self.settings = None;
         }
         true
     }

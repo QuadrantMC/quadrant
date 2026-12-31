@@ -4,12 +4,10 @@
 //! The language, UI scale, color theme, icon shape and window decorations
 //! are [`Prefs`], which apply to the whole window at once. The proxy and the
 //! folder of the games aren't only settings, so their parts of the page change
-//! them through the host.
+//! them through the host. How games start is the launcher's own form.
 
 #[cfg(feature = "launcher")]
 mod folder;
-#[cfg(feature = "launcher")]
-mod games;
 mod network;
 
 use std::path::PathBuf;
@@ -107,8 +105,6 @@ pub struct Settings {
     pub preferred_provider: Provider,
     /// By `toggle as usize`.
     pub toggles: [bool; Toggle::ALL.len()],
-    #[cfg(feature = "launcher")]
-    pub games: games::Games,
 }
 
 impl Settings {
@@ -119,8 +115,6 @@ impl Settings {
             prism_folder: settings::PRISM_LAUNCHER_FOLDER.read(&values),
             preferred_provider: settings::PREFERRED_PROVIDER.read(&values),
             toggles: Toggle::ALL.map(|toggle| toggle.setting().read(&values)),
-            #[cfg(feature = "launcher")]
-            games: games::Games::read(&values),
         })
     }
 
@@ -133,8 +127,6 @@ impl Settings {
         match op {
             Op::Set(toggle, on) => self.toggles[*toggle as usize] = *on,
             Op::Prefer(provider) => self.preferred_provider = *provider,
-            #[cfg(feature = "launcher")]
-            Op::Games(change) => self.games.show(change),
             Op::MinecraftFolder(_) | Op::PrismFolder(_) => {}
         }
     }
@@ -150,8 +142,6 @@ pub enum Op {
     MinecraftFolder(Option<PathBuf>),
     /// A folder to use, or `None` to find it automatically.
     PrismFolder(Option<PathBuf>),
-    #[cfg(feature = "launcher")]
-    Games(games::Change),
 }
 
 impl Op {
@@ -162,8 +152,6 @@ impl Op {
             Op::Prefer(_) => settings::PREFERRED_PROVIDER.key,
             Op::MinecraftFolder(_) => settings::MC_FOLDER.key,
             Op::PrismFolder(_) => settings::PRISM_LAUNCHER_FOLDER.key,
-            #[cfg(feature = "launcher")]
-            Op::Games(change) => change.key(),
         }
     }
 }
@@ -205,8 +193,6 @@ impl ops::Op for Op {
                 let folder = folder.map(|folder| folder.to_string_lossy().into_owned());
                 host.change_settings(|values| settings::PRISM_LAUNCHER_FOLDER.write(values, folder))
             }
-            #[cfg(feature = "launcher")]
-            Op::Games(change) => host.change_settings(|values| change.write(values)),
         }
     }
 
@@ -242,8 +228,6 @@ pub struct SettingsPage {
     launcher: Entity<super::instances::defaults::LauncherDefaults>,
     #[cfg(feature = "launcher")]
     prism_import: Entity<super::instances::prism_import::PrismImport>,
-    #[cfg(feature = "launcher")]
-    games: games::Controls,
     #[cfg(feature = "launcher")]
     folder: Entity<folder::Folder>,
 }
@@ -363,9 +347,7 @@ impl SettingsPage {
             preferred_provider,
             network: cx.new(|cx| network::Network::new(window, cx)),
             #[cfg(feature = "launcher")]
-            launcher: cx.new(|_| Default::default()),
-            #[cfg(feature = "launcher")]
-            games: games::Controls::new(window, cx),
+            launcher: cx.new(super::instances::defaults::LauncherDefaults::new),
             #[cfg(feature = "launcher")]
             prism_import: {
                 let import = cx.new(super::instances::prism_import::PrismImport::new);
@@ -478,15 +460,6 @@ impl SettingsPage {
             multiple: false,
             prompt: Some(title),
         };
-        self.pick_path(options, pick, cx);
-    }
-
-    fn pick_path(
-        &mut self,
-        options: PathPromptOptions,
-        pick: impl Fn(PathBuf) -> Op + 'static,
-        cx: &mut Context<Self>,
-    ) {
         let chosen = cx.prompt_for_paths(options);
         cx.spawn(
             async move |this, cx| match super::dialog_choice(chosen.await) {
@@ -746,7 +719,7 @@ impl SettingsPage {
                     .flat_map(|toggle| self.render_toggle(toggle, settings, cx)),
             )
             .child(self.network.clone())
-            .children(self.launcher_defaults(settings, cx))
+            .children(self.launcher_defaults(cx))
             .child(
                 v_flex()
                     .items_start()
@@ -774,18 +747,17 @@ impl SettingsPage {
     }
 
     /// How Quadrant's own instances start, while the launcher is shown.
-    fn launcher_defaults(&self, settings: &Settings, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn launcher_defaults(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         #[cfg(feature = "launcher")]
         return crate::launcher::is_shown(cx).then(|| {
             v_flex()
                 .child(self.folder.clone())
                 .child(self.launcher.clone())
-                .child(self.render_games(&settings.games, cx))
                 .into_any_element()
         });
         #[cfg(not(feature = "launcher"))]
         {
-            let _ = (settings, cx);
+            let _ = cx;
             None
         }
     }
@@ -961,8 +933,6 @@ impl Render for SettingsPage {
                 let settings = settings.clone();
                 self.preferred_provider
                     .select(&settings.preferred_provider, window, cx);
-                #[cfg(feature = "launcher")]
-                self.show_games(window, cx);
                 self.render_settings(&settings, window, cx)
             }
         };
@@ -1093,6 +1063,18 @@ mod tests {
             expected.iter().all(|(key, value)| &config[*key] == value)
                 && page.read_with(cx, |page, cx| !page.ops.read(cx).any(|_| true))
         });
+    }
+
+    #[cfg(feature = "launcher")]
+    #[gpui::test]
+    fn a_hidden_launcher_leaves_only_the_proxy(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, mut cx) = open(dir.path(), cx);
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("network").is_some());
+        for hidden in ["games-folder", "launcher-defaults", "performance"] {
+            assert!(cx.debug_bounds(hidden).is_none(), "{hidden}");
+        }
     }
 
     #[gpui::test]

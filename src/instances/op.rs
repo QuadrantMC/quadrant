@@ -16,9 +16,10 @@ use quadrant_core::{
 };
 use quadrant_host::{
     QuadrantHost,
-    launcher::{GiveUp, PlayError, PlayOptions, Stop},
+    launcher::{GiveUp, PlayError, PlayOptions, Profiler, Stop},
     minecraft::NoPlayer,
 };
+use uuid::Uuid;
 
 use super::{Group, Instances};
 use crate::{
@@ -35,8 +36,8 @@ pub enum Change {
         minecraft_version: String,
         loader: Option<InstanceLoader>,
     },
-    /// The default Minecraft account plays it, instead of one of its own.
-    DefaultAccount,
+    /// The Minecraft account that plays it, or `None` for the default one.
+    Account(Option<Uuid>),
     /// One group of the options, as it is in these.
     Options(Group, Box<InstanceOptions>),
 }
@@ -86,6 +87,8 @@ pub enum Op {
     },
     /// A group of the options that every instance follows.
     Defaults(Group, Box<InstanceOptions>),
+    /// Where the program is on this computer, or `None` for nowhere.
+    Profiler(Profiler, Option<String>),
     Duplicate {
         id: String,
         name: String,
@@ -121,7 +124,7 @@ impl Op {
             | Self::ApplyModpack { id, .. }
             | Self::DetachModpack(id) => Some(id),
             Self::PlaceModpack { to, .. } => to.as_deref(),
-            Self::Bind { .. } | Self::Create(_) | Self::Defaults(..) => None,
+            Self::Bind { .. } | Self::Create(_) | Self::Defaults(..) | Self::Profiler(..) => None,
         }
     }
 
@@ -129,6 +132,7 @@ impl Op {
     pub(super) fn replaces(&self, earlier: &Self) -> bool {
         match (self, earlier) {
             (Self::Defaults(group, _), Self::Defaults(other, _)) => group == other,
+            (Self::Profiler(profiler, _), Self::Profiler(other, _)) => profiler == other,
             (
                 Self::Edit { id, change },
                 Self::Edit {
@@ -172,8 +176,10 @@ impl ops::Op for Op {
         match (self, running) {
             (Self::Stop(id), Self::Stop(other)) => id == other,
             (Self::Stop(_), _) | (_, Self::Stop(_)) => false,
-            (Self::Edit { .. } | Self::Defaults(..), _)
-            | (_, Self::Edit { .. } | Self::Defaults(..)) => self.replaces(running),
+            (Self::Edit { .. } | Self::Defaults(..) | Self::Profiler(..), _)
+            | (_, Self::Edit { .. } | Self::Defaults(..) | Self::Profiler(..)) => {
+                self.replaces(running)
+            }
             // There is one snackbar and one taskbar entry for how far it is.
             (Self::Create(_), Self::Create(_)) | (Self::Export { .. }, Self::Export { .. }) => true,
             (
@@ -245,7 +251,7 @@ impl ops::Op for Op {
                         instance.minecraft_version = minecraft_version;
                         instance.loader = loader;
                     }
-                    Change::DefaultAccount => instance.account = None,
+                    Change::Account(account) => instance.account = account,
                     Change::Options(group, options) => group.copy(&options, &mut instance.options),
                 })?;
             }
@@ -254,6 +260,9 @@ impl ops::Op for Op {
                 group.copy(&options, &mut defaults);
                 defaults.save_as_defaults(values);
             })?,
+            Self::Profiler(profiler, program) => {
+                host.change_settings(|values| profiler.setting().write(values, program))?
+            }
             Self::Duplicate { id, name } => {
                 let copy = launcher.duplicate(&id, name).await?;
                 return Ok(Outcome::Made(copy.id().to_string()));
@@ -286,7 +295,7 @@ impl ops::Op for Op {
     }
 
     fn ended(&self, result: &Result<Outcome, SharedString>, cx: &mut App) {
-        if !matches!(self, Self::Defaults(..)) {
+        if !matches!(self, Self::Defaults(..) | Self::Profiler(..)) {
             Instances::changed(cx);
         }
         if matches!(self, Self::Export { .. }) {

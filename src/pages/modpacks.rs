@@ -216,6 +216,10 @@ impl ModpacksPage {
     pub fn revalidate(&mut self, cx: &mut Context<Self>) {
         self.watch = Some(LocalPacks::watch(cx));
         self.list.update(cx, |list, cx| list.revalidate(cx));
+        #[cfg(feature = "launcher")]
+        if let View::Entry { view, .. } = &self.view {
+            view.update(cx, |view, cx| view.revalidate(cx));
+        }
     }
 
     /// Once the page is hidden the folders needn't be watched for it, and an

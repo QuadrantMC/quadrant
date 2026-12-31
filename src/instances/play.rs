@@ -173,7 +173,7 @@ fn play_as_default(id: String, how: PlayOptions, window: &mut Window, cx: &mut A
     let handle = window.window_handle();
     let change = Op::Edit {
         id: id.clone(),
-        change: Change::DefaultAccount,
+        change: Change::Account(None),
     };
     let then = move |result: &Result<Outcome, SharedString>, cx: &mut App| {
         if result.is_ok() {
@@ -187,6 +187,17 @@ fn play_as_default(id: String, how: PlayOptions, window: &mut Window, cx: &mut A
 /// is bound to from now on. When the modpack is made for another game, asks
 /// first whether to change the instance's to it.
 pub fn play_modpack(pack: String, to: Option<String>, window: &mut Window, cx: &mut App) {
+    play_modpack_with(pack, to, PlayOptions::default(), window, cx);
+}
+
+/// [`play_modpack`], `how` this one start wants it.
+pub fn play_modpack_with(
+    pack: String,
+    to: Option<String>,
+    how: PlayOptions,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let instances = Instances::global(cx);
     let info = to.as_ref().and_then(|id| instances.read(cx).get(id));
     let info = info.cloned();
@@ -206,7 +217,7 @@ pub fn play_modpack(pack: String, to: Option<String>, window: &mut Window, cx: &
         .and_then(|pack| PackGame::stated(&pack.version, pack.mod_loader).ok());
     let other = info.zip(needs);
     let Some((info, needs)) = other.filter(|(info, needs)| !needs.runs_in(&info.instance)) else {
-        return place_and_play(place, window, cx);
+        return place_and_play(place, how, window, cx);
     };
     let game = mismatch::game(needs.loader, &needs.minecraft_version);
     let text = mismatch::text(&pack, &game, &info.instance);
@@ -215,7 +226,7 @@ pub fn play_modpack(pack: String, to: Option<String>, window: &mut Window, cx: &
         if let Op::PlaceModpack { take_game, .. } = &mut place {
             *take_game = takes;
         }
-        place_and_play(place, window, cx);
+        place_and_play(place, how.clone(), window, cx);
     };
     mismatch::ask(
         text,
@@ -227,12 +238,12 @@ pub fn play_modpack(pack: String, to: Option<String>, window: &mut Window, cx: &
     );
 }
 
-fn place_and_play(place: Op, window: &mut Window, cx: &mut App) {
+fn place_and_play(place: Op, how: PlayOptions, window: &mut Window, cx: &mut App) {
     let handle = window.window_handle();
     let then = move |result: &Result<Outcome, SharedString>, cx: &mut App| {
         if let Ok(Outcome::Made(id)) = result {
             let id = id.clone();
-            let _ = handle.update(cx, |_, window, cx| play(id, false, window, cx));
+            let _ = handle.update(cx, |_, window, cx| play_with(id, how, window, cx));
         }
     };
     InFlight::start_then(place, then, cx);
