@@ -170,9 +170,9 @@ pub async fn busy(stage: &Stage, camera: &Camera) -> Result<()> {
     camera.take(stage, "search-installing.png").await?;
     stage.search(|page, _, cx| page.preview_installing(None, cx))?;
 
-    stage.modpacks(|page, _, cx| page.preview_exporting(Some(BETA_PACK), cx))?;
-    camera.take(stage, "modpacks-exporting.png").await?;
-    stage.modpacks(|page, _, cx| page.preview_exporting(None, cx))
+    stage.modpacks(|page, _, cx| page.preview_sharing(Some(BETA_PACK), cx))?;
+    camera.take(stage, "modpacks-sharing.png").await?;
+    stage.modpacks(|page, _, cx| page.preview_sharing(None, cx))
 }
 
 /// The "Install to" picker, on Search and on a pack's install page.

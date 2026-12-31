@@ -19,6 +19,8 @@ mod files;
 mod hit_test;
 mod installed_content;
 #[cfg(feature = "launcher")]
+mod list;
+#[cfg(feature = "launcher")]
 mod log_text;
 #[cfg(feature = "launcher")]
 mod minecraft;
@@ -94,6 +96,10 @@ enum Scene {
     /// The Play page and what it opens, with games made for it.
     #[cfg(feature = "launcher")]
     Play,
+    /// The order, the groups and the icons of the list, with the launcher or
+    /// without.
+    #[cfg(feature = "launcher")]
+    List,
     /// The lines of a log, searched and selected.
     #[cfg(feature = "launcher")]
     Log,
@@ -142,6 +148,8 @@ impl Scene {
         #[cfg(feature = "launcher")]
         Scene::Play,
         #[cfg(feature = "launcher")]
+        Scene::List,
+        #[cfg(feature = "launcher")]
         Scene::Log,
         #[cfg(feature = "launcher")]
         Scene::SignIn,
@@ -177,6 +185,8 @@ impl Scene {
             Scene::Account => "account",
             #[cfg(feature = "launcher")]
             Scene::Play => "play",
+            #[cfg(feature = "launcher")]
+            Scene::List => "list",
             #[cfg(feature = "launcher")]
             Scene::Log => "log",
             #[cfg(feature = "launcher")]
@@ -240,6 +250,8 @@ impl Scene {
             Scene::Account => account::page(stage, camera).await,
             #[cfg(feature = "launcher")]
             Scene::Play => play::page(stage, camera).await,
+            #[cfg(feature = "launcher")]
+            Scene::List => list::arranged(stage, camera).await,
             #[cfg(feature = "launcher")]
             Scene::Log => log_text::log(stage, camera).await,
             #[cfg(feature = "launcher")]

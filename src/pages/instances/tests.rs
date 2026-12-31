@@ -46,7 +46,6 @@ use crate::{
 };
 
 mod entry;
-mod export;
 mod play;
 mod prism_import;
 mod rollout;
@@ -552,13 +551,13 @@ fn an_instance_is_renamed_and_copied(cx: &mut TestAppContext) {
     let mut app = App::open(cx);
     let id = app.make("Survival", InstanceOptions::default());
     app.click("more-0");
-    app.click("menu-rename");
-    app.write("instance-name", "Home");
+    app.click("menu-look");
+    app.write("entry-name", "Home");
     app.click("confirm");
     app.wait("the name", |app| app.shown(&id).unwrap().name == "Home");
     app.click("more-0");
     app.click("menu-duplicate");
-    app.write("instance-name", "Away");
+    app.write("copy-name", "Away");
     app.click("confirm");
     app.wait("the copy", |app| app.shown("Away").is_some());
 }

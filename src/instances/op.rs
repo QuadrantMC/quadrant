@@ -13,6 +13,7 @@ use quadrant_core::{
         options::InstanceOptions,
         to_prism::ExportPart,
     },
+    recently_deleted::DeletedItem,
 };
 use quadrant_host::{
     QuadrantHost,
@@ -24,6 +25,7 @@ use super::{Group, Instances};
 use crate::{
     i18n::{t, t_with},
     ops,
+    pages::recently_deleted,
     snackbar::{self, SnackbarKind},
     taskbar::{self, Job},
 };
@@ -89,6 +91,15 @@ pub enum Op {
     Duplicate {
         id: String,
         name: String,
+        with_worlds: bool,
+    },
+    /// Makes another instance with the same modpack as `plays`, or as the one
+    /// that `pack` gets if it has none yet.
+    PlayApart {
+        pack: String,
+        plays: Option<String>,
+        name: String,
+        with_worlds: bool,
     },
     Delete(String),
     /// Writes these parts of it to an archive that Prism Launcher imports.
@@ -121,6 +132,7 @@ impl Op {
             | Self::ApplyModpack { id, .. }
             | Self::DetachModpack(id) => Some(id),
             Self::PlaceModpack { to, .. } => to.as_deref(),
+            Self::PlayApart { plays, .. } => plays.as_deref(),
             Self::Bind { .. } | Self::Create(_) | Self::Defaults(..) => None,
         }
     }
@@ -149,6 +161,8 @@ pub enum Outcome {
     Cancelled,
     /// The instance with this id was made, or made ready.
     Made(String),
+    /// What can be put back.
+    Deleted(DeletedItem),
     /// There is no player to start the game for. Only a window can ask what to
     /// do about it.
     NoPlayer(NoPlayer),
@@ -254,11 +268,24 @@ impl ops::Op for Op {
                 group.copy(&options, &mut defaults);
                 defaults.save_as_defaults(values);
             })?,
-            Self::Duplicate { id, name } => {
-                let copy = launcher.duplicate(&id, name).await?;
+            Self::Duplicate {
+                id,
+                name,
+                with_worlds,
+            } => {
+                let copy = launcher.duplicate(&id, name, with_worlds).await?;
                 return Ok(Outcome::Made(copy.id().to_string()));
             }
-            Self::Delete(id) => launcher.delete(&id).await?,
+            Self::PlayApart {
+                pack,
+                plays,
+                name,
+                with_worlds,
+            } => {
+                let copy = launcher.play_apart(&pack, plays.as_deref(), name, with_worlds);
+                return Ok(Outcome::Made(copy.await?.id().to_string()));
+            }
+            Self::Delete(id) => return Ok(Outcome::Deleted(launcher.move_to_deleted(&id).await?)),
             Self::Export {
                 id,
                 parts,
@@ -304,14 +331,15 @@ impl ops::Op for Op {
             (Self::Repair(_), Ok(Outcome::Done)) => {
                 snackbar::show(cx, SnackbarKind::Success, t("instanceRepaired"))
             }
-            (Self::Delete(_), Ok(_)) => {
-                snackbar::show(cx, SnackbarKind::Deleted, "");
+            (_, Ok(Outcome::Deleted(item))) => {
+                let text = t_with("deletedNamed", &[("name", &item.name)]);
+                recently_deleted::offer_undo(text, vec![item.clone()], cx);
             }
             (Self::Create(new), Ok(_)) => {
                 let text = t_with("instanceCreated", &[("name", &new.name)]);
                 snackbar::show(cx, SnackbarKind::Saved, text);
             }
-            (Self::Duplicate { name, .. }, Ok(_)) => {
+            (Self::Duplicate { name, .. } | Self::PlayApart { name, .. }, Ok(_)) => {
                 let text = t_with("instanceCreated", &[("name", name)]);
                 snackbar::show(cx, SnackbarKind::Saved, text);
             }

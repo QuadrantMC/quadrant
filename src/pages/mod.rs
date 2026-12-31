@@ -3,13 +3,10 @@ use gpui::{AnyView, App, AppContext as _, Entity, SharedString, Window};
 mod account;
 pub mod add_files;
 mod current_modpack;
+mod entry_icon;
 // The entry's page takes its tabs from here once both have landed.
 #[allow(dead_code)]
 pub mod entry_tabs;
-#[cfg_attr(
-    not(any(test, feature = "screenshot")),
-    allow(dead_code, reason = "no page opens it yet")
-)]
 pub mod export;
 mod install_location;
 mod installed_content;
@@ -36,12 +33,14 @@ pub use account::minecraft::{MinecraftSection, Preview as MinecraftPreview};
 pub use current_modpack::{ChooseModpack, CurrentModpackPage};
 pub use install_location::is_pack;
 pub use installed_content::InstalledContentPage;
-#[cfg(feature = "launcher")]
-pub use instances::last_played;
 #[cfg(all(feature = "launcher", feature = "screenshot"))]
 pub use instances::prism_import::PrismImport;
+#[cfg(feature = "launcher")]
+pub use instances::{last_played, time_played};
 #[cfg(feature = "screenshot")]
 pub use mod_install::OpenedFrom;
+#[cfg(all(feature = "launcher", feature = "screenshot"))]
+pub use modpacks::ListDialog;
 #[cfg(feature = "launcher")]
 pub use modpacks::Tab as EntryTab;
 pub use modpacks::{ModpacksPage, is_installing};

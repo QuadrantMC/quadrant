@@ -9,6 +9,7 @@
 
 use std::cmp::Reverse;
 
+use chrono::{DateTime, Utc};
 use quadrant_core::launcher::places::{PackPlaces, Place};
 use quadrant_host::launcher::{InstanceInfo, InstanceState, instance_name};
 
@@ -135,6 +136,30 @@ pub fn doing<'a>(entry: &Entry, instances: &'a [InstanceInfo]) -> Doing<'a> {
     }
 }
 
+/// The instance whose last game was this entry's: another modpack that shares it
+/// may have been played last.
+pub fn its_game<'a>(entry: &Entry, instances: &'a [InstanceInfo]) -> Option<&'a InstanceInfo> {
+    let (id, pack) = match entry {
+        Entry::Own(id) => (id, None),
+        Entry::Pack(entry) => (entry.plays.as_ref()?, Some(&entry.pack)),
+    };
+    let info = instances.iter().find(|info| info.instance.id() == id)?;
+    (pack.is_none() || info.modpack.as_ref() == pack).then_some(info)
+}
+
+/// When the entry was last played or applied.
+pub fn last_used(
+    entry: &Entry,
+    instances: &[InstanceInfo],
+    used: &PackPlaces,
+) -> Option<DateTime<Utc>> {
+    let played = its_game(entry, instances).and_then(|info| info.instance.last_played);
+    match entry {
+        Entry::Own(_) => played,
+        Entry::Pack(entry) => played.max(used.get(&entry.pack).and_then(|used| used.at)),
+    }
+}
+
 /// The place in the list of the entry on top: what runs, else what is
 /// installed, else what was used last, else what is `applied` in the Minecraft
 /// folder. `None` when nothing was used yet.
@@ -144,7 +169,7 @@ pub fn on_top(
     used: &PackPlaces,
     applied: Option<&str>,
 ) -> Option<usize> {
-    let greatest = |rank: &dyn Fn(&Entry) -> Option<chrono::DateTime<chrono::Utc>>| {
+    let greatest = |rank: &dyn Fn(&Entry) -> Option<DateTime<Utc>>| {
         let ranked = entries.iter().enumerate();
         ranked
             .filter_map(|(place, entry)| Some((rank(entry)?, Reverse(place))))
@@ -159,27 +184,13 @@ pub fn on_top(
         _ => None,
     };
     let installs = |entry: &Entry| matches!(doing(entry, instances), Doing::Here(_));
-    let last_used = |entry: &Entry| {
-        let played = |id: &str, pack: Option<&str>| {
-            let info = instances.iter().find(|info| info.instance.id() == id)?;
-            let is_its = pack.is_none() || info.modpack.as_deref() == pack;
-            info.instance.last_played.filter(|_| is_its)
-        };
-        match entry {
-            Entry::Own(id) => played(id, None),
-            Entry::Pack(PackEntry { pack, plays, .. }) => {
-                let at = used.get(pack).and_then(|used| used.at);
-                at.max(plays.as_ref().and_then(|id| played(id, Some(pack))))
-            }
-        }
-    };
     let is_applied = |entry: &Entry| match entry {
         Entry::Pack(entry) => Some(entry.pack.as_str()) == applied,
         Entry::Own(_) => false,
     };
     greatest(&started)
         .or_else(|| entries.iter().position(installs))
-        .or_else(|| greatest(&last_used))
+        .or_else(|| greatest(&|entry| last_used(entry, instances, used)))
         .or_else(|| entries.iter().position(is_applied))
 }
 

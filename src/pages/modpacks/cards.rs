@@ -17,6 +17,7 @@ use gpui::{
 use gpui_component::{Icon, h_flex, v_flex};
 use quadrant_core::{
     account::quadrant_sync::Modpack,
+    entries::{EntryKey, icons::EntryIcon},
     models::{CloudLink, InstalledModpack, LocalModpack, NO_VERSION},
 };
 
@@ -36,7 +37,10 @@ use crate::{
     i18n::{t, t_with},
     motion::{self, CardId},
     ops::{InFlight, op_button, start},
-    pages::pack_ui::{self, Badge, changeable, facts, local_facts, muted, unreadable_notice},
+    pages::{
+        entry_icon::{Size, beside, entry_icon, icon_of},
+        pack_ui::{self, Badge, changeable, facts, local_facts, muted, unreadable_notice},
+    },
     theme::{self, Colors, Tone},
     widgets::{self, Button, Glow, Inside},
 };
@@ -218,13 +222,11 @@ impl Cards {
             .then(|| Badge::Applied.element())
             .into_iter()
             .chain(cloud.map(|cloud| sync_badge(modpack, cloud)));
+        let about = pack_ui::about(&modpack.name, parts.facts, badges, parts.lines);
+        let key = EntryKey::pack(&modpack.name);
+        let icon = entry_icon(&key, &modpack.name, Size::Large, cx);
         let card = large_card()
-            .child(pack_ui::about(
-                &modpack.name,
-                parts.facts,
-                badges,
-                parts.lines,
-            ))
+            .child(beside(icon, about, Size::Large))
             .children(self.download(modpack, cx))
             .children(parts.activity.map(|line| div().pt_3().child(line)))
             .child(
@@ -297,6 +299,7 @@ impl Cards {
         let badge = cloud.map(|cloud| sync_badge(modpack, cloud));
         let about =
             about(&modpack.name, badge, parts.facts).children(parts.lines.into_iter().map(muted));
+        let about = with_icon(&EntryKey::pack(&modpack.name), &modpack.name, about, cx);
         let open = modpack.clone();
         pack_row(place, id("pack", &modpack.name), about, buttons)
             .map(|row| {
@@ -342,6 +345,7 @@ impl Cards {
         let facts = cloud.map(cloud_facts).or(shared).unwrap_or_default();
         let badge = cloud.map(|_| widgets::synced_badge(t("badgeSynced")));
         let about = about(&modpack.name, badge, facts);
+        let about = with_icon(&EntryKey::pack(&modpack.name), &modpack.name, about, cx);
         let row = pack_row(place, id("pack", &modpack.name), about, buttons());
         let open = cloud.and_then(|cloud| {
             let manifest = cloud.manifest.as_ref().ok()?.clone();
@@ -493,6 +497,9 @@ impl Cards {
             .child(self.cloud_menu(place, pack, cx));
         let open = manifest.cloned().map(|modpack| (modpack, record.link()));
         let about = about(&record.name, Some(badge), facts);
+        // It has none of its own before it is on this computer.
+        let icon = icon_of(&EntryIcon::default(), &record.name, Size::Row, cx);
+        let about = beside(icon, about, Size::Row);
         let row = pack_row(place, id("cloud", &record.modpack_id), about, buttons)
             .children(row_notes(unreadable_cloud(pack)));
         match open {
@@ -599,9 +606,7 @@ fn pack_row(place: usize, id: SharedString, about: Div, buttons: Div) -> Statefu
 pub(super) fn row(id: SharedString, about: Div, buttons: Div) -> Stateful<Div> {
     v_flex()
         .id(id)
-        .py_3()
-        .pl_5()
-        .pr_3()
+        .p_3()
         .gap_2()
         .rounded(theme::radius_card())
         .map(theme::card)
@@ -665,6 +670,11 @@ pub(super) fn about(name: &str, badge: Option<Div>, facts: String) -> Div {
     v_flex().child(heading).child(muted(facts))
 }
 
+/// `about` beside the icon of the entry `key` in its row.
+pub(super) fn with_icon(key: &EntryKey, name: &str, about: Div, cx: &mut App) -> Div {
+    beside(entry_icon(key, name, Size::Row, cx), about, Size::Row)
+}
+
 /// Why `modpack` can't be changed, or its copy in Quadrant Sync can't be
 /// installed.
 fn notices(modpack: &LocalModpack, cloud: Option<&CloudPack>) -> impl Iterator<Item = Div> {
@@ -674,12 +684,7 @@ fn notices(modpack: &LocalModpack, cloud: Option<&CloudPack>) -> impl Iterator<I
 
 /// `notes` across the bottom of a [`row`].
 pub(super) fn row_notes(notes: impl IntoIterator<Item = Div>) -> Option<Div> {
-    let inside = Inside {
-        left: 1.25,
-        right: 0.75,
-        bottom: 0.75,
-    };
-    Some(widgets::strip_below(notes, inside, theme::radius_card())?.mt_1())
+    Some(widgets::strip_below(notes, Inside::all(0.75), theme::radius_card())?.mt_1())
 }
 
 /// `notes` across the bottom of a [`large_card`].

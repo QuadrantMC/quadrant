@@ -4,17 +4,20 @@
 
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
 use gpui::{
-    AnyElement, Context, Div, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    AnyElement, App, Context, Div, InteractiveElement as _, IntoElement as _, ParentElement as _,
     SharedString, Styled as _, div,
 };
-use quadrant_core::models::LocalModpack;
+use quadrant_core::{
+    entries::{EntryKey, order::Order},
+    launcher::instance::Instance,
+    models::LocalModpack,
+};
 use quadrant_host::launcher::{InstanceInfo, InstanceState};
 
 use super::{
     cards::{At, Cards, OpenMods, Parts, about, buttons, id, large_buttons, large_card, opens},
-    cards::{outlined, row, sync_badge},
+    cards::{outlined, row, sync_badge, with_icon},
     cloud::CloudPack,
     entry::Tab,
     list::{ModpackList, Shown},
@@ -23,6 +26,7 @@ use super::{
     places::{self, in_words},
 };
 use crate::{
+    arrangement::Arrangement,
     i18n::{t, t_with},
     instances::{
         Instances,
@@ -30,19 +34,25 @@ use crate::{
         mismatch, play,
     },
     pages::{
+        entry_icon::{Size, beside, entry_icon},
         last_played,
         pack_ui::{self, local_facts, muted, sync_dates},
+        time_played,
     },
     theme::Tone,
     widgets,
 };
 
-/// The facts of an entry, then when it was played.
-fn with_played(facts: &str, plays: bool, at: Option<DateTime<Utc>>) -> String {
-    let played = if plays {
-        t("playingNow")
-    } else {
-        last_played(at)
+/// The facts of an entry, then when `game`, its last one, was, or for how long it
+/// was played in a list that is ordered by that.
+fn with_played(at: At, facts: &str, plays: bool, game: Option<&Instance>, cx: &mut App) -> String {
+    let by_time =
+        !matches!(at, At::Page) && Arrangement::global(cx).read(cx).order() == Order::TimePlayed;
+    let time = game.and_then(|game| time_played(game.seconds_played));
+    let played = match time.filter(|_| by_time) {
+        _ if plays => t("playingNow"),
+        Some(time) => t_with("playedFor", &[("time", &time)]),
+        None => last_played(game.and_then(|game| game.last_played)),
     };
     format!("{facts} · {played}")
 }
@@ -82,14 +92,15 @@ impl Cards {
         let has_settings = plays.is_some() && matches!(at, At::OnTop(_));
         // Another modpack that shares the instance may have been played last.
         let plays = plays.filter(|info| info.modpack.as_ref() == Some(name));
-        let played = plays.and_then(|info| info.instance.last_played);
-        let facts = with_played(&local_facts(modpack), here.is_some_and(is_running), played);
+        let game = plays.map(|info| info.instance.clone());
+        let plays = here.is_some_and(is_running);
         let activity = here.and_then(play::activity_line);
         let shared = match &entry {
             Entry::Pack(entry) => in_words(&entry.shared_with),
             Entry::Own(_) => None,
         };
         let shared = shared.map(|names| t_with("sharedWith", &[("names", &names)]));
+        let facts = with_played(at, &local_facts(modpack), plays, game.as_ref(), cx);
         let applied = places::applied_line(modpack, self.prism.read(cx));
         let subject = Subject::Pack(modpack.clone());
         let main = main_button::split(&subject, at, &self.prism, cx);
@@ -121,7 +132,7 @@ impl Cards {
         let subject = Subject::Own(Box::new(info.clone()));
         let main = main_button::split(&subject, at, &self.prism, cx);
         Parts {
-            facts: with_played(&facts, is_running(info), info.instance.last_played),
+            facts: with_played(at, &facts, is_running(info), Some(&info.instance), cx),
             lines: runs.into_iter().collect(),
             main: Some(main.into_any_element()),
             settings: matches!(at, At::OnTop(_)).then(|| {
@@ -150,8 +161,10 @@ impl Cards {
             let details = widgets::pill_button("open-entry", Tone::Primary, t("details"), None, cx)
                 .debug_selector(|| "open-entry".into())
                 .on_click(cx.listener(move |_, _, _, cx| cx.emit(details_of())));
+            let about = pack_ui::about(name, parts.facts, [], parts.lines);
+            let icon = entry_icon(&EntryKey::own(id), name, Size::Large, cx);
             let card = large_card()
-                .child(pack_ui::about(name, parts.facts, [], parts.lines))
+                .child(beside(icon, about, Size::Large))
                 .children(parts.activity.map(|line| div().pt_3().child(line)))
                 .child(
                     large_buttons()
@@ -164,6 +177,7 @@ impl Cards {
             return outlined("on-top", card);
         }
         let about = about(name, None, parts.facts).children(parts.lines.into_iter().map(muted));
+        let about = with_icon(&EntryKey::own(id), name, about, cx);
         let row = row(
             own_item(id),
             about,
@@ -190,8 +204,11 @@ impl Cards {
         let badge = cloud.map(|cloud| sync_badge(modpack, cloud));
         let dates = sync_dates(modpack, cloud.map(|cloud| cloud.record.synced_at()));
         let lines = dates.into_iter().chain(parts.lines);
+        let about = pack_ui::about(&modpack.name, parts.facts, badge, lines);
+        let key = EntryKey::pack(&modpack.name);
+        let icon = entry_icon(&key, &modpack.name, Size::Large, cx);
         Head {
-            about: pack_ui::about(&modpack.name, parts.facts, badge, lines),
+            about: beside(icon, about, Size::Large),
             buttons: parts.main.into_iter().chain([menu]).collect(),
             activity: parts.activity,
         }
@@ -200,8 +217,11 @@ impl Cards {
     pub fn own_head(&self, info: &InstanceInfo, cx: &mut Context<ModpackList>) -> Head {
         let parts = self.own_parts(At::Page, info, cx);
         let menu = instance_menu(At::Page, info, cx).into_any_element();
+        let name = &info.instance.name;
+        let about = pack_ui::about(name, parts.facts, [], parts.lines);
+        let icon = entry_icon(&EntryKey::own(info.instance.id()), name, Size::Large, cx);
         Head {
-            about: pack_ui::about(&info.instance.name, parts.facts, [], parts.lines),
+            about: beside(icon, about, Size::Large),
             buttons: parts.main.into_iter().chain([menu]).collect(),
             activity: parts.activity,
         }

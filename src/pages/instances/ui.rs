@@ -7,12 +7,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement as _, Styled as _, accesskit::Role, div,
     prelude::FluentBuilder as _, rems,
 };
-use gpui_component::{
-    h_flex,
-    input::{Input, InputState},
-    scroll::ScrollableElement as _,
-    v_flex,
-};
+use gpui_component::{h_flex, input::InputState, scroll::ScrollableElement as _, v_flex};
 
 use crate::{
     i18n::{t, t_count, t_with},
@@ -92,18 +87,7 @@ pub fn columns() -> Div {
         .max_w(rems(41.))
 }
 
-/// A text field, called `name` in the tests.
-pub fn text(name: &'static str, label: SharedString, state: &Entity<InputState>) -> Div {
-    div()
-        .debug_selector(move || name.into())
-        .child(theme::field(
-            Input::new(state)
-                .aria_label(label)
-                .appearance(false)
-                .h_10()
-                .rounded(theme::radius_pill()),
-        ))
-}
+pub use crate::pages::pack_ui::text_input as text;
 
 /// [`text`] under its label, the locale's `label`.
 pub fn text_field(name: &'static str, label: &str, state: &Entity<InputState>) -> Div {

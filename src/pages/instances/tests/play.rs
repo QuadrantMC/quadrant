@@ -158,7 +158,7 @@ fn modpacks_share_worlds_and_part_again(cx: &mut TestAppContext) {
     app.wait("both", |app| app.shown("Alpha-2").is_some());
     app.change_worlds("more-0", 1);
     app.wait("new worlds", |app| app.bound("Alpha") == ["Alpha-3"]);
-    app.wait_shown("entry-2");
+    app.wait_shown("entry-1");
     assert_eq!(folders(&app), ["Alpha", "Alpha-2", "Alpha-3"]);
 }
 
@@ -185,7 +185,7 @@ fn what_runs_a_modpacks_mods_is_played_without_taking_its_worlds(cx: &mut TestAp
         let id = app.make(name, InstanceOptions::default());
         app.apply(&id, "Pack", name == "Second");
     }
-    app.wait("both", |app| app.shows("entry-1") && !app.shows("entry-2"));
+    app.wait("both", |app| app.shows("entry-0") && !app.shows("entry-2"));
     app.try_playing("play-pack-1");
     assert_eq!(app.bound("Pack"), ["Second"]);
 }

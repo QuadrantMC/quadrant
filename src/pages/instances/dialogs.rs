@@ -1,19 +1,15 @@
-//! What is asked before an instance is renamed, duplicated or deleted.
+//! What is asked before an instance is deleted, and what its name may be.
 
-use gpui::{
-    App, AppContext as _, Entity, InteractiveElement as _, ParentElement as _, SharedString,
-    Styled as _, Window,
-};
-use gpui_component::{WindowExt as _, dialog::DialogId, input::InputState, v_flex};
-use quadrant_core::launcher::instance::Instance;
+use gpui::{App, InteractiveElement as _, ParentElement as _, SharedString, Styled as _, Window};
+use gpui_component::{WindowExt as _, dialog::DialogId, v_flex};
 use quadrant_host::launcher::InstanceInfo;
 
 use super::ui;
 use crate::{
     backend::Backend,
-    dialog::{Ask, Ready},
+    dialog::Ask,
     i18n::{t, t_count, t_with},
-    instances::{self, Change, Instances, Op, Outcome, entries::Entry},
+    instances::{self, Instances, Op, Outcome, entries::Entry},
     ops::InFlight,
     pages::modpacks::in_words,
     widgets,
@@ -27,57 +23,6 @@ pub fn name(typed: &str) -> Option<String> {
     let name = typed.trim();
     let fits = !name.is_empty() && name.chars().count() <= MAX_NAME;
     (fits && !name.contains(char::is_control)).then(|| name.to_string())
-}
-
-/// Asks for a name, with `now` typed already, and hands it to `then`.
-fn ask_name(
-    ask: Ask,
-    now: String,
-    then: impl Fn(String, &mut App) + 'static,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let input = cx.new(|cx| InputState::new(window, cx).default_value(now));
-    let (typed, chosen) = (input.clone(), input.clone());
-    let read = |input: &Entity<InputState>, cx: &App| name(&input.read(cx).value());
-    ask.open_form(
-        move |_, _| ui::text_field("instance-name", "name", &input),
-        move |cx| match read(&typed, cx) {
-            Some(_) => Ready::Yes,
-            None => Ready::No,
-        },
-        move |dialog, window, cx| {
-            if let Some(name) = read(&chosen, cx) {
-                window.close_dialog_by_id(dialog, cx);
-                then(name, cx);
-            }
-        },
-        window,
-        cx,
-    );
-}
-
-pub fn rename(instance: &Instance, window: &mut Window, cx: &mut App) {
-    let id = instance.id().to_string();
-    let rename = move |name, cx: &mut App| {
-        let change = Change::Name(name);
-        let id = id.clone();
-        Instances::change(Op::Edit { id, change }, cx);
-    };
-    let ask = Ask::new(t("rename"), t("rename")).of_launcher();
-    ask_name(ask, instance.name.clone(), rename, window, cx);
-}
-
-pub fn duplicate(instance: &Instance, window: &mut Window, cx: &mut App) {
-    let id = instance.id().to_string();
-    let duplicate = move |name, cx: &mut App| {
-        let id = id.clone();
-        InFlight::start(Op::Duplicate { id, name }, cx);
-    };
-    let name = t_with("copyOf", &[("name", &instance.name)]);
-    let name = name.chars().take(MAX_NAME).collect();
-    let ask = Ask::new(t("duplicate"), t("duplicate")).of_launcher();
-    ask_name(ask, name, duplicate, window, cx);
 }
 
 /// How many worlds are named before the rest is counted.

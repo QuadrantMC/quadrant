@@ -1,7 +1,7 @@
 //! What the page's buttons do to the modpacks folder, Quadrant Sync and
 //! Quadrant Share.
 
-use std::{mem::discriminant, path::PathBuf, sync::Arc};
+use std::{mem::discriminant, sync::Arc};
 
 use gpui::{App, ClipboardItem, SharedString, Window};
 use quadrant_core::{
@@ -9,17 +9,18 @@ use quadrant_core::{
     links::share_link,
     models::{CloudLink, InstalledModpack, LocalModpack},
     modpacks::FREE_MODPACK,
+    recently_deleted::DeletedItem,
 };
-use quadrant_host::QuadrantHost;
+use quadrant_host::{PackCopy, QuadrantHost};
 
 use super::form::NewModpack;
 use crate::{
     dialog::{self, Ask},
-    i18n::t,
+    i18n::{t, t_with},
     installs::ModOp,
     local_packs::LocalPacks,
     ops::{self, InFlight},
-    pages::mod_uploads::FileOp,
+    pages::{mod_uploads::FileOp, recently_deleted},
     snackbar::{self, SnackbarKind},
     taskbar::{self, Job},
 };
@@ -38,9 +39,10 @@ pub enum Op {
         from: String,
         to: NewModpack,
     },
-    Export {
-        name: String,
-        to: PathBuf,
+    /// Makes another modpack with the same mods.
+    Duplicate {
+        of: String,
+        copy: PackCopy,
     },
     /// Shares an installed modpack on Quadrant Share.
     Share(String),
@@ -81,6 +83,8 @@ pub enum Outcome {
         modpack: Box<InstalledModpack>,
         code: String,
     },
+    /// What can be put back.
+    Deleted(DeletedItem),
     /// The cloud has a newer copy of the modpack, which only an `overwrite`
     /// replaces.
     OlderThanCloud,
@@ -126,7 +130,9 @@ impl ops::Op for Op {
     async fn perform(self, host: QuadrantHost) -> anyhow::Result<Outcome> {
         match self {
             Op::Apply(name) => host.frontend_apply_modpack(name)?,
-            Op::Delete(name) => host.delete_modpack(name).await?,
+            Op::Delete(name) => {
+                return Ok(Outcome::Deleted(host.move_modpack_to_deleted(&name)?));
+            }
             Op::Create(new) => {
                 host.create_modpack(new.name, new.version, new.loader)
                     .await?
@@ -136,7 +142,7 @@ impl ops::Op for Op {
                 host.update_modpack(from, Some(to.name), Some(to.version), Some(to.loader))
                     .await?
             }
-            Op::Export { name, to } => host.export_modpack_to(name, to).await?,
+            Op::Duplicate { of, copy } => host.duplicate_modpack(&of, copy).await?,
             Op::Share(name) => {
                 let shared = host.share_modpack(name).await?;
                 return Ok(Outcome::Copy(share_link(shared.code)));
@@ -183,14 +189,16 @@ impl ops::Op for Op {
     }
 
     fn ended(&self, result: &Result<Outcome, SharedString>, cx: &mut App) {
-        match self {
-            Op::Install { .. } => taskbar::clear(cx, Job::ModpackDownload),
-            Op::Export { .. } => taskbar::clear(cx, Job::Export),
-            _ => {}
+        if let Op::Install { .. } = self {
+            taskbar::clear(cx, Job::ModpackDownload);
         }
         match (self, result) {
             // The Apply page asks what to do.
             (_, Ok(Outcome::OlderThanCloud)) => {}
+            (_, Ok(Outcome::Deleted(item))) => {
+                let text = t_with("deletedNamed", &[("name", &item.name)]);
+                recently_deleted::offer_undo(text, vec![item.clone()], cx);
+            }
             (_, Ok(outcome)) => {
                 if let Outcome::Copy(link) = outcome {
                     cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
@@ -209,7 +217,10 @@ impl ops::Op for Op {
         // The new name can have been seen before the instances followed it, and
         // then the modpacks tell of nothing new.
         #[cfg(feature = "launcher")]
-        if matches!(self, Op::Update { .. } | Op::Delete(_)) {
+        if matches!(
+            self,
+            Op::Update { .. } | Op::Duplicate { .. } | Op::Delete(_)
+        ) {
             crate::instances::Instances::changed(cx);
         }
     }
@@ -248,13 +259,16 @@ impl Op {
     }
 
     /// What the snackbar says once it worked, if anything. `events.rs`
-    /// announces a share and an export, from the host's events; clearing says
-    /// nothing.
+    /// announces a share, from the host's events, a deletion has a way back, and
+    /// clearing says nothing.
     fn done_text(&self) -> Option<(SnackbarKind, SharedString)> {
         let success = |text| Some((SnackbarKind::Success, text));
         match self {
             Op::Apply(_) => success(t("setModpackSuccess")),
-            Op::Delete(_) => Some((SnackbarKind::Deleted, SharedString::default())),
+            Op::Duplicate { copy, .. } => {
+                let text = t_with("instanceCreated", &[("name", &copy.name)]);
+                Some((SnackbarKind::Saved, text))
+            }
             Op::Create(new) | Op::Update { to: new, .. } => {
                 Some((SnackbarKind::Saved, new.summary()))
             }
@@ -263,7 +277,7 @@ impl Op {
             Op::Invite { .. } => success(t("invite")),
             Op::DeleteSynced(_) => success(t("delete")),
             Op::Clear
-            | Op::Export { .. }
+            | Op::Delete(_)
             | Op::Share(_)
             | Op::ShareRaw(_)
             | Op::Kick { .. }
@@ -277,9 +291,8 @@ impl Op {
         match self {
             Op::Apply(name) => vec![Lane::Modpack(name), Lane::Applied],
             Op::Clear => vec![Lane::Modpack(FREE_MODPACK), Lane::Applied],
-            Op::Delete(name) | Op::Export { name, .. } | Op::Share(name) => {
-                vec![Lane::Modpack(name)]
-            }
+            Op::Delete(name) | Op::Share(name) => vec![Lane::Modpack(name)],
+            Op::Duplicate { of, copy } => vec![Lane::Modpack(of), Lane::Modpack(&copy.name)],
             Op::Create(new) => vec![Lane::Modpack(&new.name)],
             Op::Update { from, to } => vec![Lane::Modpack(from), Lane::Modpack(&to.name)],
             Op::Sync { modpack, .. } => vec![Lane::Modpack(&modpack.name)],
@@ -321,16 +334,13 @@ mod tests {
 
     #[test]
     fn ops_wait_only_for_ops_on_the_same_thing() {
-        let export = |name: &str| Op::Export {
-            name: name.into(),
-            to: PathBuf::new(),
-        };
-        assert!(!export("Alpha").waits_for(&Op::Delete("Beta".into())));
-        assert!(export("Alpha").waits_for(&Op::Delete("Alpha".into())));
+        let share = |name: &str| Op::Share(name.into());
+        assert!(!share("Alpha").waits_for(&Op::Delete("Beta".into())));
+        assert!(share("Alpha").waits_for(&Op::Delete("Alpha".into())));
         // Applying swaps the mods folder, whichever pack it applies.
         assert!(Op::Apply("Alpha".into()).waits_for(&Op::Apply("Beta".into())));
         assert!(Op::Clear.waits_for(&Op::Apply("Beta".into())));
-        assert!(!Op::Apply("Alpha".into()).waits_for(&export("Beta")));
+        assert!(!Op::Apply("Alpha".into()).waits_for(&share("Beta")));
     }
 
     #[test]
@@ -354,10 +364,6 @@ mod tests {
         assert_eq!(
             Op::Create(pack.clone()).done_text(),
             Some((SnackbarKind::Saved, "Pack | 1.21.1 | Fabric".into()))
-        );
-        assert_eq!(
-            Op::Delete("Pack".into()).done_text(),
-            Some((SnackbarKind::Deleted, SharedString::default()))
         );
         assert_eq!(Op::Clear.done_text(), None);
     }
@@ -492,16 +498,22 @@ mod tests {
         let manifest = std::fs::read_to_string(mc.join("modpacks/Beta/modConfigV2.json")).unwrap();
         assert!(manifest.contains("\"modLoader\": \"Forge\""), "{manifest}");
 
-        let archive = root.join("Beta.quadrantExport.zip");
-        run(Op::Export {
-            name: "Beta".into(),
-            to: archive.clone(),
+        run(Op::Duplicate {
+            of: "Beta".into(),
+            copy: PackCopy {
+                name: "Gamma".into(),
+                #[cfg(feature = "launcher")]
+                plays: None,
+                #[cfg(feature = "launcher")]
+                with_worlds: false,
+            },
         })
         .unwrap();
-        assert!(std::fs::metadata(&archive).unwrap().len() > 0);
+        assert_eq!(names(), ["Beta", "Gamma", "free*"]);
 
-        run(Op::Delete("Beta".into())).unwrap();
-        assert_eq!(names(), ["free*"]);
+        let deleted = run(Op::Delete("Beta".into())).unwrap();
+        assert!(matches!(deleted, Outcome::Deleted(item) if item.name == "Beta"));
+        assert_eq!(names(), ["Gamma", "free*"]);
         assert!(!mc.join("modpacks/Beta").exists());
     }
 

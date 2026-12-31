@@ -11,7 +11,6 @@ mod choose;
 mod create;
 pub mod defaults;
 mod dialogs;
-mod export;
 mod game;
 mod game_page;
 mod log_view;
@@ -25,9 +24,10 @@ mod worlds;
 
 pub use choose::open as choose_worlds;
 pub use create::open as create;
+#[cfg(feature = "screenshot")]
+pub use dialogs::delete;
+pub use dialogs::name;
 pub use game_page::GamePage;
 pub use log_view::LogView;
-pub use ui::last_played;
+pub use ui::{last_played, time_played};
 pub use worlds::Worlds;
-#[cfg(feature = "screenshot")]
-pub use {dialogs::delete, export::open as export};

@@ -1,4 +1,5 @@
-//! The decoded remote images views draw: mod icons and screenshots.
+//! The decoded images views draw: mod icons and screenshots from the providers,
+//! and the pictures the user chose for icons.
 //!
 //! Without an image cache gpui keeps every image it ever loaded, decoded to
 //! full-size BGRA (a 1080p screenshot is about 8 MB), and a failed load for
@@ -8,6 +9,7 @@
 
 use std::{
     collections::HashMap,
+    path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -98,32 +100,43 @@ where
     E: IntoElement + 'static,
     F: FnOnce(Option<Img>, f32) -> E + 'static,
 {
-    RemoteImage {
-        address: address(url),
+    CachedImage {
+        resource: address(url).map(Resource::Uri),
+        draw,
+    }
+}
+
+/// [`img`] of a file on this computer that Quadrant made itself.
+pub fn file<E, F>(path: PathBuf, draw: F) -> impl IntoElement + use<E, F>
+where
+    E: IntoElement + 'static,
+    F: FnOnce(Option<Img>, f32) -> E + 'static,
+{
+    CachedImage {
+        resource: Some(Resource::Path(path.into())),
         draw,
     }
 }
 
 #[derive(IntoElement)]
-struct RemoteImage<E, F>
+struct CachedImage<E, F>
 where
     E: IntoElement + 'static,
     F: FnOnce(Option<Img>, f32) -> E + 'static,
 {
-    address: Option<SharedUri>,
+    resource: Option<Resource>,
     draw: F,
 }
 
-impl<E, F> RenderOnce for RemoteImage<E, F>
+impl<E, F> RenderOnce for CachedImage<E, F>
 where
     E: IntoElement + 'static,
     F: FnOnce(Option<Img>, f32) -> E + 'static,
 {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let Some(address) = self.address else {
+        let Some(resource) = self.resource else {
             return (self.draw)(None, 0.);
         };
-        let resource = Resource::Uri(address);
         let loaded = cache(cx).update(cx, |images, cx| images.load(&resource, window, cx));
         let image = loaded.and_then(Result::ok).map(gpui::img);
         let id = ("remote-image", gpui::hash(&resource));

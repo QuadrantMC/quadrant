@@ -78,7 +78,7 @@ fn go(arrow: &'static str, place: &'static str, cx: &mut VisualTestContext) {
     press(place, cx);
 }
 
-/// Makes a Minecraft without mods, which comes after the modpacks.
+/// Makes a Minecraft without mods.
 fn make(name: &str, cx: &mut VisualTestContext) {
     let host = cx.update(|_, cx| Backend::global(cx).host());
     let new = NewInstance {
@@ -89,7 +89,14 @@ fn make(name: &str, cx: &mut VisualTestContext) {
     };
     host.launcher().create(new).unwrap();
     cx.update(|_, cx| Instances::changed(cx));
-    wait_shown(cx, "entry-2");
+    wait_for(cx, name, |cx| {
+        cx.update(|_, cx| {
+            let instances = Instances::global(cx);
+            let made = instances.read(cx).all();
+            made.iter().any(|info| info.instance.name == name)
+        })
+    });
+    cx.run_until_parked();
 }
 
 #[gpui::test]
@@ -184,21 +191,21 @@ fn what_was_used_last_is_on_top_and_a_search_looks_everywhere(cx: &mut TestAppCo
     let (page, mut cx) = open(dir.path(), cx);
     make("Plain", &mut cx);
     assert!(!is_shown("on-top", &mut cx), "nothing was used yet");
-    go("where-1", "place-minecraft", &mut cx);
+    go("where-2", "place-minecraft", &mut cx);
     wait_shown(&mut cx, "on-top");
     let top = |name, cx: &mut VisualTestContext| cx.debug_bounds(name).expect(name).top();
-    assert!(top("on-top", &mut cx) < top("pack-0", &mut cx));
+    assert!(top("on-top", &mut cx) < top("pack-1", &mut cx));
 
     page.update_in(&mut cx, |page, window, cx| {
         window.activate_window();
         page.focus_search(window, cx);
     });
     for (typed, found) in [
-        ("zeta", vec!["pack-1"]),
+        ("zeta", vec!["pack-0"]),
         ("plain", vec!["entry-2"]),
         ("1.21.1", vec!["pack-0", "pack-1", "entry-2"]),
         ("nothing", vec!["no-match"]),
-        ("", vec!["on-top", "pack-0", "entry-2"]),
+        ("", vec!["on-top", "pack-1", "entry-2"]),
     ] {
         cx.simulate_keystrokes("secondary-a backspace");
         cx.simulate_input(typed);
@@ -214,7 +221,7 @@ fn an_open_page_stays_as_its_modpack_is_renamed(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (page, mut cx) = open(dir.path(), cx);
     play_with_plain("Pack", &mut cx);
-    wait_for(&mut cx, "the worlds", |cx| !is_shown("entry-2", cx));
+    wait_for(&mut cx, "the worlds", |cx| !is_shown("entry-1", cx));
     press("pack-0", &mut cx);
     at_rest(&mut cx);
     wait_shown(&mut cx, "tabGameSettings");
@@ -281,7 +288,9 @@ fn an_exported_modpack_is_imported_under_a_free_name(cx: &mut TestAppContext) {
         QuadrantApp::new(Route::Modpacks, window, cx)
     });
     wait_shown(&mut cx, "where-1");
-    pick("more-0", "menu-export-modpack", &mut cx);
+    pick("more-0", "menu-export", &mut cx);
+    press("format-Quadrant", &mut cx);
+    press("confirm", &mut cx);
     let file = dir.path().join("out.zip");
     cx.simulate_new_path_selection(|_| Some(file.clone()));
     wait_for(&mut cx, "the export", |cx| {
@@ -342,8 +351,8 @@ fn the_buttons_of_an_entry_stay_on_its_card() {
                     "more-0",
                 ],
             ),
-            ("pack-1", vec!["play-pack-1", "where-1", "more-1"]),
-            ("entry-2", vec!["play-pack-2", "where-2", "more-2"]),
+            ("entry-1", vec!["play-pack-1", "where-1", "more-1"]),
+            ("pack-2", vec!["play-pack-2", "where-2", "more-2"]),
         ] {
             let card = cx.debug_bounds(card).expect(card);
             assert!(card.right() <= width, "{locale:?}: {card:?}");

@@ -21,6 +21,7 @@ use crate::{
     instances::{Op, Outcome},
     ops::InFlight,
     pages::modpacks::{Tab, in_page},
+    sign_in,
 };
 
 pub struct CreateForm {
@@ -90,6 +91,9 @@ impl Render for CreateForm {
 
 /// Opens the dialog, and what it made once it is there.
 pub fn open(window: &mut Window, cx: &mut App) {
+    if sign_in::asks_first(window, cx) {
+        return;
+    }
     let form = cx.new(|cx| CreateForm::new(window, cx));
     open_with(form, window, cx);
 }
