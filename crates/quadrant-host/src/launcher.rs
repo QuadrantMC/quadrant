@@ -383,7 +383,8 @@ impl Launcher {
 
     /// The instance to play a modpack with: the one it is bound to, or the one
     /// that runs it and was played last, those with the game it is made for
-    /// first and none that another modpack is bound to, or a new one, unless what can't be read may be bound to it. A
+    /// first and none that another modpack is bound to, or a new one. Fails
+    /// rather than make one while another can't be read, which may be its own. A
     /// bound one may have another modpack until [`Self::place_modpack`].
     pub fn for_modpack(&self, modpack: &str) -> Result<Instance> {
         let Inner { instances, .. } = &*self.inner;
