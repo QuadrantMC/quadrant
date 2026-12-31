@@ -95,6 +95,16 @@ md_icons! {
     #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
     Stop => "stop",
     Build => "build",
+    #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
+    CloudOff => "cloud-off",
+    #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
+    Dns => "dns",
+    #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
+    FiberManualRecord => "fiber-manual-record",
+    #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
+    PushPin => "push-pin",
+    #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
+    Speed => "speed",
     // Title bar
     MarkEmailRead => "mark-email-read",
     #[cfg_attr(not(feature = "updater"), expect(dead_code))]

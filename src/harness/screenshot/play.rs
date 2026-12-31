@@ -49,7 +49,7 @@ const TABS: [(Tab, &str); 5] = [
 ];
 
 /// The smallest window there can be.
-const SMALLEST: Size<Pixels> = size(px(800.), px(500.));
+pub const SMALLEST: Size<Pixels> = size(px(800.), px(500.));
 
 /// The button in the list's toolbar that makes something new, from the right.
 const NEW: Point<Pixels> = point(px(151.), px(129.));
@@ -312,7 +312,7 @@ where
     task.await
 }
 
-async fn make(host: &QuadrantHost) -> Result<InstanceInfos> {
+pub async fn make(host: &QuadrantHost) -> Result<InstanceInfos> {
     let launcher = host.launcher();
     let latest = |kind| {
         Some(InstanceLoader {
@@ -389,7 +389,7 @@ async fn make(host: &QuadrantHost) -> Result<InstanceInfos> {
 }
 
 /// The instances with something to show on every card.
-fn show_states(stage: &Stage, made: &InstanceInfos) -> Result<()> {
+pub fn show_states(stage: &Stage, made: &InstanceInfos) -> Result<()> {
     let states = [
         InstanceState::Idle,
         InstanceState::Installing {

@@ -8,7 +8,7 @@ use crate::{
     Result,
     error::ErrorCode,
     models::{InstalledMod, InstalledModpack, ModLoader, ModSource, ModType, NO_VERSION},
-    modpacks::needs::RelatedMod,
+    modpacks::{items::PackItem, needs::RelatedMod},
     on_off::entry_file,
     pack_dir::PackDir,
     ports::SettingsStore,
@@ -71,6 +71,17 @@ pub struct PlannedFile {
     /// What is off needs nothing.
     #[serde(skip)]
     is_off: bool,
+    /// Whether the pack had no file of it, from either provider.
+    #[serde(skip)]
+    is_new: bool,
+}
+
+/// What takes an install back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Undo {
+    /// What came into the pack.
+    pub installed: Vec<PackItem>,
+    pub turned_on: Vec<PackItem>,
 }
 
 /// Two mods of which one says that they don't work together.
@@ -106,6 +117,21 @@ impl InstallPlan {
     /// The files nobody asked for.
     pub fn came_along(&self) -> impl Iterator<Item = &PlannedFile> {
         self.files.iter().filter(|file| !file.needed_by.is_empty())
+    }
+
+    /// How to take back what it did, unless it took the place of a file, which
+    /// is gone.
+    pub fn undo(&self) -> Option<Undo> {
+        let is_new = !self.files.is_empty() && self.files.iter().all(|file| file.is_new);
+        let items = self.files.iter().map(|file| PackItem::Mod {
+            source: file.details.source.clone(),
+            id: file.details.id.clone(),
+        });
+        let turned_on = self.turned_on.iter().map(|related| related.item.clone());
+        is_new.then(|| Undo {
+            installed: items.collect(),
+            turned_on: turned_on.collect(),
+        })
     }
 }
 
@@ -152,8 +178,9 @@ async fn ask(
         Some(entry) => Project::from(entry),
         None => provider.project(&chosen.project.id).await?,
     };
-    let is_off = details
-        .installed_in(mods)
+    let entry = details.installed_in(mods);
+    let is_new = entry.is_none();
+    let is_off = entry
         .and_then(|entry| entry_file(&pack.path(), entry))
         .is_some_and(|file| !file.is_on);
     Ok(PlannedFile {
@@ -163,6 +190,7 @@ async fn ask(
         chosen,
         progress_id: project.id.clone(),
         is_off,
+        is_new,
     })
 }
 
@@ -209,7 +237,7 @@ mod tests {
         cache::file_hash,
         fs::sha512_hex,
         models::UniversalModFile,
-        modpacks::items::{PackItem, switch_mods},
+        modpacks::items::switch_mods,
         providers::Provider,
         settings,
         test_support::{
@@ -496,10 +524,16 @@ mod tests {
         );
 
         let settings = MemorySettings::default();
-        install(&pack, &settings, &[wish("iris")]).await.unwrap();
+        let done = install(&pack, &settings, &[wish("iris")]).await.unwrap();
         for name in ["iris.jar", "sodium.jar", "api.jar"] {
             assert!(pack.path().join(name).is_file(), "{name}");
         }
+        let undo = done.undo().unwrap();
+        assert_eq!(undo.installed, [PackItem::of(&entry("iris"))]);
+        let turned_on = [PackItem::of(&sodium), PackItem::of(&entry("api"))];
+        assert_eq!(undo.turned_on, turned_on);
+        let again = install(&pack, &settings, &[wish("iris")]).await.unwrap();
+        assert_eq!(again.undo(), None, "what was there before is gone");
     }
 
     #[tokio::test]
