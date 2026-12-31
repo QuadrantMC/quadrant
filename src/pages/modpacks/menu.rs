@@ -171,7 +171,13 @@ impl Cards {
             Op::Sync { modpack, .. } => !first_sync && modpack.name == *name,
             _ => false,
         });
-        let button = button(id("more", name), Tone::Neutral, Some(name), busy, cx)
+        // An open menu is known by its button, and goes with the launcher.
+        let kind = if launcher::is_shown(cx) {
+            "entry-more"
+        } else {
+            "more"
+        };
+        let button = button(id(kind, name), at.quiet(), Some(name), busy, cx)
             .debug_selector(move || format!("more-{at}"));
         let list = cx.entity();
         let modpack = modpack.clone();

@@ -538,13 +538,18 @@ impl ModpacksPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let is_shown = launcher::is_shown(cx);
         match shown {
             Shown::Local(name) => {
                 let packs = LocalPacks::global(cx);
-                if let Some(modpack) = packs.read(cx).named(&name).cloned() {
-                    self.open_pack(modpack, tab, window, cx);
+                match packs.read(cx).named(&name).cloned() {
+                    Some(modpack) if is_shown => self.open_pack(modpack, tab, window, cx),
+                    Some(modpack) => self.open_details(modpack, window, cx),
+                    None => {}
                 }
             }
+            // It was asked for just before the launcher was hidden.
+            Shown::Own(_) if !is_shown => {}
             Shown::Own(id) => {
                 if !self.turn_to(&Shown::Own(id.clone()), tab, window, cx) {
                     let view = self.entry_view(Of::Own(id, None), tab, window, cx);
