@@ -77,12 +77,16 @@ pub enum ErrorCode {
     /// The file is no picture that Minecraft takes as a skin.
     NotASkin,
     SkinMissing,
+    /// The account keeps as many skins as it may.
+    SkinLimitReached,
+    /// The API is from before synced skins.
+    SkinSyncUnavailable,
     /// The file is no modpack that Quadrant exported, or a damaged one.
     NotAModpackFile,
 }
 
 impl ErrorCode {
-    pub const ALL: [ErrorCode; 68] = [
+    pub const ALL: [ErrorCode; 70] = [
         Self::ThirdPartyDownloadDisabled,
         Self::DownloadRefused,
         Self::InvalidRequest,
@@ -150,6 +154,8 @@ impl ErrorCode {
         Self::InstanceModpackMissing,
         Self::NotASkin,
         Self::SkinMissing,
+        Self::SkinLimitReached,
+        Self::SkinSyncUnavailable,
         Self::NotAModpackFile,
     ];
 
@@ -222,6 +228,8 @@ impl ErrorCode {
             Self::InstanceModpackMissing => "errorInstanceModpackMissing",
             Self::NotASkin => "errorNotASkin",
             Self::SkinMissing => "errorSkinMissing",
+            Self::SkinLimitReached => "errorSkinLimitReached",
+            Self::SkinSyncUnavailable => "errorSkinSyncUnavailable",
             Self::NotAModpackFile => "errorNotAModpackFile",
         }
     }
@@ -268,7 +276,7 @@ impl ErrorCode {
         }
     }
 
-    fn classify(error: &anyhow::Error) -> Option<Self> {
+    pub(crate) fn classify(error: &anyhow::Error) -> Option<Self> {
         // A code attached with `.context(code)` is only reachable through
         // anyhow's own downcast, not through the `chain()` of causes.
         if let Some(code) = error.downcast_ref::<Self>() {

@@ -10,7 +10,12 @@
 //! [`xbox::log_in`] goes from the access token to a session, with which
 //! [`looks`] changes the player's skin and cape. No token,
 //! password or key ends up in an error, a log or `Debug` output.
+//!
+//! The skins themselves are [`skins`], a library on this computer. Those that
+//! the user picks are kept with the Quadrant ID too ([`cloud_skins`]), which
+//! needs no Minecraft account.
 
+pub mod cloud_skins;
 pub mod envelope;
 mod failure;
 pub mod looks;
