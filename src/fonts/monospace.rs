@@ -216,13 +216,12 @@ mod linux {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use gpui::div;
 
     use super::*;
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn a_desktops_font_is_read_as_a_family() {
         let qt = "FiraCode Nerd Font Mono,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0";
@@ -242,7 +241,6 @@ mod tests {
     }
 
     /// The families this computer has, of which a test may need some.
-    #[cfg(target_os = "linux")]
     #[test]
     fn a_log_is_in_a_font_that_is_here() {
         let cx = crate::test_app::with_real_text();

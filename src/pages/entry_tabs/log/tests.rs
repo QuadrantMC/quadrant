@@ -3,7 +3,7 @@
 
 use std::time::{Duration, SystemTime};
 
-use gpui::{Entity, Pixels, TestAppContext, VisualTestContext, px, size};
+use gpui::{Entity, TestAppContext, VisualTestContext, px, size};
 use gpui_component::WindowExt as _;
 use httpmock::{
     Method::{DELETE, POST},
@@ -453,7 +453,7 @@ fn a_recording_is_deleted_after_a_question(cx: &mut TestAppContext) {
 #[cfg(target_os = "linux")]
 #[test]
 fn the_bar_fits_every_window() {
-    test_app::at_every_size(|locale, width: Pixels| {
+    test_app::at_every_size(|locale, width: gpui::Pixels| {
         let mut cx = test_app::with_real_text();
         let mut app = App::open(&mut cx, |host| {
             leave_game(host, ID, LOG, Some(REPORT));

@@ -361,6 +361,7 @@ pub(crate) async fn require_modpack(config: &ConfigStore, name: &str) -> Result<
 
 #[cfg(test)]
 mod tests {
+    #[cfg(not(target_os = "windows"))]
     use super::*;
     use crate::testing::{Fixture, Folders, PACK};
     use httpmock::Method::GET;

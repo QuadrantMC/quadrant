@@ -82,14 +82,15 @@ impl Places {
 mod tests {
     use std::fs;
 
+    #[cfg(not(target_os = "windows"))]
     use quadrant_core::{
-        content::ContentLocationKind,
+        content::ContentLocationKind, pack_export::ExportFormat, prism::PrismInstance,
+    };
+    use quadrant_core::{
         events::{HostEvent, LauncherAccess},
         game_dir::GameDir,
         give_up::GiveUp,
         models::{ModLoader, ModType},
-        pack_export::ExportFormat,
-        prism::PrismInstance,
     };
     use serde_json::json;
 
@@ -113,6 +114,7 @@ mod tests {
         ErrorCode::classify(&result.unwrap_err()).unwrap()
     }
 
+    #[cfg(not(target_os = "windows"))]
     fn kinds(host: &QuadrantHost) -> Vec<ContentLocationKind> {
         let locations = host.get_installed_content(false).unwrap().into_iter();
         locations.map(|location| location.kind).collect()

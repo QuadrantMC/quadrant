@@ -6,18 +6,14 @@ use std::path::{Path, PathBuf};
 use gpui::{Focusable as _, Modifiers, TestAppContext, VisualTestContext, px, size};
 use gpui_component::WindowExt as _;
 use httpmock::Method::{GET, POST};
-use quadrant_core::{
-    loose::LooseUpdate,
-    models::{ModType, PrereleaseChoice},
-    providers::ReleaseType,
-};
+use quadrant_core::models::{ModType, PrereleaseChoice};
 use serde_json::json;
 use sha1::{Digest as _, Sha1};
 
-use super::{model::tests::known_as, *};
+use super::*;
 use crate::{
     pages::target::Target,
-    test_app::{self, at_rest, click, comes_in, stand_in, wait_for, write_instance},
+    test_app::{self, click, comes_in, stand_in, wait_for, write_instance},
 };
 
 const GAME: &str = r#"{"uid":"net.minecraft","version":"1.21.1"}"#;
@@ -487,6 +483,10 @@ fn a_press_that_closes_a_menu_ticks_nothing(cx: &mut TestAppContext) {
 #[cfg(target_os = "linux")]
 #[test]
 fn everything_fits() {
+    use super::model::tests::known_as;
+    use quadrant_core::{loose::LooseUpdate, providers::ReleaseType};
+    use test_app::at_rest;
+
     const LONG: &str = "name-A pack with a name that is much longer than its row has room for, whatever the window is.zip";
     let long = LONG.replace("name-", "resourcepacks/");
     test_app::at_every_size(|locale, width| {
