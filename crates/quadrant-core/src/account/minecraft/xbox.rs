@@ -14,7 +14,7 @@ use uuid::Uuid;
 use super::{MinecraftError, secret::Secret};
 use crate::{account::client::HTTP_CLIENT, error::ErrorCode};
 
-/// The variable a test names one stand-in for all three hosts in.
+/// The variable a test names one stand-in for all of these hosts in.
 const TEST_BASE: &str = "QUADRANT_TEST_MINECRAFT_API_BASE";
 const XBOX_LIVE: &str = "https://user.auth.xboxlive.com";
 const XSTS: &str = "https://xsts.auth.xboxlive.com";
@@ -137,7 +137,7 @@ async fn profile(access_token: &Secret, user_agent: &str) -> Result<Profile, Min
     }
     let path = "/minecraft/profile";
     let response = HTTP_CLIENT
-        .get(url(MINECRAFT, path))
+        .get(minecraft_url(path))
         .header("User-Agent", user_agent)
         .bearer_auth(access_token.expose())
         .send()
@@ -158,10 +158,18 @@ fn post(base: &str, path: &str, user_agent: &str) -> RequestBuilder {
 }
 
 fn url(base: &str, path: &str) -> String {
-    match std::env::var(TEST_BASE) {
-        Ok(base) if cfg!(any(test, feature = "test-support")) => format!("{base}{path}"),
-        _ => format!("{base}{path}"),
-    }
+    let base = test_base().unwrap_or_else(|| base.to_string());
+    format!("{base}{path}")
+}
+
+pub(super) fn minecraft_url(path: &str) -> String {
+    url(MINECRAFT, path)
+}
+
+pub(super) fn test_base() -> Option<String> {
+    cfg!(any(test, feature = "test-support"))
+        .then(|| std::env::var(TEST_BASE).ok())
+        .flatten()
 }
 
 /// [`answer`] of Xbox Live, whose refusals say in `XErr` what is wrong with the
@@ -188,7 +196,7 @@ async fn xbox_answer<T: DeserializeOwned>(response: Response) -> Result<T, Minec
 
 /// The JSON of an answer. Neither its text nor what is wrong with it goes into
 /// an error, because that may hold a token.
-async fn answer<T: DeserializeOwned>(response: Response) -> Result<T, MinecraftError> {
+pub(super) async fn answer<T: DeserializeOwned>(response: Response) -> Result<T, MinecraftError> {
     let (path, status) = (response.url().path().to_string(), response.status());
     if !status.is_success() {
         return Err(refused(&path, status, None));
@@ -199,7 +207,7 @@ async fn answer<T: DeserializeOwned>(response: Response) -> Result<T, MinecraftE
 
 /// These hosts don't know the Quadrant account, so theirs is never
 /// [`ErrorCode::Forbidden`], whose text asks to sign in to it again.
-fn refused(path: &str, status: StatusCode, code: Option<u64>) -> MinecraftError {
+pub(super) fn refused(path: &str, status: StatusCode, code: Option<u64>) -> MinecraftError {
     let error = match code {
         Some(code) => anyhow!("{path} answered {status} with the code {code}"),
         None => anyhow!("{path} answered {status}"),
@@ -211,7 +219,7 @@ fn refused(path: &str, status: StatusCode, code: Option<u64>) -> MinecraftError 
     MinecraftError::Failed(error.context(code))
 }
 
-fn unreadable(path: &str) -> MinecraftError {
+pub(super) fn unreadable(path: &str) -> MinecraftError {
     let error = anyhow!("{path} answered with something unexpected");
     MinecraftError::Failed(error.context(ErrorCode::BadResponse))
 }

@@ -6211,6 +6211,7 @@ dependencies = [
  "log",
  "moka",
  "once_cell",
+ "png",
  "regex",
  "reqwest 0.13.5",
  "reqwest-middleware",

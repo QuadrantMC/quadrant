@@ -1,17 +1,22 @@
-//! The Minecraft account connected to a Quadrant ID: what the Quadrant API
-//! keeps of it, and the way from there to a Minecraft session.
+//! The Minecraft accounts connected to a Quadrant ID: what the Quadrant API
+//! keeps of them, and the way from there to a Minecraft session.
 //!
-//! The API stores the Microsoft sign-in (a refresh token). By default it keeps
+//! The API stores the Microsoft sign-in (a refresh token) of each. By default it keeps
 //! it to itself and only answers with short-lived access tokens. With a
 //! Minecraft password the app locks the refresh token in an [`envelope`] first.
 //! The API then sees it only while it renews it, which takes a secret of the
 //! API's own. So this is not end-to-end encryption, and no text may call it so.
 //!
-//! [`xbox::log_in`] goes from the access token to a session. No token,
+//! [`xbox::log_in`] goes from the access token to a session, with which
+//! [`looks`] changes the player's skin and cape. No token,
 //! password or key ends up in an error, a log or `Debug` output.
 
 pub mod envelope;
+mod failure;
+pub mod looks;
 pub mod secret;
+pub mod skin_image;
+pub mod skins;
 pub mod xbox;
 
 use std::fmt;
@@ -20,13 +25,14 @@ use anyhow::anyhow;
 use chrono::{DateTime, Utc};
 use reqwest::{Method, RequestBuilder, Response, StatusCode};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use serde_json::json;
+use serde_json::{Value, json};
 use url::Url;
 use uuid::Uuid;
 
 use super::client::{AccountClient, refusal};
 use crate::{error::ErrorCode, ports::SecretStore};
-use envelope::{Envelope, EnvelopeError};
+use envelope::Envelope;
+pub use failure::MinecraftError;
 use secret::Secret;
 use xbox::Profile;
 
@@ -34,110 +40,6 @@ const PATH: &str = "account/minecraft";
 const ERROR_CODE_HEADER: &str = "x-quadrant-error-code";
 /// The API's words where the operator didn't set the feature up.
 const NOT_AVAILABLE: &str = "Minecraft accounts are not available";
-
-/// Why something about the Minecraft account didn't work. Each program has its
-/// own words for these; `Display` has the ones of `quadrantmc`.
-#[derive(Debug)]
-pub enum MinecraftError {
-    /// The API doesn't offer Minecraft accounts.
-    Unavailable,
-    /// This sign-in to Quadrant ID is from before Minecraft accounts, and only
-    /// signing in again gets one that may use them.
-    SignInAgain,
-    /// No Minecraft account is connected.
-    NotConnected,
-    /// The saved sign-in is locked with a password this computer has to ask
-    /// for.
-    PasswordRequired,
-    WrongPassword,
-    /// Microsoft no longer accepts the saved sign-in.
-    ReconnectNeeded,
-    /// Another computer changed the connection meanwhile. Trying again works
-    /// on what it stored.
-    Changed,
-    /// The saved sign-in was locked by a newer Quadrant.
-    UpdateNeeded,
-    /// The saved sign-in can't be read. Connecting again replaces it.
-    Damaged,
-    /// The Microsoft account never made an Xbox profile.
-    NoXboxAccount,
-    /// Xbox Live isn't available in the account's country.
-    CountryUnavailable,
-    /// Xbox wants proof that the user is an adult.
-    AdultVerification,
-    /// A child's account that isn't in a family group.
-    ChildAccount,
-    /// Mojang hasn't let this app in yet.
-    NotApproved,
-    /// The Microsoft account doesn't own Minecraft: Java Edition, or never
-    /// picked a name in it.
-    NoMinecraft,
-    Failed(anyhow::Error),
-}
-
-impl fmt::Display for MinecraftError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Unavailable => "Minecraft accounts are not available on this server",
-            Self::SignInAgain => "sign in to Quadrant ID again to use a Minecraft account",
-            Self::NotConnected => "no Minecraft account is connected",
-            Self::PasswordRequired => "the Minecraft password is needed on this computer",
-            Self::WrongPassword => "wrong Minecraft password",
-            Self::ReconnectNeeded => {
-                "Microsoft no longer accepts the saved sign-in; connect Minecraft again"
-            }
-            Self::Changed => "another computer changed the Minecraft account; try again",
-            Self::UpdateNeeded => "the saved sign-in was made by a newer Quadrant; update this one",
-            Self::Damaged => "the saved sign-in can't be read; connect Minecraft again",
-            Self::NoXboxAccount => "this Microsoft account has no Xbox profile yet",
-            Self::CountryUnavailable => "Xbox Live isn't available in this account's country",
-            Self::AdultVerification => "Xbox needs this account's owner to verify their age",
-            Self::ChildAccount => {
-                "this is a child's account; an adult has to add it to a Microsoft family group"
-            }
-            Self::NotApproved => "Mojang hasn't approved Quadrant for Minecraft sign-ins yet",
-            Self::NoMinecraft => "this Microsoft account has no Minecraft: Java Edition profile",
-            Self::Failed(error) => return write!(f, "{error:#}"),
-        })
-    }
-}
-
-impl From<anyhow::Error> for MinecraftError {
-    fn from(error: anyhow::Error) -> Self {
-        Self::Failed(error)
-    }
-}
-
-impl From<reqwest::Error> for MinecraftError {
-    fn from(error: reqwest::Error) -> Self {
-        Self::Failed(error.into())
-    }
-}
-
-/// `MinecraftError` is no `std::error::Error`, so that this can keep the
-/// [`ErrorCode`] of a failure that has one.
-impl From<MinecraftError> for anyhow::Error {
-    fn from(error: MinecraftError) -> Self {
-        match error {
-            MinecraftError::Failed(error) => error,
-            error => anyhow!("{error}"),
-        }
-    }
-}
-
-/// For an envelope read with a data key. One read with a password has the
-/// wrong one instead of being [`MinecraftError::Damaged`].
-impl From<EnvelopeError> for MinecraftError {
-    fn from(error: EnvelopeError) -> Self {
-        match error {
-            EnvelopeError::Unsupported => Self::UpdateNeeded,
-            EnvelopeError::Damaged | EnvelopeError::WrongKey => Self::Damaged,
-            EnvelopeError::Failed => {
-                Self::Failed(anyhow!("this computer couldn't lock or unlock the sign-in"))
-            }
-        }
-    }
-}
 
 type Result<T, E = MinecraftError> = std::result::Result<T, E>;
 
@@ -151,16 +53,37 @@ pub enum Protection {
     Password,
 }
 
-/// The connected Minecraft account. Its name is for display, and unknown until
-/// a computer got a session.
+/// Names a connection at the API. It is another one than the Minecraft
+/// account's own id, which outlives connecting the account anew.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ConnectionId(pub Uuid);
+
+impl fmt::Display for ConnectionId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl From<ConnectionId> for Value {
+    fn from(id: ConnectionId) -> Self {
+        id.to_string().into()
+    }
+}
+
+/// A connected Minecraft account. Whose it is stays unknown until a computer
+/// got a session.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Connection {
+    pub id: ConnectionId,
+    /// Whether it plays where no other one is chosen.
+    pub is_default: bool,
     pub protection: Protection,
     /// Goes up with each change to what is stored.
     pub revision: i64,
     /// Whether Microsoft refused the saved sign-in.
     pub needs_reconnect: bool,
-    pub uuid: Option<String>,
+    pub uuid: Option<Uuid>,
     pub name: Option<String>,
     #[serde(with = "chrono::serde::ts_seconds")]
     pub connected_at: DateTime<Utc>,
@@ -168,22 +91,24 @@ pub struct Connection {
 
 impl Connection {
     pub fn is_of(&self, profile: &Profile) -> bool {
-        let uuid = self.uuid.as_deref().and_then(|id| Uuid::parse_str(id).ok());
-        uuid == Some(profile.uuid) && self.name.as_deref() == Some(&profile.name)
+        self.uuid == Some(profile.uuid) && self.name.as_deref() == Some(&profile.name)
     }
 }
 
-/// What the API has for the account.
+/// What the API has for the Quadrant ID.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct ConnectionStatus {
     /// Whether the API offers Minecraft accounts at the moment.
     pub enabled: bool,
-    pub connection: Option<Connection>,
+    /// The default one first.
+    pub connections: Vec<Connection>,
 }
 
 /// A sign-in at Microsoft that the browser is to be sent to.
 #[derive(Debug, Deserialize)]
 pub struct ConnectStart {
+    /// What the connection is called once it is stored.
+    pub id: ConnectionId,
     pub authorize_url: Url,
     pub state: String,
 }
@@ -206,23 +131,33 @@ pub struct SealedSignIn {
 impl<S: SecretStore> AccountClient<S> {
     /// Fails with [`MinecraftError::Unavailable`] at an API from before
     /// Minecraft accounts. One where they are only turned off answers.
-    pub async fn minecraft_connection(&self) -> Result<ConnectionStatus> {
+    pub async fn minecraft_connections(&self) -> Result<ConnectionStatus> {
         self.minecraft(Method::GET, "", |request| request).await
     }
 
-    /// Starts a sign-in at Microsoft that comes back to `localhost:<port>`.
-    pub async fn start_minecraft_connection(&self, port: u16) -> Result<ConnectStart> {
-        let start: ConnectStart = self
-            .post_minecraft("/connect/start", &json!({ "port": port }))
-            .await?;
-        if start.authorize_url.scheme() != "https" {
+    /// Starts a sign-in at Microsoft that comes back to `localhost:<port>`, for
+    /// another connection or for the one `again`.
+    pub async fn start_minecraft_connection(
+        &self,
+        port: u16,
+        again: Option<ConnectionId>,
+    ) -> Result<ConnectStart> {
+        #[derive(Serialize)]
+        struct Body {
+            port: u16,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            id: Option<ConnectionId>,
+        }
+        let body = Body { port, id: again };
+        let start: ConnectStart = self.post_minecraft("/connect/start", &body).await?;
+        if start.authorize_url.scheme() != "https" || again.is_some_and(|id| id != start.id) {
             return Err(unreadable("/connect/start"));
         }
         Ok(start)
     }
 
     /// Trades the code the browser brought for tokens and has the API store
-    /// the sign-in, in place of any older one.
+    /// the sign-in, in place of an older one of the connection.
     pub async fn finish_minecraft_connection(
         &self,
         code: &Secret,
@@ -265,14 +200,14 @@ impl<S: SecretStore> AccountClient<S> {
 
     /// The locked sign-in, or [`MinecraftError::NotConnected`] when there is
     /// none, though one without a password may be there.
-    pub async fn sealed_minecraft_sign_in(&self) -> Result<SealedSignIn> {
+    pub async fn sealed_minecraft_sign_in(&self, id: ConnectionId) -> Result<SealedSignIn> {
         #[derive(Deserialize)]
         struct Answer {
             envelope: String,
             revision: i64,
         }
         let answer: Answer = self
-            .minecraft(Method::GET, "/sealed", |request| request)
+            .minecraft(Method::GET, &format!("/{id}/sealed"), |request| request)
             .await?;
         Ok(SealedSignIn {
             envelope: Envelope::parse(&answer.envelope)?,
@@ -285,6 +220,7 @@ impl<S: SecretStore> AccountClient<S> {
     /// that revision is no longer the current one.
     pub async fn store_sealed_minecraft_sign_in(
         &self,
+        id: ConnectionId,
         envelope: &Envelope,
         expected_revision: Option<i64>,
     ) -> Result<Connection> {
@@ -292,8 +228,10 @@ impl<S: SecretStore> AccountClient<S> {
             "envelope": envelope.to_json(),
             "expected_revision": expected_revision,
         });
-        self.minecraft(Method::PUT, "/sealed", |request| request.json(&body))
-            .await
+        self.minecraft(Method::PUT, &format!("/{id}/sealed"), |request| {
+            request.json(&body)
+        })
+        .await
     }
 
     /// A new Microsoft access token. For a connection with a password it takes
@@ -301,6 +239,7 @@ impl<S: SecretStore> AccountClient<S> {
     /// caller's to store.
     pub async fn renew_minecraft_sign_in(
         &self,
+        id: ConnectionId,
         refresh_token: Option<&Secret>,
     ) -> Result<MicrosoftTokens> {
         #[derive(Serialize)]
@@ -308,12 +247,14 @@ impl<S: SecretStore> AccountClient<S> {
             #[serde(skip_serializing_if = "Option::is_none")]
             refresh_token: Option<&'a Secret>,
         }
-        self.post_minecraft("/token", &Body { refresh_token }).await
+        self.post_minecraft(&format!("/{id}/token"), &Body { refresh_token })
+            .await
     }
 
     /// Turns the password off by giving the API the unlocked refresh token.
     pub async fn unseal_minecraft_sign_in(
         &self,
+        id: ConnectionId,
         refresh_token: &Secret,
         expected_revision: i64,
     ) -> Result<Connection> {
@@ -321,31 +262,41 @@ impl<S: SecretStore> AccountClient<S> {
             "refresh_token": refresh_token,
             "expected_revision": expected_revision,
         });
-        self.post_minecraft("/unseal", &body).await
+        self.post_minecraft(&format!("/{id}/unseal"), &body).await
     }
 
     /// Tells the API whose Minecraft account the connection at
-    /// `expected_revision` is, for display. Fails with
+    /// `expected_revision` is. An older connection of the same Minecraft
+    /// account is gone afterwards, and this one has its place. Fails with
     /// [`MinecraftError::Changed`] when that revision is no longer the current
     /// one, since another account may be connected by then.
     pub async fn store_minecraft_profile(
         &self,
+        id: ConnectionId,
         profile: &Profile,
         expected_revision: i64,
     ) -> Result<Connection> {
         let body = json!({
-            "uuid": profile.uuid.to_string(),
+            "uuid": profile.uuid,
             "name": profile.name,
             "expected_revision": expected_revision,
         });
-        self.minecraft(Method::PUT, "/profile", |request| request.json(&body))
+        self.minecraft(Method::PUT, &format!("/{id}/profile"), |request| {
+            request.json(&body)
+        })
+        .await
+    }
+
+    /// Makes the connection the default one, on every computer.
+    pub async fn make_minecraft_default(&self, id: ConnectionId) -> Result<ConnectionStatus> {
+        self.minecraft(Method::PUT, &format!("/{id}/default"), |request| request)
             .await
     }
 
-    /// Deletes the saved sign-in from the API.
-    pub async fn disconnect_minecraft(&self) -> Result<()> {
-        accepted(self.send(Method::DELETE, PATH, |request| request).await?).await?;
-        Ok(())
+    /// Deletes the saved sign-in from the API, and returns what is left.
+    pub async fn disconnect_minecraft(&self, id: ConnectionId) -> Result<ConnectionStatus> {
+        self.minecraft(Method::DELETE, &format!("/{id}"), |request| request)
+            .await
     }
 
     async fn post_minecraft<T: DeserializeOwned>(
@@ -381,6 +332,7 @@ async fn accepted(response: Response) -> Result<Response> {
     let body = response.text().await?;
     Err(match (status, code.as_deref()) {
         (_, Some("minecraft_not_connected")) => MinecraftError::NotConnected,
+        (_, Some("minecraft_too_many_accounts")) => MinecraftError::TooManyAccounts,
         (_, Some("minecraft_password_required")) => MinecraftError::PasswordRequired,
         (_, Some("minecraft_reconnect_needed")) => MinecraftError::ReconnectNeeded,
         (_, Some("minecraft_revision_conflict")) => MinecraftError::Changed,
@@ -403,7 +355,8 @@ fn unreadable(path: &str) -> MinecraftError {
 
 #[cfg(test)]
 mod tests {
-    use httpmock::Method::{GET, POST, PUT};
+    use envelope::Owner;
+    use httpmock::Method::{DELETE, GET, POST, PUT};
 
     use super::*;
     use crate::{
@@ -415,8 +368,16 @@ mod tests {
         Secret::new(text.to_string())
     }
 
+    const ID: ConnectionId = ConnectionId(Uuid::from_u128(7));
+
+    fn at(path: &str) -> String {
+        format!("/account/minecraft/{ID}{path}")
+    }
+
     fn connection() -> serde_json::Value {
         json!({
+            "id": ID,
+            "is_default": true,
             "protection": "server",
             "revision": 3,
             "needs_reconnect": false,
@@ -427,21 +388,22 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_connection_is_read_with_the_accounts_token() {
+    async fn the_connections_are_read_with_the_accounts_token() {
         let api = Api::start();
         api.mock(|when, then| {
             when.method(GET)
                 .path("/account/minecraft")
                 .header("authorization", "Bearer access");
             then.status(200)
-                .json_body(json!({ "enabled": true, "connection": connection() }));
+                .json_body(json!({ "enabled": true, "connections": [connection()] }));
         });
 
         let client = client(&MemorySecrets::signed_in());
-        let status = client.minecraft_connection().await.unwrap();
+        let status = client.minecraft_connections().await.unwrap();
 
         assert!(status.enabled);
-        let connection = status.connection.unwrap();
+        let connection = &status.connections[0];
+        assert!(connection.id == ID && connection.is_default);
         assert_eq!(connection.protection, Protection::Server);
         assert_eq!(connection.revision, 3);
         assert_eq!(connection.connected_at.timestamp(), 1_796_083_200);
@@ -491,19 +453,17 @@ mod tests {
         let api = Api::start();
         let mocks = [json!({}), json!({ "refresh_token": "unlocked" })].map(|body| {
             api.mock(|when, then| {
-                when.method(POST)
-                    .path("/account/minecraft/token")
-                    .json_body(body);
+                when.method(POST).path(at("/token")).json_body(body);
                 then.status(200)
                     .json_body(json!({ "access_token": "microsoft", "expires_in": 3600 }));
             })
         });
         let client = client(&MemorySecrets::signed_in());
-        client.renew_minecraft_sign_in(None).await.unwrap();
+        client.renew_minecraft_sign_in(ID, None).await.unwrap();
         mocks[0].assert();
         let unlocked = secret("unlocked");
         client
-            .renew_minecraft_sign_in(Some(&unlocked))
+            .renew_minecraft_sign_in(ID, Some(&unlocked))
             .await
             .unwrap();
         mocks[1].assert();
@@ -534,6 +494,12 @@ mod tests {
             ),
             (409, Some("minecraft_revision_conflict"), "", "Changed"),
             (
+                409,
+                Some("minecraft_too_many_accounts"),
+                "",
+                "TooManyAccounts",
+            ),
+            (
                 404,
                 None,
                 "Minecraft accounts are not available",
@@ -543,13 +509,13 @@ mod tests {
             (403, Some("insufficient_scope"), "", "SignInAgain"),
         ] {
             let mut mock = api.mock(|when, then| {
-                when.method(POST).path("/account/minecraft/token");
+                when.method(POST).path(at("/token"));
                 let then = then.status(status).body(body);
                 if let Some(code) = code {
                     then.header("X-Quadrant-Error-Code", code);
                 }
             });
-            let error = client.renew_minecraft_sign_in(None).await.unwrap_err();
+            let error = client.renew_minecraft_sign_in(ID, None).await.unwrap_err();
             assert_eq!(format!("{error:?}"), expected);
             mock.delete();
         }
@@ -559,28 +525,29 @@ mod tests {
     async fn an_envelope_is_stored_at_the_revision_it_was_read_at() {
         let api = Api::start();
         let password = secret::Password::new("password".into()).unwrap();
-        let (envelope, _) = Envelope::seal(&secret("refresh"), &password, "user").unwrap();
+        let (envelope, _) =
+            Envelope::seal(&secret("refresh"), &password, &Owner::new("user", ID)).unwrap();
         let text = envelope.to_json();
         api.mock(|when, then| {
-            when.method(GET).path("/account/minecraft/sealed");
+            when.method(GET).path(at("/sealed"));
             then.status(200)
                 .json_body(json!({ "envelope": text, "revision": 4 }));
         });
         let stored = [json!(4), json!(null)].map(|revision| {
             api.mock(|when, then| {
                 when.method(PUT)
-                    .path("/account/minecraft/sealed")
+                    .path(at("/sealed"))
                     .json_body(json!({ "envelope": text, "expected_revision": revision }));
                 then.status(200).json_body(connection());
             })
         });
 
         let client = client(&MemorySecrets::signed_in());
-        let sealed = client.sealed_minecraft_sign_in().await.unwrap();
+        let sealed = client.sealed_minecraft_sign_in(ID).await.unwrap();
         assert_eq!(sealed.revision, 4);
         for revision in [Some(sealed.revision), None] {
             client
-                .store_sealed_minecraft_sign_in(&sealed.envelope, revision)
+                .store_sealed_minecraft_sign_in(ID, &sealed.envelope, revision)
                 .await
                 .unwrap();
         }
@@ -591,13 +558,11 @@ mod tests {
     async fn a_profile_names_the_connection_it_belongs_to() {
         let api = Api::start();
         let stored = api.mock(|when, then| {
-            when.method(PUT)
-                .path("/account/minecraft/profile")
-                .json_body(json!({
-                    "uuid": "069a79f4-44e9-4726-a5be-fca90e38aaf5",
-                    "name": "Notch",
-                    "expected_revision": 3,
-                }));
+            when.method(PUT).path(at("/profile")).json_body(json!({
+                "uuid": "069a79f4-44e9-4726-a5be-fca90e38aaf5",
+                "name": "Notch",
+                "expected_revision": 3,
+            }));
             then.status(200).json_body(connection());
         });
         let profile = Profile {
@@ -605,19 +570,77 @@ mod tests {
             name: "Notch".to_string(),
         };
         let client = client(&MemorySecrets::signed_in());
-        client.store_minecraft_profile(&profile, 3).await.unwrap();
+        client
+            .store_minecraft_profile(ID, &profile, 3)
+            .await
+            .unwrap();
         stored.assert();
+    }
+
+    #[tokio::test]
+    async fn connecting_again_names_the_connection_and_gets_no_other() {
+        let api = Api::start();
+        let other = Uuid::from_u128(8);
+        let started = |body: serde_json::Value, id: Uuid| {
+            api.mock(|when, then| {
+                when.method(POST)
+                    .path("/account/minecraft/connect/start")
+                    .json_body(body);
+                then.status(200).json_body(json!({
+                    "id": id, "state": "state", "authorize_url": "https://login.example.com/",
+                }));
+            })
+        };
+        let new = started(json!({ "port": 4000 }), other);
+        let mut again = started(json!({ "port": 4000, "id": ID }), ID.0);
+        let client = client(&MemorySecrets::signed_in());
+        let start = client.start_minecraft_connection(4000, None).await.unwrap();
+        assert_eq!(start.id.0, other);
+        new.assert();
+        client
+            .start_minecraft_connection(4000, Some(ID))
+            .await
+            .unwrap();
+        again.assert();
+        again.delete();
+        started(json!({ "port": 4000, "id": ID }), other);
+        assert!(
+            client
+                .start_minecraft_connection(4000, Some(ID))
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_new_default_and_a_disconnect_answer_with_what_is_there() {
+        let api = Api::start();
+        api.mock(|when, then| {
+            when.method(PUT).path(at("/default"));
+            then.status(200)
+                .json_body(json!({ "enabled": true, "connections": [connection()] }));
+        });
+        api.mock(|when, then| {
+            when.method(DELETE).path(at(""));
+            then.status(200)
+                .json_body(json!({ "enabled": false, "connections": [] }));
+        });
+        let client = client(&MemorySecrets::signed_in());
+        let status = client.make_minecraft_default(ID).await.unwrap();
+        assert_eq!(status.connections.len(), 1);
+        let status = client.disconnect_minecraft(ID).await.unwrap();
+        assert!(!status.enabled && status.connections.is_empty());
     }
 
     #[tokio::test]
     async fn an_answer_that_cant_be_read_doesnt_show_its_tokens() {
         let api = Api::start();
         api.mock(|when, then| {
-            when.method(POST).path("/account/minecraft/token");
+            when.method(POST).path(at("/token"));
             then.status(200).body(r#"{"access_token":["hunter2"]}"#);
         });
         let client = client(&MemorySecrets::signed_in());
-        let error = client.renew_minecraft_sign_in(None).await.unwrap_err();
+        let error = client.renew_minecraft_sign_in(ID, None).await.unwrap_err();
         assert!(!format!("{error:?} {error}").contains("hunter2"));
     }
 
@@ -625,7 +648,7 @@ mod tests {
     async fn nobody_signed_in_is_no_minecraft_failure() {
         let _api = Api::start();
         let client = client(&MemorySecrets::default());
-        let error = client.minecraft_connection().await.unwrap_err();
+        let error = client.minecraft_connections().await.unwrap_err();
         assert!(is_signed_out(&error.into()));
     }
 }

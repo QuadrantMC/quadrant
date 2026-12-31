@@ -15,6 +15,7 @@ use anyhow::Context as _;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use uuid::Uuid;
 
 use super::options::InstanceOptions;
 use crate::{
@@ -73,6 +74,10 @@ pub struct Instance {
     /// them is applied now. See [`Instances::bind`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     bound_modpacks: Vec<String>,
+    /// The id of the Minecraft account that plays it, where that isn't the
+    /// default one. It is on this computer only, and may not be connected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<Uuid>,
     #[serde(default)]
     pub options: InstanceOptions,
     pub created: DateTime<Utc>,
@@ -251,6 +256,7 @@ impl Instances {
             minecraft_version: new.minecraft_version,
             loader: new.loader,
             bound_modpacks: Vec::new(),
+            account: None,
             options: new.options,
             created: Utc::now(),
             last_played: None,
