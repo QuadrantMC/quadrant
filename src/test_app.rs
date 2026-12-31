@@ -9,14 +9,19 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, IntoElement, Render, TestAppContext,
-    VisualTestContext, Window,
+    AnyElement, App, AppContext as _, Context, Entity, IntoElement, Pixels, Point, Render,
+    TestAppContext, VisualTestContext, Window,
 };
 use gpui_component::Root;
 use httpmock::{Method::GET, MockServer};
+use quadrant_core::models::LocalModpack;
 use quadrant_host::{QuadrantHost, QuadrantHostOptions, test_support};
 
-use crate::startup::{Services, host_options};
+use crate::{
+    backend::Backend,
+    local_packs::LocalPacks,
+    startup::{Services, host_options},
+};
 
 /// What every test asks in place of the mod providers, Prism's metadata, the
 /// Quadrant API, Xbox Live and Minecraft's services. It lists two Minecraft
@@ -68,7 +73,7 @@ pub fn sign_in(
     features: &[&str],
     cx: &mut VisualTestContext,
 ) -> httpmock::Mock<'static> {
-    use crate::{backend::Backend, session::Session};
+    use crate::session::Session;
 
     let mock = stand_in().mock(|when, then| {
         when.method(GET)
@@ -178,6 +183,20 @@ pub fn serve_features_of_all(who: &str, features: &[&str]) -> httpmock::Mock<'st
     })
 }
 
+/// The context of another app, if `cx` has one already. That one keeps its
+/// host, and what it still reads or shows doesn't get into the next.
+fn start_again(cx: &mut TestAppContext) -> Option<TestAppContext> {
+    if !cx.update(|cx| cx.has_global::<Backend>()) {
+        return None;
+    }
+    let second = cx.new_app();
+    let reduce_motion = cx.update(|cx| cx.reduce_motion());
+    second.update(|cx| cx.set_reduce_motion(reduce_motion));
+    let ends = second.clone();
+    cx.on_quit(move || ends.quit());
+    Some(second)
+}
+
 fn open_with<V: Render>(
     choose: impl FnOnce(&mut QuadrantHostOptions),
     dir: &Path,
@@ -185,6 +204,8 @@ fn open_with<V: Render>(
     build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
 ) -> (Entity<V>, VisualTestContext) {
     LazyLock::force(&STAND_IN);
+    let mut second = start_again(cx);
+    let cx = second.as_mut().unwrap_or(cx);
     // The host answers from its own runtime's threads.
     cx.executor().allow_parking();
     std::fs::create_dir_all(dir.join("mc/modpacks")).unwrap();
@@ -291,17 +312,58 @@ pub fn wait_for(
     panic!("timed out waiting for {what}");
 }
 
-/// Clicks `part` once it is there and at rest.
+/// Whether the app has all that it asked the host for, and nothing is done to
+/// what it shows. Until then a part can be about what is gone, or be off.
+pub fn has_answers(cx: &mut VisualTestContext) -> bool {
+    cx.update(|_, cx| Backend::global(cx).has_answered())
+}
+
+/// Shows `packs` in place of the modpacks on this computer from now on.
+#[track_caller]
+pub fn show_local(packs: Vec<LocalModpack>, cx: &mut VisualTestContext) {
+    cx.update(|_, cx| {
+        LocalPacks::global(cx).update(cx, |local, cx| local.found(Ok(packs), cx));
+    });
+    wait_for(cx, "what is shown with them", has_answers);
+}
+
+/// Clicks `part` once it is there, at rest and about what the host knows.
 #[track_caller]
 pub fn click(cx: &mut VisualTestContext, part: &'static str) {
+    click_once(has_answers, cx, part);
+}
+
+/// [`click`] while something still runs.
+#[cfg(feature = "launcher")]
+#[track_caller]
+pub fn click_meanwhile(cx: &mut VisualTestContext, part: &'static str) {
+    click_once(|_| true, cx, part);
+}
+
+#[track_caller]
+fn click_once(
+    is_ready: fn(&mut VisualTestContext) -> bool,
+    cx: &mut VisualTestContext,
+    part: &'static str,
+) {
     let mut bounds = None;
     wait_for(cx, part, |cx| {
         cx.executor().advance_clock(crate::motion::longest());
         cx.update(|window, cx| window.simulate_next_frame(cx));
         let before = std::mem::replace(&mut bounds, cx.debug_bounds(part));
-        before.is_some() && before == bounds
+        before.is_some() && before == bounds && is_ready(cx)
     });
-    let position = bounds.expect(part).center();
+    press_at(bounds.expect(part).center(), cx);
+}
+
+/// Presses `part` where it is now, once it is about what the host knows.
+#[track_caller]
+pub fn press(cx: &mut VisualTestContext, part: &'static str) {
+    wait_for(cx, "the host", has_answers);
+    press_at(cx.debug_bounds(part).expect(part).center(), cx);
+}
+
+pub fn press_at(position: Point<Pixels>, cx: &mut VisualTestContext) {
     let down = gpui::MouseDownEvent {
         position,
         button: gpui::MouseButton::Left,
@@ -327,14 +389,19 @@ pub fn click(cx: &mut VisualTestContext, part: &'static str) {
 /// is at rest.
 #[track_caller]
 pub fn at_rest(cx: &mut VisualTestContext) {
-    for _ in 0..1000 {
-        cx.run_until_parked();
-        if cx.update(|window, cx| window.simulate_next_frame(cx)) == 0 {
-            return;
-        }
-        cx.executor().advance_clock(Duration::from_millis(16));
-    }
-    panic!("something moves without end");
+    wait_for(cx, "all to rest", |cx| {
+        let rests = (0..1000).any(|_| {
+            cx.run_until_parked();
+            let rests = cx.update(|window, cx| window.simulate_next_frame(cx)) == 0;
+            if !rests {
+                cx.executor().advance_clock(Duration::from_millis(16));
+            }
+            rests
+        });
+        // What the app waits for with a spinner takes real time.
+        assert!(rests || !has_answers(cx), "something moves without end");
+        rests
+    });
 }
 
 /// Checks that `name`, which this frame draws for the first time, is on its way
@@ -414,5 +481,36 @@ pub fn press_keys(keys: &'static str, cx: &mut VisualTestContext) {
         });
         cx.simulate_event(gpui::KeyUpEvent { keystroke });
         cx.run_until_parked();
+    }
+}
+
+mod tests {
+    use super::*;
+    use crate::pages::ModpacksPage;
+
+    /// What the first still reads as the second starts is not the second's.
+    #[gpui::test]
+    fn an_app_shows_nothing_of_the_one_before_it(cx: &mut TestAppContext) {
+        let [first, second] = [(), ()].map(|()| tempfile::tempdir().unwrap());
+        for (dir, name) in [(&first, "Old"), (&second, "New")] {
+            let folder = dir.path().join("mc/modpacks").join(name);
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        let names = |cx: &mut VisualTestContext| {
+            let packs = cx.update(|_, cx| LocalPacks::global(cx));
+            packs.read_with(cx, |packs, _| {
+                let names = packs.listed().map(|pack| pack.name.clone());
+                names.collect::<Vec<_>>()
+            })
+        };
+        let (_old, mut old) = open(first.path(), cx, ModpacksPage::new);
+        wait_for(&mut old, "the first list", |cx| names(cx) == ["Old"]);
+        old.update(|_, cx| LocalPacks::changed(cx));
+        let (_new, mut new) = open(second.path(), cx, ModpacksPage::new);
+        assert!(names(&mut new).is_empty());
+        wait_for(&mut new, "the second list", |cx| names(cx) == ["New"]);
+        wait_for(&mut new, "its row", |cx| {
+            cx.debug_bounds("pack-0").is_some()
+        });
     }
 }

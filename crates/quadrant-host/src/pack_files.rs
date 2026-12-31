@@ -8,6 +8,7 @@ use quadrant_core::events::LauncherAccess;
 use quadrant_core::{
     Result,
     entries::{EntryKey, Kept},
+    game_dir::GameDir,
     give_up::GiveUp,
     install::{
         ProjectRef,
@@ -205,17 +206,20 @@ impl QuadrantHost {
     }
 
     /// What an export of the modpack would have. Its settings, resource packs
-    /// and shaders are those of the game that plays it, and one of Quadrant's
-    /// own instances also says which version of the loader. See
+    /// and shaders are those of the game that plays it, if one does, and one of
+    /// Quadrant's own instances also says which version of the loader. See
     /// [`pack_export::plan`].
     pub async fn plan_export(&self, modpack: &str, format: ExportFormat) -> Result<ExportPlan> {
-        let pack = PackDir::open(&self.get_minecraft_folder()?, modpack)?;
+        let mc_folder = self.get_minecraft_folder()?;
+        let pack = PackDir::open(&mc_folder, modpack)?;
         #[cfg(feature = "launcher")]
         if let Some((game, loader)) = self.launcher().game_to_export(modpack)? {
             return pack_export::plan(&pack, format, Some(&game), loader).await;
         }
         let games = self.inner.content.games_of(Some(modpack), None)?;
-        pack_export::plan(&pack, format, games.first(), None).await
+        // The Minecraft folder is named for a modpack that no game has, too.
+        let has_it = |game: &&GameDir| game.applied_pack(&mc_folder).as_deref() == Some(modpack);
+        pack_export::plan(&pack, format, games.iter().find(has_it), None).await
     }
 
     /// See [`pack_export::write`]. Dropping the future gives up.

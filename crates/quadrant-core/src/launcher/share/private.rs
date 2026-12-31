@@ -52,7 +52,9 @@ impl Private {
             ids.extend([id.hyphenated().to_string(), id.simple().to_string()]);
         }
         for line in lines {
-            for named in NAMES.iter().flat_map(|names| names.captures_iter(line)) {
+            let of_report = lists_players(line).then(|| &*PLAYERS);
+            let patterns = NAMES.iter().chain(of_report);
+            for named in patterns.flat_map(|names| names.captures_iter(line)) {
                 names.extend(named.name("name").map(|name| name.as_str()));
                 let id = named
                     .name("id")
@@ -128,6 +130,11 @@ static NAMES: LazyLock<[Regex; 4]> = LazyLock::new(|| {
     ]
     .map(pattern)
 });
+/// A player in the lists of a crash report. What it says before the bracket is
+/// the name of a class, which each version and loader has its own for.
+static PLAYERS: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(r"\['(?P<name>\w{2,16})'/\d+(?:, uuid='(?P<id>[0-9a-fA-F-]{32,36})')?")
+});
 static EMAILS: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"\b[\w.+-]+@([\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,})\b"));
 /// Names with spaces are common here, so everything until the next `\` is one.
@@ -154,6 +161,13 @@ static OPTIONS: LazyLock<Regex> =
 static ADDRESSES: LazyLock<Regex> = LazyLock::new(|| {
     pattern(r"\d{1,3}(?:\.\d{1,3}){3}|[0-9A-Fa-f]{0,4}:[0-9A-Fa-f:]*:[0-9A-Fa-f:.]*")
 });
+
+/// Whether this line of a crash report names the players of a world. Others name
+/// creatures the same way.
+fn lists_players(line: &str) -> bool {
+    let line = line.trim_start();
+    line.starts_with("All players:") || line.starts_with("Player Count:")
+}
 
 fn pattern(pattern: &str) -> Regex {
     Regex::new(pattern).expect("a valid pattern")
@@ -295,6 +309,27 @@ mod tests {
                 "--username <player> --uuid <player> --xuid <player> --version 1.21.1",
                 "<player> left the game",
                 "Setting user: Player",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_crash_report_alone_hides_its_players() {
+        let private = Private::with_home(Vec::new(), None);
+        let lines = [
+            "\tAll players: 2 total; [class_746['Alex'/123, l='ClientLevel', x=1.00], gkh['Kim_1'/7, l='ClientLevel', x=1.00]]",
+            "\tPlayer Count: 1 / 8; [ServerPlayer['Sam'/9, uuid='11111111-2222-4333-8444-555555555555', l='ServerLevel[Home]']]",
+            "\tEntity: Pig['Pig'/12, l='ServerLevel[Home]']",
+            "alex, kim_1 and Sam of 11111111222243338444555555555555 rode a Pig",
+        ];
+        let hiding = private.look_through(lines.iter().copied());
+        assert_eq!(
+            lines.map(|line| hiding.hide(line)),
+            [
+                "\tAll players: 2 total; [class_746['<player>'/123, l='ClientLevel', x=1.00], gkh['<player>'/7, l='ClientLevel', x=1.00]]",
+                "\tPlayer Count: 1 / 8; [ServerPlayer['<player>'/9, uuid='<player id>', l='ServerLevel[Home]']]",
+                "\tEntity: Pig['Pig'/12, l='ServerLevel[Home]']",
+                "<player>, <player> and <player> of <player id> rode a Pig",
             ]
         );
     }

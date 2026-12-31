@@ -32,7 +32,7 @@ pub struct PackOp {
     /// In MB. `None` for what the modpack asks for.
     pub memory: Option<u64>,
     /// The modpack's file, once the user agreed to where else it downloads
-    /// from.
+    /// from and what it brings of its own.
     agreed: Option<Box<PackFile>>,
     window: AnyWindowHandle,
     stop: Arc<Notify>,
@@ -40,7 +40,8 @@ pub struct PackOp {
 
 pub enum Got {
     Made(MadePack),
-    /// It also downloads from other websites, and nothing was made of it yet.
+    /// It also downloads from other websites or brings mods of its own, and
+    /// nothing was made of it yet.
     Asks(Box<PackFile>),
     Stopped,
 }
@@ -84,7 +85,7 @@ impl PackOp {
             Some(pack) => *pack,
             None => {
                 let pack = host.fetch_pack(&self.project, &self.file_id).await?;
-                if !pack.other_sites().is_empty() {
+                if !pack.other_sites().is_empty() || pack.unlisted > 0 {
                     return Ok(Got::Asks(Box::new(pack)));
                 }
                 pack
@@ -100,16 +101,20 @@ impl PackOp {
         Ok(Got::Made(host.import_modpack(import, memory).await?))
     }
 
-    /// Names the other websites and installs the modpack if that is fine.
+    /// Names what Quadrant can't vouch for and installs the modpack if that is fine.
     fn ask(&self, pack: PackFile, window: &mut Window, cx: &mut App) {
         let sites = pack.other_sites().join(", ");
+        let sites = (!sites.is_empty()).then(|| t_with("packOtherSites", &[("sites", &sites)]));
+        let unlisted = pack.unlisted;
+        let unlisted = (unlisted > 0).then(|| t_count("importFileUnlisted", unlisted, &[]));
+        let texts: Vec<_> = sites.into_iter().chain(unlisted).collect();
         let agreed = self.clone().agreed_to(pack);
         Ask::new(
             t_with("reviewInstallTitle", &[("name", &self.name)]),
             t("reviewInstallAnyway"),
         )
         .open(
-            dialog::text(t_with("packOtherSites", &[("sites", &sites)])),
+            dialog::text(texts.join("\n\n")),
             move |_, cx| {
                 InFlight::start(agreed, cx);
             },
@@ -160,6 +165,10 @@ impl Op for PackOp {
         if !made.turned_off.is_empty() {
             text.push(' ');
             text.push_str(&t_count("packOptionalOff", made.turned_off.len(), &[]));
+        }
+        if made.left_out > 0 {
+            let left_out = t_count("filesLeftOut", made.left_out, &[]);
+            text.push_str(&format!(" {left_out}."));
         }
         snackbar::show(cx, SnackbarKind::Success, text);
         if !made.missing.is_empty() {

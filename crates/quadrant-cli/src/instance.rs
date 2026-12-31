@@ -240,7 +240,7 @@ pub async fn run(command: InstanceCommand, ctx: &Ctx) -> Result<Report> {
         InstanceCommand::Shortcut { instance, menu } => {
             let place = if menu { Place::Menu } else { Place::Desktop };
             let app = app_start(ctx)?;
-            let path = launcher.make_shortcut(&find(launcher, &instance)?, place, app)?;
+            let path = launcher.make_shortcut(&find(launcher, &instance)?, None, place, app)?;
             Report::new(&path, |path| format!("The shortcut is {}.", path.display()))
         }
         InstanceCommand::Bind { modpack, instance } => {

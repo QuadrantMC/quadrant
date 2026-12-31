@@ -271,10 +271,11 @@ impl EntryPage {
         match (self.tab, id) {
             (Tab::Worlds, id) if self.whose.is_none() => {
                 let pack = self.modpack().map(|modpack| modpack.name.clone());
-                let whose = cx.new(|cx| Whose::new(pack, id.clone(), cx));
+                let whose = cx.new(|cx| Whose::new(pack.clone(), id.clone(), cx));
                 self.whose = Some(whose.clone());
-                self.worlds =
-                    id.map(|id| cx.new(|cx| Worlds::new(id, window, cx).above(whose.into())));
+                self.worlds = id.map(|id| {
+                    cx.new(|cx| Worlds::new(id, window, cx).of(pack).above(whose.into()))
+                });
             }
             (Tab::Screenshots, Some(id)) if self.screenshots.is_none() => {
                 self.screenshots = Some(cx.new(|cx| Screenshots::new(id, window, cx)));
@@ -578,7 +579,8 @@ fn render_mods_note(info: &InstanceInfo, cx: &mut Context<EntryPage>) -> Option<
 }
 
 impl ModpacksPage {
-    /// Shows a tab of the entry that the instance with this id is in.
+    /// Shows a tab of the entry that the instance with this id is in. What it
+    /// does and prints is of the modpack that it has now, if others share it.
     pub fn open_instance(
         &mut self,
         id: String,
@@ -587,8 +589,10 @@ impl ModpacksPage {
         cx: &mut Context<Self>,
     ) {
         let instances = Instances::global(cx);
-        let shown = match instances.read(cx).entry_with(&id) {
-            Some(Entry::Pack(entry)) => Shown::Local(entry.pack.clone()),
+        let instances = instances.read(cx);
+        let shown = match (instances.plays(&id), instances.entry_with(&id)) {
+            (Some(pack), _) => Shown::Local(pack.to_string()),
+            (None, Some(Entry::Pack(entry))) => Shown::Local(entry.pack.clone()),
             _ => Shown::Own(id),
         };
         self.open_entry(shown, tab, window, cx);

@@ -199,7 +199,7 @@ impl ExportForm {
             cx.observe(&field, |_, _, cx| cx.notify()).detach();
             field
         };
-        let name = target.modpack().unwrap_or_default().to_string();
+        let name = target.name().to_string();
         let (name, version) = (field(name.into()), field("1.0.0".into()));
         InFlight::<Export>::follow(cx);
         #[cfg(feature = "launcher")]

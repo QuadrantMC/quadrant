@@ -68,13 +68,10 @@ impl Reload {
     }
 
     /// For a load whose answer just landed, which has nothing left to do:
-    /// whether it was asked for again meanwhile. If not, none runs any more.
+    /// whether it was asked for again meanwhile, and so has to start again now.
     pub fn landed(&mut self) -> bool {
-        let again = std::mem::take(&mut self.again);
-        if !again {
-            self.task = Task::ready(());
-        }
-        again
+        self.task = Task::ready(());
+        std::mem::take(&mut self.again)
     }
 }
 
@@ -112,8 +109,7 @@ mod tests {
         reload.start(cx.background_executor.spawn(std::future::pending()));
         assert!(reload.runs() && !reload.ask());
         assert!(reload.landed(), "it was asked for meanwhile");
-        assert!(reload.runs(), "until the next one takes its place");
+        assert!(!reload.runs() && reload.ask(), "so the next one can start");
         assert!(!reload.landed());
-        assert!(!reload.runs() && reload.ask());
     }
 }

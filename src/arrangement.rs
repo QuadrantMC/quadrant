@@ -123,8 +123,7 @@ impl Arrangement {
             this.show(values, cx);
             this.changes += 1;
             this.unsaved += 1;
-            let task =
-                Backend::global(cx).run(cx, |host| async move { host.change_settings(change) });
+            let task = Backend::global(cx).change_settings(cx, change);
             cx.spawn(async move |this, cx| {
                 let saved = task.await;
                 let _ = this.update(cx, |this, cx| {
@@ -182,5 +181,39 @@ impl Arrangement {
         }
         (self.order, self.groups, self.icons) = (order, Arc::new(groups), icons);
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::TestAppContext;
+
+    use super::*;
+    use crate::test_app;
+
+    #[gpui::test]
+    fn changes_are_saved_in_the_order_they_were_made(cx: &mut TestAppContext) {
+        const LAST: usize = 100;
+        let dir = tempfile::tempdir().unwrap();
+        let (_, mut cx) = test_app::open(dir.path(), cx, |_, _| gpui::Empty);
+        let alpha = EntryKey::pack("Alpha");
+        let arrangement = cx.update(|_, cx| {
+            let key = alpha.clone();
+            Arrangement::change_groups(cx, move |groups| groups.put(&key, Some("0")));
+            for n in 0..LAST {
+                let (from, to) = (n.to_string(), (n + 1).to_string());
+                Arrangement::change_groups(cx, move |groups| groups.rename(&from, &to));
+            }
+            Arrangement::global(cx)
+        });
+        test_app::wait_for(&mut cx, "the changes to be saved", |cx| {
+            arrangement.read_with(cx, |this, _| this.unsaved == 0 && !this.reading.runs())
+        });
+        let group = |groups: &Groups| groups.of(&alpha).map(str::to_string);
+        let host = cx.update(|_, cx| Backend::global(cx).host());
+        let saved = Groups::read(&host.config_values().unwrap());
+        assert_eq!(group(&saved), Some(LAST.to_string()));
+        let shown = arrangement.read_with(&cx, |this, _| group(this.groups()));
+        assert_eq!(shown, group(&saved));
     }
 }

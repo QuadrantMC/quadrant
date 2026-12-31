@@ -24,7 +24,7 @@ use crate::{
     backend::Backend,
     i18n::{describe, t, t_count, t_with},
     motion::{FADE, Ramp},
-    ops::InFlight,
+    ops::{Ended, InFlight},
     pages::{dialog_choice, target::Target},
     snackbar::{self, SnackbarKind},
     theme::{self, mix},
@@ -62,6 +62,13 @@ struct Veil {
 struct GlobalAddFiles(Entity<AddFiles>);
 
 impl Global for GlobalAddFiles {}
+
+/// Has a view do `then` whenever files were added, or couldn't all be.
+pub fn on_added<V: 'static>(cx: &mut Context<V>, then: impl Fn(&mut V, &mut Context<V>) + 'static) {
+    let ops = InFlight::<Add>::global(cx);
+    cx.subscribe(&ops, move |this, _, _: &Ended<Add>, cx| then(this, cx))
+        .detach();
+}
 
 /// The one there is, for the window to draw over its page.
 pub fn view(cx: &mut App) -> Entity<AddFiles> {

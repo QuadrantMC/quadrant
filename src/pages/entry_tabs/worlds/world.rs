@@ -79,16 +79,17 @@ pub fn facts(world: &World, version: &str) -> String {
     facts.join(" · ")
 }
 
-/// The button that starts the game straight into something.
+/// The button that starts the game straight into something, with the modpack
+/// `pack` if the page is that one's: the instance can have another one's mods.
 pub(super) fn play_into(
     selector: String,
     label: SharedString,
     into: QuickPlay,
-    id: &str,
+    (id, pack): (&str, Option<&str>),
     can_play: bool,
     cx: &mut App,
 ) -> Button {
-    let id = id.to_string();
+    let (id, pack) = (id.to_string(), pack.map(str::to_string));
     let how = PlayOptions {
         straight_into: Some(into),
         ..PlayOptions::default()
@@ -107,7 +108,13 @@ pub(super) fn play_into(
     .debug_selector(move || selector)
     .loading(starts)
     .map(widgets::disabled_when(!can_play && !starts))
-    .on_click(move |_, window, cx| play::play_with(id.clone(), how.clone(), window, cx))
+    .on_click(move |_, window, cx| {
+        let (id, how) = (id.clone(), how.clone());
+        match pack.clone() {
+            Some(pack) => play::play_modpack(pack, Some(id), how, window, cx),
+            None => play::play_with(id, how, window, cx),
+        }
+    })
 }
 
 /// The wide picture of a world.
@@ -201,7 +208,7 @@ impl Worlds {
             format!("play-world-{folder}"),
             t("play"),
             into,
-            &self.id,
+            (&self.id, self.pack.as_deref()),
             can_play,
             cx,
         )

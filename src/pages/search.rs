@@ -94,7 +94,7 @@ impl SearchPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        while self.back(cx) {}
+        self.close_install_pages(cx);
         self.filters.update(cx, |filters, cx| {
             filters.select_content(content, window, cx)
         });
@@ -110,7 +110,7 @@ impl SearchPage {
 
     /// Shows what there is for the modpack `target`, with no install page open.
     pub fn search_mods_for(&mut self, target: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.back(cx);
+        self.close_install_pages(cx);
         self.filters
             .update(cx, |filters, cx| filters.pick_mods_for(target, window, cx));
     }
@@ -176,7 +176,7 @@ impl SearchPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        while self.back(cx) {}
+        self.close_install_pages(cx);
         self.filters
             .update(cx, |filters, cx| filters.aim_at(pack, window, cx));
         self.results
@@ -221,6 +221,11 @@ impl SearchPage {
         self.install_pages.read(cx).title(cx)
     }
 
+    fn close_install_pages(&mut self, cx: &mut Context<Self>) {
+        self.install_pages
+            .update(cx, |pages, cx| pages.close_all(cx));
+    }
+
     /// See [`InstallStack::back`].
     pub fn back(&mut self, cx: &mut Context<Self>) -> bool {
         self.install_pages.update(cx, |pages, cx| pages.back(cx))
@@ -229,10 +234,10 @@ impl SearchPage {
 
 impl Render for SearchPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let pages = self.install_pages.read(cx);
-        let (uncovered, grows) = (pages.uncovers(cx), pages.grows(cx));
         let pages = self.install_pages.clone();
         let beneath = pages.update(cx, |pages, cx| pages.beneath(cx));
+        let pages = pages.read(cx);
+        let (uncovered, grows) = (pages.uncovers(cx), pages.grows(cx));
         let share = self.uncovered.toward(uncovered, FADE, window, cx);
         let page = (share > 0. || grows).then(|| {
             let search_bar = self
@@ -392,6 +397,21 @@ mod tests {
     }
 
     #[gpui::test]
+    fn the_mods_for_a_modpack_are_under_no_install_page(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx, _) = with_sodium(dir.path(), cx);
+        page.update_in(&mut cx, |page, window, cx| {
+            for name in ["Iris", "Lithium"] {
+                let mod_ = result(name, ModSource::Online, 10, "2026-01-01");
+                let from = OpenedFrom::Card(Default::default());
+                page.open_details(ModCard::new(mod_, Offer::Install), from, window, cx);
+            }
+            page.search_mods_for("Alpha".into(), window, cx);
+        });
+        assert_eq!(page.read_with(&cx, |page, cx| page.title(cx)), None);
+    }
+
+    #[gpui::test]
     fn the_results_fade_away_under_an_install_page(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let (page, mut cx, _) = with_sodium(dir.path(), cx);
@@ -422,6 +442,25 @@ mod tests {
         test_app::at_rest(cx);
         assert_eq!(cx.debug_bounds("filters"), None);
         assert_eq!(title(cx), Some("Iris".into()));
+    }
+
+    #[gpui::test]
+    fn the_results_are_gone_under_an_install_page_that_still_loads(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx, _) = with_sodium(dir.path(), cx);
+        test_app::at_rest(&mut cx);
+        test_app::stand_in().mock(|when, then| {
+            when.path_includes("Slow-id");
+            then.status(404).delay(std::time::Duration::from_secs(20));
+        });
+        page.update_in(&mut cx, |page, window, cx| {
+            let slow = result("Slow", ModSource::Modrinth, 10, "2026-01-01");
+            let from = OpenedFrom::Card(Default::default());
+            page.open_details(ModCard::new(slow, Offer::Install), from, window, cx);
+        });
+        test_app::at_rest(&mut cx);
+        assert!(!test_app::has_answers(&mut cx));
+        assert_eq!(cx.debug_bounds("filters"), None);
     }
 
     #[gpui::test]

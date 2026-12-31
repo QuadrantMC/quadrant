@@ -30,7 +30,7 @@ use crate::{
     backend::Backend,
     events,
     i18n::{describe, t, t_with},
-    instances::{Instances, Op},
+    instances::{Change, Group, Instances, Op},
     local_packs::LocalPacks,
     ops::InFlight,
     pages::{
@@ -119,10 +119,11 @@ struct App<V = ModpacksPage> {
 impl App {
     fn open(cx: &mut TestAppContext) -> Self {
         let mut app = App::with(cx, ModpacksPage::new);
-        app.wait("the list", |app| {
+        app.wait("the list", |app| test_app::has_answers(&mut app.cx));
+        assert!(
             app.cx
                 .update(|_, cx| Instances::global(cx).read(cx).is_ready())
-        });
+        );
         app
     }
 
@@ -188,7 +189,9 @@ impl<V: Render> App<V> {
         let id = self.host().launcher().create(new).unwrap();
         let id = id.id().to_string();
         self.cx.update(|_, cx| Instances::changed(cx));
-        self.wait("the instance", |app| app.shown(&id).is_some());
+        self.wait("the instance", |app| {
+            app.shown(&id).is_some() && test_app::has_answers(&mut app.cx)
+        });
         id
     }
 
@@ -324,6 +327,7 @@ impl<V: Render> App<V> {
         });
         self.wait("the modpack", |app| {
             packs.read_with(&app.cx, |packs, _| packs.named(name).is_some())
+                && test_app::has_answers(&mut app.cx)
         });
     }
 }
@@ -439,15 +443,14 @@ while [ -e "$0" ]; do sleep 0.05; done
         app.show(&id, Tab::Log);
         app.wait("its lines", |app| log(app).contains("ready"));
         assert!(log(&mut app).contains("--demo"));
-        app.click("log-menu");
-        app.click("menu-copy-log");
+        app.click("copy-log");
         let copied = app.cx.read_from_clipboard().unwrap().text().unwrap();
         assert!(copied.contains("ready"), "{copied}");
         app.click("stop-pack-open");
         app.wait_shown("play-pack-open");
         assert!(log(&mut app).contains("saved"));
         assert!(app.shown(&id).unwrap().last_played.is_some());
-        assert_eq!(app.told(), Some(t("logCopied")), "it is no crash");
+        assert_eq!(app.told(), None, "it is no crash");
     }
 
     #[gpui::test]
@@ -855,6 +858,26 @@ fn own_memory_is_a_number(cx: &mut TestAppContext) {
         let options = app.instance(&id).options;
         options.min_memory.is_some() && options.min_memory <= options.max_memory
     });
+}
+
+/// The notice of a crash gives the game more memory, for example.
+#[gpui::test]
+fn options_changed_elsewhere_show_on_the_page(cx: &mut TestAppContext) {
+    let (mut app, id) = App::details(InstanceOptions::default(), Tab::GameSettings, cx);
+    app.click("follow-memory");
+    app.wait("the memory", |app| {
+        app.instance(&id).options.max_memory.is_some()
+    });
+    app.wait_idle();
+    let changed = InstanceOptions::default();
+    let change = Op::Edit {
+        id: id.clone(),
+        change: Change::Options(Group::Memory, Box::new(changed)),
+    };
+    assert!(app.shows("memory-min"));
+    app.cx.update(|_, cx| Instances::change(change, cx));
+    app.wait("the settings again", |app| !app.shows("memory-min"));
+    assert_eq!(app.instance(&id).options.max_memory, None);
 }
 
 #[gpui::test]

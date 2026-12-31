@@ -2,6 +2,9 @@
 //! its background work included, until the tray's Quit. A left click on the
 //! icon brings the window back; its menu offers "Show/Hide" and "Quit".
 //!
+//! Only the main window goes there: a game's log (`log_window`) stays open
+//! beside the game. Quitting closes both.
+//!
 //! The window comes back as it was, pages and all. Windows and macOS can hide
 //! it themselves; on Linux [`crate::platform::hideable`] does. Without a tray
 //! (no StatusNotifierWatcher on the Linux desktop, or the tray failed to
@@ -145,6 +148,12 @@ pub fn show_window(cx: &mut App) {
     }
 }
 
+/// Puts `window` in front of the others, out of the taskbar if it was there.
+#[cfg(feature = "launcher")]
+pub fn raise(window: &mut Window, cx: &mut App) {
+    platform::show(window, cx);
+}
+
 /// Puts a window opened hidden for `--autostart` in the tray. Without a tray
 /// it shows the window, which would otherwise be out of reach.
 pub fn start_hidden(window: WindowHandle<Root>, cx: &mut App) {
@@ -172,6 +181,17 @@ pub async fn reveal(
     window: Option<WindowHandle<Root>>,
     cx: &mut AsyncApp,
 ) -> Option<WindowHandle<Root>> {
+    let window = bring_forward(window, cx).await?;
+    let _ = cx.update(|cx| window.update(cx, |_, window, _| platform::center(window)));
+    Some(window)
+}
+
+/// [`reveal`] that leaves the window where it is, for what the user did in
+/// another window of Quadrant.
+pub async fn bring_forward(
+    window: Option<WindowHandle<Root>>,
+    cx: &mut AsyncApp,
+) -> Option<WindowHandle<Root>> {
     let has_tray = cx.update(|cx| cx.has_global::<Tray>());
     let window = if has_tray {
         show(cx).await;
@@ -181,7 +201,6 @@ pub async fn reveal(
         let _ = cx.update(|cx| window.update(cx, |_, window, cx| platform::show(window, cx)));
         window
     };
-    let _ = cx.update(|cx| window.update(cx, |_, window, _| platform::center(window)));
     Some(window)
 }
 
@@ -329,6 +348,12 @@ mod platform {
         }
         #[cfg(target_os = "macos")]
         {
+            #[cfg(feature = "launcher")]
+            if crate::log_window::is_any(cx) {
+                // It stays beside the game, and only the app as a whole can be
+                // hidden.
+                return window.minimize_window();
+            }
             let _ = window;
             cx.hide();
         }

@@ -10,17 +10,16 @@ use gpui::{
 use gpui_component::{input::InputState, scroll::ScrollableElement as _, v_flex};
 use quadrant_core::launcher::{instance::NewInstance, options::InstanceOptions};
 
-use super::{
-    dialogs::{self, close_when_done},
-    game::GameForm,
-    ui,
-};
+use super::{dialogs::close_when_done, game::GameForm, ui};
 use crate::{
     dialog::{Ask, Ready},
     i18n::t,
     instances::{Op, Outcome},
     ops::InFlight,
-    pages::modpacks::{Tab, in_page},
+    pages::{
+        entry_tabs::name,
+        modpacks::{Tab, in_page},
+    },
     sign_in,
 };
 
@@ -47,9 +46,9 @@ impl CreateForm {
         let form = self.game.read(cx);
         // The one it gets while none is typed.
         let name = if typed.trim().is_empty() {
-            dialogs::name(&form.suggested_name())?
+            name(&form.suggested_name())?
         } else {
-            dialogs::name(&typed)?
+            name(&typed)?
         };
         let game = form.chosen()?;
         Some(Op::Create(Box::new(NewInstance {

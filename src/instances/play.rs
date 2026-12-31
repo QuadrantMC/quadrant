@@ -2,6 +2,7 @@
 
 mod wrong_java;
 
+use futures::{StreamExt as _, channel::mpsc};
 use gpui::{
     AnyElement, App, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _,
     SharedString, Styled as _, Window, div,
@@ -24,6 +25,7 @@ use crate::{
     assets::MdIcon,
     dialog::Ask,
     i18n::{t, t_with},
+    loadable::Loadable,
     local_packs::LocalPacks,
     ops::InFlight,
     pages::{
@@ -186,6 +188,67 @@ pub fn play_modpack(
 ) {
     let play = move |id, window: &mut Window, cx: &mut App| play_with(id, how.clone(), window, cx);
     with_modpack(pack, to, play, window, cx);
+}
+
+/// Plays the modpack `pack` with what it is played with now, or with the
+/// instance `id`, which it was played with once. The app can have just started,
+/// so this first waits until both are known. A modpack that is gone isn't
+/// played, as the instance may have another one's mods by now.
+pub fn play_kept(pack: String, id: String, window: &mut Window, cx: &mut App) {
+    let (packs, instances) = (LocalPacks::global(cx), Instances::global(cx));
+    let (told, mut news) = mpsc::unbounded();
+    let of_packs = told.clone();
+    let watching = [
+        cx.observe(&packs, move |_, _| drop(of_packs.unbounded_send(()))),
+        cx.observe(&instances, move |_, _| drop(told.unbounded_send(()))),
+    ];
+    let handle = window.window_handle();
+    cx.spawn(async move |cx| {
+        loop {
+            match cx.update(|cx| plays_now(&pack, &id, cx)) {
+                Some(Ok(to)) => {
+                    let _ = handle.update(cx, |_, window, cx| {
+                        play_modpack(pack, to, PlayOptions::default(), window, cx);
+                    });
+                    break;
+                }
+                Some(Err(why)) => {
+                    cx.update(|cx| snackbar::show(cx, SnackbarKind::Error, why));
+                    break;
+                }
+                None if news.next().await.is_none() => break,
+                None => {}
+            }
+        }
+        drop(watching);
+    })
+    .detach();
+}
+
+/// The instance for [`play_kept`], none for a new one, or why it can't be
+/// played. `None` while that isn't known.
+fn plays_now(pack: &str, id: &str, cx: &mut App) -> Option<Result<Option<String>, SharedString>> {
+    let packs = LocalPacks::global(cx);
+    let packs = packs.read(cx);
+    match packs.packs() {
+        Loadable::Idle | Loadable::Loading => return None,
+        Loadable::Failed(error) => return Some(Err(error.clone())),
+        Loadable::Ready(_) if packs.named(pack).is_none() => {
+            return Some(Err(t("errorModpackMissing")));
+        }
+        Loadable::Ready(_) => {}
+    }
+    let instances = Instances::global(cx);
+    let instances = instances.read(cx);
+    if instances.is_reading() {
+        return None;
+    }
+    let plays = instances.played_with(pack).or_else(|| instances.get(id));
+    match (plays, instances.doubt()) {
+        (Some(plays), _) => Some(Ok(Some(plays.instance.id().to_string()))),
+        (None, Some(doubt)) => Some(Err(doubt)),
+        (None, None) => Some(Ok(None)),
+    }
 }
 
 /// Has the instance `to`, or a new one, ready to play the modpack `pack`, which

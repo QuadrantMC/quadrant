@@ -52,6 +52,7 @@ use std::{
     time::SystemTime,
 };
 
+use chrono::{DateTime, Utc};
 use quadrant_core::{
     Result,
     error::ErrorCode,
@@ -321,22 +322,16 @@ impl Launcher {
         self.claim(id).await
     }
 
-    /// Applies a modpack that is back to the instances that had it, unless they
-    /// are gone or run something else by now.
-    pub(crate) fn give_back_modpack(&self, name: &str, places: &ModpackPlaces) {
+    /// Applies a modpack that is back to the instances that had it when it was
+    /// `deleted`, unless they are gone, run right now or have other mods since.
+    pub(crate) async fn give_back_modpack(
+        &self,
+        name: &str,
+        places: &ModpackPlaces,
+        deleted: DateTime<Utc>,
+    ) {
         for id in &places.instances {
-            let given = self.inner.config.minecraft_folder().and_then(|mc_folder| {
-                let game_dir = self.inner.instances.game_dir(id)?;
-                let runs_another = game_dir.applied_pack(&mc_folder).is_some()
-                    || game_dir
-                        .stray_mods(&mc_folder)
-                        .is_some_and(|it| it.is_there);
-                if runs_another || self.inner.instances.get(id).is_err() {
-                    return Ok(());
-                }
-                self.inner.instances.apply_modpack(id, &mc_folder, name)
-            });
-            if let Err(error) = given {
+            if let Err(error) = self.give_back_to(id, name, deleted).await {
                 log::warn!("The instance {id:?} didn't get {name:?} back: {error:#}");
             }
         }
@@ -347,6 +342,33 @@ impl Launcher {
             }
         }
         self.give_back_place(name, places.place.clone());
+    }
+
+    async fn give_back_to(&self, id: &str, modpack: &str, deleted: DateTime<Utc>) -> Result<()> {
+        let Inner {
+            instances, config, ..
+        } = &*self.inner;
+        let Ok(instance) = instances.get(id) else {
+            return Ok(());
+        };
+        let _slot = self.claim(id).await?;
+        // Mods that were played with aren't taken away either.
+        let was_played = instance.last_played.is_some_and(|played| played > deleted);
+        let since = match was_played {
+            true => DateTime::UNIX_EPOCH,
+            false => deleted,
+        };
+        let mc_folder = config.minecraft_folder()?;
+        let game_dir = instances.game_dir(id)?;
+        let runs_another = game_dir.applied_pack(&mc_folder).is_some()
+            || game_dir
+                .stray_mods(&mc_folder)
+                .is_some_and(|it| it.is_there)
+            || game_dir.has_mods_since(since);
+        if runs_another {
+            return Ok(());
+        }
+        instances.apply_modpack(id, &mc_folder, modpack)
     }
 
     /// The instance that a modpack is always played with.

@@ -274,9 +274,8 @@ impl Updater {
             self.status = Status::Idle;
             cx.notify();
         }
-        let task = Backend::global(cx).run(cx, move |host| async move {
-            host.change_settings(|values| CHANNEL.write(values, channel))
-        });
+        let task =
+            Backend::global(cx).change_settings(cx, move |values| CHANNEL.write(values, channel));
         cx.spawn(async move |this, cx| match task.await {
             Ok(()) if restarts => {
                 let _ = this.update(cx, |this, cx| this.start_check(cx));

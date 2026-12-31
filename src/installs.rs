@@ -12,7 +12,7 @@ use quadrant_core::{
     events::{HostEvent, ModProgress, ModStage},
     install::{
         FileChoice, ProjectRef,
-        plan::{InstallPlan, Undo, Wish},
+        plan::{Clash, InstallPlan, Undo, Wish},
     },
     models::{InstalledMod, LocalModpack, ModSource, ModType},
     providers::Project,
@@ -227,8 +227,8 @@ impl Op for ModOp {
             return snackbar::show(cx, kind, text);
         };
         let name = modpack.clone();
-        let mut actions = vec![Action::new("seeMods", move |_, cx| {
-            app::show_modpack(name.clone(), cx)
+        let mut actions = vec![Action::new("seeMods", move |window, cx| {
+            app::go_to_modpack(name.clone(), window, cx)
         })];
         if let Some(install) = plan.undo() {
             let undo = UndoInstall {
@@ -280,6 +280,11 @@ pub fn installed(plan: &InstallPlan, done: SharedString) -> (SnackbarKind, Share
     Brought::of(plan).message(done)
 }
 
+/// Says that two mods don't work together.
+pub fn clash_text(clash: &Clash) -> SharedString {
+    t_with("modClash", &[("name", &clash.name), ("with", &clash.with)])
+}
+
 /// What an install did besides what was asked for, by name.
 #[derive(Default)]
 struct Brought {
@@ -287,6 +292,8 @@ struct Brought {
     came: Vec<(String, String)>,
     turned_on: Vec<String>,
     missing: Vec<String>,
+    /// What doesn't work together with what, in words.
+    clashes: Vec<SharedString>,
 }
 
 impl Brought {
@@ -299,6 +306,7 @@ impl Brought {
             came: came.collect(),
             turned_on: plan.turned_on.iter().map(|it| it.name.clone()).collect(),
             missing: plan.missing.iter().map(|it| it.name.clone()).collect(),
+            clashes: plan.clashes.iter().map(clash_text).collect(),
         }
     }
 
@@ -320,6 +328,10 @@ impl Brought {
         if !self.missing.is_empty() {
             kind = SnackbarKind::Warning;
             say("couldntComeAlong", &[("names", &self.missing.join(", "))]);
+        }
+        if !self.clashes.is_empty() {
+            kind = SnackbarKind::Warning;
+            says.extend(self.clashes.iter().map(ToString::to_string));
         }
         let sentences: Vec<_> = says.iter().map(|it| it.trim_end_matches('.')).collect();
         let text = match sentences.as_slice() {
@@ -480,6 +492,23 @@ mod tests {
         assert_eq!(kind, SnackbarKind::Warning);
         assert!(text.contains("Sodium, Fabric API"), "{text}");
         assert!(text.contains("Lib"), "{text}");
+    }
+
+    #[test]
+    fn an_install_names_what_doesnt_work_together() {
+        let plan = InstallPlan {
+            clashes: vec![Clash {
+                name: "OptiFabric".into(),
+                with: "Sodium".into(),
+            }],
+            ..InstallPlan::default()
+        };
+        let (kind, text) = installed(&plan, t("downloadSuccess"));
+        assert_eq!(kind, SnackbarKind::Warning);
+        assert_eq!(
+            text,
+            "Mod(s) installed successfully. OptiFabric doesn't work together with Sodium."
+        );
     }
 
     /// No provider has an Online mod, so installing it asks nothing and fails.

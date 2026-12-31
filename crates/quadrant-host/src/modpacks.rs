@@ -1,7 +1,7 @@
 //! What the host does with whole modpacks: the ones in the Minecraft folder,
 //! their copies in the cloud and the links that share them.
 
-use std::{path::PathBuf, time::Duration};
+use std::{ffi::OsString, path::PathBuf, time::Duration};
 
 use quadrant_core::{
     Result,
@@ -169,7 +169,12 @@ impl QuadrantHost {
     }
 
     fn is_gone(&self, modpack: &str) -> Result<bool> {
-        Ok(!quadrant_core::models::modpack_path(&self.get_minecraft_folder()?, modpack).is_dir())
+        let folder = quadrant_core::models::modpack_path(&self.get_minecraft_folder()?, modpack);
+        let Some(modpacks) = folder.parent().filter(|_| folder.is_dir()) else {
+            return Ok(true);
+        };
+        let names = modpacks.read_dir()?.map(|entry| Ok(entry?.file_name()));
+        Ok(!is_among(&names.collect::<Result<Vec<_>>>()?, modpack))
     }
 
     pub async fn install_modpack(&self, mod_config: InstalledModpack) -> Result<()> {
@@ -341,6 +346,12 @@ impl QuadrantHost {
     }
 }
 
+/// Whether one of the folders `names` is the modpack's. Where the case of a name
+/// doesn't count, a modpack that got another one is also found by the old name.
+fn is_among(names: &[OsString], modpack: &str) -> bool {
+    names.iter().any(|name| name == modpack)
+}
+
 /// The named modpack as the listing shows it, or `ModpackMissing`.
 pub(crate) async fn require_modpack(config: &ConfigStore, name: &str) -> Result<LocalModpack> {
     Ok(get_modpack(&config.minecraft_folder()?, name)
@@ -350,6 +361,7 @@ pub(crate) async fn require_modpack(config: &ConfigStore, name: &str) -> Result<
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use crate::testing::{Fixture, Folders, PACK};
     use httpmock::Method::GET;
     use quadrant_core::{models::modpack_path, modpacks::FREE_MODPACK};
@@ -517,6 +529,13 @@ mod tests {
     }
 
     #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn a_modpack_whose_name_got_another_case_is_gone_by_the_old_one() {
+        let names = ["Isles", "Other"].map(OsString::from);
+        assert!(is_among(&names, "Isles"));
+        assert!(!is_among(&names, "isles"));
+    }
+
     #[tokio::test]
     async fn renaming_a_modpack_follows_it_in_every_prism_instance() {
         let folders = Folders::new();

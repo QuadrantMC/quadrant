@@ -346,6 +346,19 @@ mod prism {
     }
 
     #[gpui::test]
+    fn the_file_is_called_after_the_instance(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, mut cx) = test_app::open_showing(&["launcher"], dir.path(), cx, |_, _| gpui::Empty);
+        let target = Target::Instance {
+            id: "survival".into(),
+            name: "Survival".into(),
+        };
+        let form = cx.update(|window, cx| open(target, window, cx));
+        let name = form.read_with(&cx, |form, cx| form.file_name(cx));
+        assert_eq!(name, "Survival.zip");
+    }
+
+    #[gpui::test]
     fn an_export_that_cannot_start_any_more_says_so(cx: &mut TestAppContext) {
         let mut app = open_survival(cx);
         app.click("confirm");

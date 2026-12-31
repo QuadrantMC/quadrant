@@ -18,6 +18,8 @@ use crate::QuadrantHost;
 
 /// The argument of the app that a shortcut has, before the instance's id.
 pub const PLAY: &str = "--play";
+/// The argument after it, before the modpack that is to be played with it.
+pub const MODPACK: &str = "--modpack";
 
 /// The folder of the app and `quadrantmc` when they aren't told of another.
 const DATA_FOLDER: &str = "dev.mrquantumoff.mcmodpackmanager";
@@ -51,8 +53,15 @@ impl AppStart {
 
 impl Launcher {
     /// Makes a shortcut that has `app` play the instance, and returns where it
-    /// is. One that is there already is taken for it.
-    pub fn make_shortcut(&self, id: &str, place: Place, app: AppStart) -> Result<PathBuf> {
+    /// is. One that is there already is taken for it. With a `modpack` it plays
+    /// that and is called after it, since others can share the instance.
+    pub fn make_shortcut(
+        &self,
+        id: &str,
+        modpack: Option<&str>,
+        place: Place,
+        app: AppStart,
+    ) -> Result<PathBuf> {
         let instance = self.inner.instances.get(id)?;
         // Windows starts the Store's version only by its own entry.
         if app.program.iter().any(|part| part == "WindowsApps") {
@@ -60,15 +69,30 @@ impl Launcher {
         }
         let folder = folder(place)
             .ok_or_else(|| anyhow!("no folder for it").context(ErrorCode::ShortcutUnavailable))?;
-        make(&folder, &instance.name, id, &app)
+        make(
+            &folder,
+            modpack.unwrap_or(&instance.name),
+            id,
+            modpack,
+            &app,
+        )
     }
 }
 
-fn make(folder: &Path, name: &str, id: &str, app: &AppStart) -> Result<PathBuf> {
+fn make(
+    folder: &Path,
+    name: &str,
+    id: &str,
+    modpack: Option<&str>,
+    app: &AppStart,
+) -> Result<PathBuf> {
     std::fs::create_dir_all(folder)?;
     let file_name = file_name(name);
     let mut arguments = app.arguments.clone();
     arguments.extend([PLAY.into(), id.into()]);
+    if let Some(modpack) = modpack {
+        arguments.extend([MODPACK.into(), modpack.into()]);
+    }
     let shortcut = system::Shortcut::new(name, &app.program, &arguments)?;
     for number in 1.. {
         let numbered = match number {
@@ -89,7 +113,7 @@ fn make(folder: &Path, name: &str, id: &str, app: &AppStart) -> Result<PathBuf> 
     unreachable!("the numbers don't end")
 }
 
-/// The instance's name as far as a file can have it.
+/// The name as far as a file can have it.
 fn file_name(name: &str) -> String {
     let kept = name.replace(is_refused_in_names, " ");
     let kept = kept.trim_matches(|c: char| c.is_whitespace() || c == '.');
@@ -296,13 +320,27 @@ mod tests {
             program: std::env::current_exe().unwrap(),
             arguments: Vec::new(),
         };
-        let make = |id| make(dir.path(), "Isles", id, &app).unwrap();
+        let make = |id| make(dir.path(), "Isles", id, None, &app).unwrap();
         let first = make("isles");
         assert!(first.exists());
         assert_eq!(make("isles"), first);
         let second = make("isles-2");
         assert_ne!(second, first);
         assert_eq!(make("isles-2"), second);
+    }
+
+    #[test]
+    fn modpacks_that_share_an_instance_have_shortcuts_of_their_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = AppStart {
+            program: std::env::current_exe().unwrap(),
+            arguments: Vec::new(),
+        };
+        let make = |pack| make(dir.path(), "Isles", "isles", pack, &app).unwrap();
+        let (alpha, beta) = (make(Some("Alpha")), make(Some("Beta")));
+        assert_ne!(alpha, beta);
+        assert_ne!(make(None), alpha);
+        assert_eq!(make(Some("Beta")), beta);
     }
 
     #[cfg(not(any(windows, target_os = "macos")))]

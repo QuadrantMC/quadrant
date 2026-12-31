@@ -1,13 +1,14 @@
 //! The Settings page.
 //!
 //! The update channel shows while the self-updater runs (feature `updater`).
-//! The language, UI scale, color theme, icon shape and window decorations
+//! The language, UI scale, color theme, fonts, icon shape and window decorations
 //! are [`Prefs`], which apply to the whole window at once. The proxy and the
 //! folder of the games aren't only settings, so their parts of the page change
 //! them through the host. How games start is the launcher's own form.
 
 #[cfg(feature = "launcher")]
 mod folder;
+mod fonts;
 mod network;
 
 use std::path::PathBuf;
@@ -224,6 +225,7 @@ pub struct SettingsPage {
     autostart: Option<bool>,
     language: Picker<Option<Locale>>,
     color_theme: Picker<ThemeId>,
+    fonts: Entity<fonts::Fonts>,
     preferred_provider: Picker<Provider>,
     network: Entity<network::Network>,
     #[cfg(feature = "launcher")]
@@ -259,8 +261,7 @@ fn shown_theme(cx: &App) -> ThemeId {
 /// theme as it now reads.
 fn rescanned(themes: Themes, cx: &mut App) {
     cx.set_global(themes);
-    let id = Prefs::global(cx).color_theme.clone();
-    prefs::show_color_theme(&id, cx);
+    Prefs::global(cx).clone().show_look(cx);
 }
 
 impl SettingsPage {
@@ -354,6 +355,7 @@ impl SettingsPage {
             autostart: Autostart::global(cx).map(Autostart::is_enabled),
             language,
             color_theme,
+            fonts: cx.new(|cx| fonts::Fonts::new(window, cx)),
             preferred_provider,
             network: cx.new(|cx| network::Network::new(window, cx)),
             #[cfg(feature = "launcher")]
@@ -699,6 +701,7 @@ impl SettingsPage {
             .children(update_channel(window, cx).map(|field| setting(t("updateChannel"), field)))
             .child(setting(t("language"), self.language.field()))
             .child(self.render_color_theme(cx))
+            .child(self.fonts.clone())
             .child(self.render_ui_scale(cx))
             .child(
                 panel(settings.mc_folder.clone()).mt_4().child(
@@ -767,6 +770,11 @@ impl SettingsPage {
                             .on_click(|_, _, cx| cx.open_url(PRIVACY_URL)),
                     ),
             )
+    }
+
+    #[cfg(feature = "screenshot")]
+    pub fn fonts_view(&self) -> Entity<fonts::Fonts> {
+        self.fonts.clone()
     }
 
     /// Folds the launcher's defaults out, or back in.

@@ -14,8 +14,8 @@ use quadrant_core::{
 use quadrant_host::launcher::AppMeanwhile;
 
 use crate::{
-    app, backend::Backend, dialog::Ask, i18n::t, instances::Op, ops::InFlight, pages::EntryTab,
-    taskbar, theme::Tone, tray, widgets,
+    backend::Backend, dialog::Ask, i18n::t, instances::Op, log_window, ops::InFlight, taskbar,
+    theme::Tone, tray, widgets,
 };
 
 #[derive(Default)]
@@ -23,7 +23,7 @@ struct Games {
     running: HashSet<String>,
     /// The window waits in the tray for their end.
     waits_in_tray: bool,
-    /// The app quits after the last one.
+    /// The app quits after the last one, unless the window is shown again.
     quits_after: bool,
     /// The question before quitting is open.
     asks: bool,
@@ -68,27 +68,45 @@ fn started(id: String, cx: &mut App) {
 
 fn make_room(id: String, wanted: AppMeanwhile, cx: &mut App) {
     if wanted.open_log {
-        app::show_instance(id.clone(), EntryTab::Log, cx);
+        log_window::open(id.clone(), cx);
     }
-    match wanted.app {
+    match with_its_log(&id, wanted.app, cx) {
         WhilePlaying::Stay => {}
-        WhilePlaying::Tray => {
-            if tray::hide_window(cx) {
-                cx.global_mut::<Games>().waits_in_tray = true;
-            }
-        }
+        WhilePlaying::Tray => wait_in_tray(cx),
         WhilePlaying::Quit if is_flatpak() => {}
         WhilePlaying::Quit => {
-            let is_only_one = cx.global::<Games>().running.len() == 1;
-            // Its own start may only just end.
-            let is_other = |op: &Op| !matches!(op, Op::Play { id: played, .. } if *played == id);
-            let is_busy = taskbar::is_busy(cx) || InFlight::<Op>::is_any(cx, is_other);
-            if is_only_one && !is_busy {
-                cx.quit();
+            if cx.global::<Games>().running.len() == 1 {
+                quit_unless_busy(&id, cx);
             } else {
-                log::info!("Not quitting for the game, since something else goes on");
+                log::info!("Not quitting for the game, since another runs");
             }
         }
+    }
+}
+
+/// Quits for the game of the instance `id`, unless something else goes on. Its
+/// own start may only just end.
+fn quit_unless_busy(id: &str, cx: &mut App) {
+    let is_other = |op: &Op| !matches!(op, Op::Play { id: played, .. } if *played == id);
+    if taskbar::is_busy(cx) || InFlight::<Op>::is_any(cx, is_other) {
+        log::info!("Not quitting for the game, since something else goes on");
+    } else {
+        cx.quit();
+    }
+}
+
+/// What the app does for a game whose log may have a window, which would close
+/// if the app quit.
+fn with_its_log(id: &str, wanted: WhilePlaying, cx: &App) -> WhilePlaying {
+    match wanted {
+        WhilePlaying::Quit if log_window::is_open(id, cx) => WhilePlaying::Tray,
+        wanted => wanted,
+    }
+}
+
+fn wait_in_tray(cx: &mut App) {
+    if tray::hide_window(cx) {
+        cx.global_mut::<Games>().waits_in_tray = true;
     }
 }
 
@@ -97,8 +115,8 @@ fn ended(id: &str, cx: &mut App) {
     if !games.running.remove(id) || !games.running.is_empty() {
         return;
     }
-    if games.quits_after {
-        cx.quit();
+    if std::mem::take(&mut games.quits_after) {
+        quit_unless_busy(id, cx);
     } else if std::mem::take(&mut games.waits_in_tray) {
         tray::show_window(cx);
     }
@@ -106,10 +124,10 @@ fn ended(id: &str, cx: &mut App) {
 
 /// The window is back without waiting for a game's end.
 pub fn window_shown(cx: &mut App) {
-    if let Some(games) = cx.try_global::<Games>()
-        && games.waits_in_tray
-    {
-        cx.global_mut::<Games>().waits_in_tray = false;
+    if cx.has_global::<Games>() {
+        let games = cx.global_mut::<Games>();
+        games.waits_in_tray = false;
+        games.quits_after = false;
     }
 }
 
@@ -132,6 +150,10 @@ pub fn ask_before_quitting(window: &mut Window, cx: &mut App) {
                 .on_click(|_, window, cx| {
                     let games = cx.global_mut::<Games>();
                     games.asks = false;
+                    // The game can have ended while this was asked.
+                    if games.running.is_empty() {
+                        return cx.quit();
+                    }
                     games.quits_after = true;
                     window.close_dialog(cx);
                     tray::hide_window(cx);
@@ -220,6 +242,32 @@ mod tests {
         assert!(cx.update(|_, cx| cx.global::<Games>().quits_after));
         end(&mut cx);
         assert!(!cx.update(|_, cx| has_games(cx)));
+        assert!(!cx.update(|_, cx| cx.global::<Games>().quits_after));
+    }
+
+    #[gpui::test]
+    fn quitting_after_the_game_is_taken_back_or_at_once(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cx = open(dir.path(), cx);
+        let quits_after = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|_, cx| cx.global::<Games>().quits_after)
+        };
+        // The user came back to the app before the game ended.
+        start(&mut cx);
+        cx.update(tray::close);
+        cx.run_until_parked();
+        click("quit-after", &mut cx);
+        assert!(quits_after(&mut cx));
+        cx.update(|_, cx| window_shown(cx));
+        assert!(!quits_after(&mut cx));
+
+        // The game ends before the answer, so no later one is waited for.
+        cx.update(tray::close);
+        cx.run_until_parked();
+        end(&mut cx);
+        click("quit-after", &mut cx);
+        assert!(!quits_after(&mut cx));
     }
 
     #[gpui::test]
@@ -245,5 +293,22 @@ mod tests {
             open_log: true,
         };
         assert_eq!(wanted, expected);
+    }
+
+    #[gpui::test]
+    fn the_app_stays_for_a_log_that_has_a_window(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cx = open(dir.path(), cx);
+        let meanwhile = |wanted, cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|_, cx| with_its_log("isles", wanted, cx))
+        };
+        let quit = WhilePlaying::Quit;
+        assert_eq!(meanwhile(quit, &mut cx), WhilePlaying::Quit);
+        cx.update(|_, cx| log_window::open("another".into(), cx));
+        assert_eq!(meanwhile(quit, &mut cx), WhilePlaying::Quit);
+        cx.update(|_, cx| log_window::open("isles".into(), cx));
+        assert_eq!(meanwhile(quit, &mut cx), WhilePlaying::Tray);
+        assert_eq!(meanwhile(WhilePlaying::Stay, &mut cx), WhilePlaying::Stay);
     }
 }

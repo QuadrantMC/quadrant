@@ -324,9 +324,12 @@ fn add_one(file: &FoundFile, target: &AddTarget) -> Result<Added> {
         });
     }
     if let Some((entry, file_name)) = file.listed_as(pack, sha512)? {
-        put_in_pack(pack, &file.path, &file_name, entry)?;
-        // The game doesn't start with a mod that is there twice.
-        if let Some(same) = same.filter(|same| *same != pack.path().join(&file_name)) {
+        let put = put_in_pack(pack, &file.path, &file_name, entry)?;
+        // The game doesn't start with a mod that is there twice. The two can be
+        // one file under names that only look different.
+        if let Some(same) = same
+            && same.canonicalize().is_ok_and(|same| same != put)
+        {
             std::fs::remove_file(same)?;
         }
         return Ok(Added {

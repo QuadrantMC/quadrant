@@ -57,11 +57,9 @@ impl LastUsed<'_> {
 
 pub fn remember(cx: &App, used: LastUsed) {
     let used = used.values();
-    Backend::global(cx).run_logged(
-        cx,
-        "save the last install choices",
-        move |host| async move { host.change_settings(|values| values.extend(used)) },
-    );
+    Backend::global(cx).save(cx, "save the last install choices", |values| {
+        values.extend(used)
+    });
 }
 
 #[cfg(test)]

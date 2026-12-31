@@ -3,13 +3,13 @@
 use std::{cell::RefCell, ops::Range, rc::Rc};
 
 use gpui::{
-    AnyElement, Bounds, HighlightStyle, IntoElement, ParentElement as _, Pixels, Styled as _,
+    AnyElement, App, Bounds, HighlightStyle, IntoElement, ParentElement as _, Pixels, Styled as _,
     StyledText, TextLayout, div,
 };
 use quadrant_core::models::LogLevel;
 
 use super::lines::Lines;
-use crate::theme;
+use crate::{fonts, theme};
 
 /// How much of a line is drawn. Some mods print a megabyte in one.
 const DRAWN: usize = 4096;
@@ -24,7 +24,12 @@ pub(super) struct Drawn {
 }
 
 /// Draws the line in a row, which is in `drawn` from then on.
-pub(super) fn row(lines: &Lines, row: usize, drawn: &Rc<RefCell<Vec<Drawn>>>) -> AnyElement {
+pub(super) fn row(
+    lines: &Lines,
+    row: usize,
+    drawn: &Rc<RefCell<Vec<Drawn>>>,
+    cx: &App,
+) -> AnyElement {
     let Some((number, line)) = lines.in_row(row) else {
         return div().into_any_element();
     };
@@ -58,7 +63,7 @@ pub(super) fn row(lines: &Lines, row: usize, drawn: &Rc<RefCell<Vec<Drawn>>>) ->
     });
     let text = StyledText::new(text).with_highlights(highlights);
     let (layout, drawn) = (text.layout().clone(), drawn.clone());
-    div()
+    fonts::in_log_font(div(), cx)
         .w_full()
         .px_4()
         .text_color(color)

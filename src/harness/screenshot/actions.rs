@@ -5,20 +5,20 @@ use std::{sync::Arc, time::Duration};
 
 use anyhow::{Context as _, Result};
 use gpui::{
-    Context, Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, PlatformInput,
-    Point, Size, Window, point, px, size,
+    Context, Entity, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels,
+    PlatformInput, Point, Size, Window, point, px, size,
 };
 use gpui_component::WindowExt as _;
 use quadrant_core::models::LocalModpack;
 
 use super::{Stage, WINDOW, samples};
-#[cfg(feature = "launcher")]
-use crate::pages::{AccountPage, SettingsPage};
 use crate::{
     harness::stage::{move_pointer, scroll},
     local_packs::LocalPacks,
     motion,
-    pages::{CurrentModpackPage, InstalledContentPage, ModpacksPage, Page},
+    pages::{
+        AccountPage, CurrentModpackPage, InstalledContentPage, ModpacksPage, Page, SettingsPage,
+    },
     route::Route,
     session::Session,
 };
@@ -44,16 +44,10 @@ macro_rules! pages {
     )*};
 }
 
-#[cfg(feature = "launcher")]
 impl Stage {
     pages! {
         account: Account(AccountPage),
         settings: Settings(SettingsPage),
-    }
-}
-
-impl Stage {
-    pages! {
         modpacks: Modpacks(ModpacksPage),
         current_modpack: CurrentModpack(CurrentModpackPage),
         installed_content: InstalledContent(InstalledContentPage),
@@ -132,6 +126,16 @@ impl Stage {
         self.update(|window, cx| {
             window.dispatch_event(PlatformInput::MouseUp(up), cx);
         })
+    }
+
+    /// Presses `keys` one after another, with a frame after each.
+    pub fn press_keys(&self, keys: &'static str) -> Result<()> {
+        for key in keys.split(' ') {
+            let keystroke = Keystroke::parse(key)?;
+            self.update(|window, cx| window.dispatch_keystroke(keystroke, cx))?;
+            self.draw()?;
+        }
+        Ok(())
     }
 
     /// A wheel event over the middle of the window that moves the content
