@@ -1,8 +1,12 @@
 //! A crash in words: one line that says the most, and what is under it.
 
 use gpui::SharedString;
-use quadrant_core::launcher::crash::{CauseKind, Explanation};
+use quadrant_core::launcher::{
+    crash::{CauseKind, Explanation},
+    repair::{Lack, Repair},
+};
 
+use super::fix::ModRepair;
 use crate::i18n::{t, t_count, t_with};
 
 /// How many causes are named. The rest is counted.
@@ -53,6 +57,21 @@ pub fn details(crash: &Explanation) -> Vec<Detail> {
         lines.push(t_count("crashMoreCauses", more, &[]));
     }
     lines.into_iter().map(Detail::Ours).collect()
+}
+
+/// Why a mod couldn't be repaired, with what to do instead.
+pub fn lack(repair: &ModRepair, lack: Lack) -> SharedString {
+    let key = match (lack, &repair.repair) {
+        (Lack::Unknown, _) => "crashLackUnknown",
+        (Lack::NoneForGame, Repair::Change { .. }) => "crashLackForGame",
+        (Lack::NoneFits, Repair::Change { .. }) => "crashLackFits",
+        (_, Repair::Install { .. }) => "crashLackToInstall",
+    };
+    let args = [
+        ("name", repair.name.as_str()),
+        ("minecraft", &repair.minecraft),
+    ];
+    t_with(key, &args)
 }
 
 fn cause_headline(crash: &Explanation, cause: &CauseKind) -> SharedString {

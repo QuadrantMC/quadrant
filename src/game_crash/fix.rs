@@ -11,6 +11,7 @@ use quadrant_core::{
         instance::{InstanceLoader, LoaderVersion},
         options::InstanceOptions,
         platform::{suggested_memory, total_memory},
+        repair::Repair,
     },
     links::ModLink,
     models::{JavaChoice, JavaVendor},
@@ -19,8 +20,8 @@ use quadrant_core::{
 use quadrant_host::{QuadrantHost, launcher::InstanceInfo};
 
 use super::{
-    CrashId, Found,
-    op::{Done, Jar, Op},
+    CrashId, Crashes, Found,
+    op::{Done, Jar, Op, Way},
 };
 use crate::{
     app,
@@ -31,8 +32,6 @@ use crate::{
     ops::InFlight,
 };
 
-/// How many a note offers.
-const MOST: usize = 2;
 /// In MB: how fine memory is given, and what the game needs at the least.
 const MEMORY_STEP: u64 = 512;
 const LEAST_MEMORY: u64 = 2048;
@@ -55,13 +54,74 @@ pub enum Fix {
         name: String,
         link: ModLink,
     },
+    /// Gets a mod right.
+    Repair(ModRepair),
+    /// The same for several of a modpack.
+    RepairAll(Vec<ModRepair>),
     TurnOff {
+        jar: Jar,
+        name: String,
+    },
+    Delete {
         jar: Jar,
         name: String,
     },
     /// Quadrant switches only the mods of a modpack. Without one the user has
     /// to take the jar out.
     ModsFolder,
+}
+
+/// A mod of a modpack that is missing or needs another version.
+#[derive(Clone, PartialEq, Debug)]
+pub struct ModRepair {
+    pub pack: String,
+    pub name: String,
+    /// The version of the game it is for.
+    pub minecraft: String,
+    pub repair: Repair,
+    /// Its page, for one that is there.
+    pub link: Option<ModLink>,
+}
+
+impl ModRepair {
+    pub fn key(&self) -> (String, Repair) {
+        (self.pack.clone(), self.repair.clone())
+    }
+
+    /// The jar that is there now.
+    pub fn jar(&self) -> Option<Jar> {
+        match &self.repair {
+            Repair::Change { file } => Some(Jar {
+                pack: self.pack.clone(),
+                file: file.clone(),
+            }),
+            Repair::Install { .. } => None,
+        }
+    }
+
+    /// What the user can do when there is no version to take: be without the
+    /// mod, for good or until it has one, or look for themselves. `briefly`
+    /// where others need room too.
+    pub fn instead(&self, briefly: bool) -> Vec<Fix> {
+        let (pack, name) = (self.pack.clone(), self.name.clone());
+        let Some(jar) = self.jar() else {
+            return vec![Fix::FindMod { pack, name }];
+        };
+        let turn_off = Fix::TurnOff {
+            jar: jar.clone(),
+            name: name.clone(),
+        };
+        if briefly {
+            return vec![turn_off];
+        }
+        let delete = Fix::Delete {
+            jar,
+            name: name.clone(),
+        };
+        let link = self.link.clone();
+        let other = link.map(|link| Fix::OtherVersion { pack, name, link });
+        [turn_off, delete].into_iter().chain(other).collect()
+    }
 }
 
 /// Has the host read the crash, with what can be done about it now.
@@ -110,26 +170,58 @@ impl<F: Fn(&str) -> Option<(String, Option<ModLink>)>> Can<'_, F> {
     fn fix(&self, crash: &Explanation) -> Vec<Fix> {
         let mut fixes = Vec::new();
         for cause in &crash.causes {
-            fixes.extend(self.fix_cause(cause));
+            fixes.extend(self.fix_cause(cause, crash));
         }
         if crash.causes.is_empty() {
-            let suspects = crash.suspects.iter();
-            fixes.extend(
-                suspects.filter_map(|suspect| {
-                    self.without(suspect.file.as_deref()?, Some(&suspect.name))
-                }),
-            );
-        }
-        let mut offered: Vec<Fix> = Vec::new();
-        for fix in fixes {
-            if offered.len() < MOST && !offered.contains(&fix) {
-                offered.push(fix);
+            let files = crash.suspects.iter().filter_map(|suspect| {
+                let file = suspect.file.as_deref()?;
+                Some((file, suspect.name.as_str()))
+            });
+            for (nth, (file, name)) in files.enumerate() {
+                // Only the likeliest gets another version, since it may be
+                // none of them.
+                if nth == 0 {
+                    fixes.extend(self.change(file).filter(|fix| fix.repair().is_some()));
+                }
+                fixes.extend(self.without(file, Some(name)));
             }
         }
-        offered
+        fixes
     }
 
-    fn fix_cause(&self, cause: &Cause) -> Vec<Fix> {
+    /// Another version of the mod that has this jar.
+    fn change(&self, file: &str) -> Option<Fix> {
+        let pack = self.info.modpack.clone()?;
+        let (name, link) = (self.listed)(file)?;
+        Some(match link {
+            Some(_) => Fix::Repair(ModRepair {
+                pack,
+                name,
+                minecraft: self.info.instance.minecraft_version.clone(),
+                repair: Repair::Change {
+                    file: file.to_string(),
+                },
+                link,
+            }),
+            None => Fix::FindMod { pack, name },
+        })
+    }
+
+    /// What helps mods that aren't for the game's version.
+    fn fix_for_game(&self, needed_by: &[String], crash: &Explanation) -> Vec<Fix> {
+        let files = needed_by.iter().filter_map(|id| {
+            let file = crash.files.get(id)?;
+            Some((file, crash.name_of(id)))
+        });
+        let files: Vec<_> = files.collect();
+        let mut fixes: Vec<_> = files.iter().filter_map(|it| self.change(it.0)).collect();
+        if let [(file, name)] = files.as_slice() {
+            fixes.extend(self.without(file, Some(name)));
+        }
+        fixes
+    }
+
+    fn fix_cause(&self, cause: &Cause, crash: &Explanation) -> Vec<Fix> {
         let pack = self.info.modpack.clone();
         let find = |name: &str| {
             pack.clone().map(|pack| Fix::FindMod {
@@ -147,20 +239,30 @@ impl<F: Fn(&str) -> Option<(String, Option<ModLink>)>> Can<'_, F> {
                     vendor: self.vendor,
                 },
             })),
-            (NextStep::InstallMod { .. }, CauseKind::MissingMod { name, .. }) => find(name),
-            (NextStep::InstallMod { id }, _) => find(id),
+            (NextStep::InstallMod { id }, kind) => pack.clone().map(|pack| {
+                let name = match kind {
+                    CauseKind::MissingMod { name, .. } => name,
+                    _ => id,
+                };
+                Fix::Repair(ModRepair {
+                    pack,
+                    name: name.clone(),
+                    minecraft: self.info.instance.minecraft_version.clone(),
+                    repair: Repair::Install { id: id.clone() },
+                    link: None,
+                })
+            }),
+            (NextStep::ChangeModVersion { .. }, CauseKind::WrongVersion { id, needed_by, .. })
+                if id == "minecraft" =>
+            {
+                return self.fix_for_game(needed_by, crash);
+            }
             (NextStep::ChangeModVersion { id, file }, kind) => {
-                let listed = file.as_deref().and_then(&self.listed);
-                match (listed, &pack, kind) {
-                    (Some((name, Some(link))), Some(pack), _) => Some(Fix::OtherVersion {
-                        pack: pack.clone(),
-                        name,
-                        link,
-                    }),
-                    (Some((name, None)), ..) => find(&name),
-                    (None, _, CauseKind::WrongVersion { name, .. }) => find(name),
+                let change = file.as_deref().and_then(|file| self.change(file));
+                change.or_else(|| match kind {
+                    CauseKind::WrongVersion { name, .. } => find(name),
                     _ => find(id),
-                }
+                })
             }
             (NextStep::ChangeLoaderVersion, _) => {
                 let loader = self.info.instance.loader.as_ref();
@@ -226,6 +328,30 @@ fn amount(megabytes: u64) -> String {
 }
 
 impl Fix {
+    pub fn repair(&self) -> Option<&ModRepair> {
+        match self {
+            Self::Repair(repair) => Some(repair),
+            _ => None,
+        }
+    }
+
+    /// The jar that it does something to.
+    pub fn jar(&self) -> Option<&Jar> {
+        match self {
+            Self::TurnOff { jar, .. } | Self::Delete { jar, .. } => Some(jar),
+            _ => None,
+        }
+    }
+
+    /// The modpack whose files it changes.
+    pub fn pack(&self) -> Option<&str> {
+        match self {
+            Self::Repair(repair) => Some(&repair.pack),
+            Self::RepairAll(repairs) => repairs.first().map(|repair| &*repair.pack),
+            fix => fix.jar().map(|jar| &*jar.pack),
+        }
+    }
+
     pub fn label(&self) -> SharedString {
         match self {
             Self::Java(JavaChoice::Managed { major, .. }) => {
@@ -238,7 +364,13 @@ impl Fix {
             Self::Memory(most) => t_with("crashSetMemory", &[("amount", &amount(*most))]),
             Self::FindMod { name, .. } => t_with("crashFindMod", &[("name", name)]),
             Self::OtherVersion { name, .. } => t_with("crashOtherVersion", &[("name", name)]),
+            Self::Repair(ModRepair { name, repair, .. }) => match repair {
+                Repair::Install { .. } => t_with("crashInstall", &[("name", name)]),
+                Repair::Change { .. } => t_with("crashChangeVersion", &[("name", name)]),
+            },
+            Self::RepairAll(repairs) => t_count("crashRepairAll", repairs.len(), &[]),
             Self::TurnOff { name, .. } => t_with("crashTurnOff", &[("name", name)]),
+            Self::Delete { name, .. } => t_with("crashDelete", &[("name", name)]),
             Self::ModsFolder => t("crashModsFolder"),
         }
     }
@@ -283,8 +415,13 @@ impl Fix {
             Self::OtherVersion { pack, link, .. } => {
                 return app::open_mod(link.clone(), pack.clone(), window, cx);
             }
+            Self::Repair(repair) => return start_repairs(vec![repair.clone()], cx),
+            Self::RepairAll(repairs) => return start_repairs(repairs.clone(), cx),
             Self::TurnOff { jar, name } => {
-                return turn_off(jar.clone(), name.clone(), None, window, cx);
+                return be_without(Way::Off, jar.clone(), name.clone(), None, window, cx);
+            }
+            Self::Delete { jar, name } => {
+                return be_without(Way::Deleted, jar.clone(), name.clone(), None, window, cx);
             }
             Self::ModsFolder => return open_mods(instance.id().to_string(), cx),
         };
@@ -293,8 +430,15 @@ impl Fix {
     }
 }
 
-/// Turns the mod off, after a question if others need it.
-fn turn_off(
+fn start_repairs(repairs: Vec<ModRepair>, cx: &mut App) {
+    let tried = Crashes::global(cx).read(cx).tried(&repairs);
+    InFlight::start(Op::Repair { repairs, tried }, cx);
+}
+
+/// Takes the mod out of the game, after a question if others need it or if
+/// that is for good.
+fn be_without(
+    way: Way,
     jar: Jar,
     name: String,
     with: Option<Vec<PackItem>>,
@@ -302,41 +446,60 @@ fn turn_off(
     cx: &mut App,
 ) {
     let handle = window.window_handle();
-    let op = Op::TurnOff {
+    let op = Op::BeWithout {
+        way,
         jar: jar.clone(),
         name: name.clone(),
         with,
     };
     let then = move |result: &Result<Done, SharedString>, cx: &mut App| {
-        if let Ok(Done::NeededBy(others)) = result {
+        if let Ok(Done::ToAsk(others)) = result {
             let others = others.clone();
-            let _ = handle.update(cx, |_, window, cx| ask(jar, name, others, window, cx));
+            let _ = handle.update(cx, |_, window, cx| ask(way, jar, name, others, window, cx));
         }
     };
     InFlight::start_then(op, then, cx);
 }
 
-/// Asks whether the mods that need it may be off too.
-fn ask(jar: Jar, name: String, others: Vec<RelatedMod>, window: &mut Window, cx: &mut App) {
-    let title = t_with("crashTurnOffTitle", &[("name", &name)]);
-    let confirm = t_count("crashTurnOffAll", others.len() + 1, &[]);
+/// Asks whether to go on, when the mods that need it are turned off too.
+fn ask(
+    way: Way,
+    jar: Jar,
+    name: String,
+    others: Vec<RelatedMod>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let ask = match way {
+        Way::Off => Ask::new(
+            t_with("crashTurnOffTitle", &[("name", &name)]),
+            t_count("crashTurnOffAll", others.len() + 1, &[]),
+        ),
+        Way::Deleted => {
+            Ask::destructive(t_with("crashDeleteTitle", &[("name", &name)]), t("delete"))
+        }
+    };
     let names: Vec<SharedString> = others.iter().map(|it| it.name.clone().into()).collect();
     let with = others.into_iter().map(|it| it.item).collect();
     let body = move |_: &mut Window, _: &mut App| {
-        let names = names.iter().map(|name| gpui::div().child(name.clone()));
-        v_flex().gap_4().child(t("crashTurnOffText")).child(
+        let list = (!names.is_empty()).then(|| {
+            let names = names.iter().map(|name| gpui::div().child(name.clone()));
             v_flex()
                 .id("turned-off-too")
                 .debug_selector(|| "turned-off-too".into())
                 .max_h(gpui::rems(14.))
                 .overflow_y_scroll()
-                .children(names),
-        )
+                .children(names)
+        });
+        v_flex()
+            .gap_4()
+            .children((way == Way::Deleted).then(|| t("crashDeleteText")))
+            .children(list.is_some().then(|| t("crashTurnOffText")))
+            .children(list)
     };
-    let go = move |window: &mut Window, cx: &mut App| turn_off(jar, name, Some(with), window, cx);
-    Ask::new(title, confirm)
-        .of_launcher()
-        .open(body, go, window, cx);
+    let go =
+        move |window: &mut Window, cx: &mut App| be_without(way, jar, name, Some(with), window, cx);
+    ask.of_launcher().open(body, go, window, cx);
 }
 
 fn open_mods(id: String, cx: &mut App) {

@@ -7,6 +7,7 @@
 
 mod fix;
 mod note;
+mod offers;
 mod op;
 #[cfg(test)]
 mod tests;
@@ -22,12 +23,14 @@ use gpui::{App, AppContext as _, Context, Entity, Global, Task, Window};
 use quadrant_core::{
     events::{HostEvent, InstanceChange, InstanceEvent},
     launcher::crash::Explanation,
-    modpacks::items::PackItem,
 };
 use quadrant_host::launcher::LAST_RUN;
 
 pub use self::note::{CrashNote, Place};
-use self::{fix::Fix, op::Jar};
+use self::{
+    fix::{Fix, ModRepair},
+    offers::Progress,
+};
 use crate::{
     app,
     backend::Backend,
@@ -63,6 +66,7 @@ impl CrashId {
 #[derive(Debug, Default)]
 pub struct Found {
     pub explanation: Explanation,
+    /// All that would help. [`Progress`] picks what is offered.
     pub fixes: Vec<Fix>,
 }
 
@@ -76,9 +80,10 @@ struct Crash {
 pub struct Crashes {
     crashes: HashMap<CrashId, Crash>,
     asked: usize,
-    /// The mods that were turned off for a crash, each by its jar, with those
-    /// that went along because they need it.
-    turned_off: HashMap<Jar, Vec<PackItem>>,
+    progress: Progress,
+    /// The files that a modpack had or was given while its game crashed, by
+    /// the ids their providers have for them. A repair takes none of them again.
+    tried: HashMap<String, Vec<String>>,
 }
 
 struct GlobalCrashes(Entity<Crashes>);
@@ -95,7 +100,8 @@ impl Crashes {
             Self {
                 crashes: HashMap::new(),
                 asked: 0,
-                turned_off: HashMap::new(),
+                progress: Progress::default(),
+                tried: HashMap::new(),
             }
         });
         cx.set_global(GlobalCrashes(crashes.clone()));
@@ -111,9 +117,9 @@ impl Crashes {
             // Its mods may have been switched elsewhere since.
             let instances = Instances::global(cx);
             let info = instances.read(cx).get(instance);
-            let pack = info.and_then(|info| info.modpack.clone());
-            self.turned_off
-                .retain(|jar, _| Some(&jar.pack) != pack.as_ref());
+            if let Some(pack) = info.and_then(|info| info.modpack.clone()) {
+                self.progress.forget(&pack);
+            }
             cx.notify();
         }
     }
@@ -162,9 +168,11 @@ impl Crashes {
         looking
     }
 
-    /// What was turned off with this jar, if that was.
-    fn turned_off(&self, jar: &Jar) -> Option<&Vec<PackItem>> {
-        self.turned_off.get(jar)
+    /// The files that `repairs`, which are of one modpack, are not to take.
+    fn tried(&self, repairs: &[ModRepair]) -> Vec<String> {
+        let pack = repairs.first().map(|repair| &repair.pack);
+        let tried = pack.and_then(|pack| self.tried.get(pack));
+        tried.cloned().unwrap_or_default()
     }
 }
 

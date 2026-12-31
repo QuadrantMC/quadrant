@@ -110,8 +110,13 @@ impl App {
 
     fn labels(&mut self) -> Vec<String> {
         let found = self.found();
-        let fixes = found.fixes.iter();
-        fixes.map(|fix| fix.label().to_string()).collect()
+        self.cx.update(|_, cx| {
+            let offers = {
+                let crashes = Crashes::global(cx).read(cx);
+                crashes.progress.offers(&found.fixes)
+            };
+            offers.iter().map(|fix| fix.label().to_string()).collect()
+        })
     }
 
     fn options(&mut self) -> quadrant_core::launcher::options::InstanceOptions {
@@ -162,11 +167,17 @@ fn write_pack(folder: &std::path::Path) {
 fn a_named_mod_is_turned_off_with_what_needs_it_and_on_again(cx: &mut TestAppContext) {
     let mut app = App::crashed(LOG, Some(NAMES_IRIS), cx);
     assert_eq!(app.headline(), "The crash report names Iris Shaders");
-    assert_eq!(app.labels(), ["Turn off Iris Shaders"]);
+    assert_eq!(
+        app.labels(),
+        [
+            "Change the version of Iris Shaders",
+            "Turn off Iris Shaders"
+        ]
+    );
     assert!(app.cx.debug_bounds("open-the-log").is_some());
 
-    // The first button opens the log.
-    test_app::press_keys("tab tab enter", &mut app.cx);
+    // The first button opens the log, and the second changes the version.
+    test_app::press_keys("tab tab tab enter", &mut app.cx);
     app.wait("the question", |app| {
         app.cx.debug_bounds("turned-off-too").is_some()
     });
@@ -180,12 +191,41 @@ fn a_named_mod_is_turned_off_with_what_needs_it_and_on_again(cx: &mut TestAppCon
         told.is_some_and(|told| told == "Iris Shaders is off now")
     });
 
-    // The same button takes it back, with the other one.
+    // Now it can be deleted too, and the same button takes it back, with the
+    // other one.
+    let offered = app.labels();
+    assert_eq!(offered, ["Turn off Iris Shaders", "Delete Iris Shaders"]);
     click(&mut app.cx, "fix-0");
     app.wait("both to be on", |app| {
         app.is_on("iris.jar") && app.is_on("looks.jar")
     });
     assert!(!app.cx.update(|window, cx| window.has_active_dialog(cx)));
+}
+
+#[gpui::test]
+fn a_mod_that_is_off_is_deleted_after_a_question(cx: &mut TestAppContext) {
+    let mut app = App::crashed(LOG, Some(NAMES_IRIS), cx);
+    click(&mut app.cx, "fix-1");
+    app.wait("the question", |app| {
+        app.cx.debug_bounds("turned-off-too").is_some()
+    });
+    click(&mut app.cx, "confirm");
+    app.wait("it to be off", |app| {
+        app.labels().len() == 2 && !app.is_on("iris.jar")
+    });
+    let asks = |app: &mut App| app.cx.update(|window, cx| window.has_active_dialog(cx));
+    assert!(!asks(&mut app));
+    click(&mut app.cx, "fix-1");
+    app.wait("the question", asks);
+    let manifest = |app: &App| {
+        let pack = app.dir.path().join("mc/modpacks/Alpha/modConfigV2.json");
+        std::fs::read_to_string(pack).unwrap()
+    };
+    assert!(manifest(&app).contains("fixture-iris"));
+    click(&mut app.cx, "confirm");
+    app.wait("it to be gone", |app| app.labels().is_empty());
+    let left = manifest(&app);
+    assert!(!left.contains("fixture-iris") && left.contains("fixture-looks"));
 }
 
 #[gpui::test]
