@@ -210,7 +210,7 @@ impl ExportForm {
         InFlight::<crate::instances::Op>::follow(cx);
         let packs = LocalPacks::global(cx);
         let pack = target.modpack().and_then(|name| packs.read(cx).named(name));
-        let has_packs = pack.is_some_and(|pack| content_words::has_packs(&pack.mods));
+        let has_packs = pack.is_some_and(|pack| content_words::holds_packs(pack));
         let mut this = Self {
             target,
             has_packs,

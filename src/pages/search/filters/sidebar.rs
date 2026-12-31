@@ -208,19 +208,28 @@ impl FiltersPanel {
             )
     }
 
+    /// Where what is installed from the results goes.
+    pub(super) fn target_hint(&self, cx: &App) -> SharedString {
+        let filters = &self.filters;
+        let is_mods = filters.content == ContentType::Mods;
+        if self.install_location(cx).is_some() {
+            let install_to = t("installedContentInstallTo");
+            return t_with("installPacksElsewhereHint", &[("installTo", &install_to)]);
+        }
+        t(match (filters.target.is_some(), is_mods) {
+            (true, true) => "installIntoHint",
+            (true, false) => "installPacksIntoHint",
+            (false, true) => "noTargetModpackHint",
+            (false, false) => "noTargetPacksHint",
+        })
+    }
+
     fn render_target(&self, cx: &App) -> Option<impl IntoElement + use<>> {
         let filters = &self.filters;
         if !filters.content.has_target() {
             return None;
         }
         let no_modpacks = self.packs.read(cx).listed().next().is_none();
-        let is_mods = filters.content == ContentType::Mods;
-        let target_hint = t(match (filters.target.is_some(), is_mods) {
-            (true, true) => "installIntoHint",
-            (true, false) => "installPacksIntoHint",
-            (false, true) => "noTargetModpackHint",
-            (false, false) => "noTargetPacksHint",
-        });
         let p = theme::palette();
         let (fill, label) = if filters.target.is_some() {
             (p.primary, p.on_primary)
@@ -242,7 +251,7 @@ impl FiltersPanel {
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(theme::palette().text_subtle)
                     .text_center()
-                    .child(target_hint),
+                    .child(self.target_hint(cx)),
             );
         Some(section)
     }

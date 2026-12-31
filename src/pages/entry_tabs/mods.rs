@@ -21,7 +21,7 @@ use gpui_component::{
 };
 use quadrant_core::{
     events::{HostEvent, ModStage},
-    models::{ContentKind, LocalModpack},
+    models::LocalModpack,
     modpacks::{
         items::{PackItem, RulesChange},
         needs::PackNeeds,
@@ -40,8 +40,7 @@ use crate::{
     motion::{self, Coming, PART},
     ops::{Ended, InFlight},
     pages::{
-        content_words::kind_of, is_installing, mod_grid::HintedList,
-        mod_uploads::UnknownModUploads, pack_ui,
+        content_words, is_installing, mod_grid::HintedList, mod_uploads::UnknownModUploads, pack_ui,
     },
     prefs::Prefs,
     session::Session,
@@ -309,12 +308,7 @@ impl ModsTab {
     /// Whether it has resource packs or shaders, so that it isn't only about
     /// mods.
     fn has_packs(&self) -> bool {
-        self.pack.as_ref().is_some_and(|pack| {
-            let mut listed = pack.mods.iter();
-            let mut files = pack.unlisted.iter();
-            listed.any(|entry| kind_of(entry).is_some())
-                || files.any(|file| ContentKind::of(file.mod_type).is_some())
-        })
+        self.pack.as_deref().is_some_and(content_words::holds_packs)
     }
 
     /// Whether all of `items` are mods.
@@ -346,7 +340,7 @@ impl ModsTab {
         }
     }
 
-    /// Reads the files kept out again once another game has the modpack, or
+    /// Reads what its games don't have again once another game has the modpack, or
     /// its game has ended.
     #[cfg(feature = "launcher")]
     fn follow_player(&mut self, cx: &mut Context<Self>) {

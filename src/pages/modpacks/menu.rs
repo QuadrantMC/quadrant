@@ -418,7 +418,7 @@ pub(super) fn delete(name: String, window: &mut Window, cx: &mut App) {
     let packs = LocalPacks::global(cx);
     let pack = packs.read(cx).named(&name);
     let text = t(
-        match pack.is_some_and(|pack| content_words::has_packs(&pack.mods)) {
+        match pack.is_some_and(|pack| content_words::holds_packs(pack)) {
             true => "confirmDeleteModpackFilesText",
             false => "confirmDeleteModpackText",
         },

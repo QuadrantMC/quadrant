@@ -4,7 +4,7 @@
 use gpui::{App, SharedString};
 use quadrant_core::{
     game_dir::AbsentContent,
-    models::{ContentKind, FileInPack, InstalledMod},
+    models::{ContentKind, FileInPack, InstalledMod, LocalModpack},
 };
 use quadrant_host::AbsentIn;
 
@@ -23,6 +23,12 @@ pub fn kind_of(entry: &InstalledMod) -> Option<ContentKind> {
 /// Whether not all of these are mods.
 pub fn has_packs(entries: &[InstalledMod]) -> bool {
     entries.iter().any(|entry| kind_of(entry).is_some())
+}
+
+/// [`has_packs`] of a modpack, with what is only in its folder.
+pub fn holds_packs(pack: &LocalModpack) -> bool {
+    let mut unlisted = pack.unlisted.iter();
+    has_packs(&pack.mods) || unlisted.any(|file| ContentKind::of(file.mod_type).is_some())
 }
 
 /// The kinds of a modpack's files in the order they are listed in.
@@ -114,9 +120,10 @@ pub fn tell_absent(modpack: &str, location: String, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use quadrant_core::models::{ModSource, ModType};
+    use quadrant_core::models::{ModLoader, ModSource, ModType, UnlistedFile};
 
     use super::*;
+    use crate::pages::search::logic::tests::modpack;
 
     #[test]
     fn only_what_a_modpack_has_is_counted() {
@@ -137,5 +144,17 @@ mod tests {
             "1 mod · 2 resource packs · 1 shader"
         );
         assert_eq!(counts(&entries(&[ResourcePack])), "1 resource pack");
+    }
+
+    #[test]
+    fn a_pack_nobody_listed_counts_as_one() {
+        let mut pack = modpack("Alpha", "1.21.1", ModLoader::Fabric);
+        assert!(!holds_packs(&pack));
+        pack.unlisted.push(UnlistedFile {
+            name: "resourcepacks/Look.zip".into(),
+            mod_type: ModType::ResourcePack,
+            is_off: false,
+        });
+        assert!(holds_packs(&pack));
     }
 }

@@ -176,7 +176,7 @@ impl Installer {
                 let title = t_with("replaceModpackQuestion", &[("name", &name)]);
                 let packs = LocalPacks::global(cx);
                 let replaced = packs.read(cx).named(&name);
-                let text = match replaced.is_some_and(|it| content_words::has_packs(&it.mods)) {
+                let text = match replaced.is_some_and(|it| content_words::holds_packs(it)) {
                     true => "replaceModpackFilesText",
                     false => "replaceModpackText",
                 };

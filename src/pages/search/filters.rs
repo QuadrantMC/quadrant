@@ -714,6 +714,30 @@ pub mod tests {
         test_app::wait_for(&mut cx, "the instance to go", |cx| !offered(cx));
     }
 
+    #[gpui::test]
+    fn a_picked_location_is_said_to_win_over_the_modpack(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (panel, mut cx) = test_app::open(dir.path(), cx, FiltersPanel::new);
+        wait_until_booted(&panel, &mut cx);
+        panel.update_in(&mut cx, |panel, window, cx| {
+            panel.filters.content = ContentType::ResourcePacks;
+            panel.filters.target = Some("Alpha".into());
+            for (location, says) in [
+                (
+                    None,
+                    "What you install goes into this modpack, for its version.",
+                ),
+                (
+                    Some("prism:survival"),
+                    "What you install goes where “Install to” says.",
+                ),
+            ] {
+                pick_location(panel, location, window, cx);
+                assert_eq!(panel.target_hint(cx), says);
+            }
+        });
+    }
+
     pub fn wait_until_booted(panel: &Entity<FiltersPanel>, cx: &mut gpui::VisualTestContext) {
         test_app::wait_for(cx, "the filters", |cx| {
             panel.read_with(cx, |panel, _| panel.booted())
