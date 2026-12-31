@@ -10,10 +10,9 @@ use super::{
         choose::{Chosen, newest_of_either, wants_prereleases},
     },
     Clash, InstallPlan, LOOKUPS_AT_ONCE, PlannedFile, Unavailable,
-    rest::Held,
 };
 use crate::{
-    Result,
+    Error, Result,
     error::{ErrorCode, is_temporary, user_facing},
     models::{InstalledMod, ModType},
     modpacks::{
@@ -39,6 +38,12 @@ pub(super) struct Planner<'a> {
     /// The projects the files name.
     known: HashMap<(Provider, String), Project>,
     plan: InstallPlan,
+}
+
+/// Something that can't be had, and the names of the mods that wait for it.
+pub(super) struct Held {
+    pub mods: Vec<String>,
+    pub error: Error,
 }
 
 /// A project that is needed and gets a file.
@@ -266,7 +271,7 @@ impl<'a> Planner<'a> {
         }
     }
 
-    fn miss(&mut self, name: String, url: String, needed_by: Vec<String>, error: crate::Error) {
+    fn miss(&mut self, name: String, url: String, needed_by: Vec<String>, error: Error) {
         self.plan.missing.push(Unavailable {
             name,
             url,

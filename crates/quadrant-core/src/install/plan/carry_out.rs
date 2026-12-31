@@ -5,7 +5,8 @@ use futures::{StreamExt as _, stream};
 use super::{
     super::{Download, ProgressOf, count_installed},
     InstallPlan, Wish,
-    rest::{Held, Rest},
+    planner::Held,
+    rest::Rest,
 };
 use crate::{
     Result,

@@ -5,7 +5,7 @@ use futures::{StreamExt as _, stream};
 
 use super::{
     FailedUpdate, InstallPlan, LOOKUPS_AT_ONCE, PlannedFile, Wish, ask, needed_target,
-    planner::Planner,
+    planner::{Held, Planner},
 };
 use crate::{
     Error, Result, error::user_facing, models::InstalledModpack, pack_dir::PackDir,
@@ -19,12 +19,6 @@ pub(super) struct Rest<'a> {
     /// Whether there was only one from the start. Its error is the install's.
     is_single: bool,
     failed: Vec<FailedUpdate>,
-}
-
-/// Something that can't be had, and the names of the mods that wait for it.
-pub(super) struct Held {
-    pub mods: Vec<String>,
-    pub error: Error,
 }
 
 impl<'a> Rest<'a> {
