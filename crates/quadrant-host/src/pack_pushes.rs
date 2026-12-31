@@ -259,6 +259,7 @@ mod tests {
         fixture.server.mock(|when, then| {
             when.method(GET).path("/v2/project/latest/version");
             then.status(200).json_body(json!([{
+                "id": "newest",
                 "project_id": "latest",
                 "date_published": "2026-01-01T00:00:00Z",
                 "files": [{

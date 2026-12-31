@@ -366,6 +366,25 @@ async fn an_instance_does_one_thing_at_a_time_and_is_stopped() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_mods_of_a_modpack_that_is_played_stay_as_they_are() {
+    let mut games = Games::new();
+    games.folders.write_pack(&[] as &[InstalledMod]);
+    let launcher = games.launcher.clone();
+    launcher.apply_modpack("a", PACK, false).await.unwrap();
+    launcher.require_stopped(PACK).unwrap();
+
+    games.does("wait");
+    games.demo().await.unwrap();
+    games.until_printed("ready").await;
+    assert_eq!(code(launcher.require_stopped(PACK)), "errorInstanceRunning");
+    launcher.require_stopped("another").unwrap();
+
+    launcher.stop("a", Stop::Politely).await.unwrap();
+    games.end().await;
+    launcher.require_stopped(PACK).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn stopping_a_game_from_another_process_is_no_crash() {
     let mut games = Games::new();
     games.does("wait");

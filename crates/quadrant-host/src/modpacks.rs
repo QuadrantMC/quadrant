@@ -169,11 +169,23 @@ impl QuadrantHost {
         self.frontend_apply_modpack(FREE_MODPACK.to_string())
     }
 
+    /// Exports a modpack without what is turned off.
     pub async fn export_modpack_to(&self, modpack: String, destination: PathBuf) -> Result<()> {
+        self.export_modpack_with(modpack, destination, false).await
+    }
+
+    /// [`Self::export_modpack_to`] with or without what is turned off, which
+    /// stays off in the archive.
+    pub async fn export_modpack_with(
+        &self,
+        modpack: String,
+        destination: PathBuf,
+        with_off: bool,
+    ) -> Result<()> {
         let mc_folder = self.get_minecraft_folder()?;
         let event_sink = self.inner.events.clone();
         tokio::task::spawn_blocking(move || {
-            export_modpack_to(&mc_folder, &modpack, &destination, &event_sink)
+            export_modpack_to(&mc_folder, &modpack, &destination, with_off, &event_sink)
         })
         .await?
     }
@@ -206,12 +218,26 @@ impl QuadrantHost {
         )
     }
 
+    /// Shares a modpack without what is turned off.
     pub async fn share_modpack(
         &self,
         modpack_name: String,
     ) -> Result<QuadrantShareSubmissionResponse> {
-        let modpack = require_modpack(&self.inner.config_store, &modpack_name).await?;
+        self.share_modpack_with(&modpack_name, false).await
+    }
+
+    /// [`Self::share_modpack`] with or without what is turned off. Whoever
+    /// installs it has all of it turned on.
+    pub async fn share_modpack_with(
+        &self,
+        modpack_name: &str,
+        with_off: bool,
+    ) -> Result<QuadrantShareSubmissionResponse> {
+        let mut modpack = require_modpack(&self.inner.config_store, modpack_name).await?;
         modpack.ensure_manifest_readable()?;
+        if !with_off {
+            modpack.leave_out_off();
+        }
         self.share_modpack_raw(modpack.into()).await
     }
 

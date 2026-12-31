@@ -32,6 +32,10 @@ impl QuadrantHost {
             .content
             .install_target(mod_type, modpack, content_location)?;
         let changed = target.modpack().map(str::to_string);
+        // A file that takes the place of another one.
+        if let (FileChoice::Resolved(_), Some(modpack)) = (&file, &changed) {
+            self.require_stopped(modpack)?;
+        }
         install(project, file, target, &inner.config_store, &inner.events).await?;
         if let Some(modpack) = changed {
             inner.pushes.push_change(&modpack).await;
@@ -56,6 +60,7 @@ impl QuadrantHost {
     }
 
     pub async fn delete_mod(&self, modpack_name: String, mod_id: String) -> Result<()> {
+        self.require_stopped(&modpack_name)?;
         delete_mod(&self.get_minecraft_folder()?, &modpack_name, &mod_id)?;
         self.inner.pushes.push_change(&modpack_name).await;
         Ok(())

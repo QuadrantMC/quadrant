@@ -398,6 +398,16 @@ impl Launcher {
         })
     }
 
+    /// Fails with `InstanceRunning` while a game runs with this modpack.
+    pub(crate) fn require_stopped(&self, modpack: &str) -> Result<()> {
+        for id in self.running_pack(modpack) {
+            if matches!(self.state(&id)?, InstanceState::Running { .. }) {
+                return Err(ErrorCode::InstanceRunning.into());
+            }
+        }
+        Ok(())
+    }
+
     /// Keeps `instances` with their modpack after it got the name `to`, or
     /// gives them their own mods back after it was deleted. As for Prism's
     /// instances, one that can't follow is only logged.
