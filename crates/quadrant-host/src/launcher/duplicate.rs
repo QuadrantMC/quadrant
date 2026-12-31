@@ -31,8 +31,9 @@ impl Launcher {
     /// one that `id` plays.
     pub(crate) async fn copy_for(&self, id: &str, pack: &str, with_worlds: bool) -> Result<()> {
         let copy = self.copy(id, instance_name(pack), with_worlds).await?;
-        self.give_or_erase(&copy, pack)?;
-        self.bind_modpack(pack, Some(copy.id()))
+        let given = self.give(&copy, pack);
+        let bound = given.and_then(|()| self.bind_modpack(pack, Some(copy.id())));
+        self.or_erase(&copy, bound)
     }
 
     /// Makes another instance called `name` that has the mods of the modpack
@@ -54,19 +55,22 @@ impl Launcher {
         // Otherwise the modpack would go to whichever is played last.
         self.bind_modpack(pack, Some(&of))?;
         let copy = self.copy(&of, name, with_worlds).await?;
-        self.give_or_erase(&copy, pack)?;
+        self.or_erase(&copy, self.give(&copy, pack))?;
         let (from, to) = (EntryKey::pack(pack), EntryKey::own(copy.id()));
         entries::copy_entry(&self.inner.config, &from, &to);
         Ok(copy)
     }
 
-    /// Without its modpack the copy is not what anybody asked for.
-    fn give_or_erase(&self, copy: &Instance, pack: &str) -> Result<()> {
+    fn give(&self, copy: &Instance, pack: &str) -> Result<()> {
         let mc_folder = self.inner.config.minecraft_folder()?;
         let instances = &self.inner.instances;
-        let given = instances.apply_modpack(copy.id(), &mc_folder, pack);
+        instances.apply_modpack(copy.id(), &mc_folder, pack)
+    }
+
+    /// Without its modpack the copy is not what anybody asked for.
+    fn or_erase(&self, copy: &Instance, given: Result<()>) -> Result<()> {
         if given.is_err() {
-            instances.erase(copy.id())?;
+            self.inner.instances.erase(copy.id())?;
         }
         given
     }
