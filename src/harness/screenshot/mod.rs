@@ -16,6 +16,7 @@ mod actions;
 mod camera;
 #[cfg(windows)]
 mod hit_test;
+mod installed_content;
 #[cfg(feature = "launcher")]
 mod instances;
 #[cfg(feature = "launcher")]
@@ -229,7 +230,7 @@ impl Scene {
             Scene::Settings => settings::page(stage, camera).await,
             Scene::Prefs => settings::prefs(stage, camera).await,
             Scene::Themes => settings::themes(stage, camera).await,
-            Scene::InstalledContent => mods::installed_content(stage, camera).await,
+            Scene::InstalledContent => installed_content::page(stage, camera).await,
             Scene::Account => account::page(stage, camera).await,
             #[cfg(feature = "launcher")]
             Scene::Instances => instances::page(stage, camera).await,

@@ -68,8 +68,15 @@ pub struct FiltersPanel {
     scroll: ScrollHandle,
     loading_categories: Task<()>,
     boot: Boot,
-    /// The modpack to search mods for once the saved filters are restored.
-    wanted: Option<String>,
+    /// What was asked for before the saved filters were read.
+    wanted: Option<Wanted>,
+}
+
+/// What a page asks Search for.
+enum Wanted {
+    Kind(ContentType),
+    /// Mods that go into the modpack of this name.
+    ModsFor(String),
 }
 
 impl EventEmitter<FiltersChanged> for FiltersPanel {}
@@ -180,6 +187,11 @@ impl FiltersPanel {
             return;
         };
         self.filters = saved.filters;
+        let wanted = self.wanted.take();
+        if let Some(Wanted::Kind(content)) = wanted {
+            self.filters.select_content(content);
+            self.save(cx);
+        }
         self.open = saved.open;
         self.unfolded = Ramp::resting(saved.open);
         if self.target_modpack(cx).is_none() {
@@ -189,7 +201,7 @@ impl FiltersPanel {
         self.sync_pickers(window, cx);
         self.load_categories(cx);
         cx.emit(FiltersChanged);
-        if let Some(modpack) = self.wanted.take() {
+        if let Some(Wanted::ModsFor(modpack)) = wanted {
             self.pick_mods_for(modpack, window, cx);
         }
     }
@@ -197,7 +209,7 @@ impl FiltersPanel {
     /// Has mods searched for that go into `modpack`.
     pub fn pick_mods_for(&mut self, modpack: String, window: &mut Window, cx: &mut Context<Self>) {
         if !self.booted() {
-            self.wanted = Some(modpack);
+            self.wanted = Some(Wanted::ModsFor(modpack));
             return;
         }
         if self.filters.content != ContentType::Mods {
@@ -347,6 +359,10 @@ impl FiltersPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.booted() {
+            self.wanted = Some(Wanted::Kind(content));
+            return;
+        }
         self.change(window, cx, |filters| filters.select_content(content));
     }
 
@@ -531,6 +547,20 @@ pub mod tests {
         });
     }
 
+    #[gpui::test]
+    fn a_kind_asked_for_at_once_wins_over_the_saved_one(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (panel, mut cx) = test_app::open(dir.path(), cx, |window, cx| {
+            let mut panel = FiltersPanel::new(window, cx);
+            panel.select_content(ContentType::Shaders, window, cx);
+            assert!(!panel.booted());
+            panel
+        });
+        wait_until_booted(&panel, &mut cx);
+        let content = panel.read_with(&cx, |panel, _| panel.filters.content);
+        assert_eq!(content, ContentType::Shaders);
+    }
+
     /// Picks a Minecraft version as the picker does, if it is offered.
     fn offers(panel: &Entity<FiltersPanel>, cx: &mut gpui::VisualTestContext) -> bool {
         panel.update_in(cx, |panel, window, cx| {
@@ -681,6 +711,8 @@ pub mod tests {
             kind: ContentLocationKind::Minecraft,
             name: id.into(),
             path: String::new(),
+            minecraft_version: None,
+            mod_loader: None,
             sections: Vec::new(),
         });
         let (automatic, location) = (Some("Automatic".into()), location.map(str::to_string));

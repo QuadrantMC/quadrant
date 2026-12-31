@@ -290,8 +290,8 @@ pub mod tests {
     fn picks_the_plural_form() {
         in_locale(Locale::English, || {
             assert_eq!(
-                t_count("installedContentSelected", 1, &[]),
-                "1 pack selected"
+                t_count("installedContentDeletedCount", 1, &[]),
+                "Deleted 1 pack"
             );
             assert_eq!(
                 t_count("installedContentCopied", 3, &[("name", "Prism")]),
@@ -313,8 +313,8 @@ pub mod tests {
         );
         in_locale(Locale::Ukrainian, || {
             assert_eq!(
-                t_count("installedContentSelected", 3, &[]),
-                lookup_in(Locale::Ukrainian, "installedContentSelected_few")
+                t_count("installedContentDeletedCount", 3, &[]),
+                lookup_in(Locale::Ukrainian, "installedContentDeletedCount_few")
                     .unwrap()
                     .replace("{{count}}", "3")
             );

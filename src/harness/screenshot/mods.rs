@@ -1,6 +1,6 @@
-//! Search, a mod's install page, Current modpack and Installed content. The
-//! mods come from the live Modrinth API. Nothing here installs: a download
-//! would also land in the host's shared download cache, outside the sandbox.
+//! Search, a mod's install page and Current modpack. The mods come from the live
+//! Modrinth API. Nothing here installs: a download would also land in the host's
+//! shared download cache, outside the sandbox.
 
 use anyhow::{Context as _, Result};
 use gpui::{px, size};
@@ -182,12 +182,4 @@ pub async fn install_to(stage: &Stage, camera: &Camera) -> Result<()> {
     open_first_result(stage)?;
     stage.timer(NETWORK_SETTLE).await;
     camera.take(stage, "prism/mod-install-install-to.png").await
-}
-
-pub async fn installed_content(stage: &Stage, camera: &Camera) -> Result<()> {
-    stage.show(Route::InstalledContent)?;
-    camera.take(stage, "installed-content.png").await?;
-    stage.installed_content(|page, _, cx| page.preview_selection(cx))?;
-    stage.resize_height(1300.)?;
-    camera.take(stage, "installed-content-open.png").await
 }

@@ -19,7 +19,7 @@ use quadrant_core::{
     game_dir::{ContentKind, GameDir},
     install::InstallTarget,
     loose::{LooseFile, LooseFiles},
-    models::{ModSource, ModType, stated_version},
+    models::{InstalledModpack, ModLoader, ModSource, ModType, stated_version},
     pack_dir::PackDir,
     prism,
     recently_deleted::{DeletedFrom, DeletedItem},
@@ -76,12 +76,20 @@ impl InstalledContent {
         } else {
             content_location_header
         };
-        let mut locations = vec![describe(
-            MINECRAFT_LOCATION_ID,
-            ContentLocationKind::Minecraft,
-            "",
-            &GameDir::minecraft(&self.config.minecraft_folder()?),
-        )];
+        let applied = self.applied_to_minecraft().unwrap_or_else(|error| {
+            log::warn!("Can't tell what the Minecraft folder is for: {error:#}");
+            None
+        });
+        let mut locations = vec![ContentLocation {
+            minecraft_version: applied.as_ref().and_then(|pack| made_for(&pack.version)),
+            mod_loader: applied.and_then(|pack| known_loader(pack.mod_loader)),
+            ..describe(
+                MINECRAFT_LOCATION_ID,
+                ContentLocationKind::Minecraft,
+                "",
+                &GameDir::minecraft(&self.config.minecraft_folder()?),
+            )
+        }];
         #[cfg(feature = "launcher")]
         match self.instance_locations(describe) {
             Ok(instances) => locations.extend(instances),
@@ -105,12 +113,16 @@ impl InstalledContent {
         list.instances
             .iter()
             .map(|instance| {
-                Ok(describe(
-                    &instance_location_id(instance.id()),
-                    ContentLocationKind::Instance,
-                    &instance.name,
-                    &instances.game_dir(instance.id())?,
-                ))
+                Ok(ContentLocation {
+                    minecraft_version: Some(instance.minecraft_version.clone()),
+                    mod_loader: instance.loader.as_ref().map(|loader| loader.kind),
+                    ..describe(
+                        &instance_location_id(instance.id()),
+                        ContentLocationKind::Instance,
+                        &instance.name,
+                        &instances.game_dir(instance.id())?,
+                    )
+                })
             })
             .collect()
     }
@@ -146,8 +158,10 @@ impl InstalledContent {
             .prism
             .instances()?
             .into_iter()
-            .map(|instance| {
-                describe(
+            .map(|instance| ContentLocation {
+                minecraft_version: instance.minecraft_version,
+                mod_loader: known_loader(instance.mod_loader),
+                ..describe(
                     &prism_location_id(&instance.id),
                     ContentLocationKind::Prism,
                     &instance.name,
@@ -211,19 +225,22 @@ impl InstalledContent {
         }
     }
 
+    /// The modpack that the Minecraft folder has now.
+    fn applied_to_minecraft(&self) -> Result<Option<InstalledModpack>> {
+        let mc_folder = self.config.minecraft_folder()?;
+        match GameDir::minecraft(&mc_folder).applied_pack(&mc_folder) {
+            Some(modpack) => PackDir::open(&mc_folder, &modpack)?.manifest(),
+            None => Ok(None),
+        }
+    }
+
     /// The Minecraft version of this location, which of the Minecraft folder is
     /// that of the modpack applied to it, if there is one.
     fn minecraft_version(&self, location_id: &str) -> Result<Option<String>> {
         match parse_location_id(location_id).ok_or(ErrorCode::InvalidRequest)? {
             LocationRef::Minecraft => {
-                let mc_folder = self.config.minecraft_folder()?;
-                let applied = GameDir::minecraft(&mc_folder).applied_pack(&mc_folder);
-                let Some(modpack) = applied else {
-                    return Ok(None);
-                };
-                let manifest = PackDir::open(&mc_folder, &modpack)?.manifest()?;
-                let version = manifest.map(|manifest| manifest.version);
-                Ok(version.and_then(|version| stated_version(&version).map(str::to_string)))
+                let applied = self.applied_to_minecraft()?;
+                Ok(applied.and_then(|pack| made_for(&pack.version)))
             }
             LocationRef::Prism(id) => {
                 let mut instances = self.prism.instances()?.into_iter();
@@ -270,6 +287,14 @@ impl InstalledContent {
         };
         Ok(InstallTarget::GameDirs { kind, dirs })
     }
+}
+
+fn made_for(version: &str) -> Option<String> {
+    stated_version(version).map(str::to_string)
+}
+
+fn known_loader(loader: ModLoader) -> Option<ModLoader> {
+    (loader != ModLoader::Unknown).then_some(loader)
 }
 
 fn content_kind(mod_type: ModType) -> Result<ContentKind> {
@@ -760,10 +785,19 @@ mod tests {
         let version = |location| content.minecraft_version(location).unwrap();
         assert_eq!(version("prism:alpha").as_deref(), Some("1.21.1"));
         assert_eq!(version("minecraft"), None);
+        let made_for = || {
+            let locations = host.get_installed_content(false).unwrap().into_iter();
+            let games = locations.map(|it| (it.minecraft_version, it.mod_loader));
+            games.collect::<Vec<_>>()
+        };
+        let vanilla = (Some("1.21.1".to_string()), None);
+        assert_eq!(made_for(), [(None, None), vanilla.clone()]);
         #[cfg(not(target_os = "windows"))]
         {
             host.frontend_apply_modpack("pack".to_string()).unwrap();
             assert_eq!(version("minecraft").as_deref(), Some("1.21.1"));
+            let fabric = (vanilla.0.clone(), Some(ModLoader::Fabric));
+            assert_eq!(made_for(), [fabric, vanilla]);
         }
     }
 }

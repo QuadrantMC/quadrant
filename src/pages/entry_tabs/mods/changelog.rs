@@ -133,7 +133,7 @@ pub fn open(tab: &mut ModsTab, item: &PackItem, window: &mut Window, cx: &mut Co
             });
         }),
     });
-    Ask::reading(title).open(move |_, _| shown.clone(), |_, _| {}, window, cx);
+    Ask::show(title, move |_, _| shown.clone(), window, cx);
 }
 
 impl Render for WhatsNew {

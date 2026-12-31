@@ -42,6 +42,9 @@ static STAND_IN: LazyLock<MockServer> = LazyLock::new(|| {
     ] {
         unsafe { std::env::set_var(base, server.base_url()) };
     }
+    // What a test downloads isn't kept with what the user did.
+    let cache = std::env::temp_dir().join("quadrant-app-tests");
+    unsafe { std::env::set_var("QUADRANT_TEST_CACHE_DIR", cache) };
     server
 });
 

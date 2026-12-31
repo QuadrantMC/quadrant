@@ -37,13 +37,19 @@ pub enum Ready {
 
 type OnCancel = Box<dyn FnOnce(&mut Window, &mut App)>;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Plain,
+    Destructive,
+    /// Only closes.
+    Reading,
+}
+
 /// A dialog to open: what it asks and what its confirm button says.
 pub struct Ask {
     title: SharedString,
     confirm: SharedString,
-    destructive: bool,
-    /// Whether there is only something to read, and so nothing to cancel.
-    reading: bool,
+    kind: Kind,
     of_launcher: bool,
     /// Taken by the first answer: until the next frame a second press still
     /// reaches the closed dialog, and must not close the one that followed.
@@ -56,8 +62,7 @@ impl Ask {
         Self {
             title: title.into(),
             confirm: confirm.into(),
-            destructive: false,
-            reading: false,
+            kind: Kind::Plain,
             of_launcher: false,
             on_cancel: Rc::new(Cell::new(Some(Box::new(|_, _| {})))),
         }
@@ -67,17 +72,23 @@ impl Ask {
     /// shares the row with Cancel.
     pub fn destructive(title: impl Into<SharedString>, confirm: impl Into<SharedString>) -> Self {
         Self {
-            destructive: true,
+            kind: Kind::Destructive,
             ..Self::new(title, confirm)
         }
     }
 
-    /// With something to read, which every way to close the dialog leaves.
-    pub fn reading(title: impl Into<SharedString>) -> Self {
-        Self {
-            reading: true,
-            ..Self::new(title, t("missingDone"))
-        }
+    /// Shows `body`, which asks nothing, over a Close button.
+    pub fn show<B: IntoElement>(
+        title: impl Into<SharedString>,
+        body: impl Fn(&mut Window, &mut App) -> B + 'static,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let ask = Self {
+            kind: Kind::Reading,
+            ..Self::new(title, t("close"))
+        };
+        ask.open(body, |_, _| {}, window, cx)
     }
 
     /// Runs `on_cancel` once the dialog is closed any other way than by
@@ -161,10 +172,10 @@ impl Ask {
         let opened = window.open_dialog(cx, move |dialog, window, cx| {
             // Lives as long as the dialog.
             let _ = &end;
-            let tone = if self.destructive {
-                Tone::Alert
-            } else {
-                Tone::Positive
+            let tone = match self.kind {
+                Kind::Plain => Tone::Positive,
+                Kind::Destructive => Tone::Alert,
+                Kind::Reading => Tone::Control,
             };
             let ready = ready(cx);
             let (entered, pressed) = (confirm.clone(), confirm.clone());
@@ -205,16 +216,16 @@ impl Ask {
                         on_cancel(window, cx);
                     }
                 })
-                .footer(if self.destructive {
-                    footer
+                .footer(match self.kind {
+                    Kind::Destructive => footer
                         .w_full()
                         .child(confirm_button.flex_1())
-                        .child(cancel_button.flex_1())
-                } else {
-                    footer
+                        .child(cancel_button.flex_1()),
+                    Kind::Plain => footer
                         .justify_start()
                         .child(confirm_button)
-                        .children((!self.reading).then_some(cancel_button))
+                        .child(cancel_button),
+                    Kind::Reading => footer.justify_start().child(confirm_button),
                 })
         });
         id.set(Some(opened));

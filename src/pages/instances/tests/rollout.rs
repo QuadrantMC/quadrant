@@ -108,13 +108,22 @@ fn the_launcher_comes_and_goes_as_the_server_says(cx: &mut TestAppContext) {
     go(&mut app, Route::Instances);
     app.wait_shown("play-Survival");
 
-    // Its folder goes from an open page too.
+    // Its packs go from an open page too.
+    let host = app.host();
+    let launcher = host.launcher();
+    let survival = launcher.list().unwrap().instances.remove(0).instance;
+    let game = launcher.game_folder(survival.id()).unwrap();
+    for (game, pack) in [(game, "Its.zip"), (app.dir.path().join("mc"), "Kept.zip")] {
+        let packs = game.join("resourcepacks");
+        std::fs::create_dir_all(&packs).unwrap();
+        std::fs::write(packs.join(pack), "pack").unwrap();
+    }
     go(&mut app, Route::InstalledContent);
-    app.wait_shown("location-1");
+    app.wait_shown("file-Its.zip");
     account.delete();
     sign_in(&mut app, token, &[]);
-    app.wait("its folder to go", |app| !app.shows("location-1"));
-    assert!(app.shows("fold-minecraft-ResourcePack"));
+    app.wait("its pack to go", |app| !app.shows("file-Its.zip"));
+    assert!(app.shows("file-Kept.zip"));
     assert_eq!(route(&app), Route::InstalledContent);
 }
 

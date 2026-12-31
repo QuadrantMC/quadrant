@@ -23,7 +23,7 @@ use crate::{
     i18n::t,
     motion::{self, PAGE},
     notifications::panel::NotificationsPanel,
-    pages::{ChooseModpack, Page},
+    pages::{ChooseModpack, Page, search::logic::ContentType},
     platform::backdrop,
     prefs::{self, Prefs},
     route::{History, Route},
@@ -123,6 +123,22 @@ pub fn go_to(route: Route, window: &mut Window, cx: &mut App) {
         if let Some(app) = in_window(window, cx) {
             app.update(cx, |app, cx| app.navigate(route, window, cx));
         }
+    });
+}
+
+/// Opens Search for content of this kind, once what is under way with the window
+/// is done.
+pub fn search_for(content: ContentType, window: &mut Window, cx: &mut App) {
+    window.defer(cx, move |window, cx| {
+        let Some(app) = in_window(window, cx) else {
+            return;
+        };
+        app.update(cx, |app, cx| {
+            app.navigate(Route::Search, window, cx);
+            if let Page::Search(page) = app.page(Route::Search, window, cx) {
+                page.update(cx, |page, cx| page.select_content(content, window, cx));
+            }
+        });
     });
 }
 

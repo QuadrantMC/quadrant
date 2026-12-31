@@ -25,6 +25,7 @@ pub(super) struct Version {
     pub date_published: DateTime<Utc>,
     pub files: List<File>,
     name: Option<String>,
+    version_number: Option<String>,
     version_type: Option<String>,
     downloads: Option<i64>,
     game_versions: Option<List<String>>,
@@ -91,10 +92,12 @@ impl Version {
         let files = self.files.0;
         let primary = files.iter().find(|file| file.primary);
         let file = UniversalModFile::from(primary.or(files.first())?.clone());
+        let name = self.name.unwrap_or_else(|| file.file_name.clone());
         Some(Release {
             listed: ProjectFile {
                 id: self.id,
-                name: self.name.unwrap_or_else(|| file.file_name.clone()),
+                version: self.version_number.unwrap_or_else(|| name.clone()),
+                name,
                 file_name: file.file_name.clone(),
                 minecraft_versions: self.game_versions.map(|list| list.0).unwrap_or_default(),
                 loaders: known_loaders(self.loaders.iter().flat_map(|list| &list.0)),
@@ -116,6 +119,11 @@ impl Version {
                 .filter_map(Dependency::into_named)
                 .collect(),
         })
+    }
+
+    /// What its author numbers it.
+    pub fn number(&self) -> Option<&str> {
+        self.version_number.as_deref().or(self.name.as_deref())
     }
 
     pub fn file_with(&self, sha1: &str) -> Option<&File> {

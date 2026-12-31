@@ -23,6 +23,8 @@ pub struct ProjectFile {
     /// it by.
     pub id: String,
     pub name: String,
+    /// What its author numbers it, or its name when there is no number.
+    pub version: String,
     pub file_name: String,
     pub minecraft_versions: Vec<String>,
     /// Those Quadrant knows; a resource or shader pack may name others.
