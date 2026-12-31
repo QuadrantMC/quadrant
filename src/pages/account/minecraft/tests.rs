@@ -159,8 +159,16 @@ impl App {
         (app, status)
     }
 
-    /// Has the server answer something else for the connection.
-    fn now_serve(&self, mut status: Mock<'static>, account: Value) {
+    /// Has the server answer something else for the connection, once the page
+    /// has read what it answered so far.
+    #[track_caller]
+    fn now_serve(&mut self, mut status: Mock<'static>, account: Value) {
+        self.wait("the reading", |app| {
+            app.page.read_with(&app.cx, |page, cx| {
+                let section = page.minecraft.as_ref();
+                section.is_none_or(|(_, section)| section.read(cx).reading.is_ready())
+            })
+        });
         status.delete();
         serve(self.token, GET, API, 200, account);
     }
