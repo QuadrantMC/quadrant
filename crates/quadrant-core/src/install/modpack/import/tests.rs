@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use httpmock::{
     Method::{GET, POST},
     MockServer,
@@ -444,21 +446,4 @@ async fn an_export_of_quadrant_comes_back_with_what_is_what_it_says() {
     let listed = read_manifest(&mc_folder, "Mine").mods;
     let listed: Vec<_> = listed.iter().map(|it| it.name.as_str()).collect();
     assert_eq!(listed, ["Gone"], "the file isn't the one of that project");
-}
-
-#[test]
-fn files_of_the_mods_folder_go_to_the_pack() {
-    let pack = |path: &str| Place::Pack(path.to_string());
-    let game = |path: &str| Place::Game(path.to_string());
-    assert_eq!(Place::of("mods/a.jar"), pack("a.jar"));
-    assert_eq!(Place::of("Mods/a/b.txt"), pack("a/b.txt"));
-    assert_eq!(Place::of("config/mods/a.txt"), game("config/mods/a.txt"));
-    assert_eq!(Place::of("options.txt"), game("options.txt"));
-    for nowhere in [
-        "mods",
-        "mods/.quadrantMissing.json",
-        "mods/MODCONFIGV2.json",
-    ] {
-        assert_eq!(Place::of(nowhere), Place::Nowhere, "{nowhere}");
-    }
 }

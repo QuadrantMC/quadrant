@@ -4,19 +4,19 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    path::{Path, PathBuf},
+    path::Path,
 };
 
-use futures::StreamExt as _;
+mod files;
 
 use super::{
-    AnnouncedInstall, DOWNLOAD_CONCURRENCY, download_missing_files,
+    AnnouncedInstall, download_missing_files,
     folders::{FileSwap, NewPackFolder, StagingDir},
     same_file::keep_one_per_file,
 };
 use crate::{
     Result,
-    archive::{Archive, GiveUp, relative},
+    archive::GiveUp,
     download::{get_file, safe_download_file_name},
     error::ErrorCode,
     events::{HostEvent, ModProgress, ModStage, Progress},
@@ -26,16 +26,17 @@ use crate::{
     missing_files,
     models::{InstalledMod, InstalledModpack, ModSource, NO_VERSION},
     on_off,
-    pack_dir::{PackDir, clean_name, is_own_file, validate_new_modpack_name},
+    pack_dir::{PackDir, clean_name, validate_new_modpack_name},
     pack_file::{
         PackFile,
-        contents::{Contents, OtherFile, PackMod, resolve},
+        contents::{Contents, PackMod, resolve},
         missing::MissingFile,
     },
     ports::{EventSink, SettingsStore},
     providers::{Provider, UnknownJar, on_curseforge, on_modrinth},
     twins::enabled_providers,
 };
+use files::{download_others, unpack};
 
 /// What to make of a pack's file.
 #[derive(Debug, Clone)]
@@ -302,83 +303,6 @@ impl<E: EventSink> EventSink for After<'_, E> {
     }
 }
 
-#[derive(Debug, PartialEq)]
-enum Place {
-    /// A path in the modpack's folder, which is the game's `mods`.
-    Pack(String),
-    /// A path in the game's own folder.
-    Game(String),
-    Nowhere,
-}
-
-impl Place {
-    /// For a path in the game's folder.
-    fn of(path: &str) -> Self {
-        let (folder, rest) = path.split_once('/').unwrap_or((path, ""));
-        if !folder.eq_ignore_ascii_case("mods") {
-            return Self::Game(path.to_string());
-        }
-        let name = rest.split('/').next().unwrap_or_default();
-        if name.is_empty() || is_own_file(name) {
-            return Self::Nowhere;
-        }
-        Self::Pack(rest.to_string())
-    }
-}
-
-/// Takes what the archive of `file` brings to `pack` and `game`, but no file
-/// that is `listed`, since those are what the providers have. Returns how many
-/// files there are for a game when there is none.
-fn unpack(
-    file: &PackFile,
-    listed: &HashSet<String>,
-    pack: &Path,
-    game: Option<&Path>,
-    give_up: &GiveUp,
-) -> Result<usize> {
-    let mut archive = Archive::open(&file.path)?;
-    if file.kind == FileKind::QuadrantPack {
-        let place = |path: &str| {
-            let is_kept = !path.contains('/') && !is_own_file(path);
-            is_kept.then(|| path.to_string())
-        };
-        archive.unpack(pack, place, give_up)?;
-        return Ok(0);
-    }
-    let mut left_out = 0;
-    for folder in &file.overrides {
-        let place = |path: &str| path.strip_prefix(folder.as_str()).map(Place::of);
-        archive.unpack(
-            pack,
-            |path| match place(path)? {
-                Place::Pack(path) => {
-                    let name = path.to_lowercase();
-                    let is_listed = listed.contains(on_off::read_name(&name).0);
-                    (!is_listed).then_some(path)
-                }
-                Place::Game(_) | Place::Nowhere => None,
-            },
-            give_up,
-        )?;
-        let for_game = |path: &str| match place(path)? {
-            Place::Game(path) => Some(path),
-            Place::Pack(_) | Place::Nowhere => None,
-        };
-        match game {
-            Some(game) => {
-                archive.unpack(game, for_game, give_up)?;
-            }
-            None => {
-                let entries = archive.entries().iter();
-                left_out += entries
-                    .filter(|entry| for_game(&entry.path).is_some())
-                    .count();
-            }
-        }
-    }
-    Ok(left_out)
-}
-
 /// Of the listed mods whose files came along in `staging`, returns those that
 /// are what the manifest says, so that they needn't be downloaded. One that
 /// isn't keeps its file and loses its entry: whoever made the archive would
@@ -439,59 +363,6 @@ async fn keep_brought(
         names.push(name);
     }
     Ok(brought)
-}
-
-/// Downloads `files` to where they go in `pack` and `game`. Returns how many
-/// were left out because there is no game.
-async fn download_others(
-    files: &[OtherFile],
-    pack: &Path,
-    game: Option<&Path>,
-    give_up: &GiveUp,
-    done: impl Fn(u64),
-) -> Result<usize> {
-    let mut downloads = Vec::new();
-    let mut left_out = 0;
-    for file in files {
-        let (folder, path) = match Place::of(&file.path) {
-            Place::Pack(path) => (pack, path),
-            Place::Game(path) => match game {
-                Some(game) => (game, path),
-                None => {
-                    left_out += 1;
-                    continue;
-                }
-            },
-            Place::Nowhere => continue,
-        };
-        let Some(path) = relative(&path)? else {
-            log::warn!("Leaving out {path:?}, which not every system can have");
-            continue;
-        };
-        downloads.push(download_to(file, folder.join(path), give_up.clone()));
-    }
-    let skipped = (files.len() - downloads.len()) as u64;
-    let mut downloads = futures::stream::iter(downloads).buffer_unordered(DOWNLOAD_CONCURRENCY);
-    let mut finished = skipped;
-    while let Some(result) = downloads.next().await {
-        result?;
-        finished += 1;
-        done(finished);
-    }
-    Ok(left_out)
-}
-
-async fn download_to(file: &OtherFile, to: PathBuf, give_up: GiveUp) -> Result<()> {
-    let downloaded = get_file(file.file.clone(), |_| {}).await?;
-    tokio::task::spawn_blocking(move || {
-        let _writing = give_up.writing()?;
-        if let Some(folder) = to.parent() {
-            std::fs::create_dir_all(folder)?;
-        }
-        std::fs::copy(downloaded, to)?;
-        Ok(())
-    })
-    .await?
 }
 
 /// Checks the files that only have a SHA-1, and turns those off that the
