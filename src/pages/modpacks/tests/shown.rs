@@ -101,7 +101,7 @@ fn the_main_button_goes_where_the_modpack_went_last(cx: &mut TestAppContext) {
 
     go("where-0", "place-prism-survival", &mut cx);
     let linked = dir.path().join("prism/instances/survival/minecraft/mods");
-    wait_for(&mut cx, "the link", |_| linked.exists());
+    wait_for(&mut cx, "the link", |_| linked.is_symlink());
     wait_shown(&mut cx, "applied-0");
     press("applied-0", &mut cx);
     assert!(told(&mut cx).contains("Prism Launcher (survival)"));
@@ -111,6 +111,10 @@ fn the_main_button_goes_where_the_modpack_went_last(cx: &mut TestAppContext) {
     let host = cx.update(|_, cx| Backend::global(cx).host());
     let kept = places::read(&host.config_values().unwrap());
     assert_eq!(kept["Pack"].place, Place::Prism("survival".into()));
+
+    go("where-0", "place-prism-survival", &mut cx);
+    wait_shown(&mut cx, "apply-0");
+    assert!(!linked.is_symlink());
 
     // An instance that is gone is no place to go.
     std::fs::remove_dir_all(dir.path().join("prism/instances/survival")).unwrap();
@@ -144,6 +148,21 @@ fn an_unreadable_modpack_is_applied_and_put_away_but_not_played(cx: &mut TestApp
     assert!(!is_shown("place-prism-survival", &mut cx));
     press("place-minecraft", &mut cx);
     wait_shown(&mut cx, "apply-0");
+}
+
+#[gpui::test]
+fn modpacks_that_cant_be_read_again_stay_with_their_buttons(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, mut cx) = open(dir.path(), cx);
+    cx.update(|_, cx| {
+        let failed = Err(anyhow::anyhow!("no folder"));
+        LocalPacks::global(cx).update(cx, |packs, cx| packs.found(failed, cx));
+    });
+    wait_shown(&mut cx, "packs-failed");
+    assert!(is_shown("play-pack-0", &mut cx) && is_shown("play-pack-1", &mut cx));
+    press("retry", &mut cx);
+    wait_for(&mut cx, "the modpacks", |cx| !is_shown("packs-failed", cx));
+    assert!(is_shown("play-pack-0", &mut cx));
 }
 
 #[gpui::test]
