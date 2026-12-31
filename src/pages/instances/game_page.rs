@@ -6,7 +6,7 @@ use gpui::{
     ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 use gpui_component::h_flex;
-use quadrant_core::launcher::instance::Instance;
+use quadrant_core::launcher::{instance::Instance, options::InstanceOptions};
 use quadrant_host::launcher::{InstanceInfo, InstanceState};
 
 use super::{
@@ -48,6 +48,8 @@ pub struct GamePage {
     known: Option<InstanceInfo>,
     game: Entity<GameForm>,
     options: Entity<OptionsForm>,
+    /// The options as they were when no change of them was under way.
+    settled: Option<InstanceOptions>,
     player: Entity<PlayerChoice>,
     performance: Entity<Performance>,
     /// Whether the [`LAUNCH_OPTIONS`] are unfolded.
@@ -72,9 +74,10 @@ impl GamePage {
         let game = known.as_ref().map(|info| Game::of(&info.instance));
         let game = cx.new(|cx| GameForm::new(game, window, cx).in_rows());
         cx.observe(&game, |_, _, cx| cx.notify()).detach();
-        let own = known.as_ref().map(|info| info.instance.options.clone());
+        let settled = known.as_ref().map(|info| info.instance.options.clone());
+        let own = settled.clone().unwrap_or_default();
         let subject = Subject::Instance(id.clone());
-        let options = cx.new(|cx| OptionsForm::new(subject, own.unwrap_or_default(), window, cx));
+        let options = cx.new(|cx| OptionsForm::new(subject, own, window, cx));
         let account = known.as_ref().and_then(|info| info.instance.account);
         let player = cx.new(|cx| PlayerChoice::new(id.clone(), account, window, cx));
         let performance = cx.new(|cx| Performance::of_game(id.clone(), pack, cx));
@@ -85,6 +88,7 @@ impl GamePage {
             known,
             game,
             options,
+            settled,
             player,
             performance,
             is_open: false,
@@ -137,17 +141,17 @@ impl GamePage {
             self.player
                 .update(cx, |player, cx| player.show(account(&now), cx));
         }
-        match before {
-            None => {
-                let own = now.instance.options;
-                self.options
-                    .update(cx, |options, cx| options.show_own(own, window, cx));
-            }
-            Some(before) if is_running(&before) && !is_running(&now) => {
-                self.read_worlds(cx);
-                self.performance.update(cx, |it, cx| it.read(cx));
-            }
-            Some(_) => {}
+        let instances = self.instances.read(cx);
+        let is_settled = instances.is_known() && !instances.is_editing(&self.id, cx);
+        let own = &now.instance.options;
+        if (self.settled.is_none() || is_settled) && self.settled.as_ref() != Some(own) {
+            self.settled = Some(own.clone());
+            self.options
+                .update(cx, |options, cx| options.follow(own.clone(), window, cx));
+        }
+        if before.is_some_and(|before| is_running(&before)) && !is_running(&now) {
+            self.read_worlds(cx);
+            self.performance.update(cx, |it, cx| it.read(cx));
         }
     }
 

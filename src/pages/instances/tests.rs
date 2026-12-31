@@ -30,7 +30,7 @@ use crate::{
     backend::Backend,
     events,
     i18n::{describe, t, t_with},
-    instances::{Instances, Op},
+    instances::{Change, Group, Instances, Op},
     local_packs::LocalPacks,
     ops::InFlight,
     pages::{
@@ -854,6 +854,26 @@ fn own_memory_is_a_number(cx: &mut TestAppContext) {
         let options = app.instance(&id).options;
         options.min_memory.is_some() && options.min_memory <= options.max_memory
     });
+}
+
+/// The notice of a crash gives the game more memory, for example.
+#[gpui::test]
+fn options_changed_elsewhere_show_on_the_page(cx: &mut TestAppContext) {
+    let (mut app, id) = App::details(InstanceOptions::default(), Tab::GameSettings, cx);
+    app.click("follow-memory");
+    app.wait("the memory", |app| {
+        app.instance(&id).options.max_memory.is_some()
+    });
+    app.wait_idle();
+    let changed = InstanceOptions::default();
+    let change = Op::Edit {
+        id: id.clone(),
+        change: Change::Options(Group::Memory, Box::new(changed)),
+    };
+    assert!(app.shows("memory-min"));
+    app.cx.update(|_, cx| Instances::change(change, cx));
+    app.wait("the settings again", |app| !app.shows("memory-min"));
+    assert_eq!(app.instance(&id).options.max_memory, None);
 }
 
 #[gpui::test]

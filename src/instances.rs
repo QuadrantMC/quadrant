@@ -530,6 +530,12 @@ impl Instances {
         }
     }
 
+    /// Whether a change of the instance itself is under way.
+    pub fn is_editing(&self, id: &str, cx: &App) -> bool {
+        let edits = |op: &Op| matches!(op, Op::Edit { id: edited, .. } if edited == id);
+        self.waiting.iter().any(edits) || InFlight::<Op>::is_any(cx, edits)
+    }
+
     fn start_waiting(&mut self, cx: &mut Context<Self>) {
         if self.waiting.is_empty() {
             return;
