@@ -179,6 +179,9 @@ impl Ask {
                 .on_click(move |_, window, cx| pressed(window, cx));
             let cancel_button = widgets::dialog_button("cancel", Tone::Control, t("cancel"), cx)
                 .debug_selector(|| "cancel".into())
+                // Stands first but is reached last: the dialog opens on its
+                // first stop, where Enter has to confirm.
+                .tab_index(1)
                 .on_click(move |_, window, cx| {
                     if let Some(on_cancel) = cancelled.take() {
                         window.close_dialog(cx);

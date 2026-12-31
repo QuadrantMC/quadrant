@@ -1299,7 +1299,7 @@ fn enter_on_cancel_only_closes_the_dialog(cx: &mut gpui::TestAppContext) {
         ("install", INSTALL, 1),
         ("sync", SYNC, 1),
         ("invite", INVITE, 2),
-        ("create", CREATE, 4),
+        ("create", CREATE, 3),
         ("edit", EDIT, 4),
     ] {
         let keys = vec!["tab"; stops].join(" ");

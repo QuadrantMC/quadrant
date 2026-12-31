@@ -51,6 +51,13 @@ impl Button {
         self
     }
 
+    /// Where Tab reaches it. The one of `InteractiveElement` would be
+    /// overwritten when the button is drawn.
+    pub fn tab_index(mut self, index: isize) -> Self {
+        self.base = self.base.tab_index(index);
+        self
+    }
+
     pub fn tooltip(mut self, text: impl Into<SharedString>) -> Self {
         self.base = self.base.tooltip(text);
         self
