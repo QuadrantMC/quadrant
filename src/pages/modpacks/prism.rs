@@ -6,6 +6,8 @@
 
 use std::collections::HashMap;
 
+#[cfg(feature = "launcher")]
+use gpui::ScrollHandle;
 use gpui::accesskit::Role;
 use gpui::{
     Anchor, AnyElement, App, Context, Div, ElementId, Entity, FontWeight, InteractiveElement as _,
@@ -162,6 +164,9 @@ pub struct PrismMenus {
     destinations: Vec<Destination>,
     #[cfg(feature = "launcher")]
     opening: Task<()>,
+    /// Of the menu that is open.
+    #[cfg(feature = "launcher")]
+    scroll: ScrollHandle,
     ops: Entity<InFlight<Op>>,
     listing: Task<()>,
     /// Plan requests in flight; a reload drops them with the plans.
@@ -192,6 +197,8 @@ impl PrismMenus {
             destinations: Vec::new(),
             #[cfg(feature = "launcher")]
             opening: Task::ready(()),
+            #[cfg(feature = "launcher")]
+            scroll: ScrollHandle::new(),
             ops,
             listing: Task::ready(()),
             planning: Vec::new(),
@@ -273,6 +280,11 @@ impl PrismMenus {
         &self.destinations
     }
 
+    #[cfg(feature = "launcher")]
+    pub(super) fn scroll(&self) -> &ScrollHandle {
+        &self.scroll
+    }
+
     /// Opens the menu of this entry, or closes the open one with `None`. The
     /// launcher's has everything in it before it opens, since nothing may move
     /// under the pointer.
@@ -317,6 +329,10 @@ impl PrismMenus {
             && !self.plans.contains_key(modpack)
         {
             self.load_plans(modpack.clone(), cx);
+        }
+        #[cfg(feature = "launcher")]
+        if entry.is_some() {
+            self.scroll = ScrollHandle::new();
         }
         self.open = entry;
         cx.notify();

@@ -17,7 +17,7 @@ use crate::{
     app::QuadrantApp,
     instances::Instances,
     launcher,
-    test_app::{at_rest, open_showing, wait_for},
+    test_app::{at_rest, click, open_showing, wait_for},
 };
 
 /// The page over the modpacks "Pack" and "Zeta", with a Prism Launcher
@@ -77,9 +77,8 @@ fn told(cx: &mut VisualTestContext) -> String {
 /// Presses `place` in the menu of the button `arrow`.
 #[track_caller]
 fn go(arrow: &'static str, place: &'static str, cx: &mut VisualTestContext) {
-    press(arrow, cx);
-    wait_shown(cx, place);
-    press(place, cx);
+    click(cx, arrow);
+    click(cx, place);
 }
 
 /// Makes a Minecraft without mods, which comes after the modpacks.
@@ -120,7 +119,7 @@ fn the_main_button_goes_where_the_modpack_went_last(cx: &mut TestAppContext) {
     let linked = dir.path().join("prism/instances/survival/minecraft/mods");
     wait_for(&mut cx, "the link", |_| linked.is_symlink());
     wait_shown(&mut cx, "applied-0");
-    press("applied-0", &mut cx);
+    click(&mut cx, "applied-0");
     assert!(told(&mut cx).contains("Prism Launcher (survival)"));
 
     let (_, mut cx) = again(dir.path(), &mut cx);

@@ -18,6 +18,7 @@ use super::{
 };
 use crate::{
     assets::MdIcon,
+    dialog,
     i18n::{t, t_with},
     instances::{Instances, entries::Main},
     local_packs::LocalPacks,
@@ -243,19 +244,19 @@ fn items(
     let edges = window_paddings(window);
     let around = edges.top + edges.bottom + rems(2.).to_pixels(window.rem_size());
     let room = window.viewport_size().height - around;
-    div()
-        .id("places")
-        .flex()
-        .flex_col()
-        .w(rems(19.))
-        .max_h(room.min(rems(28.).to_pixels(window.rem_size())))
-        .overflow_y_scroll()
-        .children(groups.into_iter().enumerate().map(|(at, group)| {
-            div()
-                .flex_none()
-                .children((at > 0).then(line))
-                .children(group)
-        }))
+    let room = room.min(rems(28.).to_pixels(window.rem_size()));
+    let groups = groups
+        .into_iter()
+        .enumerate()
+        .map(|(at, group)| div().children((at > 0).then(line)).children(group));
+    let scroll = menus.read(cx).scroll();
+    // The bar is at the edge of the panel.
+    div().w(rems(19.)).px_1().child(dialog::scrolling(
+        "places",
+        scroll,
+        room,
+        div().children(groups),
+    ))
 }
 
 /// To play it here from now on.
