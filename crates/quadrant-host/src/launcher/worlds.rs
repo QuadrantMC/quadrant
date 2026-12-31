@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use quadrant_core::{
     Result,
     launcher::{
+        destinations::{self, Destination},
         manifest::{RELAXED, VersionList},
         worlds::{
             self, World, archive, changes,
@@ -68,6 +69,15 @@ impl Launcher {
     /// for their sizes; [`Self::worlds`] has only the folders.
     pub async fn describe_worlds(&self, id: &str) -> Result<Vec<World>> {
         self.read(id, |game| Ok(worlds::list(game))).await
+    }
+
+    /// See [`destinations::destinations`].
+    pub async fn destinations(&self, id: &str, count: usize) -> Result<Vec<Destination>> {
+        let version = self.inner.instances.get(id)?.minecraft_version;
+        self.read(id, move |game| {
+            Ok(destinations::destinations(game, &version, count))
+        })
+        .await
     }
 
     /// See [`worlds::seed`].
