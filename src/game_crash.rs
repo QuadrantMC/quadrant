@@ -34,6 +34,7 @@ use crate::{
     events::HostEvents,
     i18n::t_with,
     instances::Instances,
+    pages::EntryTab,
     snackbar::{self, Action},
 };
 
@@ -191,5 +192,5 @@ pub fn tell(id: String, name: String, cx: &mut App) {
 
 /// Shows the instance's log, wherever the user is.
 fn open_log(id: &str, cx: &mut App) {
-    app::show_instance(id.to_string(), cx);
+    app::show_instance(id.to_string(), EntryTab::Log, cx);
 }

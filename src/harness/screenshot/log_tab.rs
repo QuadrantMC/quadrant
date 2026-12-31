@@ -31,7 +31,7 @@ use crate::{
     game_crash::{self, CrashId, CrashNote, Place},
     i18n::{Locale, t},
     instances::Instances,
-    pages::entry_tabs::log::LogTab,
+    pages::entry_tabs::LogTab,
     prefs::Prefs,
     snackbar, theme,
 };

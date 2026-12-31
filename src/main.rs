@@ -14,8 +14,6 @@ mod dialog;
 mod events;
 mod fonts;
 #[cfg(feature = "launcher")]
-// The entry's page and the Play list show it once they are there.
-#[cfg_attr(not(feature = "screenshot"), allow(dead_code, unused_imports))]
 mod game_crash;
 #[cfg(any(feature = "screenshot", feature = "perf"))]
 mod harness;
@@ -25,6 +23,8 @@ mod installs;
 mod instances;
 mod launcher;
 mod loadable;
+#[cfg(feature = "launcher")]
+mod local_images;
 mod local_packs;
 mod minecraft_versions;
 mod mod_catalog;

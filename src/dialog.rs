@@ -17,7 +17,7 @@ use gpui::{
 };
 use gpui_component::{
     WindowExt as _,
-    dialog::{DialogFooter, DialogId},
+    dialog::{Dialog, DialogFooter, DialogId},
     scroll::{Scrollbar, ScrollbarMode},
     v_flex,
 };
@@ -221,7 +221,6 @@ impl Ask {
                 Kind::Reading => Tone::Control,
             };
             let ready = ready(cx);
-            let p = theme::palette();
             let (entered, pressed) = (confirm.clone(), confirm.clone());
             let (dismissed, cancelled) = (on_cancel.clone(), on_cancel.clone());
             let confirm_button = widgets::dialog_button("confirm", tone, (self.confirm)(cx), cx)
@@ -271,14 +270,7 @@ impl Ask {
                 Some(notes) => notes.child(buttons).into_any_element(),
                 None => buttons.into_any_element(),
             };
-            dialog
-                .centered()
-                .close_button(false)
-                .bg(p.surface)
-                .border_color(mix(p.surface, p.text, 0.16))
-                .rounded(theme::radius(CORNERS))
-                .p(rems(PADDING))
-                .w(width(wide, window))
+            frame(dialog, wide, window)
                 .overlay_closable(ready != Ready::Working)
                 .title(
                     widgets::heading(self.title.clone())
@@ -302,6 +294,19 @@ impl Ask {
     }
 }
 
+/// What every dialog is drawn on, at most `wide`.
+pub fn frame(dialog: Dialog, wide: Rems, window: &Window) -> Dialog {
+    let p = theme::palette();
+    dialog
+        .centered()
+        .close_button(false)
+        .bg(p.surface)
+        .border_color(mix(p.surface, p.text, 0.16))
+        .rounded(theme::radius(CORNERS))
+        .p(rems(PADDING))
+        .w(width(wide, window))
+}
+
 /// A body that is one text.
 pub fn text(message: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> Div {
     let message = message.into();
@@ -309,7 +314,7 @@ pub fn text(message: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) 
 }
 
 /// Around what a dialog holds, in rems.
-const PADDING: f32 = 1.25;
+pub const PADDING: f32 = 1.25;
 /// How round it is, in rems.
 const CORNERS: f32 = 1.25;
 

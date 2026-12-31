@@ -24,7 +24,7 @@ use crate::{
     recently_deleted::{DeletedFrom, DeletedItem, DeletedKind},
 };
 
-const FOLDER: &str = "screenshots";
+pub const FOLDER: &str = "screenshots";
 /// The longer side of a thumbnail.
 const THUMBNAIL: u32 = 480;
 const THUMBNAILS: &str = "thumbnails";

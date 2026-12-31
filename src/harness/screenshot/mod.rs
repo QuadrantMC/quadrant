@@ -14,6 +14,8 @@
 mod account;
 mod actions;
 mod camera;
+#[cfg(feature = "launcher")]
+mod entry_tabs;
 mod files;
 #[cfg(windows)]
 mod hit_test;
@@ -102,6 +104,12 @@ enum Scene {
     /// The Log tab, its dialogs, and a crash wherever it is told of.
     #[cfg(feature = "launcher")]
     LogTab,
+    /// The worlds, servers and data packs of a game.
+    #[cfg(feature = "launcher")]
+    Worlds,
+    /// The pictures taken in a game.
+    #[cfg(feature = "launcher")]
+    Screenshots,
     /// What asks the signed-out for a Quadrant ID, once everybody has the
     /// launcher.
     #[cfg(feature = "launcher")]
@@ -151,6 +159,10 @@ impl Scene {
         #[cfg(feature = "launcher")]
         Scene::LogTab,
         #[cfg(feature = "launcher")]
+        Scene::Worlds,
+        #[cfg(feature = "launcher")]
+        Scene::Screenshots,
+        #[cfg(feature = "launcher")]
         Scene::SignIn,
         Scene::Cloud,
         Scene::Motion,
@@ -189,6 +201,10 @@ impl Scene {
             #[cfg(feature = "launcher")]
             Scene::LogTab => "log-tab",
             #[cfg(feature = "launcher")]
+            Scene::Worlds => "worlds",
+            #[cfg(feature = "launcher")]
+            Scene::Screenshots => "screenshots",
+            #[cfg(feature = "launcher")]
             Scene::SignIn => "sign-in",
             Scene::Cloud => "cloud",
             Scene::Motion => "motion",
@@ -206,7 +222,12 @@ impl Scene {
         #[cfg(feature = "launcher")]
         return matches!(
             self,
-            Scene::Play | Scene::Log | Scene::LogTab | Scene::SignIn
+            Scene::Play
+                | Scene::Log
+                | Scene::LogTab
+                | Scene::Worlds
+                | Scene::Screenshots
+                | Scene::SignIn
         );
         #[cfg(not(feature = "launcher"))]
         false
@@ -256,6 +277,10 @@ impl Scene {
             Scene::Log => log_text::log(stage, camera).await,
             #[cfg(feature = "launcher")]
             Scene::LogTab => log_tab::tab(stage, camera).await,
+            #[cfg(feature = "launcher")]
+            Scene::Worlds => entry_tabs::worlds(stage, camera).await,
+            #[cfg(feature = "launcher")]
+            Scene::Screenshots => entry_tabs::screenshots(stage, camera).await,
             #[cfg(feature = "launcher")]
             Scene::SignIn => sign_in::to_play(stage, camera).await,
             Scene::Cloud => account::cloud(stage, camera).await,

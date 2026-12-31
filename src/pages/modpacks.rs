@@ -211,6 +211,10 @@ impl ModpacksPage {
     pub fn revalidate(&mut self, cx: &mut Context<Self>) {
         self.watch = Some(LocalPacks::watch(cx));
         self.list.update(cx, |list, cx| list.revalidate(cx));
+        #[cfg(feature = "launcher")]
+        if let View::Entry { view, .. } = &self.view {
+            view.update(cx, |view, cx| view.revalidate(cx));
+        }
     }
 
     /// Once the page is hidden the folders needn't be watched for it, and an
@@ -331,8 +335,14 @@ impl ModpacksPage {
         if matches!(self.view, View::List) {
             return false;
         }
-        let mods = self.view.mods(cx);
-        let was_inside = mods.is_some_and(|mods| mods.update(cx, |mods, cx| mods.back(cx)));
+        let was_inside = match &self.view {
+            #[cfg(feature = "launcher")]
+            View::Entry { view, .. } => view.update(cx, |view, cx| view.back(cx)),
+            view => {
+                let mods = view.mods(cx);
+                mods.is_some_and(|mods| mods.update(cx, |mods, cx| mods.back(cx)))
+            }
+        };
         if !was_inside {
             self.show(View::List, cx);
         }

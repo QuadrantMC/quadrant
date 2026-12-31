@@ -429,7 +429,8 @@ while [ -e "$0" ]; do sleep 0.05; done
         app.show(&id, Tab::Log);
         app.wait("its lines", |app| log(app).contains("ready"));
         assert!(log(&mut app).contains("--demo"));
-        app.click("copy-log");
+        app.click("log-menu");
+        app.click("menu-copy-log");
         let copied = app.cx.read_from_clipboard().unwrap().text().unwrap();
         assert!(copied.contains("ready"), "{copied}");
         app.click("stop-pack-open");
@@ -854,11 +855,11 @@ fn what_a_game_does_is_shown_as_it_happens(cx: &mut TestAppContext) {
         crash_report: None,
     };
     app.report(&id, InstanceChange::Ended(end));
-    let told = app.told().unwrap();
-    assert!(
-        told.contains("Survival") && !told.contains("0.17.2"),
-        "{told}"
-    );
+    // It looks for the reason first.
+    app.wait("the crash", |app| {
+        let told = app.told().unwrap();
+        told.contains("Survival") && !told.contains("0.17.2")
+    });
     assert!(app.shows("play-pack-0"));
 }
 
@@ -895,7 +896,7 @@ fn everything_fits_the_page() {
             fits(&mut app, part);
         }
         app.show(&id, Tab::Worlds);
-        for part in ["tabLog", "play-pack-open", "more-open", "open-folder"] {
+        for part in ["tabLog", "play-pack-open", "more-open", "import-world"] {
             fits(&mut app, part);
         }
         app.click("tabGameSettings");
@@ -915,7 +916,7 @@ fn everything_fits_the_page() {
             fits(&mut app, part);
         }
         app.click("tabLog");
-        for part in ["copy-log", "log"] {
+        for part in ["log-menu", "log-tab"] {
             fits(&mut app, part);
         }
         app.go("back");

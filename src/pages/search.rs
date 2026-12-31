@@ -5,7 +5,7 @@
 
 pub mod controls;
 mod filters;
-mod found;
+pub(super) mod found;
 mod install_stack;
 pub mod logic;
 mod results;

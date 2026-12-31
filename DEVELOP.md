@@ -261,6 +261,10 @@ Servers are asked how they are only when somebody wants to know it, through `ser
 
 Small pictures of screenshots, 480 pixels at the longer side, are in `thumbnails` in Quadrant's cache folder. Two are made at once at most, and those older than 60 days are deleted when the app starts.
 
+The app shows them in two tabs of a game's page, each a view of its own in `src/pages/entry_tabs`: `worlds` with the data packs of a world, and `screenshots`. Servers are asked once per visit, those on screen only. Deleting a world, a data pack or a screenshot puts it into Recently deleted, and the snackbar offers Undo. Removing a server can't be undone, so that asks first. The search for data packs asks the providers for this Minecraft version.
+
+GPUI puts only text on the clipboard of Linux, so `src/platform/clipboard.rs` copies pictures there with the crate `arboard`. It uses the Wayland protocol for clipboard managers where the desktop offers it, and X11 otherwise.
+
 ### Copies of Prism Launcher's instances
 
 Under the Prism Launcher folder on the Settings page, "Import from Prism Launcher" lists its instances with the size of each and copies the ticked ones (`src/pages/instances/prism_import.rs`, `launcher::instance::PrismGame` in quadrant-core). Prism Launcher's own stay as they are. An import tells how far it is, goes on without the page and can be cancelled: the instance being copied is then removed, and those already copied stay.

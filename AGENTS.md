@@ -92,7 +92,7 @@ Worktrees share `refs/stash`, so `git stash pop` can take another agent's work. 
 - A dialog is a `dialog::Ask`, or `Ask::show` when there is nothing to confirm, and one about something of the launcher is `of_launcher` too, which closes it when that is hidden.
 - The spinners are `widgets::circular_progress` for a page, `widgets::spinner` for a line of text, and gpui-component's only in a button.
 - Strings go through `i18n::t`, `t_with` and `t_count`, and a new key goes into all of `locales/{en,uk,tr}.json`. A string kept across frames (an input's placeholder) observes `Prefs` to follow a language change; a fixed select choice is `Choice::translated`.
-- Addresses from provider data, the news feed and shared packs aren't trusted. A remote image is `remote_images::img(url, draw)`, never a bare `img(url)`; `draw` puts a placeholder where it gets no image, and fades the image in by the share it gets. An address opened in the browser goes through `web::open_external`, never `cx.open_url`.
+- Addresses from provider data, the news feed and shared packs aren't trusted. A remote image is `remote_images::img(url, draw)`, never a bare `img(url)`; `draw` puts a placeholder where it gets no image, and fades the image in by the share it gets. A list of pictures from this computer's folders reads them through `local_images::LocalImages`, since a bare `img(path)` keeps each one in full size for good. An address opened in the browser goes through `web::open_external`, never `cx.open_url`.
 
 ## Tests
 

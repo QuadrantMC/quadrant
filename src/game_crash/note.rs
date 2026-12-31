@@ -28,6 +28,8 @@ type Press = Rc<dyn Fn(&mut Window, &mut App)>;
 #[derive(Clone)]
 pub enum Place {
     /// The instance in a list. It leads to the log.
+    // Until the cards of the Play list have it.
+    #[cfg_attr(not(any(test, feature = "screenshot")), expect(dead_code))]
     List,
     /// The log itself. It leads to the report of the crash, if there is one and
     /// that isn't on show already.
