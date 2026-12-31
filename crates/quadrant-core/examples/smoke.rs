@@ -1,6 +1,7 @@
 use quadrant_core::{
     Result,
     events::HostEvent,
+    give_up::GiveUp,
     modpacks,
     ports::{EventSink, SettingsStore},
     settings::Values,
@@ -67,7 +68,14 @@ async fn main() -> Result<()> {
         "export" => {
             let name = args.get(3).expect("modpack name required for export");
             let target = mc_folder.join(format!("{name}.quadrantExport.zip"));
-            modpacks::export::export_modpack_to(&mc_folder, name, &target, false, &events)?;
+            modpacks::export::export_modpack_to(
+                &mc_folder,
+                name,
+                &target,
+                false,
+                &GiveUp::default(),
+                &events,
+            )?;
             println!("{}", target.display());
         }
         other => {

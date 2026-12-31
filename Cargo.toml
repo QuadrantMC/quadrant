@@ -146,10 +146,10 @@ smallvec = "1"
 ttf-parser = "0.25"
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 url = "2"
+# Makes the jars of the pictures and the files that they drop on the window.
+zip = { workspace = true, optional = true }
 # Launch at login: registers the app with the system's login items.
 auto-launch = "0.6"
-# Makes the jars of the pictures.
-zip = { workspace = true, optional = true }
 
 [target.'cfg(windows)'.dependencies]
 # Already in the tree through gpui. The tray hides and shows the window by

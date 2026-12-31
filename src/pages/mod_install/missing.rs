@@ -1,11 +1,12 @@
-//! The dialog for the files of a modpack that only its player can download.
+//! The dialog for the files of a modpack that only its player can download. They
+//! can be dropped on it too.
 
 use std::path::PathBuf;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, PathPromptOptions, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, prelude::FluentBuilder as _, rems,
+    AnyElement, App, AppContext as _, Context, ExternalPaths, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, PathPromptOptions, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, rems,
 };
 use gpui_component::{WindowExt as _, h_flex, v_flex};
 use quadrant_core::pack_file::missing::MissingFile;
@@ -386,6 +387,11 @@ impl Render for MissingFiles {
         v_flex()
             .debug_selector(|| "missing-files".into())
             .min_w_0()
+            .rounded(theme::radius_tile())
+            .drag_over::<ExternalPaths>(|style, _, _, _| style.bg(theme::palette().option_hover))
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                this.take(paths.paths().to_vec(), cx);
+            }))
             .gap_3()
             .child(text)
             .child(
@@ -410,6 +416,7 @@ impl Render for MissingFiles {
 
 #[cfg(test)]
 mod tests {
+    use gpui::{FileDropEvent, InputEvent as _};
     use quadrant_core::models::ModLoader;
 
     use super::*;
@@ -470,9 +477,25 @@ mod tests {
         assert!(!pack.join("b.jar").exists(), "another file with its name");
         list.read_with(cx, |list, _| assert_eq!(list.wanted().len(), 2));
 
+        let dropped = dir.path().join("elsewhere.jar");
+        std::fs::write(&dropped, "b").unwrap();
+        let position = cx.debug_bounds("missing-files").unwrap().center();
+        let paths = ExternalPaths([dropped].into_iter().collect());
+        for event in [
+            FileDropEvent::Entered { position, paths },
+            FileDropEvent::Submit { position },
+        ] {
+            cx.update(|window, cx| window.dispatch_event(event.to_platform_input(), cx));
+            cx.run_until_parked();
+        }
+        test_app::wait_for(cx, "the file that was dropped", |cx| {
+            list.read_with(cx, |list, _| list.rows[1].is_added)
+        });
+        assert_eq!(std::fs::read(pack.join("b.jar")).unwrap(), b"b");
+
         list.update_in(cx, |list, window, cx| list.leave_out(window, cx));
         test_app::wait_for(cx, "the rest to be left out", |cx| {
-            list.read_with(cx, |list, _| list.rows.len() == 1)
+            list.read_with(cx, |list, _| list.rows.len() == 2)
         });
         assert!(!noted.exists());
     }

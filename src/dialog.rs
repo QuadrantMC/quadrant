@@ -11,11 +11,13 @@ use std::{cell::Cell, rc::Rc};
 
 use gpui::{
     App, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, px, rems,
+    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{
     WindowExt as _,
     dialog::{DialogFooter, DialogId},
+    scroll::{Scrollbar, ScrollbarMode},
 };
 
 use crate::{
@@ -35,6 +37,8 @@ pub enum Ready {
     Working,
 }
 
+/// What the confirm button says now.
+type Confirm = Box<dyn Fn(&App) -> SharedString>;
 type OnCancel = Box<dyn FnOnce(&mut Window, &mut App)>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -48,7 +52,7 @@ enum Kind {
 /// A dialog to open: what it asks and what its confirm button says.
 pub struct Ask {
     title: SharedString,
-    confirm: SharedString,
+    confirm: Confirm,
     kind: Kind,
     of_launcher: bool,
     /// Taken by the first answer: until the next frame a second press still
@@ -59,9 +63,10 @@ pub struct Ask {
 impl Ask {
     /// With a green confirm button at the start of its row.
     pub fn new(title: impl Into<SharedString>, confirm: impl Into<SharedString>) -> Self {
+        let confirm = confirm.into();
         Self {
             title: title.into(),
-            confirm: confirm.into(),
+            confirm: Box::new(move |_| confirm.clone()),
             kind: Kind::Plain,
             of_launcher: false,
             on_cancel: Rc::new(Cell::new(Some(Box::new(|_, _| {})))),
@@ -89,6 +94,14 @@ impl Ask {
             ..Self::new(title, t("close"))
         };
         ask.open(body, |_, _| {}, window, cx)
+    }
+
+    /// With a confirm button that says how much it would do.
+    pub fn confirm_with(self, confirm: impl Fn(&App) -> SharedString + 'static) -> Self {
+        Self {
+            confirm: Box::new(confirm),
+            ..self
+        }
     }
 
     /// Runs `on_cancel` once the dialog is closed any other way than by
@@ -135,7 +148,7 @@ impl Ask {
 
     /// Opens a dialog that can only be confirmed while it is `ready`, and
     /// that then stays open until `on_confirm`, or what it starts, closes the
-    /// one it is given.
+    /// one it is given. While that works, a press outside doesn't cancel it.
     pub fn open_form<B: IntoElement>(
         self,
         body: impl Fn(&mut Window, &mut App) -> B + 'static,
@@ -181,7 +194,7 @@ impl Ask {
             let (entered, pressed) = (confirm.clone(), confirm.clone());
             let (dismissed, cancelled) = (on_cancel.clone(), on_cancel.clone());
             let confirm_button =
-                widgets::pill_button("confirm", tone, self.confirm.clone(), None, cx)
+                widgets::pill_button("confirm", tone, (self.confirm)(cx), None, cx)
                     .debug_selector(|| "confirm".into())
                     .loading(ready == Ready::Working)
                     .map(widgets::disabled_when(ready != Ready::Yes))
@@ -200,6 +213,7 @@ impl Ask {
                 .border_0()
                 .p_8()
                 .w(width(window))
+                .overlay_closable(ready != Ready::Working)
                 .title(
                     widgets::heading(self.title.clone())
                         .text_xl()
@@ -236,6 +250,41 @@ impl Ask {
 pub fn text(message: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> Div {
     let message = message.into();
     move |_, _| div().min_w_0().child(message.clone())
+}
+
+/// How high a body can be before the heading and the buttons leave the window.
+pub fn room(window: &Window) -> Pixels {
+    let rem = window.rem_size();
+    let room = window.viewport_size().height - rems(14.75).to_pixels(rem);
+    room.max(rems(6.).to_pixels(rem))
+}
+
+/// `body` in `room`, with a scrollbar beside it that stays when that is too
+/// little: the dialog's own shows only while it scrolls, and a body that is cut
+/// off between two parts looks like all of it.
+pub fn scrolling(
+    id: &'static str,
+    scroll: &ScrollHandle,
+    room: Pixels,
+    body: impl IntoElement,
+) -> Div {
+    let gutter = rems(0.75);
+    let bar = Scrollbar::vertical(scroll)
+        .mode(ScrollbarMode::Always)
+        .viewport_from_layout();
+    div()
+        .relative()
+        .mx(-gutter)
+        .child(
+            div()
+                .id(id)
+                .max_h(room)
+                .px(gutter)
+                .track_scroll(scroll)
+                .overflow_y_scroll()
+                .child(body),
+        )
+        .child(div().absolute().inset_0().child(bar))
 }
 
 /// A width that scales with the UI scale and stays inside the window.
@@ -427,6 +476,11 @@ mod tests {
             assert_eq!(answers.borrow().len(), confirmed, "{ready:?}");
             assert!(is_open(&mut cx), "{ready:?}");
         }
+        let size = cx.update(|window, _| window.viewport_size());
+        let outside = gpui::point(size.width - px(10.), size.height - px(10.));
+        cx.simulate_click(outside, Modifiers::default());
+        cx.run_until_parked();
+        assert!(is_open(&mut cx), "a stray press ended what it does");
         press("escape", &mut cx);
         assert_eq!(*answers.borrow(), ["confirmed", "cancelled"]);
         assert!(!is_open(&mut cx));

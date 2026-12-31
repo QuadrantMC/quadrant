@@ -1,20 +1,25 @@
 //! What the pages that show one modpack share: the bar over its mods, where
 //! they say the pack is and when it was synced, and what they say of one whose
-//! manifest can't be read.
+//! manifest can't be read. Also the fields of the forms that make one.
 
 use chrono::{DateTime, Local, Utc};
 use gpui::{
-    Context, Div, EventEmitter, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, Styled as _, div, prelude::FluentBuilder as _, rems,
+    App, Context, Div, Entity, EventEmitter, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, rems,
 };
-use gpui_component::{h_flex, v_flex};
+use gpui_component::{
+    h_flex,
+    input::{Input, InputState},
+    v_flex,
+};
 use quadrant_core::models::{LocalModpack, ModLoader};
 
 use crate::{
     assets::MdIcon,
+    backend::Backend,
     i18n::{t, t_count, t_with},
     theme::{self, Tone},
-    widgets::{self, Button},
+    widgets::{self, Button, Choice, Picker},
 };
 
 /// The button back from a pack's mods was pressed.
@@ -52,6 +57,69 @@ pub fn muted(line: impl IntoElement) -> Div {
         .font_weight(FontWeight::NORMAL)
         .text_color(theme::palette().text_muted)
         .child(line)
+}
+
+/// `control` under its label.
+pub fn field(label: SharedString, control: impl IntoElement) -> Div {
+    v_flex()
+        .min_w_0()
+        .child(
+            div()
+                .pb_1p5()
+                .text_sm()
+                .font_weight(FontWeight::BOLD)
+                .child(label),
+        )
+        .child(control)
+}
+
+/// The name of a new modpack under its label.
+pub fn name_field(name: &Entity<InputState>) -> Div {
+    let label = t("name");
+    let input = Input::new(name)
+        .aria_label(label.clone())
+        .appearance(false)
+        .h_10()
+        .rounded(theme::radius_pill());
+    field(label, theme::field(input)).debug_selector(|| "pack-name".into())
+}
+
+/// Changes the name of a new modpack from `wanted` to one that no modpack has,
+/// unless the user already changed it.
+pub fn find_free_name(
+    name: &Entity<InputState>,
+    wanted: String,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let task = Backend::global(cx).run(cx, {
+        let wanted = wanted.clone();
+        move |host| async move { host.free_pack_name(&wanted) }
+    });
+    let name = name.downgrade();
+    window
+        .spawn(cx, async move |cx| {
+            let Ok(free) = task.await else { return };
+            let _ = name.update_in(cx, |name, window, cx| {
+                if name.value() == wanted.as_str() {
+                    name.set_value(free, window, cx);
+                }
+            });
+        })
+        .detach();
+}
+
+/// How much memory the instance gets, while the launcher makes one.
+pub fn memory_picker(window: &mut Window, cx: &mut App) -> Option<Picker<Option<u64>>> {
+    const GIGABYTES: [u64; 9] = [2, 3, 4, 5, 6, 8, 10, 12, 16];
+    crate::launcher::is_shown(cx).then(|| {
+        let amounts = GIGABYTES
+            .into_iter()
+            .map(|amount| Choice::new(format!("{amount} GB"), Some(amount * 1024)));
+        let asked = Choice::translated("packMemoryAsked", None);
+        let choices = std::iter::once(asked).chain(amounts).collect();
+        Picker::new(choices, &None, |_, _| {}, window, cx)
+    })
 }
 
 /// "Quadrant Sync version: Sat, 09/19/26, 14:11"

@@ -228,6 +228,19 @@ pub fn write_instance(prism: &Path, id: &str, components: &str) -> PathBuf {
     dir
 }
 
+/// Writes an archive with these files.
+pub fn write_zip(path: &Path, files: &[(&str, &str)]) {
+    use std::io::Write as _;
+
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+    for (name, text) in files {
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file(*name, options).unwrap();
+        zip.write_all(text.as_bytes()).unwrap();
+    }
+    zip.finish().unwrap();
+}
+
 /// Waits for `done`, giving the host's threads time to answer.
 #[track_caller]
 pub fn wait_for(
