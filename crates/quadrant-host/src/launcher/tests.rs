@@ -198,7 +198,7 @@ fn launcher(folders: &Folders, base: &str, events: Events, minecraft: Arc<Minecr
         folders.config.clone(),
         events,
         minecraft,
-        &[gate::FEATURE.to_string()],
+        &["launcher".to_string()],
     )
 }
 
