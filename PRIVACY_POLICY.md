@@ -103,12 +103,12 @@ Because your browser is sent to the provider, GitHub, Discord or Microsoft recei
 
 ### Connecting a Minecraft account
 
-We turn this on for one group of accounts after another, so the app may not offer it to you yet. Where it does, there is a "Minecraft account" card on its Account page. Until then the app never asks for access to a Minecraft account and contacts none of the services named here. A connection you made while it was offered stays until you disconnect it, which your account page can do as well.
+We turn this on for one group of accounts after another, so the app may not offer it to you yet. Where it does, there is a "Minecraft accounts" card on its Account page. Until then the app never asks for access to a Minecraft account and contacts none of the services named here. Connections you made while it was offered stay until you disconnect them, which your account page can do as well.
 
-Where it is offered, you can connect the Microsoft account you play Minecraft with to your Quadrant ID from the app. This is optional and separate from signing in to Quadrant ID with Microsoft: neither does the other. Once it is connected, every computer signed in to your Quadrant ID can start a Minecraft session without another Microsoft sign-in.
+Where it is offered, you can connect the Microsoft accounts you play Minecraft with to your Quadrant ID from the app, up to ten. What follows applies to each of them. This is optional and separate from signing in to Quadrant ID with Microsoft: neither does the other. Once one is connected, every computer signed in to your Quadrant ID can start a Minecraft session with it without another Microsoft sign-in.
 
 - **What we ask Microsoft for:** permission to sign in to Xbox Live as you and to keep that permission while you are away (the `XboxLive.signin` and `offline_access` permissions). Minecraft accounts use Xbox Live to sign in. We don't get your Microsoft password, and this permission doesn't cover your mail or files.
-- **What we store:** a saved sign-in (a Microsoft refresh token), encrypted; whether it has a password; your Minecraft name and ID (UUID), so we can show which account is connected; whether Microsoft still accepts the sign-in; and when it was connected and last changed.
+- **What we store:** a saved sign-in (a Microsoft refresh token), encrypted; whether it has a password; your Minecraft name and ID (UUID), so we can show which account is connected; whether it is the one to play with by default; whether Microsoft still accepts the sign-in; and when it was connected and last changed.
 - **What Quadrant can do with it:** without a password, our server can decrypt the saved sign-in and use it to renew it with Microsoft. It does so when one of your computers asks for a Minecraft session, and gives that computer a short-lived Microsoft access token. The encryption key is kept apart from the database, so a copy of the database alone is of no use to anyone. But we, or someone who took over our server, could use the saved sign-in.
 - **The optional Minecraft password:** it protects your saved Minecraft sign-in. The app encrypts the sign-in on your computer before we store it, and the password never leaves your computer. We can't read what we store then. There are limits:
   - Our server still handles the readable sign-in in memory when you connect the account and each time a computer renews it, because Microsoft only accepts it together with our app's secret. It doesn't store or log it. So this is not end-to-end encryption.
@@ -116,6 +116,7 @@ Where it is offered, you can connect the Microsoft account you play Minecraft wi
   - We can't recover a forgotten password. Connect the Minecraft account again instead.
 - **On your computer:** the Minecraft session is kept in memory only. With a password, the key that opens the saved sign-in is stored in your operating system's secure credential store, unless you choose to be asked every time. The password itself is never stored. The key is deleted when your sign-in to Quadrant ID ends or you disconnect the account.
 - **Who else is involved:** your browser signs in at Microsoft, which receives your IP address and browser details directly. The app then contacts Xbox Live and Minecraft's services (Mojang) from your own computer, as described in section 9. Our server contacts only Microsoft, to exchange and renew the sign-in, and sends it nothing else about you.
+- **Skins and capes:** the app can show what your player wears and, when you ask it to, change that at Minecraft: put on a skin or a cape, or take one off. This happens between your computer and Minecraft's services only. We don't receive, store or see your skins. Everybody who sees your player in Minecraft sees the change, as with any skin.
 - **Disconnecting:** you can disconnect the account in the app or on your account page at any time, which deletes the saved sign-in from our database. To also withdraw the permission at Microsoft, remove Quadrant from the apps with access to your Microsoft account.
 
 We send you a security notice when a Minecraft account is connected and when its Minecraft password is turned off.
@@ -223,7 +224,8 @@ To do its job, the app connects directly to services we do not operate. Each one
 - **CurseForge** (`curseforge.com`, `forgecdn.net`): the same, using file fingerprints.
 - **Prism Launcher metadata** (`meta.prismlauncher.org`): Minecraft and mod loader version information.
 - **GitHub:** downloading app updates. The app asks the Quadrant API whether an update is available, sending your current version, channel, platform and architecture, and then downloads the installer.
-- **Xbox Live and Minecraft's services** (`xboxlive.com`, `minecraftservices.com`, run by Microsoft and Mojang): only if you connected a Minecraft account, and only while the app offers it to you. To start a Minecraft session, the app sends Xbox Live a short-lived Microsoft access token, and Minecraft's services the Xbox Live token it gets for that. It then reads your Minecraft name and ID. They learn your IP address and that you signed in through Quadrant. The [Microsoft Privacy Statement](https://www.microsoft.com/privacy/privacystatement) covers them.
+- **Xbox Live and Minecraft's services** (`xboxlive.com`, `minecraftservices.com`, run by Microsoft and Mojang): only if you connected a Minecraft account, and only while the app offers it to you. To start a Minecraft session, the app sends Xbox Live a short-lived Microsoft access token, and Minecraft's services the Xbox Live token it gets for that. It then reads your Minecraft name and ID, and what your player wears. If you change your skin or cape, it sends Minecraft's services the picture of the skin and whether its arms are slim, or which of your capes to show. The app draws the picture anew first, so nothing else that was in your file is sent. They learn your IP address and that you signed in through Quadrant. The [Microsoft Privacy Statement](https://www.microsoft.com/privacy/privacystatement) covers them.
+- **Minecraft's pictures** (`textures.minecraft.net`, run by Mojang): only together with the above, to get the pictures of the skin and the capes that your player has.
 - **Where Minecraft and mod loaders come from:** only if the app has an Instances page, from which it can start Minecraft itself. We turn that on for one group of accounts after another. The app downloads the game and what it runs with straight from those who publish it, and asks them which versions there are when you open the Instances page's version lists or start an instance. They receive your IP address, which files you ask for, and that Quadrant asks for them. The app sends them nothing about you, your accounts or your mods.
   - **Mojang:** `piston-meta.mojang.com`, `piston-data.mojang.com`, `launchermeta.mojang.com`, `launcher.mojang.com`, `libraries.minecraft.net` and `resources.download.minecraft.net`, for the game, its libraries, its sounds and languages, and Java.
   - **Eclipse Adoptium:** `api.adoptium.net` and its releases on GitHub, for Java.
@@ -252,11 +254,16 @@ The app also creates and changes files in your Minecraft folder, which is how it
 
 While you are signed in, the app also keeps which features are turned on for your account. Signing out deletes that.
 
+If you connected Minecraft accounts, the app keeps this on your computer as well. We don't receive any of it.
+
+- The ID numbers that our server gave the connections, in the app's settings. They name nobody, and go when you sign out of Quadrant ID or disconnect the accounts.
+- Your skins, as pictures in the folder `skins` in the data folder: the ones you added, and what your players wore when the app looked. They stay until you delete them. A file next to them says how wide each skin's arms are and which cape it was worn with, and, until you sign out of Quadrant ID, which skin each player was last seen in. If Minecraft asked for a pause between changes, the file keeps the player's ID with it for a few minutes.
+
 If you use the app's Instances page, it keeps the following on your computer too. None of it is uploaded.
 
 - Your instances, each with its game folder and options, in the data folder. Your worlds are in there, and deleting an instance deletes them. Next to them are the game's files, mod loaders and Java, which all instances share.
 - What the game printed the last two times you played an instance, up to 8 MB each, as files in the instance's folder. The app takes the access token of your Minecraft session out first. The game writes your player name there, and possibly chat messages and server addresses. The files go when they are replaced or you delete the instance. The game keeps logs and crash reports of its own in its folder. If Java itself crashes, the app takes the access token out of Java's report before showing it to you.
-- Your Minecraft name and ID (UUID), in your operating system's secure credential store, so that you can play when you are offline. They are deleted when your sign-in to Quadrant ID ends or you disconnect the Minecraft account. While a game runs, the name is also in a file in the instance's folder.
+- The name and ID (UUID) of each Minecraft account you played with or checked on this computer, and when that was, in your operating system's secure credential store, so that you can play offline. They are deleted when your sign-in to Quadrant ID ends or you disconnect the Minecraft account. While a game runs, the name is also in a file in the instance's folder.
 
 ## 11. Websites
 
@@ -287,7 +294,7 @@ No system is perfectly secure. If you find a vulnerability, please report it as 
 - **Banned files:** the record described in section 5 is kept until the ban is lifted. The file itself is not kept.
 - **Reports:** the emails are kept for as long as we need them to handle the report and any dispute about it.
 - **Connected GitHub, Discord and Microsoft accounts:** kept until you disconnect them or delete your account.
-- **Connected Minecraft account:** its saved sign-in, name and ID are kept until you disconnect it or delete your account. Renewing or connecting again replaces the saved sign-in. An account that turns out not to have Minecraft is disconnected again straight away.
+- **Connected Minecraft accounts:** the saved sign-in, name and ID of each are kept until you disconnect it or delete your account. Renewing or connecting again replaces the saved sign-in. An account that turns out not to have Minecraft is disconnected again straight away.
 - **Unfinished Minecraft connections:** stop working after 10 minutes.
 - **Unfinished GitHub, Discord or Microsoft sign-ins:** held in server memory only and never written to our database. They stop working after 10 to 15 minutes and are cleared from memory when the next such sign-in starts or the server restarts. This includes the provider details of an account you have not finished creating. Wrong two-factor codes entered during a provider sign-in are counted in memory per account for 15 minutes.
 - **App authorization codes:** deleted after 10 minutes.

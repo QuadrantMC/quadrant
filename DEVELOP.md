@@ -133,7 +133,7 @@ To try it from a build, put both files under a scratch folder's `krunner/dbusplu
 
 ## Rollouts
 
-A release can contain a feature that only some accounts see. The first is `launcher`: the Instances page, Play, the Minecraft account, their settings and `quadrantmc`'s `minecraft` and `instance`. Who has it is set on Quadrant ID's admin page, through groups, and the account that the API answers with names it in `features`. Names that a build doesn't know are ignored. This decides what Quadrant shows and is no security barrier: anybody can build Quadrant with it shown.
+A release can contain a feature that only some accounts see. The first is `launcher`: the Instances page, Play, the Minecraft accounts, their settings and `quadrantmc`'s `minecraft` and `instance`. Who has it is set on Quadrant ID's admin page, through groups, and the account that the API answers with names it in `features`. Names that a build doesn't know are ignored. This decides what Quadrant shows and is no security barrier: anybody can build Quadrant with it shown.
 
 `crates/quadrant-host/src/launcher/gate.rs` decides whether the launcher is shown, for the app (`src/launcher.rs`), `quadrantmc` and the host itself:
 
@@ -156,25 +156,40 @@ With it shown, the app asks Quadrant ID for the scope `minecraft:access`, and th
 3. Deploy the website, whose admin pages offer the scope and the rollouts only from then on.
 4. As an administrator, add `minecraft:access` to the allowed scopes of the Quadrant client. An account that gets the launcher before this step stays signed in, but the sign-in that connecting Minecraft needs is refused.
 
-Whoever was signed in when they got it has a token without the scope, and so has everyone after their first sign-in, since Quadrant only learns from it that they have the launcher. Everything else works for them, and the Minecraft card asks them to sign in once more (`MinecraftError::SignInAgain`).
+Whoever was signed in when they got it has a token without the scope, and so has everyone after their first sign-in, since Quadrant only learns from it that they have the launcher. Everything else works for them, and the card of the Minecraft accounts asks them to sign in once more (`MinecraftError::SignInAgain`).
 
-## Minecraft account
+## Minecraft accounts
 
-Only while the launcher is shown (see "Rollouts"). Signed in to Quadrant ID, the Account page has a "Minecraft account" card (`src/pages/account/minecraft.rs`). It isn't there while signed out, or when the server has Minecraft accounts turned off or is from before them. While they are off, a connection that exists is still shown and can be disconnected, and nothing else. Someone whose sign-in is from before they had the launcher is asked to sign in again instead, unless it is off.
+Only while the launcher is shown (see "Rollouts"). Signed in to Quadrant ID, the Account page has a "Minecraft accounts" card (`src/pages/account/minecraft.rs`). It isn't there while signed out, or when the server has Minecraft accounts turned off or is from before them. While they are off, connections that exist are still shown and can be disconnected, and nothing else. Someone whose sign-in is from before they had the launcher is asked to sign in again instead, unless it is off.
 
-Connect opens Microsoft's sign-in in the browser and waits for it for up to five minutes. Cancel, signing out or another Quadrant ID ends the wait; a Quadrant ID that can't be reached for a moment doesn't. The dialog before it offers a Minecraft password, off unless chosen, and then also "Ask for the password every time on this computer", which takes effect once the connection is made. A password under 8 characters gets a note and is accepted.
+Connect opens Microsoft's sign-in in the browser and waits for it for up to five minutes. Cancel, signing out or another Quadrant ID ends the wait; a Quadrant ID that can't be reached for a moment doesn't. The dialog before it offers a Minecraft password, off unless chosen, and then also "Ask for the password every time on this computer", which takes effect once the connection is made and counts for every account. A password under 8 characters gets a note and is accepted.
 
-Once connected, the card shows the player's name and whether a password protects the saved sign-in. From there:
+Each connected account has a row with the player's head and name and whether a password protects the saved sign-in. The round button before it makes it the default one, which plays wherever no other one is chosen. What it needs is a button in the row, and the rest is in its menu:
 
-- Check renews the sign-in with Microsoft and Minecraft, even while a session is good. Where the password is asked for every time, it takes the password. It is called "Try again" while the player's name is unknown.
+- Check renews the sign-in with Microsoft and Minecraft, even while a session is good. Where the password is asked for every time, it takes the password. It is the row's "Try again" while the player's name is unknown.
 - A computer that doesn't have the key yet offers Unlock, and so does one whose key is from before another computer changed the password. The dialog stays open after a wrong password or a lost connection.
-- "Add a password" and "Connect again" both go through Microsoft again. Connecting again is also the way out of a forgotten password, and says so when the new connection would lose the password it had.
+- "Add a password" and "Connect again" both go through Microsoft again, for the same connection. Connecting again is also the way out of a forgotten password, and says so when the new connection would lose the password it had. With a password, the sign-in has to be to the same Minecraft account. Without one the API stores it before Quadrant learns whose it is, so another account takes the place of the old one.
 - Changing the password and turning it off take the current one, whether or not this computer is unlocked.
 - Disconnect asks first, because it is for all computers.
 
-A failure is told in a snackbar. One that needs something from the user, such as making an Xbox profile, also stays on the card until something works or another computer changes the connection. When Microsoft no longer accepts the sign-in, only connecting again and disconnecting are left. Only a renewal finds that out: a check, unlocking, or a new session. The server remembers it for the other computers, except for a connection with a password, where it can't know.
+A failure is told in a snackbar. One that needs something from the user, such as making an Xbox profile, also stays in the row until something works or another computer changes the connection. When Microsoft no longer accepts the sign-in, only connecting again and disconnecting are left. Only a renewal finds that out: a check, unlocking, or a new session. The server remembers it for the other computers, except for a connection with a password, where it can't know.
 
-What the server and the app each keep is in quadrant-core's `account::minecraft` and quadrant-host's `minecraft`. The scene `account` takes the pictures of the card, with made-up accounts.
+What the server and the app each keep is in quadrant-core's `account::minecraft` and quadrant-host's `minecraft`. The scene `account` takes the pictures of the card and of the skins, with made-up accounts.
+
+### Who plays
+
+`PlayOptions::player` says which account a start is for, by the Minecraft UUID. Without one it is the instance's own (`account` in its `instance.json`), and without that the default one. An account that was chosen in either way and isn't connected any more is `MinecraftError::AccountGone`: Quadrant asks, and never plays as somebody else instead.
+
+A session at Minecraft proves that the player owns the game. Quadrant keeps the name, the UUID and the time of the last one in the keyring, and plays offline as that player when the network is gone, or when the user asks for it (`PlayAs::offline`). Without such a proof on this computer, offline is refused (`NeverOnline`). Asked for with a proof older than 30 days, it gets a new one first. Where Minecraft or Quadrant ID can't be reached, the old one still counts.
+
+### Skins
+
+"Skins" in a row opens a page (`src/pages/account/minecraft/skins.rs`) with the skins of this computer, which all accounts share, and the capes of that player. The library is the folder `skins` in the data folder: a PNG per skin with the skin's name, and `skins.json` with the width of the arms, the cape it was last worn with, and what each player was last seen in. A PNG that somebody puts there is a skin of the library too. Everything works without a network except seeing what is worn and changing it.
+
+- A picture is checked before it is kept or sent: at most 1 MB, a PNG of 64 × 64 or 64 × 32 pixels. What is sent is encoded anew from its pixels.
+- What a player wears is in the library before anything is changed. If it can't be saved there, nothing is changed.
+- One look is changed at a time, over all of the user's Quadrants. A change isn't sent again by itself, whatever it failed with. After Minecraft's answer 429 none is sent for that player for five minutes, also after a restart.
+- Pictures come only from `textures.minecraft.net`, without following redirects.
 
 ## Launch at login
 
