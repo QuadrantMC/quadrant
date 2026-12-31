@@ -2,6 +2,16 @@ use gpui::{AnyView, App, AppContext as _, Entity, SharedString, Window};
 
 mod account;
 mod current_modpack;
+#[cfg(feature = "launcher")]
+#[cfg_attr(
+    not(any(test, feature = "screenshot")),
+    expect(
+        dead_code,
+        unused_imports,
+        reason = "the page of a game doesn't have them yet"
+    )
+)]
+pub mod entry_tabs;
 mod install_location;
 mod installed_content;
 #[cfg(feature = "launcher")]
