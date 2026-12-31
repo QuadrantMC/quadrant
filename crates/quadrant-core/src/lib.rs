@@ -35,6 +35,7 @@
 //! - [`game_dir`]: a folder Minecraft runs from and the link that applies a modpack
 //! - [`prism`]: Prism Launcher instance discovery and modpack application
 //! - [`content`]: installed resource packs and shader packs per game directory
+//! - `placing`: putting a file somewhere without losing one that is there
 //! - [`providers`]: what Modrinth and CurseForge know about mods and jars
 //! - [`search`]: which providers a search asks and how their results are ordered
 //! - [`rss`]: Quadrant news feed fetching
@@ -44,6 +45,8 @@
 //! - [`twins`]: a mod that both providers have, and which one the user prefers
 //! - [`install_defaults`]: the modpack, game version and loader a mod is installed for
 //! - [`modpacks`]: listing, applying, editing and exporting the local modpacks
+//! - [`pack_file`]: modpacks as one file, from Modrinth, CurseForge or Quadrant
+//! - [`missing_files`]: what an imported modpack needs and only the player can get
 //! - [`install`]: installing a mod, a resource or shader pack, or a whole modpack
 //! - [`unknown_mods`]: the jars in a modpack that its manifest doesn't name
 //! - [`account`]: account, sync, share, mod uploads, and settings-sync logic
@@ -133,10 +136,13 @@ mod jar;
 #[cfg(feature = "launcher")]
 pub mod launcher;
 pub mod links;
+pub mod missing_files;
 pub mod models;
 pub mod modpacks;
 pub mod on_off;
 pub mod pack_dir;
+pub mod pack_file;
+mod placing;
 pub mod ports;
 pub mod prism;
 pub mod providers;

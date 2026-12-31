@@ -23,6 +23,15 @@ const MANIFEST: &str = "modConfigV2.json";
 const LEGACY_MANIFEST: &str = "modConfig.json";
 pub(crate) const SYNC_INFO: &str = "quadrantSync.json";
 
+/// Whether `name` is of a file that only Quadrant writes in a pack's folder, or
+/// of a hidden one, so none that an archive may bring.
+pub(crate) fn is_own_file(name: &str) -> bool {
+    name.starts_with('.')
+        || [MANIFEST, LEGACY_MANIFEST, SYNC_INFO]
+            .iter()
+            .any(|own| own.eq_ignore_ascii_case(name))
+}
+
 /// Held for every change to a pack, so that no change starts from a state
 /// another one has since replaced: the process-wide mutex, then an advisory
 /// lock on `<mcFolder>/modpacks/.modpacks.lock` that the other apps sharing

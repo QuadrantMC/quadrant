@@ -4,6 +4,7 @@
 
 mod bindings;
 mod folders;
+mod prepared;
 
 use std::{
     io::ErrorKind,
@@ -26,6 +27,7 @@ use crate::{
     pack_dir::{PackDir, lock_packs},
 };
 use folders::{Leftover, copy_folder};
+pub use prepared::PreparedInstance;
 
 const FILE: &str = "instance.json";
 const RUN: &str = "run";
@@ -86,6 +88,25 @@ pub struct Instance {
 }
 
 impl Instance {
+    /// One that has no folder yet.
+    fn of(new: NewInstance) -> Result<Self> {
+        let instance = Self {
+            format: FORMAT,
+            id: String::new(),
+            name: new.name.trim().to_string(),
+            minecraft_version: new.minecraft_version,
+            loader: new.loader,
+            bound_modpacks: Vec::new(),
+            options: new.options,
+            created: Utc::now(),
+            last_played: None,
+            seconds_played: 0,
+            others: Map::new(),
+        };
+        instance.check()?;
+        Ok(instance)
+    }
+
     pub fn id(&self) -> &str {
         &self.id
     }
@@ -244,20 +265,8 @@ impl Instances {
 
     pub fn create(&self, new: NewInstance) -> Result<Instance> {
         let _lock = self.lock()?;
-        let instance = Instance {
-            format: FORMAT,
-            id: self.free_id(&new.name)?,
-            name: new.name.trim().to_string(),
-            minecraft_version: new.minecraft_version,
-            loader: new.loader,
-            bound_modpacks: Vec::new(),
-            options: new.options,
-            created: Utc::now(),
-            last_played: None,
-            seconds_played: 0,
-            others: Map::new(),
-        };
-        instance.check()?;
+        let mut instance = Instance::of(new)?;
+        instance.id = self.free_id(&instance.name)?;
         let folder = self.folder.join(&instance.id);
         std::fs::create_dir_all(GameDir::instance(&folder).root())?;
         self.write(&instance)?;

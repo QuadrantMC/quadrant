@@ -173,7 +173,7 @@ pub async fn install(
 /// records it with the SHA-512 of the bytes written. Another entry that names
 /// the same file goes too: its file is gone, and a pack that lists one twice
 /// can't be installed.
-fn put_in_pack(
+pub(crate) fn put_in_pack(
     pack: &PackDir,
     file: &Path,
     file_name: &str,

@@ -8,6 +8,7 @@ use crate::{
     events::{HostEvent, Progress},
     fs::hash_file,
     install::count_installed,
+    missing_files,
     models::{CloudLink, InstalledMod, InstalledModpack, ModSource, SyncInfo},
     modpacks::enrich::enrich_unnamed_mods,
     pack_dir::{PackDir, validate_modpack_name, validate_new_modpack_name},
@@ -24,7 +25,10 @@ use std::{
 };
 
 mod folders;
+mod import;
 mod same_file;
+
+pub use import::{ImportedPack, PackImport, fetch_pack, free_pack_name, import_modpack};
 
 use folders::{FileSwap, NewPackFolder, StagingDir};
 use same_file::keep_one_per_file;
@@ -280,6 +284,10 @@ async fn install_files(
     }
     for old_name in obsolete_files {
         files.remove(old_name.as_ref())?;
+    }
+    if source.is_none() {
+        // What another pack misses.
+        files.remove(missing_files::FILE.as_ref())?;
     }
 
     // The link goes just before the manifest it belongs to, and stays with one
