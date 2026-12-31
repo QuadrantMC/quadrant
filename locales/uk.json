@@ -95,7 +95,7 @@
   "resourcepack": "Набір ресурсів з {{source}}",
   "datapack": "Набір даних з {{source}}",
   "shaderpack": "Шейдери з {{source}}",
-  "currentVersion": "Встановлена весрія - {{version}}, працює на {{runtimeName}} {{runtimeVersion}}",
+  "currentVersion": "Встановлена версія - {{version}}, працює на {{runtimeName}} {{runtimeVersion}}",
   "openInTheWeb": "Відкрити в інтернеті",
   "overrideMinecraftFolder": "Змінити .minecraft",
   "resetMinecraftFolder": "Відновити .minecraft",
