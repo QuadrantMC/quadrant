@@ -22,8 +22,8 @@ use crate::{
     on_off::{DiskFile, find_file},
     ports::{EventSink, SettingsStore},
     providers::{
-        FileTarget, IdentifiedMod, Provider, Release, ReleaseType, UnknownJar, identify_jars,
-        release::pick_newer,
+        FileTarget, IdentifiedMod, ProjectFile, Provider, Release, ReleaseType, UnknownJar,
+        identify_jars, release::pick_newer,
     },
     rules::{Rules, RulesFile},
     settings,
@@ -52,6 +52,8 @@ pub struct LooseProject {
 pub struct LooseUpdate {
     pub file_id: String,
     pub name: String,
+    /// What its author numbers it, or its name when there is no number.
+    pub version: String,
     pub file_name: String,
     pub release_type: ReleaseType,
     pub published: DateTime<Utc>,
@@ -74,6 +76,9 @@ pub struct LooseFile {
     pub(crate) sha512: String,
     /// `None` if no provider has exactly this file.
     pub project: Option<LooseProject>,
+    /// What the installed file is among those of the project.
+    pub file_id: Option<String>,
+    pub version: Option<String>,
     pub rules: Rules,
     /// Always `None` for a locked one.
     pub update: Option<LooseUpdate>,
@@ -134,6 +139,8 @@ pub async fn look_up(
                     file_name,
                     sha512: String::new(),
                     project: None,
+                    file_id: None,
+                    version: None,
                     rules: Rules::default(),
                     update: None,
                 };
@@ -155,6 +162,11 @@ pub async fn look_up(
                     url: String::new(),
                 })),
                 file_name,
+                file_id: entry
+                    .source
+                    .site()
+                    .and_then(|provider| provider.file_id_in(&entry.download_url)),
+                version: found.version.clone(),
                 sha512: entry.sha512.clone().unwrap_or_default(),
                 rules,
                 update: update.unwrap_or_else(|error| {
@@ -184,7 +196,31 @@ pub(crate) fn set_rules(folder: &Path, source: &ModSource, id: &str, rules: Rule
     file.write(folder)
 }
 
+impl From<ProjectFile> for LooseUpdate {
+    fn from(file: ProjectFile) -> Self {
+        Self {
+            file_id: file.id,
+            name: file.name,
+            version: file.version,
+            file_name: file.file_name,
+            release_type: file.release_type,
+            published: file.published,
+            size: file.size,
+            distributable: file.distributable,
+        }
+    }
+}
+
 impl LooseFile {
+    /// The same file with this one of its project's as what replaces it, which
+    /// can also be an older one.
+    pub fn changed_to(&self, chosen: ProjectFile) -> Self {
+        Self {
+            update: Some(chosen.into()),
+            ..self.clone()
+        }
+    }
+
     /// Downloads what [`look_up`] found and returns its name and where it is.
     pub(crate) async fn download_update(
         &self,
@@ -242,15 +278,7 @@ async fn find_update(
     };
     let releases = provider.releases_for(&entry.id, &target).await?;
     let newer = pick_newer(releases, &target, installed);
-    Ok(newer.map(|Release { listed, .. }| LooseUpdate {
-        file_id: listed.id,
-        name: listed.name,
-        file_name: listed.file_name,
-        release_type: listed.release_type,
-        published: listed.published,
-        size: listed.size,
-        distributable: listed.distributable,
-    }))
+    Ok(newer.map(|Release { listed, .. }| listed.into()))
 }
 
 /// Downloads one of a project's files and returns its name and where it is.
@@ -325,9 +353,10 @@ pub(crate) mod tests {
         let sha1 = Hashes::of(old).sha1;
         let old = json!({
             "id": "old", "project_id": project, "date_published": "2026-01-02T00:00:00Z",
+            "name": "Faithful 1", "version_number": "1",
             "files": [{
                 "hashes": { "sha1": sha1, "sha512": Hashes::of(old).sha512 },
-                "url": "https://cdn.modrinth.com/data/x/Old.zip",
+                "url": "https://cdn.modrinth.com/data/x/versions/old/Old.zip",
                 "filename": "Old.zip", "primary": true, "size": 3
             }]
         });
@@ -402,7 +431,11 @@ pub(crate) mod tests {
         assert_eq!(found.files.len(), 4);
         let faithful = &found.files[0];
         assert_eq!(faithful.project.as_ref().unwrap().name, "Faithful");
-        assert_eq!(faithful.update.as_ref().unwrap().file_id, "new");
+        assert_eq!(faithful.version.as_deref(), Some("1"));
+        assert_eq!(faithful.file_id.as_deref(), Some("old"));
+        let update = faithful.update.as_ref().unwrap();
+        // Without a number it goes by its name.
+        assert_eq!((&update.file_id[..], &update.version[..]), ("new", "new"));
         assert!(found.files[1..].iter().all(|file| file.project.is_none()));
 
         let rule = |locked, prereleases| Rules {

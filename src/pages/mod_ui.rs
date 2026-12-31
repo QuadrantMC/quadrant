@@ -578,6 +578,7 @@ pub mod tests {
         ProjectFile {
             id: id.into(),
             name: format!("File {id}"),
+            version: id.into(),
             file_name: format!("{id}.jar"),
             minecraft_versions: Vec::new(),
             loaders: Vec::new(),

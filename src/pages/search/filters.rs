@@ -628,6 +628,8 @@ pub mod tests {
             kind: ContentLocationKind::Minecraft,
             name: id.into(),
             path: String::new(),
+            minecraft_version: None,
+            mod_loader: None,
             sections: Vec::new(),
         });
         let (automatic, location) = (Some("Automatic".into()), location.map(str::to_string));

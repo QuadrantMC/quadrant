@@ -116,6 +116,7 @@ mod tests {
     use super::*;
     use crate::{
         loose::tests::{modrinth_with, version},
+        providers::Provider,
         test_support::{CollectingEvents, MemorySettings, ProviderServer, set_cache_dir},
     };
     use httpmock::Method::GET;
@@ -156,6 +157,13 @@ mod tests {
             let names = vec!["Old.zip".to_string()];
             let found = check_content_updates(&dir, kind, names, Some("1.21.1"), &settings);
             let found = &found.await.unwrap().files[0];
+            // Whoever picks a file themselves gets it the same way.
+            let chosen = Provider::Modrinth.release("P", "new").await.unwrap().listed;
+            let not_offered = LooseFile {
+                update: None,
+                ..found.clone()
+            };
+            assert_eq!(&not_offered.changed_to(chosen), found);
             let name = update_content_file(&dir, kind, found, &settings, &events);
             assert_eq!(name.await.unwrap(), "New pack (2).zip");
             assert!(!packs.join(before).exists());

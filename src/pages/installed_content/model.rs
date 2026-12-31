@@ -574,6 +574,8 @@ mod tests {
             },
             name: id.into(),
             path: format!("/{id}"),
+            minecraft_version: None,
+            mod_loader: None,
             sections: vec![
                 ContentSection {
                     mod_type: ModType::ResourcePack,
