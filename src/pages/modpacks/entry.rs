@@ -492,7 +492,10 @@ fn render_mods_note(info: &InstanceInfo, cx: &mut Context<EntryPage>) -> Option<
             };
             mismatch::ask_about(&info, then, window, cx);
         });
-    Some(widgets::note_with(text, Some(button)).debug_selector(move || name.into()))
+    Some(
+        widgets::note_with(widgets::note_of_names(text), Some(button))
+            .debug_selector(move || name.into()),
+    )
 }
 
 impl ModpacksPage {

@@ -6,13 +6,17 @@
 //! a list couldn't be read at all, [`failed_state`] stands in its place.
 
 use gpui::{
-    AbsoluteLength, Div, FontWeight, HighlightStyle, IntoElement, ParentElement as _, SharedString,
-    Styled as _, StyledText, div, rems,
+    AbsoluteLength, App, Div, FontWeight, HighlightStyle, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, Styled as _, StyledText, div, rems,
 };
 use gpui_component::{Icon, h_flex, v_flex};
 
-use super::empty_state;
-use crate::{assets::MdIcon, theme};
+use super::{Button, empty_state, small_pill_button};
+use crate::{
+    assets::MdIcon,
+    i18n::t,
+    theme::{self, Tone},
+};
 
 /// A line about what is right above it. What follows its first sentence, often
 /// what to do, stands back.
@@ -20,7 +24,16 @@ pub fn note(text: impl Into<SharedString>) -> Div {
     let text = text.into();
     let rest = first_sentence(&text)..text.len();
     let muted = HighlightStyle::color(theme::palette().text_muted.into());
-    let text = StyledText::new(text).with_highlights([(rest, muted)]);
+    line(StyledText::new(text).with_highlights([(rest, muted)]))
+}
+
+/// A [`note`] with names in it that may look like the end of a sentence, as
+/// "Vol. 2" does. None of it stands back.
+pub fn note_of_names(text: impl Into<SharedString>) -> Div {
+    line(StyledText::new(text.into()))
+}
+
+fn line(text: StyledText) -> Div {
     h_flex()
         .w_full()
         .min_w_0()
@@ -40,16 +53,16 @@ pub fn note(text: impl Into<SharedString>) -> Div {
         .child(div().flex_1().min_w_0().child(text))
 }
 
-/// A [`note`] with the button that helps at its end. The button moves below it
+/// `note` with the button that helps at its end. The button moves below it
 /// where both don't fit.
-pub fn note_with(text: impl Into<SharedString>, button: Option<impl IntoElement>) -> Div {
+pub fn note_with(note: Div, button: Option<impl IntoElement>) -> Div {
     h_flex()
         .w_full()
         .flex_wrap()
         .items_center()
         .gap_x_4()
         .gap_y_2()
-        .child(note(text).flex_1().flex_basis(rems(14.)))
+        .child(note.flex_1().flex_basis(rems(14.)))
         .children(button)
 }
 
@@ -73,12 +86,38 @@ impl Inside {
     }
 }
 
-/// The band that `notes` stand on, if there are some. The caller gives it the
-/// sides and corners of what it joins; mostly that is [`strip_below`]'s work.
-pub fn strip(notes: impl IntoIterator<Item = Div>) -> Option<Div> {
+/// The corners that a strip shares with the box it is joined to.
+#[derive(Clone, Copy, Debug)]
+pub enum Joins {
+    Top(AbsoluteLength),
+    Bottom(AbsoluteLength),
+    Neither,
+}
+
+/// The band that `notes` stand on, if there are some. The caller lets it reach
+/// the sides of what it joins; mostly that is [`strip_below`]'s work.
+pub fn strip(notes: impl IntoIterator<Item = Div>, joins: Joins) -> Option<Div> {
     let mut notes = notes.into_iter().peekable();
     notes.peek()?;
-    let band = v_flex().py_3().gap_2p5().bg(theme::strip()).children(notes);
+    // A corner is drawn no rounder than half the height of its box, and one line
+    // is lower than that. So the fill is as high as its corners need, and the
+    // band cuts off what is too much.
+    let fill = div().absolute().left_0().right_0().h_full();
+    let fill = fill.bg(theme::strip());
+    let height = |corners: AbsoluteLength| corners.to_pixels(theme::rem()) * 2.;
+    let fill = match joins {
+        Joins::Top(corners) => fill.top_0().min_h(height(corners)).rounded_t(corners),
+        Joins::Bottom(corners) => fill.bottom_0().min_h(height(corners)).rounded_b(corners),
+        Joins::Neither => fill.top_0(),
+    };
+    let band = v_flex()
+        .relative()
+        .flex_none()
+        .overflow_hidden()
+        .py_3()
+        .gap_2p5()
+        .child(fill)
+        .children(notes);
     Some(band)
 }
 
@@ -87,15 +126,28 @@ pub fn strip(notes: impl IntoIterator<Item = Div>) -> Option<Div> {
 pub fn strip_below(
     notes: impl IntoIterator<Item = Div>,
     inside: Inside,
-    corners: impl Into<AbsoluteLength> + Clone,
+    corners: impl Into<AbsoluteLength>,
 ) -> Option<Div> {
-    let strip = strip(notes)?
+    let strip = strip(notes, Joins::Bottom(corners.into()))?
         .ml(rems(-inside.left))
         .mr(rems(-inside.right))
         .mb(rems(-inside.bottom))
         .pl(rems(inside.left))
-        .pr(rems(inside.right))
-        .rounded_b(corners);
+        .pr(rems(inside.right));
+    Some(strip)
+}
+
+/// `notes` across the top of the box they are the first child of, which has
+/// `padding` in rems, and `corners`.
+pub fn strip_above(
+    notes: impl IntoIterator<Item = Div>,
+    padding: f32,
+    corners: impl Into<AbsoluteLength>,
+) -> Option<Div> {
+    let strip = strip(notes, Joins::Top(corners.into()))?
+        .mx(rems(-padding))
+        .mt(rems(-padding))
+        .px(rems(padding));
     Some(strip)
 }
 
@@ -109,6 +161,12 @@ pub fn failed_state(error: &str) -> Div {
         title.into(),
         hint.trim().to_string().into(),
     )
+}
+
+/// The button of a [`failed_state`].
+pub fn try_again(id: &'static str, cx: &App) -> Button {
+    let icon = Some(MdIcon::Refresh);
+    small_pill_button(id, Tone::Control, t("tryAgain"), icon, cx).debug_selector(move || id.into())
 }
 
 /// Where the first sentence of `text` ends, with the space after it.
@@ -135,7 +193,7 @@ mod tests {
 
     #[test]
     fn nothing_to_say_draws_no_strip() {
-        assert!(strip([]).is_none());
-        assert!(strip([note("It failed.")]).is_some());
+        assert!(strip([], Joins::Neither).is_none());
+        assert!(strip([note("It failed.")], Joins::Neither).is_some());
     }
 }

@@ -70,7 +70,9 @@ pub fn ask(
     let body = move |_: &mut Window, cx: &mut App| {
         let keep = keep.clone();
         let label = t("modpackKeepGame");
+        // Enter takes the button at the bottom.
         let button = widgets::dialog_button("keep-game", Tone::Control, label, cx)
+            .tab_index(1)
             .debug_selector(|| "keep-game".into())
             .on_click(move |_, window, cx| {
                 window.close_dialog(cx);

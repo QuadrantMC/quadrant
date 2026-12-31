@@ -100,7 +100,8 @@ pub fn no_player(nobody: &NoPlayer, id: String, window: &mut Window, cx: &mut Ap
     let body = move |_: &mut Window, cx: &mut App| {
         let default = is_gone.then(|| {
             let (label, id) = (t("playDefaultAccount"), id.clone());
-            let default = widgets::pill_button("play-default", Tone::Control, label, None, cx)
+            let default = widgets::dialog_button("play-default", Tone::Control, label, cx)
+                .tab_index(1)
                 .debug_selector(|| "play-default".into())
                 .on_click(move |_, window, cx| {
                     window.close_dialog(cx);
@@ -109,7 +110,9 @@ pub fn no_player(nobody: &NoPlayer, id: String, window: &mut Window, cx: &mut Ap
             h_flex().child(default)
         });
         let id = id.clone();
-        let demo = widgets::pill_button("play-demo", Tone::Control, t("playDemo"), None, cx)
+        // Enter takes the button at the bottom.
+        let demo = widgets::dialog_button("play-demo", Tone::Control, t("playDemo"), cx)
+            .tab_index(1)
             .debug_selector(|| "play-demo".into())
             .on_click(move |_, window, cx| {
                 window.close_dialog(cx);

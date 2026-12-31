@@ -634,10 +634,13 @@ pub fn card<E: Styled>(element: E) -> E {
 }
 
 /// The band across the edge of a box that says what is wrong with it: a step
-/// from the box's own color, whichever that is.
+/// from the box's own color towards the text, whichever that is.
 pub fn strip() -> Rgba {
-    let control = palette().control;
-    control.alpha(control.a * 0.5)
+    strip_of(palette())
+}
+
+pub fn strip_of(palette: &Palette) -> Rgba {
+    palette.text.alpha(0.06)
 }
 
 /// Fills a text field or a picker and draws the theme's line inside it.

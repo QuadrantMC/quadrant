@@ -12,6 +12,7 @@ use crate::{assets::MdIcon, theme};
 /// adds the buttons that do it.
 pub fn empty_state(icon: MdIcon, title: SharedString, hint: SharedString) -> Div {
     v_flex()
+        .min_w_0()
         .py(rems(4.375))
         .px_5()
         .items_center()
@@ -26,6 +27,7 @@ pub fn empty_state(icon: MdIcon, title: SharedString, hint: SharedString) -> Div
         .child(
             div()
                 .mt_4()
+                .max_w(rems(36.))
                 .text_size(px(17.))
                 .font_weight(FontWeight::EXTRA_BOLD)
                 .text_color(theme::palette().text_muted)

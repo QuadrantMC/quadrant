@@ -207,13 +207,15 @@ impl Ask {
                 .child(confirm_button);
             // A long list of files must not push the buttons out of a small window.
             let room = window.viewport_size().height * 0.4;
-            let notes = widgets::strip((self.notes)(cx)).map(|notes| {
-                let notes = div()
+            let notes = (self.notes)(cx);
+            let notes = (!notes.is_empty()).then(|| {
+                let notes = v_flex()
                     .id("dialog-notes")
                     .debug_selector(|| "dialog-notes".into())
                     .max_h(room)
                     .overflow_y_scroll()
-                    .child(notes.py_0().bg(gpui::transparent_black()));
+                    .gap_2p5()
+                    .children(notes);
                 v_flex()
                     .mx(rems(-PADDING))
                     .mb(rems(-PADDING))

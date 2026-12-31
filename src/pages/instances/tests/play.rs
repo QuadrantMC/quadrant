@@ -120,7 +120,8 @@ fn a_modpack_that_moved_on_asks_before_it_is_played(cx: &mut TestAppContext) {
     assert_eq!(app.instance(&id).minecraft_version, "1.21.1");
     app.click("play-pack-0");
     app.wait_shown("keep-game");
-    app.click("confirm");
+    // Enter gives the modpack its own game, though "Keep" stands above that.
+    app.press("enter");
     app.wait_shown("play-demo");
     assert_eq!(app.instance(&id).minecraft_version, "1.20.1");
     let info = app.host().launcher().get(&id).unwrap();

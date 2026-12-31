@@ -781,13 +781,15 @@ fn a_damaged_pack_says_so_wherever_it_is_shown(cx: &mut gpui::TestAppContext) {
     for (is_applied, card) in [(false, "pack-0"), (true, "applied-pack")] {
         let damaged = LocalModpack {
             is_applied,
-            manifest_error: Some("expected value".into()),
+            manifest_error: Some("expected value and more ".repeat(20)),
             ..(*local("Pack", None)).clone()
         };
         show_local(vec![damaged], &mut cx);
         let card = cx.debug_bounds(card).unwrap();
         let note = cx.debug_bounds("pack-unreadable").unwrap();
-        assert!(card.contains(&note.center()), "{note:?} in {card:?}");
+        assert!(card.contains(&note.bottom_right()), "{note:?} in {card:?}");
+        let window = cx.update(|window, _| window.viewport_size());
+        assert!(card.right() < window.width, "the words wrap");
     }
 }
 

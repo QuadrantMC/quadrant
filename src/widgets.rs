@@ -31,7 +31,10 @@ pub use button::{
 };
 pub use empty::empty_state;
 pub use heading::heading;
-pub use notice::{Inside, failed_state, note, note_with, strip, strip_below};
+pub use notice::{
+    Inside, Joins, failed_state, note, note_of_names, note_with, strip, strip_above, strip_below,
+    try_again,
+};
 pub use panel::{fold_arrow, panel};
 pub use picker::{Choice, Picker};
 pub use progress::{circular_progress, progress_bar, spinner};

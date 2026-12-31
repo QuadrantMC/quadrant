@@ -798,7 +798,10 @@ impl Render for UnknownModUploads {
         let listing = match &self.listing {
             Loadable::Ready(listing) => listing,
             Loadable::Failed(error) => {
+                let retry = widgets::try_again("retry-uploads", cx).mt_4();
+                let retry = retry.on_click(cx.listener(|this, _, _, cx| this.refresh(cx)));
                 return widgets::failed_state(error)
+                    .child(retry)
                     .my_2()
                     .rounded(theme::radius_card())
                     .bg(p.surface)
@@ -843,6 +846,15 @@ impl Render for UnknownModUploads {
             .gap_3()
             .rounded(theme::radius_card())
             .bg(p.surface)
+            // Over the files, of which there may be many.
+            .children(widgets::strip_above(
+                refresh_failed
+                    .into_iter()
+                    .chain(check_failed)
+                    .map(widgets::note),
+                1.,
+                theme::radius_card(),
+            ))
             .child(
                 h_flex()
                     .items_start()
@@ -887,14 +899,6 @@ impl Render for UnknownModUploads {
                 this.child(div().text_center().child(t("uploadNoUnknownMods")))
             })
             .child(v_flex().gap_2().children(files))
-            .children(widgets::strip_below(
-                refresh_failed
-                    .into_iter()
-                    .chain(check_failed)
-                    .map(widgets::note),
-                Inside::all(1.),
-                theme::radius_card(),
-            ))
             .into_any_element()
     }
 }

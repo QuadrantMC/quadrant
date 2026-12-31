@@ -1022,6 +1022,26 @@ mod tests {
                 check(&format!("muted on {place}"), p.text_muted, back, 4.5);
                 check(&format!("subtle on {place}"), p.text_subtle, back, 3.);
             }
+            for (place, box_fill) in [
+                ("panel", p.surface),
+                ("card", on(p.surface, theme.look.palette.card)),
+            ] {
+                let strip = on(box_fill, theme::strip_of(&theme.look.palette));
+                check(&format!("text on a {place}'s strip"), p.text, strip, 7.);
+                check(
+                    &format!("muted on a {place}'s strip"),
+                    p.text_muted,
+                    strip,
+                    4.5,
+                );
+                check(
+                    &format!("icon on a {place}'s strip"),
+                    p.warning_text,
+                    strip,
+                    3.,
+                );
+                check(&format!("{place}'s strip"), strip, box_fill, 1.1);
+            }
             for (what, label, fill) in [
                 ("badge", p.text_badge, p.control),
                 ("neutral", p.on_neutral, p.neutral),

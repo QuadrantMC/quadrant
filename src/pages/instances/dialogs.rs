@@ -163,11 +163,11 @@ impl Deleted {
         };
         let notes = move |_: &App| {
             let lost = (!worlds.is_empty()).then(|| {
-                widgets::note(lost_worlds(&worlds)).debug_selector(|| "lost-worlds".into())
+                widgets::note_of_names(lost_worlds(&worlds)).debug_selector(|| "lost-worlds".into())
             });
-            let shared = shared
-                .clone()
-                .map(|shared| widgets::note(shared).debug_selector(|| "lost-for-others".into()));
+            let shared = shared.clone().map(|shared| {
+                widgets::note_of_names(shared).debug_selector(|| "lost-for-others".into())
+            });
             lost.into_iter().chain(shared).collect()
         };
         Ask::destructive(self.title, self.confirm)

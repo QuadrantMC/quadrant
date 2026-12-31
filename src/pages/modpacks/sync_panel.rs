@@ -30,7 +30,7 @@ use crate::{
     pages::pack_ui,
     prefs::Prefs,
     theme::{self, Colors, Tone},
-    widgets,
+    widgets::{self, Joins},
 };
 
 pub struct SyncPanel {
@@ -259,8 +259,11 @@ impl Render for SyncPanel {
             .child(header)
             .child(arriving(div().children(body), "body", self.open, PART))
             .children(
-                widgets::strip(unreadable_cloud(&pack))
-                    .map(|strip| strip.px_4().rounded_b(theme::radius_card())),
+                widgets::strip(
+                    unreadable_cloud(&pack),
+                    Joins::Bottom(theme::radius_card().into()),
+                )
+                .map(|strip| strip.px_4()),
             )
     }
 }

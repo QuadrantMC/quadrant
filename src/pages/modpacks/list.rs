@@ -57,7 +57,7 @@ use crate::{
     pages::{mod_grid::HintedList, modpack_view::Elsewhere},
     prefs::Prefs,
     theme::{self, Tone},
-    widgets::{self, Button},
+    widgets::{self, Joins},
 };
 
 /// About one modpack's row, for the scrollbar until the rows are measured.
@@ -499,9 +499,10 @@ impl ModpackList {
     #[cfg(feature = "launcher")]
     fn render_missing(&self, missing: Missing, text: SharedString, cx: &mut Context<Self>) -> Div {
         let retry = (missing != Missing::SomeInstances).then(|| {
-            try_again("retry", cx).on_click(cx.listener(|this, _, _, cx| this.refresh(cx)))
+            widgets::try_again("retry", cx).on_click(cx.listener(|this, _, _, cx| this.refresh(cx)))
         });
-        widgets::note_with(text, retry).debug_selector(move || missing.name().into())
+        widgets::note_with(widgets::note_of_names(text), retry)
+            .debug_selector(move || missing.name().into())
     }
 
     /// Points the list at this frame's items, keeping the scroll position,
@@ -555,10 +556,11 @@ impl ModpackList {
                 .child(render_share_banner(code.clone(), cx))
                 .into_any_element(),
             Some(Row::SyncFailed(error)) => {
-                let retry = try_again("retry-sync", cx).on_click(cx.listener(|this, _, _, cx| {
-                    this.cloud.update(cx, |cloud, cx| cloud.load(cx));
-                }));
-                let note = widgets::note_with(error.clone(), Some(retry))
+                let retry =
+                    widgets::try_again("retry-sync", cx).on_click(cx.listener(|this, _, _, cx| {
+                        this.cloud.update(cx, |cloud, cx| cloud.load(cx));
+                    }));
+                let note = widgets::note_with(widgets::note(error.clone()), Some(retry))
                     .debug_selector(|| "sync-failed".into());
                 self.on_strip(ix, note)
             }
@@ -618,13 +620,14 @@ impl ModpackList {
     /// The item at `ix` across the top of the panel around the modpacks.
     fn on_strip(&self, ix: usize, note: Div) -> AnyElement {
         let first = !self.rows[ix - 1].on_panel();
-        let strip = widgets::strip([note]).map(|strip| {
-            strip
-                .px_6()
-                .when(first, |this| this.rounded_t(theme::radius_card()))
-                .when(!first, |this| {
-                    this.border_t_1().border_color(theme::palette().rule)
-                })
+        let joins = match first {
+            true => Joins::Top(theme::radius_card().into()),
+            false => Joins::Neither,
+        };
+        let strip = widgets::strip([note], joins).map(|strip| {
+            strip.px_6().when(!first, |this| {
+                this.border_t_1().border_color(theme::palette().rule)
+            })
         });
         self.in_panel(ix, div().children(strip))
     }
@@ -725,7 +728,7 @@ impl ModpackList {
                 widgets::circular_progress("progress").into_any_element()
             }
             Loadable::Failed(error) => {
-                let retry = try_again("retry", cx);
+                let retry = widgets::try_again("retry", cx);
                 let retry = retry.on_click(cx.listener(|this, _, _, cx| this.refresh(cx)));
                 let failed = widgets::failed_state(error).child(retry.mt_4());
                 return failed.into_any_element();
@@ -877,12 +880,6 @@ fn open_folder(cx: &mut App) {
         }
     })
     .detach();
-}
-
-fn try_again(id: &'static str, cx: &App) -> Button {
-    let icon = Some(MdIcon::Refresh);
-    widgets::small_pill_button(id, Tone::Control, t("tryAgain"), icon, cx)
-        .debug_selector(move || id.into())
 }
 
 /// The banner a Quadrant Share code in the search box brings up.

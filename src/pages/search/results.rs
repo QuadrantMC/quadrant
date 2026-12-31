@@ -43,7 +43,7 @@ use crate::{
     },
     prefs::Prefs,
     theme::{self, Colors, Tone},
-    widgets::{self, Choice},
+    widgets::{self, Choice, Joins},
 };
 
 /// What the providers answered, and the one the settings prefer.
@@ -572,21 +572,27 @@ impl Render for SearchResults {
                     .flex_1()
                     .min_h_0()
                     .children(
-                        widgets::strip(missing_note)
-                            .map(|strip| strip.flex_none().px_5().rounded_t(theme::radius_panel())),
+                        widgets::strip(missing_note, Joins::Top(theme::radius_panel().into()))
+                            .map(|strip| strip.px_5()),
                     )
                     .child(
+                        // Beside the results alone, as it is as high as they are.
                         div()
-                            .id("results-scroll")
+                            .relative()
                             .w_full()
                             .flex_1()
                             .min_h_0()
-                            .track_scroll(&self.scroll)
-                            .overflow_y_scroll()
-                            .p(RESULTS_PADDING)
-                            .child(body),
+                            .child(
+                                div()
+                                    .id("results-scroll")
+                                    .size_full()
+                                    .track_scroll(&self.scroll)
+                                    .overflow_y_scroll()
+                                    .p(RESULTS_PADDING)
+                                    .child(body),
+                            )
+                            .vertical_scrollbar(&self.scroll),
                     )
-                    .vertical_scrollbar(&self.scroll)
                     .child(self.width.element(cx.entity_id(), result_columns)),
             )
     }

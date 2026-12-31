@@ -531,7 +531,9 @@ pub(super) fn large_buttons() -> Div {
 pub(super) fn outlined(name: &'static str, card: impl IntoElement) -> AnyElement {
     div()
         .debug_selector(move || name.into())
+        // No wider than the panel, however long its words are.
         .grid()
+        .grid_cols(1)
         .rounded(theme::radius_card())
         .border(OUTLINE)
         .border_color(theme::palette().positive)

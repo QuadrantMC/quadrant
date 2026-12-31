@@ -203,7 +203,7 @@ impl MinecraftSection {
         // Beside what it mends, if that is said.
         let mends = warning.is_some().then(|| remedy.take()).flatten();
         let warning = warning.map(|warning| {
-            widgets::note_with(warning, mends)
+            widgets::note_with(widgets::note(warning), mends)
                 .debug_selector(move || format!("minecraft-problem-{index}"))
         });
         card()
