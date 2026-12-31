@@ -135,7 +135,7 @@ The setting `proxy` has no password: that is in the keyring, together with the p
 
 ## KRunner
 
-On KDE Plasma, KRunner and the application launcher find what Quadrant has. Typing part of a modpack's name lists the modpack. `modpack` or `quadrant` and then a name, Minecraft version or loader searches the modpacks as the app does, and `mod` and then a name searches the providers enabled in Settings. Only that last form sends anything typed to Modrinth or CurseForge. Enter opens the match in the app, and a modpack that isn't applied has a button that applies it.
+On KDE Plasma, KRunner and the application launcher find what Quadrant has. Typing part of a modpack's name lists the modpack. `modpack` or `quadrant` and then a name, Minecraft version or loader searches the modpacks as the app does, and `mod` and then a name searches the providers enabled in Settings. Only that last form sends anything typed to Modrinth or CurseForge. Enter opens the match in the app, and a modpack that isn't applied has a button that applies it, unless the user only plays in Quadrant.
 
 `quadrantmc krunner` answers over D-Bus (`crates/quadrant-cli/src/krunner.rs`). The deb, the rpm and the AUR package install the two files in `packaging/linux/krunner`: the plugin file KRunner reads, and the D-Bus service file that starts the command on the first search. It quits after a minute without one. The words after `krunner` in the service file are the command that starts the app, which the AUR package changes as it does the desktop file's `Exec`. An AppImage installs no files, and the Flatpak leaves these out, so neither has it.
 
@@ -267,9 +267,20 @@ The app shows them in two tabs of a game's page, each a view of its own in `src/
 
 GPUI puts only text on the clipboard of Linux, so `src/platform/clipboard.rs` copies pictures there with the crate `arboard`. It uses the Wayland protocol for clipboard managers where the desktop offers it, and X11 otherwise.
 
+### Playing only in Quadrant
+
+"Only play in Quadrant" on the Settings page (`launcherOnly` in `config.json`, never synced) leaves Minecraft Launcher and Prism Launcher out. `crates/quadrant-host/src/places.rs` says which of the two there are, and everything that offers, reads or changes something of theirs asks it: applying, resource packs and shaders, where an install goes, Recently deleted, `quadrantmc` and KRunner. The app follows `HostEvent::LauncherOnly` and asks `launcher::is_only`.
+
+- It counts only while Quadrant can start games, and the switch is only shown then. Whoever loses the launcher or signs out has the other launchers again, and the setting waits until the launcher is back.
+- Nothing is changed in the other launchers. A modpack that is applied there stays applied, but Quadrant doesn't say so, and where each modpack went last (`packPlaces`) is kept for when the switch is off again. Renaming or deleting a modpack still takes its links there along.
+- The modpacks stay in the Minecraft folder. Only its own resource packs and shaders are left out.
+- A resource pack for a modpack that was never played has no game to go to, and Quadrant says so (`ErrorCode::NoGameYet`).
+- "Import from Prism Launcher" is under the switch then, and reads Prism Launcher's folder once the user opens it.
+- There is no page "Current modpack".
+
 ### Copies of Prism Launcher's instances
 
-Under the Prism Launcher folder on the Settings page, "Import from Prism Launcher" lists its instances with the size of each and copies the ticked ones (`src/pages/instances/prism_import.rs`, `launcher::instance::PrismGame` in quadrant-core). Prism Launcher's own stay as they are. An import tells how far it is, goes on without the page and can be cancelled: the instance being copied is then removed, and those already copied stay.
+Under the Prism Launcher folder on the Settings page (or under "Only play in Quadrant" while that is on), "Import from Prism Launcher" lists its instances with the size of each and copies the ticked ones (`src/pages/instances/prism_import.rs`, `launcher::instance::PrismGame` in quadrant-core). Prism Launcher's own stay as they are. An import tells how far it is, goes on without the page and can be cancelled: the instance being copied is then removed, and those already copied stay.
 
 - A copy has the game folder, the Minecraft version and the loader in exactly the version it had, the play time, and of the options only the memory and the window's size. It never gets arguments, variables, commands or the path of a Java: an instance runs those as they are, and somebody else may have made the one in Prism.
 - `logs` and `crash-reports` aren't copied and don't count for the size.
