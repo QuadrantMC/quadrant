@@ -5,8 +5,8 @@ use std::{collections::BTreeSet, path::PathBuf};
 
 use gpui::{
     AnyElement, App, Context, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, Render, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Task, Window, accesskit::Toggled, div, rems,
+    ParentElement as _, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Task, Window, accesskit::Toggled, div, rems,
 };
 use gpui_component::{
     scroll::{Scrollbar, ScrollbarMode},
@@ -192,25 +192,32 @@ impl PrismParts {
             .child(sum)
     }
 
-    fn render_parts(
-        &self,
-        choices: &ExportChoices,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_parts(&self, choices: &ExportChoices, cx: &mut Context<Self>) -> AnyElement {
         let count = choices.parts.len();
         let every = (count > 1).then(|| self.render_every(count, cx));
         let parts = choices.parts.iter().enumerate();
         let rows: Vec<_> = parts
             .map(|(ix, choice)| self.render_row(ix, choice, cx))
             .collect();
+        let lost = choices.loses.iter().map(|lost| {
+            let text = match lost {
+                LostSetting::GameArguments => t("exportLosesArguments"),
+                LostSetting::Java => t("exportLosesJava"),
+            };
+            let text = muted(text).text_color(theme::palette().warning_text);
+            text.flex_shrink_0().px_2().pb_2()
+        });
         let rows = v_flex()
             .id("export-parts")
             .debug_selector(|| "export-parts".into())
-            .max_h(room(27. + 3. * choices.loses.len() as f32, window))
+            // It shrinks to what the window has left.
+            .min_h_0()
+            .max_h(rems(26.))
             .track_scroll(&self.scroll)
             .overflow_y_scroll()
             .pr_3()
+            // At the top, where they are seen however long the list is.
+            .children(lost)
             .children(rows);
         // It stays, because a list that ends between two rows looks like all of it.
         let bar = Scrollbar::vertical(&self.scroll)
@@ -218,30 +225,15 @@ impl PrismParts {
             .mode(ScrollbarMode::Always)
             .viewport_from_layout();
         let bar = div().absolute().inset_0().child(bar);
-        let lost = choices.loses.iter().map(|lost| {
-            let text = match lost {
-                LostSetting::GameArguments => t("exportLosesArguments"),
-                LostSetting::Java => t("exportLosesJava"),
-            };
-            let text = muted(text).text_color(theme::palette().warning_text);
-            text.px_2().pt_2()
-        });
         v_flex()
             // The ticks line up with the title, and the rows reach out around
             // them.
             .mx(rems(-0.5))
-            .children(every.map(|every| div().pr_3().child(every)))
-            .child(div().relative().child(rows).child(bar))
-            .children(lost)
+            .min_h_0()
+            .children(every.map(|every| div().flex_shrink_0().pr_3().child(every)))
+            .child(v_flex().relative().min_h_0().child(rows).child(bar))
             .into_any_element()
     }
-}
-
-/// What is left of the window for a list under `around`, in rems.
-fn room(around: f32, window: &Window) -> Pixels {
-    let rem = window.rem_size();
-    let room = window.viewport_size().height * 0.9 - rems(around).to_pixels(rem);
-    room.clamp(rems(6.).to_pixels(rem), rems(26.).to_pixels(rem))
 }
 
 impl Drop for PrismParts {
@@ -274,7 +266,11 @@ impl Render for PrismParts {
         if std::mem::replace(&mut self.reached, reached) != reached
             && let Some(row) = reached
         {
-            self.scroll.scroll_to_item(row);
+            let notes = match &self.choices {
+                Loadable::Ready(choices) => choices.loses.len(),
+                _ => 0,
+            };
+            self.scroll.scroll_to_item(notes + row);
         }
         match &self.choices {
             Loadable::Idle | Loadable::Loading => super::waiting().into_any_element(),
@@ -282,7 +278,7 @@ impl Render for PrismParts {
                 super::failed(error, cx.listener(|this, _, _, cx| this.look(cx)), cx)
                     .into_any_element()
             }
-            Loadable::Ready(choices) => self.render_parts(choices, window, cx),
+            Loadable::Ready(choices) => self.render_parts(choices, cx),
         }
     }
 }

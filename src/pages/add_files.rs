@@ -262,7 +262,7 @@ impl Render for AddFiles {
         let p = theme::palette();
         let is_looking = self.looking.is_some();
         let mark = if is_looking {
-            widgets::circular_progress("files-looking").into_any_element()
+            widgets::spinner().into_any_element()
         } else {
             Icon::new(MdIcon::Add)
                 .size(rems(4.))
@@ -285,9 +285,9 @@ impl Render for AddFiles {
             // The same height for both, so that the title stays in its place.
             .child(
                 div()
-                    .h(rems(9.5))
+                    .h(rems(4.))
                     .flex()
-                    .items_end()
+                    .items_center()
                     .justify_center()
                     .child(mark),
             )

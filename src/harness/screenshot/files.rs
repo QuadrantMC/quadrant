@@ -161,7 +161,6 @@ async fn dialogs(stage: &Stage, camera: &Camera, samples: &Samples, look: &str) 
     }
 
     let form = ask_export(stage, ALPHA_PACK)?;
-    camera.take_now(stage, &name("export-asks"))?;
     for (picture, format) in [
         #[cfg(feature = "launcher")]
         ("export-prism", Format::Prism),
@@ -177,6 +176,8 @@ async fn dialogs(stage: &Stage, camera: &Camera, samples: &Samples, look: &str) 
             })
         })
     };
+    show(Loadable::Loading)?;
+    camera.take(stage, &name("export-asks")).await?;
     show(Loadable::Ready(plan(false)?))?;
     camera.take(stage, &name("export-modrinth")).await?;
     show(Loadable::Ready(plan(true)?))?;

@@ -11,11 +11,13 @@ use std::{cell::Cell, rc::Rc};
 
 use gpui::{
     App, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, px, rems,
+    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{
     WindowExt as _,
     dialog::{DialogFooter, DialogId},
+    scroll::{Scrollbar, ScrollbarMode},
 };
 
 use crate::{
@@ -226,6 +228,41 @@ impl Ask {
 pub fn text(message: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> Div {
     let message = message.into();
     move |_, _| div().min_w_0().child(message.clone())
+}
+
+/// How high a body can be before the heading and the buttons leave the window.
+pub fn room(window: &Window) -> Pixels {
+    let rem = window.rem_size();
+    let room = window.viewport_size().height - rems(14.5).to_pixels(rem);
+    room.max(rems(6.).to_pixels(rem))
+}
+
+/// `body` in `room`, with a scrollbar beside it that stays when that is too
+/// little: the dialog's own shows only while it scrolls, and a body that is cut
+/// off between two parts looks like all of it.
+pub fn scrolling(
+    id: &'static str,
+    scroll: &ScrollHandle,
+    room: Pixels,
+    body: impl IntoElement,
+) -> Div {
+    let gutter = rems(0.75);
+    let bar = Scrollbar::vertical(scroll)
+        .mode(ScrollbarMode::Always)
+        .viewport_from_layout();
+    div()
+        .relative()
+        .mx(-gutter)
+        .child(
+            div()
+                .id(id)
+                .max_h(room)
+                .px(gutter)
+                .track_scroll(scroll)
+                .overflow_y_scroll()
+                .child(body),
+        )
+        .child(div().absolute().inset_0().child(bar))
 }
 
 /// A width that scales with the UI scale and stays inside the window.

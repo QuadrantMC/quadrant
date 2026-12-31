@@ -12,8 +12,8 @@ use std::{cell::Cell, path::PathBuf};
 
 use gpui::{
     App, AppContext as _, ClickEvent, Context, Div, Entity, FocusHandle, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Task, Window, accesskit::Role, div,
+    InteractiveElement as _, IntoElement, ParentElement as _, Rems, Render, ScrollHandle,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Task, Window, accesskit::Role, div,
     prelude::FluentBuilder as _, rems,
 };
 use gpui_component::{
@@ -30,7 +30,7 @@ use quadrant_core::{
 
 use crate::{
     backend::Backend,
-    dialog::{Ask, Ready},
+    dialog::{self, Ask, Ready},
     i18n::{describe, t, t_count, t_with},
     loadable::Loadable,
     ops::InFlight,
@@ -49,6 +49,9 @@ mod prism;
 use op::{Export, What};
 #[cfg(feature = "screenshot")]
 pub use preview::preview_running;
+
+/// How high the row about an export that runs is.
+const RUNNING: Rems = rems(2.5);
 
 /// How many of the files that can't be links are named.
 const NAMED: usize = 3;
@@ -134,6 +137,7 @@ pub struct ExportForm {
     /// Of the dialog, which has it at first: on a switch or on Cancel, Enter
     /// would press that one instead of confirming.
     focus: FocusHandle,
+    scroll: ScrollHandle,
 }
 
 /// Asks how to export `target` and where to, then exports it.
@@ -209,6 +213,7 @@ impl ExportForm {
             #[cfg(feature = "launcher")]
             parts: None,
             focus: cx.focus_handle(),
+            scroll: ScrollHandle::new(),
         };
         this.pick(format, cx);
         this
@@ -344,7 +349,12 @@ impl ExportForm {
         started(InFlight::start(Export::new(what, to), cx), cx)
     }
 
-    fn render_format(&self, format: Format, cx: &Context<Self>) -> impl IntoElement + use<> {
+    fn render_format(
+        &self,
+        format: Format,
+        with_hint: bool,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
         let p = theme::palette();
         let is_picked = format == self.format;
         let card = v_flex()
@@ -356,7 +366,7 @@ impl ExportForm {
             .debug_selector(move || format!("format-{}", format.name()))
             .min_w_0()
             .px_4()
-            .py_3()
+            .py_2()
             .rounded(theme::radius_tile())
             .border_2()
             .border_color(if is_picked {
@@ -369,7 +379,7 @@ impl ExportForm {
         widgets::glow(card, Colors::new(p.card, p.control, p.text))
             .on_click(cx.listener(move |this, _, _, cx| this.pick(format, cx)))
             .child(div().font_weight(FontWeight::BOLD).child(format.name()))
-            .child(muted(format.hint()))
+            .when(with_hint, |card| card.child(muted(format.hint())))
     }
 
     fn render_name(&self) -> Div {
@@ -413,7 +423,7 @@ impl ExportForm {
                 this.child(switch(
                     "export-settings",
                     t("exportConfig"),
-                    hint,
+                    Some(hint),
                     self.with_settings,
                     cx.listener(|this, _, _, cx| {
                         this.with_settings = !this.with_settings;
@@ -425,7 +435,7 @@ impl ExportForm {
                 this.child(switch(
                     "export-content",
                     t("exportContent"),
-                    content.to_string().into(),
+                    Some(content.to_string().into()),
                     self.with_content,
                     cx.listener(|this, _, _, cx| {
                         this.with_content = !this.with_content;
@@ -434,26 +444,28 @@ impl ExportForm {
                 ))
             })
             .when(off > 0, |this| {
-                this.child(self.render_off(t("exportOffHint"), Some(off), cx))
+                this.child(self.render_off(t_count("exportOff", off, &[]), None, cx))
             });
         v_flex()
             .gap_4()
+            // First, since it is what the user has to decide.
+            .when(!blocked.is_empty(), |this| {
+                this.child(self.render_blocked(plan.format, &blocked, cx))
+            })
             .when(plan.settings + content + off > 0, |this| {
                 this.child(switches)
             })
             .when(copies > 0, |this| {
                 this.child(muted(t_count("exportCopies", copies, &[])))
             })
-            .when(!blocked.is_empty(), |this| {
-                this.child(self.render_blocked(plan.format, &blocked, cx))
-            })
     }
 
-    fn render_off(&self, hint: SharedString, count: Option<usize>, cx: &Context<Self>) -> Glow {
-        let label = match count {
-            Some(count) => t_count("exportOff", count, &[]),
-            None => t("exportOffAny"),
-        };
+    fn render_off(
+        &self,
+        label: SharedString,
+        hint: Option<SharedString>,
+        cx: &Context<Self>,
+    ) -> Glow {
         let press = cx.listener(|this: &mut Self, _: &ClickEvent, _, cx| {
             this.with_off = !this.with_off;
             cx.notify();
@@ -497,7 +509,7 @@ impl ExportForm {
                     widgets::radio("choice", self.with_blocked == puts_in, label.clone())
                         .on_click(press()),
                 )
-                .child(div().flex_1().min_w_0().child(label))
+                .child(div().min_w_0().child(label))
         };
         let title = t_count("exportBlocked", blocked.len(), &[("site", elsewhere)]);
         v_flex()
@@ -512,8 +524,14 @@ impl ExportForm {
                     .child(div().font_weight(FontWeight::BOLD).child(title))
                     .child(muted(names)),
             )
-            .child(choice("leave-out", "exportBlockedOut", false))
-            .child(choice("put-in", "exportBlockedIn", true))
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .gap_x_6()
+                    .gap_y_2()
+                    .child(choice("leave-out", "exportBlockedOut", false))
+                    .child(choice("put-in", "exportBlockedIn", true)),
+            )
             .when(self.with_blocked, |this| {
                 this.child(widgets::warning_note(t("exportBlockedNote")))
             })
@@ -534,8 +552,10 @@ impl ExportForm {
                 v_flex().gap_4().child(self.render_name()).child(plan)
             }
             #[cfg(feature = "launcher")]
-            Format::Prism => div().children(self.parts.clone()),
-            Format::Quadrant => switches().child(self.render_off(t("exportOffStays"), None, cx)),
+            Format::Prism => div(),
+            Format::Quadrant => {
+                switches().child(self.render_off(t("exportOffAny"), Some(t("exportOffStays")), cx))
+            }
         }
     }
 }
@@ -545,11 +565,11 @@ fn switches() -> Div {
     v_flex().mx(rems(-0.5)).gap_1()
 }
 
-/// `label` over `hint`, and a switch after them. A press on any of it counts.
+/// `label` with `hint` beside it, and a switch after them. A press on any of it counts.
 fn switch(
     id: &'static str,
     label: SharedString,
-    hint: SharedString,
+    hint: Option<SharedString>,
     on: bool,
     press: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Glow {
@@ -570,11 +590,13 @@ fn switch(
         .on_click(press);
     widgets::glow(row, Colors::new(p.control.alpha(0.), p.control, p.text))
         .child(
-            v_flex()
+            h_flex()
                 .flex_1()
                 .min_w_0()
+                .flex_wrap()
+                .gap_x_2()
                 .child(div().font_weight(FontWeight::BOLD).child(label))
-                .child(muted(hint)),
+                .children(hint.map(muted)),
         )
         .child(widgets::setting_switch("switch", on))
 }
@@ -636,48 +658,64 @@ fn stop(cx: &App) {
 
 impl Render for ExportForm {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let rem = window.rem_size();
+        let is_low = window.viewport_size().height < rems(40.).to_pixels(rem);
         let formats = self.formats.iter();
         let formats: Vec<_> = formats
-            .map(|format| self.render_format(*format, cx))
+            .map(|format| self.render_format(*format, !is_low, cx))
             .collect();
+        let formats = (formats.len() > 1).then(|| {
+            div()
+                .flex_shrink_0()
+                .grid()
+                .grid_cols(2)
+                .gap_2()
+                .children(formats)
+        });
         let running = is_exporting(cx).then(|| {
+            let cancel = widgets::small_pill_button(
+                "cancel-export",
+                Tone::Control,
+                t("cancelExport"),
+                None,
+                cx,
+            );
             h_flex()
                 .debug_selector(|| "export-running".into())
+                .h(RUNNING)
                 .gap_3()
                 .child(widgets::spinner())
                 .child(div().flex_1().min_w_0().child(t("exportRunning")))
                 .child(
-                    widgets::small_pill_button(
-                        "cancel-export",
-                        Tone::Control,
-                        t("cancelExport"),
-                        None,
-                        cx,
-                    )
-                    .debug_selector(|| "cancel-export".into())
-                    .on_click(|_, _, cx| stop(cx)),
+                    cancel
+                        .debug_selector(|| "cancel-export".into())
+                        .on_click(|_, _, cx| stop(cx)),
                 )
         });
-        let what = self.render_what(cx);
+        let mut room = dialog::room(window);
+        if running.is_some() {
+            room -= (RUNNING + rems(1.)).to_pixels(rem);
+        }
+        let form = v_flex().gap_4().children(formats);
+        let form = match self.format {
+            // Its parts scroll by themselves, under the formats.
+            #[cfg(feature = "launcher")]
+            Format::Prism => form
+                .max_h(room.max(rems(16.).to_pixels(rem)))
+                .children(self.parts.clone())
+                .into_any_element(),
+            _ => {
+                let form = form.child(self.render_what(cx));
+                dialog::scrolling("export-form", &self.scroll, room, form).into_any_element()
+            }
+        };
         v_flex()
-            .id("export-form")
             .debug_selector(|| "export-form".into())
             .track_focus(&self.focus)
-            .max_h(self::form_room(window))
-            .overflow_y_scroll()
             .gap_4()
-            .when(self.formats.len() > 1, |this| {
-                this.child(div().grid().grid_cols(2).gap_2().children(formats))
-            })
-            .child(what)
+            .child(form)
             .children(running)
     }
-}
-
-/// The heading and the buttons stay in a small window.
-fn form_room(window: &Window) -> Pixels {
-    let around = rems(11.).to_pixels(window.rem_size());
-    window.viewport_size().height * 0.9 - around
 }
 
 #[cfg(test)]

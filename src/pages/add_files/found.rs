@@ -442,6 +442,20 @@ impl NewPack {
     }
 }
 
+/// A picker after its label. The files get the room.
+fn line(label: SharedString, picker: impl IntoElement) -> Div {
+    h_flex()
+        .gap_4()
+        .child(
+            div()
+                .flex_shrink_0()
+                .text_sm()
+                .font_weight(FontWeight::BOLD)
+                .child(label),
+        )
+        .child(div().flex_1().min_w_0().child(picker))
+}
+
 /// The picture a website has of the mod, or what kind of file it is.
 fn icon(item: &Item, clips: bool) -> AnyElement {
     let file = &item.file;
@@ -486,7 +500,7 @@ impl Render for Found {
         let every = self.render_every(cx);
         // The heading, the fields and the buttons stay in a small window.
         let fields = usize::from(world.is_some()) + usize::from(self.targets.is_some());
-        let around = 15. + 5. * fields as f32 + 3. * f32::from(u8::from(every.is_some()));
+        let around = 15. + 3.5 * fields as f32 + 3. * f32::from(u8::from(every.is_some()));
         let room = window.viewport_size().height * 0.9 - rems(around).to_pixels(rem);
         let room = room.clamp(rems(5.).to_pixels(rem), rems(26.).to_pixels(rem));
         let files = v_flex()
@@ -499,13 +513,11 @@ impl Render for Found {
             .track_focus(&self.focus)
             .gap_4()
             .children(self.targets.as_ref().map(|targets| {
-                let targets = targets.field().max_w_full();
-                pack_ui::field(t("filesAddTo"), targets).debug_selector(|| "files-to".into())
+                line(t("filesAddTo"), targets.field()).debug_selector(|| "files-to".into())
             }))
             .child(files)
             .children(world.map(|worlds| {
-                pack_ui::field(t("filesInWorld"), worlds.field().max_w_full())
-                    .debug_selector(|| "files-world".into())
+                line(t("filesInWorld"), worlds.field()).debug_selector(|| "files-world".into())
             }))
             .children(
                 self.progress

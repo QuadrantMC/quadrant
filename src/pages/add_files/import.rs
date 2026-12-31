@@ -3,8 +3,8 @@
 
 use gpui::{
     App, AppContext as _, Context, Div, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    div, prelude::FluentBuilder as _,
+    ParentElement as _, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 use gpui_component::{WindowExt as _, h_flex, input::InputState, v_flex};
 use quadrant_core::{
@@ -17,7 +17,7 @@ use super::{
 };
 use crate::{
     app,
-    dialog::{Ask, Ready},
+    dialog::{self, Ask, Ready},
     events::HostEvents,
     i18n::{t, t_count, t_with},
     local_packs::LocalPacks,
@@ -43,6 +43,7 @@ pub struct Import {
     importing: Option<GiveUp>,
     /// In percent.
     progress: Option<u8>,
+    scroll: ScrollHandle,
 }
 
 /// Asks what the new modpack or instance is called and opens it once it is
@@ -97,7 +98,7 @@ impl Source {
     fn name(&self) -> &str {
         match self {
             Self::Modpack(pack) => &pack.name,
-            Self::Instance(file) => &file.name,
+            Self::Instance(file) => file.name.trim_end_matches(".zip"),
         }
     }
 }
@@ -125,6 +126,7 @@ impl Import {
             turn_on_optional: false,
             importing: None,
             progress: None,
+            scroll: ScrollHandle::new(),
         }
     }
 
@@ -199,6 +201,10 @@ impl Import {
         v_flex()
             .gap_4()
             .child(muted(pack_facts(pack)))
+            .when(!sites.is_empty(), |this| {
+                let text = t_with("packOtherSites", &[("sites", &sites.join(", "))]);
+                this.child(widgets::warning_note(text))
+            })
             .child(name_field(&self.name).children(wrong_name.map(widgets::warning_note)))
             .children(
                 self.memory
@@ -221,16 +227,12 @@ impl Import {
                         .child(div().flex_1().min_w_0().child(label)),
                 )
             })
-            .when(!sites.is_empty(), |this| {
-                let text = t_with("packOtherSites", &[("sites", &sites.join(", "))]);
-                this.child(widgets::warning_note(text))
-            })
             .child(muted(t("importFileWarning")))
     }
 }
 
 impl Render for Import {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let about = match &self.source {
             Source::Modpack(pack) => {
                 let pack = pack.clone();
@@ -241,9 +243,17 @@ impl Render for Import {
                 .child(t("filesPrism"))
                 .child(muted(t("importFileWarning"))),
         };
-        about.debug_selector(|| "import-file".into()).children(
-            self.progress
-                .map(|percent| widgets::progress_bar("import-progress", percent.into())),
-        )
+        let bar = self.progress.filter(|_| self.importing.is_some());
+        let bar = bar.map(|percent| widgets::progress_bar("import-progress", percent.into()));
+        v_flex()
+            .debug_selector(|| "import-file".into())
+            .gap_4()
+            .child(dialog::scrolling(
+                "import-form",
+                &self.scroll,
+                dialog::room(window),
+                about,
+            ))
+            .children(bar)
     }
 }

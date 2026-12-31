@@ -1,8 +1,8 @@
 //! What is either on or off.
 
 use gpui::{
-    Div, ElementId, InteractiveElement as _, MouseButton, ParentElement as _, Rems, Rgba,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled, Transformation,
+    Div, ElementId, InteractiveElement as _, IntoElement as _, MouseButton, ParentElement as _,
+    Rems, Rgba, SharedString, Stateful, StatefulInteractiveElement as _, Styled, Transformation,
     accesskit::{Role, Toggled},
     div,
     prelude::FluentBuilder as _,
@@ -68,7 +68,24 @@ pub fn tick_row(id: impl Into<ElementId>, label: SharedString, state: Toggled) -
         // A press doesn't move the focus, which would scroll the list.
         .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default());
     let colors = Colors::new(p.control.alpha(0.), p.control, p.text);
-    glow(row, colors).child(checkbox("tick", state == Toggled::True))
+    glow(row, colors).child(match state {
+        Toggled::Mixed => some_checked().into_any_element(),
+        _ => checkbox("tick", state == Toggled::True).into_any_element(),
+    })
+}
+
+/// The checkbox of several of which not all are checked.
+fn some_checked() -> Div {
+    let p = theme::palette();
+    div()
+        .flex_shrink_0()
+        .size_5()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(3. * theme::look().corners))
+        .bg(p.positive)
+        .child(div().w_2p5().h_0p5().bg(p.on_positive))
 }
 
 /// A `w-5 h-5` checkbox, emerald-600 when checked.
@@ -154,7 +171,6 @@ pub fn tick(checked: f32, length: Rems, color: Rgba) -> Option<Icon> {
 mod tests {
     use super::*;
     use crate::test_app::{at_rest, change, frame, stage};
-    use gpui::IntoElement as _;
 
     #[gpui::test]
     fn a_switch_slides_and_a_check_grows_only_as_they_change(cx: &mut gpui::TestAppContext) {
