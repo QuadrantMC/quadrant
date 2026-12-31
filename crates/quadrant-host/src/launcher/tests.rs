@@ -4,7 +4,7 @@ use std::{fs, os::unix::fs::PermissionsExt as _, time::Duration};
 
 use httpmock::prelude::*;
 use quadrant_core::{
-    account::minecraft::Protection,
+    account::minecraft::{MinecraftError, Protection, skins::Skins},
     error::user_facing,
     events::{GameEnd, HostEvent, PlayingAs},
     launcher::{files::Check, sources::Sources},
@@ -16,8 +16,8 @@ use tokio::sync::broadcast;
 
 use super::*;
 use crate::{
-    minecraft::Minecraft,
-    testing::{FakeMinecraft, Fixture, Folders, PACK, next_event},
+    minecraft::{Minecraft, PlayAs},
+    testing::{FakeMinecraft, Fixture, Folders, JEB, NOTCH, PACK, next_event, uuid},
 };
 
 /// Answers as a Java does when it is asked, and else plays the game, in the way
@@ -89,6 +89,7 @@ impl Games {
             Arc::new(folders.account()),
             folders.secrets(),
             folders.config.clone(),
+            Skins::new(folders.path()),
             "Quadrant tests".to_string(),
         ));
         let events = Events::new();
@@ -147,7 +148,7 @@ impl Games {
     }
 
     async fn demo(&self) -> Result<RunningGame, PlayError> {
-        self.launcher.play("a", PlayOptions { demo: true }).await
+        self.launcher.play("a", demo()).await
     }
 
     async fn until_printed(&self, text: &str) {
@@ -200,6 +201,13 @@ fn launcher(folders: &Folders, base: &str, events: Events, minecraft: Arc<Minecr
         minecraft,
         &[gate::FEATURE.to_string()],
     )
+}
+
+fn demo() -> PlayOptions {
+    PlayOptions {
+        demo: true,
+        ..PlayOptions::default()
+    }
 }
 
 fn printed(launcher: &Launcher) -> String {
@@ -336,10 +344,7 @@ async fn an_instance_does_one_thing_at_a_time_and_is_stopped() {
     assert!(matches!(games.state(), InstanceState::Running { .. }));
     let busy = "errorInstanceRunning";
     for launcher in [&games.launcher, &games.other().launcher] {
-        assert_eq!(
-            code(launcher.play("a", PlayOptions { demo: true }).await),
-            busy
-        );
+        assert_eq!(code(launcher.play("a", demo()).await), busy);
         assert_eq!(code(launcher.delete("a").await), busy);
         assert_eq!(code(launcher.duplicate("a", "b".to_string()).await), busy);
         assert_eq!(code(launcher.apply_modpack("a", PACK, false).await), busy);
@@ -480,7 +485,7 @@ async fn only_the_game_itself_gets_the_access_token() {
     folders.sign_in();
     let mut games = Games::on(folders);
     let account = |played: Result<RunningGame, PlayError>| match played {
-        Err(PlayError::Account(error)) => error.to_string(),
+        Err(PlayError::Account(nobody)) => nobody.error.to_string(),
         other => panic!("{other:?}"),
     };
     let play = || games.launcher.play("a", PlayOptions::default());
@@ -519,6 +524,58 @@ async fn only_the_game_itself_gets_the_access_token() {
         .unwrap();
     assert_eq!(game.player, PlayingAs::Offline { name });
     next.launcher.over("a").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_instance_is_played_by_the_account_it_names() {
+    let fixture = Fixture::new();
+    let fake = FakeMinecraft::on(&fixture.server);
+    let folders = Folders::new();
+    folders.sign_in();
+    let mut games = Games::on(folders);
+    let notch = fake.cloud().connect_another(NOTCH);
+    let jeb = fake.cloud().connect_another(JEB);
+    let instances = games.launcher.inner.instances.clone();
+    let name = |player| {
+        let named = instances.edit("a", |instance| instance.account = player);
+        named.unwrap();
+    };
+    let mut play = async |player: PlayAs| {
+        let options = PlayOptions {
+            player,
+            ..PlayOptions::default()
+        };
+        let game = games.launcher.play("a", options).await?;
+        games.end().await;
+        Ok::<_, PlayError>(game.player)
+    };
+    let online = |name: &str| PlayingAs::Player { name: name.into() };
+    let once = |account| PlayAs {
+        account: Some(uuid(account)),
+        offline: false,
+    };
+
+    assert_eq!(play(PlayAs::default()).await.unwrap(), online("Notch"));
+    name(Some(uuid(JEB)));
+    assert_eq!(play(PlayAs::default()).await.unwrap(), online("jeb_"));
+    assert_eq!(play(once(NOTCH)).await.unwrap(), online("Notch"));
+    let offline = PlayAs {
+        account: None,
+        offline: true,
+    };
+    let expected = PlayingAs::Offline {
+        name: "jeb_".to_string(),
+    };
+    assert_eq!(play(offline).await.unwrap(), expected);
+
+    // Nobody else plays without being asked.
+    fake.cloud().rows.retain(|row| row.id != jeb);
+    let Err(PlayError::Account(nobody)) = play(PlayAs::default()).await else {
+        panic!("somebody else played");
+    };
+    assert!(matches!(nobody.error, MinecraftError::AccountGone));
+    assert_eq!(fake.row().id, notch);
+    assert_eq!(play(once(NOTCH)).await.unwrap(), online("Notch"));
 }
 
 #[tokio::test]
@@ -664,7 +721,7 @@ async fn an_instance_tells_when_its_modpack_moved_on_or_is_gone() {
     let stray = info.stray_mods.unwrap();
     assert_eq!((info.modpack, stray.is_there), (None, false));
     assert_eq!(stray.target, pack);
-    let played = launcher.play(&id, PlayOptions { demo: true }).await;
+    let played = launcher.play(&id, demo()).await;
     assert_eq!(code(played), "errorInstanceModpackMissing");
     launcher.detach_modpack(&id).await.unwrap();
     assert_eq!(get().stray_mods, None);

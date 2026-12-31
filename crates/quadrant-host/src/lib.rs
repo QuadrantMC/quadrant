@@ -67,7 +67,10 @@ use session::Session;
 use {
     launcher::Launcher,
     minecraft::Minecraft,
-    quadrant_core::launcher::{instance::Instances, shared::Shared},
+    quadrant_core::{
+        account::minecraft::skins::Skins,
+        launcher::{instance::Instances, shared::Shared},
+    },
 };
 
 static LOGGER_INIT: Once = Once::new();
@@ -203,6 +206,7 @@ impl QuadrantHost {
             account.clone(),
             KeyringSecretStore::new(options.keyring_service_name.clone()),
             config_store.clone(),
+            Skins::new(&options.data_dir),
             options.user_agent.clone(),
         ));
         #[cfg(feature = "launcher")]
@@ -265,7 +269,7 @@ impl QuadrantHost {
         self.inner.session.account_info().await
     }
 
-    /// The Minecraft account connected to the signed-in Quadrant ID.
+    /// The Minecraft accounts connected to the signed-in Quadrant ID.
     #[cfg(feature = "launcher")]
     pub fn minecraft(&self) -> &Minecraft {
         &self.inner.minecraft

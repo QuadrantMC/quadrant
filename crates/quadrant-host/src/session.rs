@@ -342,6 +342,7 @@ mod tests {
         fs::sha512_hex,
         models::{InstalledMod, ModLoader, ModSource},
         ports::SecretStore as _,
+        settings,
     };
     use serde_json::{Value, json};
     use tokio::sync::broadcast;
@@ -532,11 +533,13 @@ mod tests {
                 .json_body(json!({ "error": "invalid_grant" }));
         });
         let secrets = fixture.folders.secrets();
-        let has_key = || secrets.get_secret("minecraftDataKey").unwrap().is_some();
+        let id = "8b0f2c5e-6f0e-4a53-9d0a-0c5b9a1d7e42";
+        let entry = format!("minecraftDataKey-{id}");
+        let has_key = || secrets.get_secret(&entry).unwrap().is_some();
         let keep_key = || {
-            secrets
-                .set_secret("minecraftDataKey", "user-1:key")
-                .unwrap()
+            let known = settings::Setting::<Value>::new("minecraftAccounts", || Value::Null);
+            fixture.folders.set(&known, json!([id]));
+            secrets.set_secret(&entry, "user-1/id:key").unwrap()
         };
         let host = &fixture.host;
 

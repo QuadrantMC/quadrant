@@ -40,22 +40,26 @@ use super::{
     run::Running,
     slot::Slot,
 };
-use crate::minecraft::Player;
+use crate::minecraft::{NoPlayer, PlayAs, Player};
 
 /// How a game is started, on top of what its instance says.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PlayOptions {
     /// Starts the demo that the game itself limits, which takes no account.
     pub demo: bool,
+    /// Who plays this once. Without an account in it the instance's own plays,
+    /// or else the default one.
+    pub player: PlayAs,
 }
 
 /// Why no game started. Each program has its own words for the first three.
 #[derive(Debug)]
 pub enum PlayError {
     /// There is no Minecraft session. With `PasswordRequired`,
-    /// [`Minecraft::unlock`](crate::minecraft::Minecraft::unlock) gets one, and
-    /// then playing works. With `NotConnected` only the demo does.
-    Account(MinecraftError),
+    /// [`Minecraft::unlock`](crate::minecraft::Minecraft::unlock) gets one for
+    /// the connection in it, and then playing works. With `NotConnected` only
+    /// the demo does, and with `AccountGone` the user has to say who plays.
+    Account(NoPlayer),
     /// [`Launcher::stop`] was called.
     Cancelled,
     /// The command before the game failed, with this exit code if it has one.
@@ -66,7 +70,7 @@ pub enum PlayError {
 impl fmt::Display for PlayError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Account(error) => error.fmt(f),
+            Self::Account(nobody) => nobody.error.fmt(f),
             Self::Cancelled => f.write_str("cancelled"),
             Self::PreLaunch(Some(code)) => {
                 write!(
@@ -92,7 +96,7 @@ impl From<PlayError> for anyhow::Error {
     fn from(error: PlayError) -> Self {
         match error {
             PlayError::Failed(error) => error,
-            PlayError::Account(error) => error.into(),
+            PlayError::Account(nobody) => nobody.error.into(),
             error => anyhow!("{error}"),
         }
     }
@@ -175,11 +179,15 @@ impl Launcher {
             // into it.
             return Err(PlayError::Failed(ErrorCode::InstanceModpackMissing.into()));
         }
-        let is_demo = options.demo;
+        let PlayOptions { demo, player: who } = options;
+        let who = PlayAs {
+            account: who.account.or(instance.account),
+            ..*who
+        };
         let options = instance.options.resolve(&self.inner.config.entries()?)?;
-        let mut player = match is_demo {
+        let mut player = match demo {
             true => None,
-            false => Some(self.player().await?),
+            false => Some(self.player(who).await?),
         };
 
         let prepared = self
@@ -189,7 +197,11 @@ impl Launcher {
         if let Some(Player::Online(session)) = &player
             && !session.is_fresh()
         {
-            player = Some(self.player().await?);
+            let same = PlayAs {
+                account: Some(session.profile.uuid),
+                ..who
+            };
+            player = Some(self.player(same).await?);
         }
         let Prepared { game, graphics, .. } = &prepared;
         let game_folder = self.game_folder(id)?;
@@ -269,11 +281,11 @@ impl Launcher {
         })
     }
 
-    async fn player(&self) -> Result<Player> {
-        let player = self.inner.minecraft.player().await;
-        player.map_err(|error| match error {
+    async fn player(&self, who: PlayAs) -> Result<Player> {
+        let player = self.inner.minecraft.player(who).await;
+        player.map_err(|nobody| match nobody.error {
             MinecraftError::Failed(error) => PlayError::Failed(error),
-            error => PlayError::Account(error),
+            _ => PlayError::Account(nobody),
         })
     }
 
