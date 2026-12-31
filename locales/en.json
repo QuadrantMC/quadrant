@@ -774,6 +774,7 @@
   "newerInSync": "Newer copy in Sync",
   "getNewerCopy": "Get it",
   "seeMods": "See mods",
+  "seeDetails": "See details",
   "changeWhereItRuns": "Change where it runs",
   "chooseWhere": "Choose where to apply it",
   "chooseWhereFor": "Choose where to apply {{name}}",

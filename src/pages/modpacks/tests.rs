@@ -429,7 +429,7 @@ fn the_applied_modpack_stands_over_the_others(cx: &mut gpui::TestAppContext) {
         drawn(&PARTS, &mut cx),
         ["applied-pack", "stop-using", "apply-1"]
     );
-    press("see-mods", &mut cx);
+    press("see-details", &mut cx);
     let title = page.read_with(&cx, |page, cx| page.title(cx));
     assert_eq!(title, Some("Applied".into()));
 }
@@ -644,7 +644,7 @@ fn the_buttons_stay_on_their_cards() {
         for (card, buttons) in [
             (
                 "applied-pack",
-                vec!["see-mods", "first-sync-0", "stop-using", "more-0"],
+                vec!["see-details", "first-sync-0", "stop-using", "more-0"],
             ),
             ("pack-1", vec!["newer-copy-1", "apply-1", "more-1"]),
             ("pack-2", vec!["first-sync-2", "apply-2", "more-2"]),

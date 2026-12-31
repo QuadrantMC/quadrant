@@ -863,6 +863,7 @@
   "newerInSync": "У Sync є новіша копія",
   "getNewerCopy": "Отримати",
   "seeMods": "Переглянути моди",
+  "seeDetails": "Переглянути деталі",
   "changeWhereItRuns": "Змінити, де він працює",
   "chooseWhere": "Вибрати, куди встановити",
   "chooseWhereFor": "Вибрати, куди встановити {{name}}",

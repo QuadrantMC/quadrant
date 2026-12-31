@@ -774,6 +774,7 @@
   "newerInSync": "Sync'te daha yeni kopya var",
   "getNewerCopy": "Al",
   "seeMods": "Modları gör",
+  "seeDetails": "Ayrıntıları gör",
   "changeWhereItRuns": "Nerede çalıştığını değiştir",
   "chooseWhere": "Nereye uygulanacağını seç",
   "chooseWhereFor": "{{name}} modpack'inin nereye uygulanacağını seç",
