@@ -1,25 +1,32 @@
-//! The menu of the main button's arrow: where an entry can be played, which is
-//! in Quadrant or, for a modpack, wherever it is applied to. Choosing one is
-//! what the main button does from then on.
+//! The menu of the main button's arrow: the other ways to start an entry
+//! ([`starts`]), and where else a modpack can be played, which is wherever it is
+//! applied to. Choosing a place is what the main button does from then on.
 
 use gpui::{
-    Anchor, AnyElement, App, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    Anchor, AnyElement, App, Div, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, rems,
+    prelude::FluentBuilder as _, px, rems,
 };
+use gpui_component::{Icon, h_flex, v_flex};
 use quadrant_core::{launcher::places::Place, models::LocalModpack};
 
 use super::{
-    main_button::{self, Subject, does},
+    main_button::{self, Off, Subject, does},
     op::Op,
     prism::{self, PrismMenus, is_linked, menu_item, summary},
+    starts,
 };
 use crate::{
+    assets::MdIcon,
     i18n::{t, t_with},
     instances::{Instances, entries::Main},
     local_packs::LocalPacks,
     ops::{InFlight, Op as _},
-    pages::pack_ui::{changeable, muted},
+    pages::{
+        minecraft::Picture,
+        pack_ui::{changeable, muted},
+    },
+    theme,
     widgets::Button,
 };
 
@@ -33,7 +40,7 @@ pub fn menu(
 ) -> impl IntoElement + use<> {
     let content = {
         let (menus, subject) = (menus.clone(), subject.clone());
-        move |cx: &mut App| items(&menus, &subject, cx)
+        move |window: &Window, cx: &mut App| items(&menus, &subject, window, cx)
     };
     PrismMenus::popover(menus, subject.shown(), arrow, anchor, content, cx)
 }
@@ -83,37 +90,94 @@ pub fn in_words<S: AsRef<str>>(names: &[S]) -> Option<String> {
     Some(t_with("namesAnd", &values).to_string())
 }
 
-/// One place of the menu.
-struct Item {
-    id: SharedString,
-    name: SharedString,
-    lines: Vec<SharedString>,
-    applied: bool,
-    off: bool,
+/// What stands before a row of the menu.
+pub(super) enum Mark {
+    Icon(MdIcon),
+    /// The head of a player.
+    Head(Option<Picture>),
+}
+
+impl Mark {
+    fn draw(self) -> Div {
+        let muted = theme::palette().text_muted;
+        let icon = |icon| Icon::new(icon).size_5().text_color(muted);
+        let place = h_flex().flex_none().size_6().justify_center();
+        match self {
+            Self::Icon(which) => place.child(icon(which)),
+            Self::Head(Some(head)) => {
+                place.child(head.element().size_full().rounded(theme::radius(0.35)))
+            }
+            Self::Head(None) => place.child(icon(MdIcon::Person)),
+        }
+    }
+}
+
+/// One row of the menu.
+pub(super) struct Item {
+    pub id: SharedString,
+    pub mark: Mark,
+    pub name: SharedString,
+    pub lines: Vec<SharedString>,
+    pub applied: bool,
+    pub off: bool,
 }
 
 impl Item {
-    fn draw(
+    pub fn new(id: impl Into<SharedString>, mark: Mark, name: SharedString) -> Self {
+        Self {
+            id: id.into(),
+            mark,
+            name,
+            lines: Vec::new(),
+            applied: false,
+            off: false,
+        }
+    }
+
+    pub fn line(mut self, line: impl Into<Option<SharedString>>) -> Self {
+        self.lines.extend(line.into());
+        self
+    }
+
+    pub fn off(self, off: bool) -> Self {
+        Self { off, ..self }
+    }
+
+    pub fn draw(
         self,
         menus: &Entity<PrismMenus>,
         press: impl Fn(&mut Window, &mut App) + 'static,
     ) -> AnyElement {
         let selector = self.id.clone();
         let menus = menus.clone();
+        let name = div()
+            .flex_1()
+            .min_w_0()
+            .line_clamp(2)
+            .text_ellipsis()
+            .child(self.name.clone());
+        let words = v_flex()
+            .flex_1()
+            .min_w_0()
+            .child(h_flex().gap_2().child(name).when(self.applied, |row| {
+                row.child(Icon::new(MdIcon::Check).size_5().flex_none())
+            }))
+            .children(self.lines.into_iter().map(muted));
         menu_item(self.id, self.off)
             .debug_selector(move || selector.to_string())
-            .aria_label(self.name.clone())
+            .aria_label(self.name)
             .flex()
-            .flex_col()
-            .items_start()
+            .items_center()
+            .gap_3()
+            .px_3()
             .when(!self.off, |item| {
                 item.on_click(move |_, window, cx| {
                     menus.update(cx, |menus, cx| menus.set_open(None, cx));
                     press(window, cx);
                 })
             })
-            .child(prism::place(self.name, self.applied))
-            .children(self.lines.into_iter().map(muted))
+            .child(self.mark.draw())
+            .child(words)
             .into_any_element()
     }
 
@@ -130,56 +194,79 @@ impl Item {
             Some(other) => t_with("inPlaceOf", &[("name", other)]),
             None => t("startItThere"),
         };
-        Self {
-            id: id.to_string().into(),
-            name: t_with(name, &[("place", place)]),
-            lines: vec![line],
-            applied,
-            off: false,
-        }
+        let name = t_with(name, &[("place", place)]);
+        let item = Self::new(id.to_string(), Mark::Icon(MdIcon::OpenInNew), name).line(line);
+        Self { applied, ..item }
     }
 }
 
-fn items(menus: &Entity<PrismMenus>, subject: &Subject, cx: &mut App) -> impl IntoElement + use<> {
-    let pack = match subject {
-        Subject::Pack(pack) => {
-            let packs = LocalPacks::global(cx);
-            Some(packs.read(cx).named(&pack.name).unwrap_or(pack).clone())
+/// Whether there is anything in the menu of `subject`, whose main button does
+/// `main`.
+pub fn has_menu(subject: &Subject, main: &Main, cx: &mut App) -> bool {
+    match (subject, main) {
+        (Subject::Pack(_), _) | (_, Main::Play { .. }) => true,
+        (_, Main::Stop(_)) => {
+            let instances = Instances::global(cx);
+            !instances.read(cx).profilers().is_empty()
         }
-        Subject::Own(_) => None,
+        _ => false,
+    }
+}
+
+fn items(
+    menus: &Entity<PrismMenus>,
+    subject: &Subject,
+    window: &Window,
+    cx: &mut App,
+) -> impl IntoElement + use<> {
+    let (main, off) = menus.update(cx, |menus, cx| does(subject, None, menus, cx));
+    let mut groups = match &main {
+        Main::Play { to } if off != Some(Off::Unable) => {
+            starts::groups(menus, subject, to.as_deref(), off.is_some(), cx)
+        }
+        Main::Stop(id) => vec![starts::profilers(menus, id, cx)],
+        Main::Apply(_) | Main::Applied(_) => vec![vec![quadrant(menus, subject, cx)]],
+        _ => Vec::new(),
     };
+    if let Subject::Pack(pack) = subject {
+        let packs = LocalPacks::global(cx);
+        let pack = packs.read(cx).named(&pack.name).unwrap_or(pack).clone();
+        let mut places = vec![minecraft(menus, &pack, cx)];
+        if changeable(&pack) {
+            places.extend(instances(menus, &pack, cx));
+        }
+        groups.push(places);
+    }
+    groups.retain(|group| !group.is_empty());
+    let line = || div().h(px(1.)).mx_3().my_2().bg(theme::palette().divider);
+    // The panel keeps clear of the window's edges.
+    let room = window.viewport_size().height - px(48.);
     div()
         .id("places")
         .flex()
         .flex_col()
-        .max_h(rems(20.))
+        .w(rems(19.))
+        .max_h(room.min(rems(28.).to_pixels(window.rem_size())))
         .overflow_y_scroll()
-        .child(quadrant(menus, subject, cx))
-        .children(pack.iter().map(|pack| minecraft(menus, pack, cx)))
-        .children(
-            pack.iter()
-                .filter(|pack| changeable(pack))
-                .flat_map(|pack| instances(menus, pack, cx))
-                .collect::<Vec<_>>(),
-        )
+        .children(groups.into_iter().enumerate().map(|(at, group)| {
+            div()
+                .flex_none()
+                .children((at > 0).then(line))
+                .children(group)
+        }))
 }
 
-/// To play it here.
-fn quadrant(
-    menus: &Entity<PrismMenus>,
-    subject: &Subject,
-    cx: &mut App,
-) -> impl IntoElement + use<> {
+/// To play it here from now on.
+fn quadrant(menus: &Entity<PrismMenus>, subject: &Subject, cx: &mut App) -> AnyElement {
     let (main, off) = menus.update(cx, |menus, cx| {
         does(subject, Some(Place::Quadrant), menus, cx)
     });
-    let item = Item {
-        id: "place-quadrant".into(),
-        name: t("playInQuadrant"),
-        lines: vec![t("playInQuadrantHint")],
-        applied: false,
-        off: off.is_some() || !matches!(main, Main::Play { .. }),
-    };
+    let taken = (main == Main::Taken).then(|| main_button::in_use(subject, cx));
+    let line = taken.flatten().unwrap_or_else(|| t("playInQuadrantHint"));
+    let mark = Mark::Icon(MdIcon::PlayArrow);
+    let item = Item::new("place-quadrant", mark, t("playInQuadrant"))
+        .line(line)
+        .off(off.is_some() || !matches!(main, Main::Play { .. }));
     let (subject, prism) = (subject.clone(), menus.clone());
     item.draw(menus, move |window, cx| {
         if let Subject::Pack(pack) = &subject {
@@ -189,11 +276,7 @@ fn quadrant(
     })
 }
 
-fn minecraft(
-    menus: &Entity<PrismMenus>,
-    pack: &LocalModpack,
-    cx: &mut App,
-) -> impl IntoElement + use<> {
+fn minecraft(menus: &Entity<PrismMenus>, pack: &LocalModpack, cx: &mut App) -> AnyElement {
     let packs = LocalPacks::global(cx);
     let other = packs.read(cx).applied();
     let other = other.filter(|other| other.name != quadrant_core::modpacks::FREE_MODPACK);
@@ -206,7 +289,7 @@ fn minecraft(
     };
     let off = InFlight::<Op>::is_any(cx, |running| op.waits_for(running));
     let pack = pack.name.clone();
-    Item { off, ..item }.draw(menus, move |_, cx| {
+    item.off(off).draw(menus, move |_, cx| {
         if applied {
             InFlight::start(Op::Clear, cx);
         } else {
@@ -215,11 +298,7 @@ fn minecraft(
     })
 }
 
-fn instances(
-    menus: &Entity<PrismMenus>,
-    pack: &LocalModpack,
-    cx: &App,
-) -> Vec<impl IntoElement + use<>> {
+fn instances(menus: &Entity<PrismMenus>, pack: &LocalModpack, cx: &App) -> Vec<AnyElement> {
     let this = menus.read(cx);
     let plans = this.plans_for(&pack.name);
     let all = this.instances().iter();

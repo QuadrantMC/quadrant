@@ -30,7 +30,9 @@ use crate::{
         minecraft::{self, Whose},
         muted,
     },
+    prefs::Prefs,
     route::Route,
+    sign_in,
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
     widgets::{self, Button},
@@ -48,6 +50,9 @@ pub fn play(id: String, demo: bool, window: &mut Window, cx: &mut App) {
 /// [`start`] once the modpack that the instance would play is sure to stay with
 /// its own worlds.
 pub fn play_with(id: String, how: PlayOptions, window: &mut Window, cx: &mut App) {
+    if sign_in::asks_first(window, cx) {
+        return;
+    }
     let instances = Instances::global(cx);
     let rival = instances.read(cx).rival_of(&id);
     // Else the modpack would be played with this one from now on, whose worlds
@@ -82,6 +87,9 @@ fn start(id: String, how: PlayOptions, window: &mut Window, cx: &mut App) {
         let _ = handle.update(cx, |_, window, cx| match result {
             Ok(Outcome::NoPlayer(nobody)) => no_player(nobody, id, how, window, cx),
             Ok(Outcome::WrongJava(wrong)) => wrong_java::ask(wrong.clone(), id, how, window, cx),
+            Ok(Outcome::Done) if how.record => {
+                snackbar::show(cx, SnackbarKind::Neutral, t("recordingRuns"))
+            }
             _ => {}
         });
     };
@@ -186,18 +194,16 @@ fn play_as_default(id: String, how: PlayOptions, window: &mut Window, cx: &mut A
 /// Plays the modpack `pack` with the instance `to`, or with a new one, which it
 /// is bound to from now on. When the modpack is made for another game, asks
 /// first whether to change the instance's to it.
-pub fn play_modpack(pack: String, to: Option<String>, window: &mut Window, cx: &mut App) {
-    play_modpack_with(pack, to, PlayOptions::default(), window, cx);
-}
-
-/// [`play_modpack`], `how` this one start wants it.
-pub fn play_modpack_with(
+pub fn play_modpack(
     pack: String,
     to: Option<String>,
     how: PlayOptions,
     window: &mut Window,
     cx: &mut App,
 ) {
+    if sign_in::asks_first(window, cx) {
+        return;
+    }
     let instances = Instances::global(cx);
     let info = to.as_ref().and_then(|id| instances.read(cx).get(id));
     let info = info.cloned();
@@ -280,7 +286,7 @@ pub fn face(name: &str, face: Face, busy: bool, cx: &App) -> Button {
 }
 
 /// What the instance does now.
-pub fn activity_line(info: &InstanceInfo) -> Option<AnyElement> {
+pub fn activity_line(info: &InstanceInfo, cx: &App) -> Option<AnyElement> {
     match &info.state {
         InstanceState::Idle => None,
         InstanceState::Installing { progress } => {
@@ -305,7 +311,7 @@ pub fn activity_line(info: &InstanceInfo) -> Option<AnyElement> {
                         .rounded_full()
                         .bg(theme::palette().positive),
                 )
-                .child(div().min_w_0().child(running_line(game)));
+                .child(div().min_w_0().child(running_line(game, cx)));
             Some(line.into_any_element())
         }
     }
@@ -327,10 +333,11 @@ fn progress_line(progress: Option<InstallProgress>) -> SharedString {
 }
 
 /// Who plays, and how.
-fn running_line(game: &RunningGame) -> SharedString {
+fn running_line(game: &RunningGame, cx: &App) -> SharedString {
+    let line = |key, name| t_with(key, &[("name", &Prefs::hide(name, cx))]);
     match &game.player {
-        PlayingAs::Player { name } => t_with("playingAs", &[("name", name)]),
-        PlayingAs::Offline { name } => t_with("playingOfflineAs", &[("name", name)]),
+        PlayingAs::Player { name } => line("playingAs", name),
+        PlayingAs::Offline { name } => line("playingOfflineAs", name),
         PlayingAs::Demo => t("playingDemo"),
     }
 }

@@ -54,6 +54,11 @@ fn connection(player: usize, protection: Protection) -> Connection {
     }
 }
 
+/// The head of a made-up player.
+pub fn sample_head(look: usize) -> skin_image::Picture {
+    sample(look).image.head()
+}
+
 impl MinecraftSection {
     pub fn preview(&mut self, preview: Preview, cx: &mut Context<Self>) {
         let mut first = connection(0, Protection::Server);

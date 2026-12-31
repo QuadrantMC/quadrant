@@ -16,7 +16,7 @@ use crate::{
     backend::Backend,
     color_theme,
     i18n::Locale,
-    instances::Instances,
+    instances::{Instances, Players},
     pages::{EntryTab as Tab, preview_cards},
     prefs::Prefs,
     route::Route,
@@ -25,7 +25,8 @@ use crate::{
 const SMALLEST: Size<Pixels> = size(px(800.), px(500.));
 
 const CARDS: [&str; 2] = ["Intel Iris Xe Graphics", "NVIDIA GeForce RTX 4070 Laptop"];
-const PLAYERS: [&str; 2] = ["Alex", "SteveOnTheSchoolLaptop"];
+/// Each with whether they have played on this computer.
+const PLAYERS: [(&str, bool); 2] = [("Alex", true), ("SteveOnTheSchoolLaptop", false)];
 
 pub async fn page(stage: &Stage, camera: &Camera) -> Result<()> {
     let make = stage.update(|_, cx| {
@@ -94,7 +95,8 @@ async fn looks(
         camera.take(stage, &picture(part)).await?;
         stage.modpacks(|page, _, cx| {
             if let Some(settings) = page.game_settings(cx) {
-                settings.update(cx, |settings, cx| settings.preview(&PLAYERS, cx));
+                Players::global(cx).update(cx, |it, cx| it.preview(&PLAYERS, cx));
+                settings.update(cx, |settings, cx| settings.preview(cx));
             }
         })?;
         stage.resize(tall)?;

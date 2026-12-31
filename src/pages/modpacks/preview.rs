@@ -106,7 +106,11 @@ mod pictures {
         pub fn preview_prism_menu(&mut self, modpack: Option<&str>, cx: &mut Context<Self>) {
             let modpack = modpack.map(|name| Shown::Local(name.to_string()));
             let prism = self.list.read(cx).cards.prism.clone();
-            prism.update(cx, |menus, cx| menus.set_open(modpack, cx));
+            prism.update(cx, |menus, cx| match modpack {
+                #[cfg(feature = "launcher")]
+                Some(modpack) => menus.preview(modpack, Vec::new(), cx),
+                modpack => menus.set_open(modpack, cx),
+            });
         }
     }
 }
@@ -114,12 +118,29 @@ mod pictures {
 #[cfg(all(feature = "launcher", feature = "screenshot"))]
 mod play {
     use gpui::{App, Context, Entity, Window};
+    use quadrant_core::launcher::destinations::Destination;
     use quadrant_host::launcher::InstanceInfo;
 
-    use super::super::{ModpacksPage, View, menu};
+    use super::super::{ModpacksPage, View, list::Shown, menu};
     use crate::pages::instances::{self, GamePage};
 
     impl ModpacksPage {
+        /// Opens the arrow's menu of the modpack, or else of the instance.
+        pub fn preview_start_menu(
+            &mut self,
+            pack: Option<&str>,
+            instance: &str,
+            destinations: Vec<Destination>,
+            cx: &mut Context<Self>,
+        ) {
+            let shown = match pack {
+                Some(pack) => Shown::Local(pack.to_string()),
+                None => Shown::Own(instance.to_string()),
+            };
+            let prism = self.list.read(cx).cards.prism.clone();
+            prism.update(cx, |menus, cx| menus.preview(shown, destinations, cx));
+        }
+
         pub fn preview_minecraft_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
             instances::create(window, cx);
         }

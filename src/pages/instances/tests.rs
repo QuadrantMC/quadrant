@@ -51,6 +51,8 @@ mod options;
 mod play;
 mod prism_import;
 mod rollout;
+#[cfg(unix)]
+mod start;
 
 const CARDS: [&str; 2] = ["Intel Iris Xe Graphics", "NVIDIA GeForce RTX 4070 Laptop"];
 
@@ -404,7 +406,7 @@ echo ready
 while [ -e "$0" ]; do sleep 0.05; done
 "#;
 
-    fn script(app: &App) -> InstanceOptions {
+    pub fn script(app: &App) -> InstanceOptions {
         let java = app.dir.path().join("java");
         std::fs::write(&java, JAVA).unwrap();
         std::fs::set_permissions(&java, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -416,7 +418,7 @@ while [ -e "$0" ]; do sleep 0.05; done
         }
     }
 
-    fn log(app: &mut App) -> String {
+    pub fn log(app: &mut App) -> String {
         let lines = app.host().launcher().log("Survival").unwrap();
         lines.into_iter().map(|line| line.text + "\n").collect()
     }

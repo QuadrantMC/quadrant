@@ -148,7 +148,7 @@ fn a_profiler_that_left_its_place_is_said(cx: &mut TestAppContext) {
     let program = app.dir.path().join("visualvm");
     std::fs::write(&program, "").unwrap();
     let path = Some(program.to_string_lossy().into_owned());
-    let choose = Op::Profiler(Profiler::VisualVm, path.clone());
+    let choose = Op::ProfilerAt(Profiler::VisualVm, path.clone());
     app.cx.update(|_, cx| Instances::change(choose, cx));
     app.wait_shown("forget-VisualVM");
     assert!(!app.shows("missing-VisualVM") && !app.shows("forget-JProfiler"));

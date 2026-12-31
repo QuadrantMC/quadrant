@@ -23,7 +23,6 @@ use crate::{
     loadable::Reload,
     ops::{self, Ended, InFlight},
     pages::{dialog_choice, installed_content::format_size},
-    sign_in,
     theme::Tone,
     while_playing, widgets,
 };
@@ -64,7 +63,7 @@ impl Performance {
     fn new(recorder: Option<Recorder>, cx: &mut Context<Self>) -> Self {
         let ops = InFlight::<Op>::follow(cx);
         cx.subscribe(&ops, |this, _, ended: &Ended<Op>, cx| {
-            if matches!(ended.op, Op::Profiler(..)) {
+            if matches!(ended.op, Op::ProfilerAt(..)) {
                 this.read(cx);
             }
         })
@@ -135,7 +134,7 @@ impl Performance {
                 Ok(paths) => {
                     if let Some(path) = paths.into_iter().flatten().next() {
                         let path = path.to_string_lossy().into_owned();
-                        Instances::change(Op::Profiler(profiler, Some(path)), cx);
+                        Instances::change(Op::ProfilerAt(profiler, Some(path)), cx);
                     }
                 }
                 Err(error) => instances::fail(error, cx),
@@ -169,12 +168,9 @@ impl Performance {
         .loading(is_busy && is_idle)
         .map(widgets::disabled_when(!is_idle))
         .on_click(move |_, window, cx| {
-            if sign_in::asks_first(window, cx) {
-                return;
-            }
             let (id, how) = (id.clone(), how.clone());
             match pack.clone() {
-                Some(pack) => play::play_modpack_with(pack, Some(id), how, window, cx),
+                Some(pack) => play::play_modpack(pack, Some(id), how, window, cx),
                 None => play::play_with(id, how, window, cx),
             }
         });
@@ -224,7 +220,7 @@ impl Performance {
             let forget = id("forget");
             widgets::pill_button(forget.clone(), Tone::Control, t("profilerForget"), None, cx)
                 .debug_selector(move || forget.to_string())
-                .on_click(move |_, _, cx| Instances::change(Op::Profiler(profiler, None), cx))
+                .on_click(move |_, _, cx| Instances::change(Op::ProfilerAt(profiler, None), cx))
         });
         let missing = program.filter(|program| !program.is_there).map(|_| {
             let missing = id("missing");

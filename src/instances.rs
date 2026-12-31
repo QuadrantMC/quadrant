@@ -7,8 +7,8 @@
 //! an [`Op`] has them read again.
 //!
 //! [`entries`] decides which entry of the list of all that can be played an
-//! instance is in, [`play`] is what every Play button does, and [`Group`] a
-//! part of the options that is chosen as a whole.
+//! instance is in, [`play`] is what every Play button does, [`Players`] who can
+//! play, and [`Group`] a part of the options that is chosen as a whole.
 
 use std::collections::HashMap;
 
@@ -19,7 +19,7 @@ use quadrant_core::{
     launcher::places::{self, PackPlaces, Place},
     settings::Values,
 };
-use quadrant_host::launcher::{InstanceInfo, InstanceInfos, InstanceState};
+use quadrant_host::launcher::{InstanceInfo, InstanceInfos, InstanceState, Profiler};
 
 use crate::{
     backend::Backend,
@@ -30,6 +30,7 @@ use crate::{
     ops::InFlight,
     snackbar::{self, SnackbarKind},
     taskbar::{self, Job},
+    while_playing,
 };
 
 pub mod entries;
@@ -38,6 +39,7 @@ mod import;
 pub mod mismatch;
 mod op;
 pub mod play;
+mod players;
 #[cfg(test)]
 mod tests;
 
@@ -45,6 +47,7 @@ use entries::{Entry, PackEntry};
 pub use group::Group;
 pub use import::Import;
 pub use op::{Change, Op, Outcome};
+pub use players::Players;
 
 pub struct Instances {
     /// What the last read that worked found. An instance that can't be read for
@@ -61,6 +64,8 @@ pub struct Instances {
     /// The modpacks whose place changed since the read in flight began, which
     /// it may have been too early for, with how many changes aren't saved yet.
     placed: HashMap<String, usize>,
+    /// The programs that can look into a running game.
+    profilers: Vec<Profiler>,
     /// How the last game of an instance ended.
     ends: HashMap<String, GameEnd>,
     /// The last change asked for to what a running op still changes.
@@ -96,6 +101,7 @@ impl Instances {
                 entries: Vec::new(),
                 places: PackPlaces::new(),
                 placed: HashMap::new(),
+                profilers: Vec::new(),
                 ends: HashMap::new(),
                 waiting: Vec::new(),
             };
@@ -279,6 +285,12 @@ impl Instances {
         cx.notify();
     }
 
+    /// The programs that can look into a running game, as the settings said when
+    /// the instances were last read, which they are as a game starts.
+    pub fn profilers(&self) -> &[Profiler] {
+        &self.profilers
+    }
+
     /// How the instance's last game ended, if that was seen.
     pub fn last_end(&self, id: &str) -> Option<&GameEnd> {
         self.ends.get(id)
@@ -307,15 +319,21 @@ impl Instances {
             let places = places.inspect_err(|error| {
                 log::warn!("Couldn't read where the modpacks go: {error:#}");
             });
-            Ok((host.launcher().list(), places.ok()))
+            // What is in the Flatpak can't reach them.
+            let profilers = match while_playing::is_flatpak() {
+                true => Vec::new(),
+                false => host.launcher().profilers().unwrap_or_default(),
+            };
+            Ok((host.launcher().list(), places.ok(), profilers))
         });
         self.reading.start(cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
-                let (list, places) = match result {
-                    Ok((list, places)) => (list, places),
-                    Err(error) => (Err(error), None),
+                let (list, places, profilers) = match result {
+                    Ok(read) => read,
+                    Err(error) => (Err(error), None, Vec::new()),
                 };
+                this.profilers = profilers;
                 if let Some(mut places) = places {
                     for pack in this.placed.keys() {
                         if let Some(used) = this.places.remove(pack) {
@@ -446,6 +464,11 @@ impl Instances {
         self.found = infos;
         self.read = Loadable::Ready(());
         self.arrange(cx);
+    }
+
+    #[cfg(feature = "screenshot")]
+    pub fn preview_profilers(&mut self, profilers: &[Profiler]) {
+        self.profilers = profilers.to_vec();
     }
 }
 

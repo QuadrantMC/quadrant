@@ -36,7 +36,8 @@ pub enum Change {
         minecraft_version: String,
         loader: Option<InstanceLoader>,
     },
-    /// The Minecraft account that plays it, or `None` for the default one.
+    /// The player of this Minecraft account plays it, or with `None` the one of
+    /// the default account.
     Account(Option<Uuid>),
     /// One group of the options, as it is in these.
     Options(Group, Box<InstanceOptions>),
@@ -88,7 +89,7 @@ pub enum Op {
     /// A group of the options that every instance follows.
     Defaults(Group, Box<InstanceOptions>),
     /// Where the program is on this computer, or `None` for nowhere.
-    Profiler(Profiler, Option<String>),
+    ProfilerAt(Profiler, Option<String>),
     Duplicate {
         id: String,
         name: String,
@@ -108,6 +109,11 @@ pub enum Op {
         take_game: bool,
     },
     DetachModpack(String),
+    /// Opens the program on the instance's running game.
+    Profile {
+        id: String,
+        profiler: Profiler,
+    },
 }
 
 impl Op {
@@ -122,9 +128,10 @@ impl Op {
             | Self::Delete(id)
             | Self::Export { id, .. }
             | Self::ApplyModpack { id, .. }
-            | Self::DetachModpack(id) => Some(id),
+            | Self::DetachModpack(id)
+            | Self::Profile { id, .. } => Some(id),
             Self::PlaceModpack { to, .. } => to.as_deref(),
-            Self::Bind { .. } | Self::Create(_) | Self::Defaults(..) | Self::Profiler(..) => None,
+            Self::Bind { .. } | Self::Create(_) | Self::Defaults(..) | Self::ProfilerAt(..) => None,
         }
     }
 
@@ -132,7 +139,7 @@ impl Op {
     pub(super) fn replaces(&self, earlier: &Self) -> bool {
         match (self, earlier) {
             (Self::Defaults(group, _), Self::Defaults(other, _)) => group == other,
-            (Self::Profiler(profiler, _), Self::Profiler(other, _)) => profiler == other,
+            (Self::ProfilerAt(profiler, _), Self::ProfilerAt(other, _)) => profiler == other,
             (
                 Self::Edit { id, change },
                 Self::Edit {
@@ -165,6 +172,8 @@ pub enum Outcome {
     /// The export is written, with this loader that Prism Launcher can't
     /// download.
     MissingLoader(String),
+    /// The user connects the program's window to the game at this port.
+    ListensAt(u16),
 }
 
 impl ops::Op for Op {
@@ -176,8 +185,8 @@ impl ops::Op for Op {
         match (self, running) {
             (Self::Stop(id), Self::Stop(other)) => id == other,
             (Self::Stop(_), _) | (_, Self::Stop(_)) => false,
-            (Self::Edit { .. } | Self::Defaults(..) | Self::Profiler(..), _)
-            | (_, Self::Edit { .. } | Self::Defaults(..) | Self::Profiler(..)) => {
+            (Self::Edit { .. } | Self::Defaults(..) | Self::ProfilerAt(..), _)
+            | (_, Self::Edit { .. } | Self::Defaults(..) | Self::ProfilerAt(..)) => {
                 self.replaces(running)
             }
             // There is one snackbar and one taskbar entry for how far it is.
@@ -251,7 +260,7 @@ impl ops::Op for Op {
                         instance.minecraft_version = minecraft_version;
                         instance.loader = loader;
                     }
-                    Change::Account(account) => instance.account = account,
+                    Change::Account(player) => instance.account = player,
                     Change::Options(group, options) => group.copy(&options, &mut instance.options),
                 })?;
             }
@@ -260,7 +269,7 @@ impl ops::Op for Op {
                 group.copy(&options, &mut defaults);
                 defaults.save_as_defaults(values);
             })?,
-            Self::Profiler(profiler, program) => {
+            Self::ProfilerAt(profiler, program) => {
                 host.change_settings(|values| profiler.setting().write(values, program))?
             }
             Self::Duplicate { id, name } => {
@@ -290,12 +299,17 @@ impl ops::Op for Op {
                 take_game,
             } => launcher.apply_modpack(&id, &pack, take_game).await?,
             Self::DetachModpack(id) => launcher.detach_modpack(&id).await?,
+            Self::Profile { id, profiler } => {
+                if let Some(port) = launcher.profile(&id, profiler).await? {
+                    return Ok(Outcome::ListensAt(port));
+                }
+            }
         }
         Ok(Outcome::Done)
     }
 
     fn ended(&self, result: &Result<Outcome, SharedString>, cx: &mut App) {
-        if !matches!(self, Self::Defaults(..) | Self::Profiler(..)) {
+        if !matches!(self, Self::Defaults(..)) {
             Instances::changed(cx);
         }
         if matches!(self, Self::Export { .. }) {
@@ -331,6 +345,11 @@ impl ops::Op for Op {
             (Self::Export { .. }, Ok(Outcome::MissingLoader(loader))) => {
                 let text = t_with("exportMissingLoader", &[("loader", loader)]);
                 snackbar::present(cx, snackbar::warning(text));
+            }
+            (Self::Profile { profiler, .. }, Ok(Outcome::ListensAt(port))) => {
+                let port = port.to_string();
+                let values = [("name", profiler.name()), ("port", &port[..])];
+                snackbar::show(cx, SnackbarKind::Neutral, t_with("profilerPort", &values));
             }
             // The page shows these.
             _ => {}

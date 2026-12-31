@@ -18,7 +18,7 @@ use super::{
 };
 use crate::{
     i18n::t,
-    instances::{Change, Group, Instances, Op, mismatch},
+    instances::{Change, Group, Instances, Op, Players, mismatch},
     ops::InFlight,
     theme::{self, Tone},
     widgets::{self, Inside},
@@ -103,7 +103,7 @@ impl GamePage {
     /// play with and recordings.
     pub fn revalidate(&mut self, cx: &mut Context<Self>) {
         self.read_worlds(cx);
-        self.player.update(cx, |player, cx| player.read(cx));
+        Players::changed(cx);
         self.performance.update(cx, |it, cx| it.read(cx));
     }
 
@@ -112,12 +112,10 @@ impl GamePage {
         cx.notify();
     }
 
-    /// Unfolds everything, and has these play, who aren't asked for.
+    /// Unfolds everything.
     #[cfg(feature = "screenshot")]
-    pub fn preview(&mut self, players: &[&str], cx: &mut Context<Self>) {
+    pub fn preview(&mut self, cx: &mut Context<Self>) {
         self.is_open = true;
-        self.player
-            .update(cx, |player, cx| player.preview(players, cx));
         self.performance.update(cx, |it, cx| it.toggle(cx));
         cx.notify();
     }
@@ -228,7 +226,7 @@ impl Render for GamePage {
         let player = self
             .player
             .read(cx)
-            .is_a_question()
+            .is_a_question(cx)
             .then(|| self.player.clone().into_any_element());
         let (title, hint) = (t("tabLaunchOptions"), t("launchOptionsHint"));
         let fold = ui::fold("launch-options", title, hint, self.is_open)

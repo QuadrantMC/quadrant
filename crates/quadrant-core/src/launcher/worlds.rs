@@ -1,6 +1,7 @@
 //! The worlds of a game folder.
 //!
-//! [`list`] tells what they are, [`changes`] renames, copies and deletes them,
+//! [`list`] tells what they are, [`last_played`] which ones somebody most likely
+//! wants to go on with, [`changes`] renames, copies and deletes them,
 //! [`archive`] backs them up and brings some in, and [`fit`] says what a world
 //! would lose in another game. [`data_packs`] has the data packs of one.
 //! Whoever changes one keeps Quadrant from starting the game meanwhile.
@@ -96,6 +97,23 @@ pub fn list(game_folder: &Path) -> Vec<World> {
         .collect();
     worlds.sort_by_key(|world| std::cmp::Reverse(world.last_played));
     worlds
+}
+
+/// The `count` worlds that were played last, each with its folder and its name.
+/// Unlike [`list`], this leaves out what Minecraft can't open and reads only
+/// what every world is called.
+pub fn last_played(game_folder: &Path, count: usize) -> Vec<(String, String)> {
+    let mut found: Vec<_> = worlds(game_folder)
+        .into_iter()
+        .filter_map(|folder| {
+            let level = Level::open(&game_folder.join(SAVES).join(&folder)).ok()?;
+            let name = level.name().unwrap_or_else(|| folder.clone());
+            Some((level.last_played(), folder, name))
+        })
+        .collect();
+    found.sort_by_key(|(played, ..)| std::cmp::Reverse(*played));
+    let found = found.into_iter().take(count);
+    found.map(|(_, folder, name)| (folder, name)).collect()
 }
 
 fn describe(path: &Path, folder: String) -> World {

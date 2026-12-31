@@ -84,7 +84,7 @@ impl Cards {
         let plays = plays.filter(|info| info.modpack.as_ref() == Some(name));
         let played = plays.and_then(|info| info.instance.last_played);
         let facts = with_played(&local_facts(modpack), here.is_some_and(is_running), played);
-        let activity = here.and_then(play::activity_line);
+        let activity = here.and_then(|info| play::activity_line(info, cx));
         let shared = match &entry {
             Entry::Pack(entry) => in_words(&entry.shared_with),
             Entry::Own(_) => None,
@@ -128,7 +128,7 @@ impl Cards {
                 let shown = Shown::Own(info.instance.id().to_string());
                 settings_button(shown, cx)
             }),
-            activity: play::activity_line(info),
+            activity: play::activity_line(info, cx),
         }
     }
 

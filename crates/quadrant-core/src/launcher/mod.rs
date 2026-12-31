@@ -14,6 +14,7 @@
 pub mod assets;
 pub mod command;
 pub mod crash;
+pub mod destinations;
 pub mod files;
 pub mod graphics;
 pub mod graphics_cards;

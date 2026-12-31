@@ -44,6 +44,7 @@ use crate::{
     backend::Backend,
     events::HostEvents,
     i18n::{describe, t, t_with},
+    instances::Players,
     loadable::Loadable,
     motion,
     ops::{Ended, InFlight},
@@ -57,15 +58,15 @@ use dialogs::Reason;
 pub use dialogs::{Whose, unlock};
 pub use op::known_words;
 use op::{Op, Outcome, Remedy};
-use picture::Picture;
+pub use picture::Picture;
 #[cfg(feature = "screenshot")]
-pub use preview::Preview;
+pub use preview::{Preview, sample_head};
 
 /// The card's id for its entrance once the server has answered.
 const CARD: &str = "minecraft-card";
 
 /// Sharp on a screen with twice the pixels too.
-const HEAD_SCALE: u32 = 12;
+pub const HEAD_SCALE: u32 = 12;
 
 /// What the section asks the page for.
 pub enum Asks {
@@ -297,6 +298,7 @@ impl MinecraftSection {
                 Err(_) => {}
             }
         }
+        Players::changed(cx);
         self.refresh(cx);
     }
 
@@ -413,6 +415,7 @@ impl MinecraftSection {
             }
         });
         // Part of it may have worked.
+        Players::changed(cx);
         self.refresh(cx);
     }
 
