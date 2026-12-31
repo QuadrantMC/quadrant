@@ -42,7 +42,7 @@ http-cache-reqwest = { version = "1.0.0-alpha.9", default-features = false, feat
     "reqwest-middleware",
 ] }
 httpmock = "0.9.0"
-image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 hyper-util = { version = "0.1.20", default-features = false, features = [
     "client-proxy",
     "client-proxy-system",
