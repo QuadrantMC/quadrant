@@ -11,7 +11,7 @@ use quadrant_core::{
     },
     models::{InstalledMod, LocalModpack},
     modpacks::{
-        items::{PackItem, RulesChange, delete_mods, set_rules, switch_mods},
+        items::{PackItem, RulesChange, delete_mods, entry_of_file, set_rules, switch_mods},
         needs::PackNeeds,
     },
     pack_dir::PackDir,
@@ -99,6 +99,13 @@ impl QuadrantHost {
         change: RulesChange,
     ) -> Result<()> {
         set_rules(&self.pack_dir(modpack)?, items, change)
+    }
+
+    /// The mod of the pack whose jar is called `file`, unless it is one the
+    /// pack doesn't list.
+    pub fn mod_in_file(&self, modpack: &str, file: &str) -> Result<Option<InstalledMod>> {
+        let pack = self.pack_dir(modpack)?.manifest()?;
+        Ok(pack.and_then(|pack| entry_of_file(&pack.mods, file).cloned()))
     }
 
     /// What the pack's mods need of each other.

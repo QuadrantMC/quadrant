@@ -205,6 +205,13 @@ pub fn items_named(mods: &[InstalledMod], id: &str) -> Vec<PackItem> {
     named
 }
 
+/// The one of `mods` whose jar is called `file`, if they list it.
+pub fn entry_of_file<'a>(mods: &'a [InstalledMod], file: &str) -> Option<&'a InstalledMod> {
+    let file = read_name(file).0;
+    let mut mods = mods.iter();
+    mods.find(|entry| download_file_name(&entry.download_url).as_deref() == Some(file))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -251,6 +258,14 @@ mod tests {
         assert_eq!(switch_mods(&pack, &items, false).unwrap(), 0);
         assert_eq!(switch_mods(&pack, &items, true).unwrap(), 2);
         assert_eq!(files(&mc_folder), ["a.jar", "b.jar", "mine.jar"]);
+    }
+
+    #[test]
+    fn a_jar_has_the_entry_that_it_was_downloaded_for() {
+        let mods = [entry("a"), entry("b")];
+        assert_eq!(entry_of_file(&mods, "b.jar"), Some(&mods[1]));
+        assert_eq!(entry_of_file(&mods, "b.jar.disabled"), Some(&mods[1]));
+        assert_eq!(entry_of_file(&mods, "mine.jar"), None);
     }
 
     #[test]
