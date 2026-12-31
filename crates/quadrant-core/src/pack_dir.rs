@@ -14,13 +14,13 @@ use crate::{
         quadrant_version,
     },
 };
+use files::move_into_folders;
 use std::{
     io::ErrorKind,
     path::{Path, PathBuf},
 };
 
-mod files;
-pub(crate) use files::move_into_folders;
+pub(crate) mod files;
 pub(crate) mod rules;
 
 pub(crate) const MANIFEST: &str = "modConfigV2.json";

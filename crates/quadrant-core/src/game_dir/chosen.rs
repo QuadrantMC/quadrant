@@ -1,28 +1,29 @@
-//! The files in which a game keeps which packs are chosen, so that a pack stays
-//! chosen when its file gets another name.
+//! The files in which a game keeps which resource packs and which shader are
+//! chosen. A pack stays chosen when its file gets another name, and the new ones
+//! of a modpack are chosen once.
 
 use std::{io::ErrorKind, path::Path};
 
 use crate::{Result, fs::write_file_atomically, models::ContentKind};
 
+/// The settings of the two mods that play shaders, which took over one key.
+const IRIS: &str = "config/iris.properties";
+const OCULUS: &str = "config/oculus.properties";
+
 /// Has the game in `root` use the pack `new` wherever it used `old`. Both are
 /// files among its packs of this kind.
-pub(super) fn follow_rename(root: &Path, kind: ContentKind, old: &str, new: &str) -> Result<()> {
+pub(crate) fn follow_rename(root: &Path, kind: ContentKind, old: &str, new: &str) -> Result<()> {
     match kind {
         ContentKind::ResourcePack => edit(&root.join("options.txt"), |line| {
             let (key, packs) = split(line, b':')?;
-            [&b"resourcePacks"[..], b"incompatibleResourcePacks"]
+            [RESOURCE_PACKS, INCOMPATIBLE]
                 .contains(&key)
                 .then(|| rename_in_list(packs, old, new))?
                 .map(|packs| [key, b":", &packs].concat())
         }),
         ContentKind::ShaderPack => {
-            // Iris, Oculus and OptiFine, which all took over the same key.
-            for file in [
-                "config/iris.properties",
-                "config/oculus.properties",
-                "optionsshaders.txt",
-            ] {
+            // OptiFine has the same key too.
+            for file in [IRIS, OCULUS, "optionsshaders.txt"] {
                 edit(&root.join(file), |line| {
                     let (key, pack) = split(line, b'=')?;
                     let is_chosen = key.trim_ascii() == b"shaderPack" && unescape(pack) == old;
@@ -48,13 +49,63 @@ fn copy_own_settings(root: &Path, old: &str, new: &str) -> Result<()> {
     }
 }
 
+/// Whether the game in `root` plays with the pack `name`.
+pub(super) fn is_chosen(root: &Path, kind: ContentKind, name: &str) -> Result<bool> {
+    match kind {
+        ContentKind::ResourcePack => {
+            let options = read(&root.join("options.txt"))?.unwrap_or_default();
+            let packs = list(&options, RESOURCE_PACKS).unwrap_or_default();
+            Ok(packs.iter().any(|pack| file_name(pack) == name))
+        }
+        ContentKind::ShaderPack => {
+            let chosen = [IRIS, OCULUS]
+                .map(|file| Ok(Shaders::read(&root.join(file))?.is_playing(name)))
+                .into_iter()
+                .collect::<Result<Vec<_>>>()?;
+            Ok(chosen.contains(&true))
+        }
+    }
+}
+
+const RESOURCE_PACKS: &[u8] = b"resourcePacks";
+/// Those of them that are for another version of the game, which it doesn't use
+/// without them being here too.
+const INCOMPATIBLE: &[u8] = b"incompatibleResourcePacks";
+
+/// What the settings of Iris or Oculus say.
+struct Shaders {
+    is_on: bool,
+    chosen: Option<String>,
+}
+
+impl Shaders {
+    fn read(file: &Path) -> Result<Self> {
+        let raw = read(file)?.unwrap_or_default();
+        let value = |key: &[u8]| {
+            let mut lines = raw.split(|byte| *byte == b'\n').rev();
+            let value = lines.find_map(|line| {
+                let (name, value) = split(line.trim_ascii_end(), b'=')?;
+                (name.trim_ascii() == key).then_some(value)
+            });
+            value.map(unescape)
+        };
+        Ok(Self {
+            // Neither mod waits for the player to turn shaders on.
+            is_on: value(b"enableShaders").is_none_or(|value| value != "false"),
+            chosen: value(b"shaderPack").filter(|name| !name.is_empty() && name != "(internal)"),
+        })
+    }
+
+    fn is_playing(&self, name: &str) -> bool {
+        self.is_on && self.chosen.as_deref() == Some(name)
+    }
+}
+
 /// Replaces the lines of a file that `change` gives another for. A file that
 /// isn't there says nothing about packs.
 fn edit(path: &Path, change: impl Fn(&[u8]) -> Option<Vec<u8>>) -> Result<()> {
-    let raw = match std::fs::read(path) {
-        Ok(raw) => raw,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error.into()),
+    let Some(raw) = read(path)? else {
+        return Ok(());
     };
     let mut edited = Vec::with_capacity(raw.len());
     for line in raw.split_inclusive(|byte| *byte == b'\n') {
@@ -73,17 +124,39 @@ fn edit(path: &Path, change: impl Fn(&[u8]) -> Option<Vec<u8>>) -> Result<()> {
     Ok(())
 }
 
+fn read(path: &Path) -> Result<Option<Vec<u8>>> {
+    match std::fs::read(path) {
+        Ok(raw) => Ok(Some(raw)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// The packs that a line of `options` lists. `None` without the line, or with
+/// one that nobody can read.
+fn list(options: &[u8], key: &[u8]) -> Option<Vec<String>> {
+    let mut lines = options.split(|byte| *byte == b'\n');
+    lines.find_map(|line| {
+        let (name, packs) = split(line.trim_ascii_end(), b':')?;
+        (name == key).then(|| serde_json::from_slice(packs).ok())?
+    })
+}
+
+/// Since 1.13 a pack from the folder has `file/` before its name.
+fn file_name(pack: &str) -> &str {
+    pack.strip_prefix("file/").unwrap_or(pack)
+}
+
 fn split(line: &[u8], separator: u8) -> Option<(&[u8], &[u8])> {
     let at = line.iter().position(|byte| *byte == separator)?;
     Some((&line[..at], &line[at + 1..]))
 }
 
-/// Since 1.13 a pack from the folder has `file/` before its name.
 fn rename_in_list(packs: &[u8], old: &str, new: &str) -> Option<Vec<u8>> {
     let mut packs: Vec<String> = serde_json::from_slice(packs).ok()?;
     let mut has_changed = false;
     for pack in &mut packs {
-        let name = pack.strip_prefix("file/").unwrap_or(pack);
+        let name = file_name(pack);
         if name == old {
             let before = &pack[..pack.len() - name.len()];
             *pack = format!("{before}{new}");

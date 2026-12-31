@@ -10,6 +10,7 @@ use crate::{
         hash_file,
     },
     game_dir::GameDir,
+    game_dir::chosen::follow_rename,
     install::copy_into_place,
     loose::{self, LooseFile, LooseFiles, WantedFiles, set_rules},
     models::{ContentKind, ModSource},
@@ -17,8 +18,6 @@ use crate::{
     ports::{EventSink, SettingsStore},
     rules::Rules,
 };
-
-use super::game_settings::follow_rename;
 
 /// Finds out which projects the packs belong to and which have a newer file for
 /// this Minecraft version, or for any without one.

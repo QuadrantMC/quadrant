@@ -9,9 +9,13 @@ use crate::{
     },
     modpacks::{
         enrich::{enrich_unnamed_mods, record_names},
-        jars::{FileThere, mod_states, pack_files, unlisted},
+        jars::{mod_states, unlisted},
     },
-    pack_dir::{PackDir, validate_modpack_name},
+    pack_dir::{
+        PackDir,
+        files::{FileThere, pack_files},
+        validate_modpack_name,
+    },
 };
 use std::{cmp::Ordering, path::Path};
 

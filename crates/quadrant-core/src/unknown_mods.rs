@@ -8,10 +8,8 @@ use crate::{
     fs::is_portable_file_name,
     jar::has_jar_extension,
     models::{FileInPack, InstalledMod, ModSource, modpack_path},
-    modpacks::{
-        get_modpack,
-        jars::{FileThere, pack_files, unlisted},
-    },
+    modpacks::{get_modpack, jars::unlisted},
+    pack_dir::files::{FileThere, pack_files},
     providers::{IdentifiedJars, IdentifiedMod, UnknownJar, identify_jars},
 };
 use serde::{Deserialize, Serialize};

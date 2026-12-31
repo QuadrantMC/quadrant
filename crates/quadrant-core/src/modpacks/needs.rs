@@ -15,12 +15,9 @@ use serde::Serialize;
 use crate::{
     Result,
     models::ContentKind,
-    modpacks::{
-        items::PackItem,
-        jars::{pack_files, unlisted},
-    },
+    modpacks::{items::PackItem, jars::unlisted},
     on_off::entry_file,
-    pack_dir::PackDir,
+    pack_dir::{PackDir, files::pack_files},
 };
 
 mod jar_mod;

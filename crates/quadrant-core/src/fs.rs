@@ -7,8 +7,11 @@ pub(crate) mod folders;
 pub(crate) mod tree;
 
 use std::{
+    collections::HashMap,
     io::{Read, Write},
-    path::{Component, Path},
+    path::{Component, Path, PathBuf},
+    sync::{LazyLock, Mutex, PoisonError},
+    time::SystemTime,
 };
 
 use sha1::{Digest, Sha1};
@@ -156,6 +159,25 @@ pub(crate) fn copy_hashing<D: Digests>(
 /// Hashes a file on disk, read in chunks.
 pub(crate) fn hash_file(path: &Path) -> std::io::Result<Hashes> {
     copy_hashing::<Hasher>(&mut std::fs::File::open(path)?, &mut std::io::sink())
+}
+
+/// A file's SHA-512, remembered until the file's size or modification time
+/// changes, for what is asked again and again.
+pub(crate) fn remembered_sha512(file: &Path) -> std::io::Result<String> {
+    type Hashed = (u64, SystemTime, String);
+    static HASHES: LazyLock<Mutex<HashMap<PathBuf, Hashed>>> = LazyLock::new(Default::default);
+    let hashes = || HASHES.lock().unwrap_or_else(PoisonError::into_inner);
+
+    let metadata = std::fs::metadata(file)?;
+    let (size, modified) = (metadata.len(), metadata.modified()?);
+    if let Some((known_size, known_modified, sha512)) = hashes().get(file)
+        && (*known_size, *known_modified) == (size, modified)
+    {
+        return Ok(sha512.clone());
+    }
+    let sha512 = hash_file(file)?.sha512;
+    hashes().insert(file.to_path_buf(), (size, modified, sha512.clone()));
+    Ok(sha512)
 }
 
 /// Lowercase hex SHA-512 of a payload, the `sha512` a modpack entry records.

@@ -26,7 +26,7 @@ use crate::{
     missing_files,
     models::{FileInPack, InstalledMod, InstalledModpack, ModSource, NO_VERSION},
     on_off,
-    pack_dir::{PackDir, clean_name, move_into_folders, validate_new_modpack_name},
+    pack_dir::{PackDir, clean_name, files::move_into_folders, validate_new_modpack_name},
     pack_file::{
         PackFile,
         contents::{Contents, PackMod, resolve},

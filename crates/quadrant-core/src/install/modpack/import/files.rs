@@ -16,9 +16,8 @@ use crate::{
     give_up::GiveUp,
     identify::FileKind,
     models::FileInPack,
-    modpacks::jars::is_of_a_pack,
     on_off,
-    pack_dir::is_own_file,
+    pack_dir::{files::is_of_a_pack, is_own_file},
     pack_file::{PackFile, contents::OtherFile},
 };
 

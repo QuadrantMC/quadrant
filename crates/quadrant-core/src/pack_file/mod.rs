@@ -20,8 +20,8 @@ use crate::{
     models::{
         FileInPack, InstalledMod, InstalledModpack, ModLoader, ModSource, ModType, stated_version,
     },
-    modpacks::jars::is_of_a_pack,
     on_off::{file_of, read_name},
+    pack_dir::files::is_of_a_pack,
 };
 
 /// What a modpack's file says of itself.

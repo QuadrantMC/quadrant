@@ -10,9 +10,12 @@ use crate::{
     download::safe_download_file_name,
     error::ErrorCode,
     models::{FileInPack, InstalledMod, InstalledModpack, ModSource, PrereleaseChoice},
-    modpacks::jars::{is_of_a_pack, pack_files, unlisted},
+    modpacks::jars::unlisted,
     on_off::{entry_file, file_of, read_name, switch_file},
-    pack_dir::PackDir,
+    pack_dir::{
+        PackDir,
+        files::{is_of_a_pack, pack_files},
+    },
 };
 
 /// One of the mods, resource packs or shaders in a pack's folder.

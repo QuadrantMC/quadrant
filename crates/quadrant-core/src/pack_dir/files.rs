@@ -1,10 +1,17 @@
-//! Moving what an older version put at the top of a modpack's folder.
+//! The jars, resource packs and shaders in a modpack's folder, on and off, and
+//! moving those that an older version put at the top. An unzipped resource pack
+//! or shader isn't one of a modpack's files.
 
-use std::{collections::HashSet, io::Result, path::Path};
+use std::{
+    collections::HashSet,
+    io::{ErrorKind, Result},
+    path::{Path, PathBuf},
+};
 
 use crate::{
-    models::InstalledMod,
-    on_off::{entry_file, file_of},
+    jar::has_jar_extension,
+    models::{ContentKind, FileInPack, InstalledMod, ModType},
+    on_off::{entry_file, file_of, read_name},
 };
 
 /// Moves the resource packs and shaders of `mods`, which are all that the
@@ -47,6 +54,62 @@ fn move_into_folder(folder: &Path, entry: &InstalledMod) -> Result<()> {
     std::fs::create_dir_all(&own)?;
     let name = there.path.file_name().unwrap_or_default();
     std::fs::rename(&there.path, own.join(name))
+}
+
+/// A file that is in a pack's folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FileThere {
+    /// What it is called while it is on. One that is off beside another of its
+    /// name goes by the name it has on disk, since the other one is loaded.
+    pub file: FileInPack,
+    pub path: PathBuf,
+    pub is_on: bool,
+}
+
+/// The jars, resource packs and shaders in a pack's folder.
+pub(crate) fn pack_files(pack_folder: &Path) -> Result<Vec<FileThere>> {
+    let mut files = files_of(pack_folder, ModType::Mod)?;
+    for kind in ContentKind::ALL {
+        match files_of(pack_folder, kind.mod_type()) {
+            Ok(more) => files.extend(more),
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(files)
+}
+
+fn files_of(pack_folder: &Path, mod_type: ModType) -> Result<Vec<FileThere>> {
+    let folder = match ContentKind::of(mod_type) {
+        Some(kind) => pack_folder.join(kind.folder()),
+        None => pack_folder.to_path_buf(),
+    };
+    let names: HashSet<String> = std::fs::read_dir(&folder)?
+        .flatten()
+        .filter(|entry| !entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .map(|entry| entry.file_name().to_string_lossy().to_string())
+        .filter(|name| is_of_a_pack(mod_type, name))
+        .collect();
+    let files = names.iter().filter_map(|on_disk| {
+        let (name, is_on) = read_name(on_disk);
+        let is_second = !is_on && names.contains(name);
+        Some(FileThere {
+            file: FileInPack::new(mod_type, if is_second { on_disk } else { name })?,
+            path: folder.join(on_disk),
+            is_on,
+        })
+    });
+    Ok(files.collect())
+}
+
+/// Whether a file of this name, on or off, is one where files of `mod_type`
+/// are in a pack: a jar at the top, a zip archive in the other folders.
+pub(crate) fn is_of_a_pack(mod_type: ModType, name: &str) -> bool {
+    let (name, _) = read_name(name);
+    match ContentKind::of(mod_type) {
+        Some(_) => !name.starts_with('.') && name.to_lowercase().ends_with(".zip"),
+        None => has_jar_extension(name),
+    }
 }
 
 #[cfg(test)]

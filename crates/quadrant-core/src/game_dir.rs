@@ -1,5 +1,6 @@
 //! A folder Minecraft runs from, and the only code that links its `mods` to a
-//! modpack or removes that link.
+//! modpack or removes that link. [`placed`] says what becomes of the modpack's
+//! resource packs and shaders.
 
 use crate::{
     Result,
@@ -9,6 +10,9 @@ use crate::{
     pack_dir::{PackDir, PacksLock},
 };
 use std::path::{Path, PathBuf};
+
+pub(crate) mod chosen;
+pub(crate) mod placed;
 
 /// Name prefix of the folder a real `mods` directory is set aside under.
 const MODS_BACKUP_PREFIX: &str = "mods-backup-";
@@ -117,9 +121,10 @@ impl GameDir {
         mods.is_ok_and(|mut mods| self.is_linked() || mods.next().is_some())
     }
 
-    /// Makes `mods` a link to the pack. A real folder there is set aside, and
-    /// put back when linking fails.
-    pub(crate) fn link(&self, _lock: &PacksLock, pack: &PackDir) -> Result<()> {
+    /// Makes `mods` a link to the pack, and puts its resource packs and shaders
+    /// into the other folders. A real `mods` folder is set aside, and put back
+    /// when linking fails.
+    pub(crate) fn link(&self, lock: &PacksLock, pack: &PackDir) -> Result<()> {
         let target = pack.path();
         if !target.is_dir() {
             return Err(anyhow::Error::from(ErrorCode::ModpackMissing));
@@ -138,14 +143,21 @@ impl GameDir {
             std::fs::rename(&mods, &backup)?;
             set_aside = Some(backup);
         }
-        put_back_on_error(create_link(&target, &mods), set_aside.as_deref(), &mods)
+        put_back_on_error(create_link(&target, &mods), set_aside.as_deref(), &mods)?;
+        self.place_content(lock, Some(pack))
     }
 
-    /// Removes the link to a pack. A real `mods` folder is the user's and
-    /// stays.
-    pub(crate) fn unlink(&self, _lock: &PacksLock) -> Result<()> {
+    /// Removes the link to a pack, and what the pack has in the other folders. A
+    /// real `mods` folder is the user's and stays.
+    pub(crate) fn unlink(&self, lock: &PacksLock) -> Result<()> {
         if self.is_linked() {
             remove_link(&self.mods())?;
+        }
+        if let Err(error) = self.place_content(lock, None) {
+            log::warn!(
+                "Couldn't take a modpack's files out of {}: {error:#}",
+                self.root.display()
+            );
         }
         Ok(())
     }

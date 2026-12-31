@@ -9,8 +9,8 @@ use crate::{
     game_dir::GameDir,
     identify::jar_info::JarInfo,
     models::{ContentKind, FileInPack, InstalledMod, ModType},
-    modpacks::jars::{FileThere, pack_files},
     on_off::{file_of, find_file},
+    pack_dir::files::{FileThere, pack_files},
 };
 
 /// In every one of `games`, since only then it needn't be added.

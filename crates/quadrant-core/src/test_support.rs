@@ -246,12 +246,21 @@ pub(crate) fn seed_pack(
     mods: Vec<InstalledMod>,
     files: &[(&str, &str)],
 ) -> String {
-    let folder = modpack_path(mc_folder, "alpha");
+    seed_pack_named(mc_folder, "alpha", mods, files)
+}
+
+pub(crate) fn seed_pack_named(
+    mc_folder: &Path,
+    name: &str,
+    mods: Vec<InstalledMod>,
+    files: &[(&str, &str)],
+) -> String {
+    let folder = modpack_path(mc_folder, name);
     std::fs::create_dir_all(&folder).unwrap();
     let manifest = serde_json::to_string_pretty(&InstalledModpack {
         mod_config_version: "2".to_string(),
         quadrant_version: String::new(),
-        name: "alpha".to_string(),
+        name: name.to_string(),
         version: "1.20.1".to_string(),
         mod_loader: ModLoader::Fabric,
         mods,

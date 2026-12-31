@@ -11,8 +11,9 @@ use crate::{
     Result,
     download::safe_download_file_name,
     models::{FileInPack, InstalledMod, ModSource, ModType, UniversalModFile},
-    modpacks::{enrich::described, jars::is_of_a_pack},
+    modpacks::enrich::described,
     on_off,
+    pack_dir::files::is_of_a_pack,
     providers::{NamedFile, Provider, Published, curseforge_files, on_modrinth},
 };
 

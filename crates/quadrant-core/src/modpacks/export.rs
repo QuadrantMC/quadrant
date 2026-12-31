@@ -5,9 +5,10 @@ use crate::{
     events::{HostEvent, Progress},
     give_up::GiveUp,
     models::FileInPack,
-    modpacks::jars::pack_files,
     on_off::{entry_file, file_of, read_name},
-    pack_dir::{LEGACY_MANIFEST, MANIFEST, PackDir, SYNC_INFO, validate_modpack_name},
+    pack_dir::{
+        LEGACY_MANIFEST, MANIFEST, PackDir, SYNC_INFO, files::pack_files, validate_modpack_name,
+    },
     ports::EventSink,
 };
 use anyhow::anyhow;

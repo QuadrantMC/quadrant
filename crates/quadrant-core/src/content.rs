@@ -5,7 +5,6 @@
 //! one of Quadrant's own instances, so a location is identified by a string a host can hand back
 //! later ([`parse_location_id`]) instead of by a filesystem path.
 
-mod game_settings;
 pub(crate) mod switch;
 pub(crate) mod updates;
 
