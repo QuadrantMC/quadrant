@@ -257,7 +257,6 @@ impl ModInstallView {
                     from: OpenedFrom::Card(CardId::of(card.project.id.clone(), cx)),
                 }))
             }
-            CardPress::Delete | CardPress::Select => {}
         });
         let cards: Vec<_> = deps
             .iter()

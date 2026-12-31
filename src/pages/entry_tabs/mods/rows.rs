@@ -110,7 +110,6 @@ impl ModRow {
 /// A part of the list, from the top.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Part {
-    Unreadable,
     Frozen,
     Missing(usize),
     Sync,
@@ -226,9 +225,6 @@ impl ModsTab {
         if self.sync_panel.is_some() {
             parts.push(Part::Sync);
         }
-        if !pack_ui::changeable(pack) {
-            parts.push(Part::Unreadable);
-        }
         if self.is_played(cx) {
             parts.push(Part::Frozen);
         }
@@ -237,7 +233,7 @@ impl ModsTab {
         }
         let found = self.found(cx);
         match (self.rows.is_empty(), found.is_empty()) {
-            // The notice says why there are none.
+            // The page says why there are none.
             (true, _) if !pack_ui::changeable(pack) => {}
             (true, _) => parts.push(Part::Nothing),
             (false, true) => parts.push(Part::NoMatch),
@@ -271,11 +267,6 @@ impl ModsTab {
                 let slice = in_panel(slice, before, &Part::Update(part), after);
                 return self.come(slice, New::Updates);
             }
-            Part::Unreadable => {
-                let pack = self.pack.as_deref();
-                pack.and_then(pack_ui::unreadable_notice)
-                    .unwrap_or_else(div)
-            }
             Part::Frozen => widgets::note(t("modsWhilePlaying")),
             Part::Missing(count) => self.render_missing(count, cx),
             Part::Sync => return above(div().children(self.sync_panel.clone())),
@@ -283,7 +274,7 @@ impl ModsTab {
                 let empty =
                     widgets::empty_state(MdIcon::Extension, t("noModsYet"), t("noModsYetHint"))
                         .child(self.add_button(cx).mt_5());
-                return self.come(div().px_4().child(empty), New::Mods);
+                return self.come(div().pl_6().pr_8().child(empty), New::Mods);
             }
             Part::NoMatch => self.render_no_match(cx),
         };
@@ -535,14 +526,14 @@ pub(super) fn row_card(row: &ModRow, is_selected: bool) -> widgets::Glow {
 
 /// What stands above the rows, or in their place.
 fn above(content: impl IntoElement) -> AnyElement {
-    div().px_4().pb_4().child(content).into_any_element()
+    div().pl_6().pr_8().pb_4().child(content).into_any_element()
 }
 
 /// The panel `part` belongs to, by number.
 fn panel_of(part: &Part) -> Option<usize> {
     match part {
         Part::Mod(_) | Part::UnlistedHead | Part::NoMatch => Some(0),
-        Part::Unreadable | Part::Frozen | Part::Missing(_) => Some(0),
+        Part::Frozen | Part::Missing(_) => Some(0),
         Part::Update(part) => part.panel(),
         Part::Sync | Part::Nothing => None,
     }
@@ -552,10 +543,7 @@ fn panel_of(part: &Part) -> Option<usize> {
 fn is_note(part: &Part) -> bool {
     matches!(
         part,
-        Part::Unreadable
-            | Part::Frozen
-            | Part::Missing(_)
-            | Part::Update(super::updates::Part::Unchecked)
+        Part::Frozen | Part::Missing(_) | Part::Update(super::updates::Part::Unchecked)
     )
 }
 
@@ -564,7 +552,7 @@ fn is_note(part: &Part) -> bool {
 fn in_panel(content: Div, before: Option<&Part>, part: &Part, after: Option<&Part>) -> Div {
     let panel = panel_of(part);
     if panel.is_none() {
-        return div().px_4().pb_4().child(content);
+        return div().pl_6().pr_8().pb_4().child(content);
     }
     let is_first = before.and_then(panel_of) != panel;
     let is_last = after.and_then(panel_of) != panel;
@@ -591,5 +579,9 @@ fn in_panel(content: Div, before: Option<&Part>, part: &Part, after: Option<&Par
             .when(is_under_edge, |this| this.pt_3())
             .child(content)
     };
-    div().px_4().when(is_last, |this| this.pb_4()).child(slice)
+    div()
+        .pl_6()
+        .pr_8()
+        .when(is_last, |this| this.pb_4())
+        .child(slice)
 }

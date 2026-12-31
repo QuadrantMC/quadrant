@@ -304,7 +304,6 @@ impl SearchResults {
                     cx.emit(CardOpened { card, id });
                 }
             }
-            CardPress::Primary(Primary::Update) | CardPress::Delete | CardPress::Select => {}
         }
     }
 

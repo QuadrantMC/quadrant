@@ -9,13 +9,13 @@ use gpui::{
 use gpui_component::{Icon, h_flex, input::Input, menu::DropdownMenu as _, tooltip::Tooltip};
 use quadrant_core::modpacks::items::{PackItem, RulesChange};
 
-use super::{ModsTab, Shown, from_disk};
+use super::{ModsTab, Shown};
 use crate::{
     app,
     assets::MdIcon,
     i18n::{t, t_count},
     ops,
-    pages::modpacks::menu::entry,
+    pages::{Target, add_files, modpacks::menu::entry},
     theme::{self, Colors, Tone},
     widgets::{self, Button, Round},
 };
@@ -29,7 +29,7 @@ impl ModsTab {
         if self.rows.is_empty() {
             return div().into_any_element();
         }
-        let bar = h_flex().flex_wrap().gap_2().px_4().pb_4();
+        let bar = h_flex().flex_wrap().gap_2().pl_6().pr_8().pb_4();
         bar.child(self.search_field(cx))
             .when(self.is_changeable(), |this| {
                 let select = widgets::pill_button("select", Tone::Control, t("select"), None, cx)
@@ -125,7 +125,10 @@ impl ModsTab {
                     "add-disk",
                     "addModsFromDisk",
                     MdIcon::Computer,
-                    move |window, cx| from_disk::pick(disk.clone(), window, cx),
+                    move |window, cx| {
+                        let target = Target::of_modpack(&disk, cx);
+                        add_files::choose(Some(target), window, cx);
+                    },
                 ))
             });
         let name = self.name.clone();
@@ -232,7 +235,8 @@ impl ModsTab {
             .debug_selector(|| "selection-bar".into())
             .items_start()
             .gap_2()
-            .px_4()
+            .pl_6()
+            .pr_8()
             .pb_4()
             .child(select_all)
             .child(

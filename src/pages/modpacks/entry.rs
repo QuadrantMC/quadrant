@@ -29,8 +29,9 @@ use crate::{
     motion::{self, Ramp},
     ops::{Ended, InFlight},
     pages::{
+        entry_tabs::mods::ModsTab,
         instances::{GamePage, LogView, Worlds},
-        modpack_view::{self, ModpackView},
+        modpack_view::ModpackView,
         pack_ui::{Back, back_button, header_bar, header_notes, unreadable_notice},
         search::controls::option_chip,
     },
@@ -65,8 +66,8 @@ impl Tab {
 pub struct Gone;
 
 enum Of {
-    /// The modpack whose mods these are.
-    Pack(Entity<ModpackView>),
+    /// The modpack as it was read last, and its mods.
+    Pack(Arc<LocalModpack>, Entity<ModsTab>),
     /// The instance with this id, as it was read last. One that was made just
     /// now may not have been read yet.
     Own(String, Option<Box<InstanceInfo>>),
@@ -94,15 +95,19 @@ impl EventEmitter<Back> for EntryPage {}
 impl EventEmitter<Gone> for EntryPage {}
 
 /// The mods of `modpack`, as a tab of its page.
-fn mods_of(
+fn with_mods(
     modpack: Arc<LocalModpack>,
     list: &Entity<ModpackList>,
     window: &mut Window,
     cx: &mut App,
-) -> Entity<ModpackView> {
+) -> Of {
     let elsewhere = list.update(cx, |list, cx| list.elsewhere(&modpack.name, cx));
-    let head = modpack_view::Head::Tab(elsewhere);
-    cx.new(|cx| ModpackView::new(modpack, head, window, cx))
+    let mods = cx.new(|cx| {
+        let mut mods = ModsTab::new(modpack.name.clone(), window, cx);
+        mods.show_sync_panel(elsewhere.sync_panel, cx);
+        mods
+    });
+    Of::Pack(modpack, mods)
 }
 
 impl EntryPage {
@@ -146,24 +151,31 @@ impl EntryPage {
         this
     }
 
-    pub fn shown(&self, cx: &App) -> Shown {
+    pub fn shown(&self) -> Shown {
         match &self.of {
-            Of::Pack(mods) => Shown::Local(mods.read(cx).modpack().name.clone()),
+            Of::Pack(modpack, _) => Shown::Local(modpack.name.clone()),
             Of::Own(id, _) => Shown::Own(id.clone()),
         }
     }
 
-    pub fn name(&self, cx: &App) -> Option<SharedString> {
+    pub fn name(&self) -> Option<SharedString> {
         match &self.of {
-            Of::Pack(mods) => Some(mods.read(cx).modpack().name.clone().into()),
+            Of::Pack(modpack, _) => Some(modpack.name.clone().into()),
             Of::Own(_, info) => Some(info.as_ref()?.instance.name.clone().into()),
         }
     }
 
     /// The view of the modpack's mods, unless the entry has no modpack.
-    pub fn mods(&self) -> Option<&Entity<ModpackView>> {
+    pub fn mods(&self) -> Option<&Entity<ModsTab>> {
         match &self.of {
-            Of::Pack(mods) => Some(mods),
+            Of::Pack(_, mods) => Some(mods),
+            Of::Own(..) => None,
+        }
+    }
+
+    fn modpack(&self) -> Option<&Arc<LocalModpack>> {
+        match &self.of {
+            Of::Pack(modpack, _) => Some(modpack),
             Of::Own(..) => None,
         }
     }
@@ -185,8 +197,8 @@ impl EntryPage {
     /// to set up or to hear of.
     fn tabs(&self) -> &'static [Tab] {
         match (&self.of, &self.plays) {
-            (Of::Pack(_), None) => &[Tab::Mods, Tab::Worlds],
-            (Of::Pack(_), Some(_)) => &[Tab::Mods, Tab::Worlds, Tab::GameSettings, Tab::Log],
+            (Of::Pack(..), None) => &[Tab::Mods, Tab::Worlds],
+            (Of::Pack(..), Some(_)) => &[Tab::Mods, Tab::Worlds, Tab::GameSettings, Tab::Log],
             (Of::Own(..), _) => &[Tab::Worlds, Tab::GameSettings, Tab::Log],
         }
     }
@@ -195,7 +207,7 @@ impl EntryPage {
         self.changed_tab |= self.tab != tab;
         self.tab = tab;
         if let Some(mods) = self.mods().filter(|_| tab != Tab::Mods) {
-            mods.update(cx, |mods, cx| mods.close_uploads(cx));
+            mods.update(cx, |mods, cx| mods.hidden(cx));
         }
         // The game makes worlds, and so does whoever copies them there.
         match (tab, &self.worlds, &self.settings) {
@@ -219,7 +231,7 @@ impl EntryPage {
         let id = self.plays.clone();
         match (self.tab, id) {
             (Tab::Worlds, id) if self.worlds.is_none() => {
-                let pack = self.mods().map(|mods| mods.read(cx).modpack().name.clone());
+                let pack = self.modpack().map(|modpack| modpack.name.clone());
                 self.worlds = Some(cx.new(|cx| Worlds::new(pack, id, cx)));
             }
             (Tab::GameSettings, Some(id)) if self.settings.is_none() => {
@@ -237,7 +249,7 @@ impl EntryPage {
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         cx.notify();
         let is_listed = match self.of {
-            Of::Pack(_) => self.follow_pack(window, cx),
+            Of::Pack(..) => self.follow_pack(window, cx),
             Of::Own(..) => self.follow_own(window, cx),
         };
         if is_listed {
@@ -249,18 +261,19 @@ impl EntryPage {
     /// Says whether the modpack is in the list, which it can miss for a moment
     /// while its name changes.
     fn follow_pack(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(mods) = self.mods() else {
+        let Of::Pack(known, _) = &mut self.of else {
             return false;
         };
-        let known = &mods.read(cx).modpack().name;
-        let name = self.renamed.as_ref().unwrap_or(known).clone();
+        let name = self.renamed.as_ref().unwrap_or(&known.name).clone();
         let packs = LocalPacks::global(cx);
         let packs = packs.read(cx);
         if let Some(modpack) = packs.named(&name).cloned() {
             self.seen = true;
             if self.renamed.take().is_some() {
-                self.of = Of::Pack(mods_of(modpack, &self.list, window, cx));
+                self.of = with_mods(modpack, &self.list, window, cx);
                 self.worlds = None;
+            } else {
+                *known = modpack;
             }
             return true;
         }
@@ -298,7 +311,7 @@ impl EntryPage {
         let pack = entry.pack.clone();
         let packs = LocalPacks::global(cx);
         if let Some(modpack) = packs.read(cx).named(&pack).cloned() {
-            self.of = Of::Pack(mods_of(modpack, &self.list, window, cx));
+            self.of = with_mods(modpack, &self.list, window, cx);
             self.worlds = None;
         }
         true
@@ -307,7 +320,7 @@ impl EntryPage {
     fn follow_instance(&mut self, cx: &mut Context<Self>) {
         let instances = Instances::global(cx);
         let instances = instances.read(cx);
-        let plays = match self.shown(cx) {
+        let plays = match self.shown() {
             Shown::Own(id) => Some(id),
             Shown::Local(name) => match instances.entry_for(&name) {
                 Entry::Pack(entry) => entry.plays,
@@ -335,7 +348,7 @@ impl EntryPage {
     ) {
         if let (Op::Update { from, to }, Ok(_)) = (&ended.op, &ended.result)
             && *from != to.name
-            && self.shown(cx) == Shown::Local(from.clone())
+            && self.shown() == Shown::Local(from.clone())
         {
             self.renamed = Some(to.name.clone());
             self.follow(window, cx);
@@ -344,10 +357,7 @@ impl EntryPage {
 
     fn head(&self, cx: &mut Context<Self>) -> Option<Head> {
         self.list.update(cx, |list, cx| match &self.of {
-            Of::Pack(mods) => {
-                let modpack = mods.read(cx).modpack().clone();
-                Some(list.pack_head(&modpack, cx))
-            }
+            Of::Pack(modpack, _) => Some(list.pack_head(modpack, cx)),
             Of::Own(_, info) => Some(list.cards.own_head(info.as_ref()?, cx)),
         })
     }
@@ -383,8 +393,7 @@ impl EntryPage {
         let info = self.plays.as_ref().and_then(|id| instances.get(id));
         let (broken, info) = match &self.of {
             // Another modpack that is played with the instance may have been last.
-            Of::Pack(mods) => {
-                let modpack = mods.read(cx).modpack();
+            Of::Pack(modpack, _) => {
                 let is_its = |info: &&InstanceInfo| info.modpack.as_ref() == Some(&modpack.name);
                 (unreadable_notice(modpack), info.filter(is_its))
             }
@@ -547,8 +556,8 @@ impl ModpacksPage {
         cx: &mut Context<Self>,
     ) {
         if !self.turn_to(&Shown::Local(modpack.name.clone()), tab, window, cx) {
-            let mods = mods_of(modpack, &self.list, window, cx);
-            let view = self.entry_view(Of::Pack(mods), tab, window, cx);
+            let of = with_mods(modpack, &self.list, window, cx);
+            let view = self.entry_view(of, tab, window, cx);
             self.show(view, cx);
         }
     }
@@ -564,7 +573,7 @@ impl ModpacksPage {
         let View::Entry { view, .. } = &self.view else {
             return false;
         };
-        let is_open = view.read(cx).shown(cx) == *shown;
+        let is_open = view.read(cx).shown() == *shown;
         if is_open {
             view.update(cx, |view, cx| view.show_tab(tab, window, cx));
         }
@@ -597,17 +606,22 @@ impl ModpacksPage {
         self.list
             .update(cx, |list, cx| list.follow_launcher(window, cx));
         let is_shown = launcher::is_shown(cx);
-        let mods = self.view.mods(cx);
-        match (&self.view, mods) {
-            (View::Details { .. }, Some(mods)) if is_shown => {
-                self.view = self.entry_view(Of::Pack(mods), Tab::Mods, window, cx);
+        match &self.view {
+            View::Details { view, .. } if is_shown => {
+                let view = view.read(cx);
+                let of = Of::Pack(view.modpack().clone(), view.mods().clone());
+                self.view = self.entry_view(of, Tab::Mods, window, cx);
                 self.follow_details(cx);
             }
-            (View::Entry { .. }, Some(mods)) if !is_shown => {
-                self.view = Self::details_view(mods, cx);
-                self.follow_details(cx);
-            }
-            (View::Entry { .. }, None) if !is_shown => self.drop_view(cx),
+            View::Entry { view, .. } if !is_shown => match &view.read(cx).of {
+                Of::Pack(modpack, mods) => {
+                    let (modpack, mods) = (modpack.clone(), mods.clone());
+                    let view = cx.new(|cx| ModpackView::with_mods(modpack, mods, None, cx));
+                    self.view = Self::details_view(view, cx);
+                    self.follow_details(cx);
+                }
+                Of::Own(..) => self.drop_view(cx),
+            },
             _ => {}
         }
         if !is_shown && matches!(self.leaving, Some(View::Entry { .. })) {

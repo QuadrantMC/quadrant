@@ -316,7 +316,7 @@ enum Lane<'a> {
 mod tests {
     use super::*;
     use crate::ops::Op as _;
-    use quadrant_core::models::ModLoader;
+    use quadrant_core::models::{ModLoader, ModSource};
     use quadrant_host::QuadrantHostOptions;
 
     #[test]
@@ -367,10 +367,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (_, mut cx) = crate::test_app::open(dir.path(), cx, |_, _| gpui::Empty);
         cx.update(|_, cx| {
-            let running = ModOp::Delete {
-                modpack: "Alpha".into(),
-                id: "sodium".into(),
-            };
+            let running = register("Alpha");
             InFlight::global(cx).update(cx, |ops, cx| ops.preview([running], cx));
             let update = |name: &str| Op::Update {
                 from: "Alpha".into(),
@@ -395,14 +392,20 @@ mod tests {
         let (_, mut cx) = crate::test_app::open(dir.path(), cx, |_, _| gpui::Empty);
         cx.update(|_, cx| {
             InFlight::global(cx).update(cx, |ops, cx| ops.preview([install("Alpha")], cx));
-            let delete = |modpack: &str| ModOp::Delete {
-                modpack: modpack.into(),
-                id: "sodium".into(),
-            };
-            assert!(!InFlight::start(delete("Alpha"), cx));
+            assert!(!InFlight::start(register("Alpha"), cx));
             assert_eq!(snackbar::text(cx), Some(t("errorBusy")));
-            assert!(!delete("Beta").blocked(cx));
+            assert!(!register("Beta").blocked(cx));
         });
+    }
+
+    /// A change to a mod of `modpack`.
+    fn register(modpack: &str) -> ModOp {
+        ModOp::Register {
+            modpack: modpack.into(),
+            id: "sodium".into(),
+            source: ModSource::Online,
+            download_url: String::new(),
+        }
     }
 
     fn install(name: &str) -> Op {

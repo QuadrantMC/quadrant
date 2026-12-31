@@ -30,11 +30,7 @@ use crate::{
     local_packs::{LocalPacks, Watch},
     motion::{Flight, Ramp},
     ops::{Ended, InFlight},
-    pages::{
-        Target,
-        modpack_view::{Head, ModpackView},
-        pack_ui::Back,
-    },
+    pages::{Target, entry_tabs::mods::ModsTab, modpack_view::ModpackView, pack_ui::Back},
     snackbar::{self, SnackbarKind},
     theme,
 };
@@ -121,15 +117,14 @@ impl View {
             View::Details { view, .. } => Some(view.read(cx).modpack().name.clone().into()),
             View::Shared { view, .. } => Some(view.read(cx).name()),
             #[cfg(feature = "launcher")]
-            View::Entry { view, .. } => view.read(cx).name(cx),
+            View::Entry { view, .. } => view.read(cx).name(),
         }
     }
 
     /// The view of a local pack's mods, if that is what it is about.
-    #[cfg_attr(not(feature = "launcher"), expect(unused_variables))]
-    fn mods(&self, cx: &App) -> Option<Entity<ModpackView>> {
+    fn mods(&self, cx: &App) -> Option<Entity<ModsTab>> {
         match self {
-            View::Details { view, .. } => Some(view.clone()),
+            View::Details { view, .. } => Some(view.read(cx).mods().clone()),
             #[cfg(feature = "launcher")]
             View::Entry { view, .. } => view.read(cx).mods().cloned(),
             View::List | View::Shared { .. } => None,
@@ -147,7 +142,7 @@ impl View {
                 Some(Shown::Cloud(id.to_string()))
             }
             #[cfg(feature = "launcher")]
-            View::Entry { view, .. } => Some(view.read(cx).shown(cx)),
+            View::Entry { view, .. } => Some(view.read(cx).shown()),
         }
     }
 }
@@ -226,7 +221,7 @@ impl ModpacksPage {
         self.installer
             .update(cx, |installer, _| installer.drop_questions());
         if let Some(mods) = self.view.mods(cx) {
-            mods.update(cx, |mods, cx| mods.close_uploads(cx));
+            mods.update(cx, |mods, cx| mods.hidden(cx));
         }
     }
 
@@ -286,7 +281,7 @@ impl ModpacksPage {
             .update(cx, |installer, _| installer.drop_questions());
         let left = std::mem::replace(&mut self.view, view);
         if let Some(mods) = left.mods(cx) {
-            mods.update(cx, |mods, cx| mods.close_uploads(cx));
+            mods.update(cx, |mods, cx| mods.hidden(cx));
         }
         if std::mem::discriminant(&left) != std::mem::discriminant(&self.view) {
             if !matches!(left, View::List) && !matches!(self.view, View::List) {
@@ -336,7 +331,11 @@ impl ModpacksPage {
         if matches!(self.view, View::List) {
             return false;
         }
-        self.show(View::List, cx);
+        let mods = self.view.mods(cx);
+        let was_inside = mods.is_some_and(|mods| mods.update(cx, |mods, cx| mods.back(cx)));
+        if !was_inside {
+            self.show(View::List, cx);
+        }
         true
     }
 
@@ -365,14 +364,16 @@ impl ModpacksPage {
         let Some(mods) = self.view.mods(cx) else {
             return;
         };
-        let name = mods.read(cx).modpack().name.clone();
+        let name = mods.read(cx).modpack().to_string();
         let elsewhere = self.list.update(cx, |list, cx| list.elsewhere(&name, cx));
-        let head = match &self.view {
-            #[cfg(feature = "launcher")]
-            View::Entry { .. } => Head::Tab(elsewhere),
-            _ => Head::Details(elsewhere),
-        };
-        mods.update(cx, |mods, cx| mods.show_head(head, cx));
+        match &self.view {
+            View::Details { view, .. } => {
+                view.update(cx, |view, cx| view.show_elsewhere(elsewhere, cx));
+            }
+            _ => mods.update(cx, |mods, cx| {
+                mods.show_sync_panel(elsewhere.sync_panel, cx);
+            }),
+        }
     }
 
     /// Shows the mods of `modpack`, on its page while the launcher is shown.
@@ -389,8 +390,7 @@ impl ModpacksPage {
         let elsewhere = self
             .list
             .update(cx, |list, cx| list.elsewhere(&modpack.name, cx));
-        let head = Head::Details(elsewhere);
-        let view = cx.new(|cx| ModpackView::new(modpack, head, window, cx));
+        let view = cx.new(|cx| ModpackView::new(modpack, Some(elsewhere), window, cx));
         self.show(Self::details_view(view, cx), cx);
     }
 

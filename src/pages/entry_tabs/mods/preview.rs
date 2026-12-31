@@ -22,7 +22,6 @@ pub enum Press {
     Delete(&'static [&'static str]),
     ChangeVersion(&'static str),
     WhatsNew(&'static str),
-    Uploads,
 }
 
 impl ModsTab {
@@ -61,7 +60,6 @@ impl ModsTab {
                     changelog::open(self, &item, window, cx);
                 }
             }
-            Press::Uploads => self.open_uploads(cx),
         }
     }
 

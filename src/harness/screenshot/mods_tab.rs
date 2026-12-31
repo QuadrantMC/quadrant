@@ -1,4 +1,4 @@
-//! The mods of a modpack, in a frame like the page of a game. The mods are
+//! The mods of a modpack on its page. The mods are
 //! Modrinth's real ones in versions that have newer ones, with made-up jars.
 //! Nothing here installs: a download would also land in the host's shared
 //! download cache, outside the sandbox.
@@ -10,11 +10,7 @@ use std::{
 };
 
 use anyhow::{Context as _, Result};
-use gpui::{
-    AppContext as _, Context, Entity, FontWeight, IntoElement, ParentElement as _, Pixels, Render,
-    Size, Styled as _, Window, div, point, px, rems, size,
-};
-use gpui_component::{Root, h_flex, v_flex};
+use gpui::{Context, Entity, Pixels, Size, Window, point, px, rems, size};
 use quadrant_core::{
     models::{InstalledMod, InstalledModpack, ModLoader, ModSource, PrereleaseChoice},
     modpacks::items::{PackItem, RulesChange},
@@ -23,14 +19,13 @@ use quadrant_host::QuadrantHost;
 
 use super::{Camera, NETWORK_SETTLE, Stage, WINDOW, settings::apply};
 use crate::{
-    app,
     backend::Backend,
     color_theme,
     i18n::Locale,
     local_packs::LocalPacks,
     pages::entry_tabs::mods::{ModsTab, Press},
     prefs::Prefs,
-    snackbar, theme, widgets,
+    route::Route,
 };
 
 const SMALLEST: Size<Pixels> = size(px(800.), px(600.));
@@ -126,70 +121,19 @@ fn listed(id: &str) -> PackItem {
     }
 }
 
-/// The page of a game around the tab.
-struct Frame {
-    name: &'static str,
-    tab: Entity<ModsTab>,
-}
-
-impl Render for Frame {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = theme::palette();
-        let head = h_flex()
-            .mx_4()
-            .mb_4()
-            .p_4()
-            .gap_4()
-            .rounded(theme::radius_card())
-            .bg(p.surface)
-            .child(div().size_12().rounded(theme::radius_tile()).bg(p.control))
-            .child(
-                widgets::heading(self.name)
-                    .text_xl()
-                    .font_weight(FontWeight::EXTRA_BOLD),
-            );
-        h_flex()
-            .size_full()
-            .text_color(p.text)
-            .font_family(theme::text_family())
-            .child(div().flex_none().w(rems(4.25)))
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .pt(rems(4.))
-                    .child(head)
-                    .child(div().flex_1().min_h_0().child(self.tab.clone())),
-            )
-            .child(snackbar::view(cx))
-    }
-}
-
-/// Puts the tab for the modpack `name` into the window in place of the app,
-/// runs `shoot` on it and brings the app back.
-async fn in_frame(
+/// Opens the page of the modpack `name`, runs `shoot` on its mods and goes back
+/// to the list.
+async fn in_page(
     stage: &Stage,
     name: &'static str,
     shoot: impl AsyncFnOnce(Entity<ModsTab>) -> Result<()>,
 ) -> Result<()> {
-    let app = stage.update(|window, cx| app::in_window(window, cx))?;
-    let app = app.context("the window has no app")?;
-    let tab = stage.update(|window, cx| {
-        let tab = cx.new(|cx| ModsTab::new(name.into(), window, cx));
-        let frame = cx.new(|_| Frame {
-            name,
-            tab: tab.clone(),
-        });
-        window.replace_root(cx, |window, cx| Root::new(frame, window, cx));
-        tab
-    })?;
-    let done = shoot(tab).await;
+    stage.show(Route::Modpacks)?;
+    stage.open_details(name)?;
+    let tab = stage.modpacks(|page, _, cx| page.mods(cx))?;
+    shoot(tab.context("the modpack isn't open")?).await?;
     stage.close_dialogs().await?;
-    stage.update(|window, cx| {
-        window.replace_root(cx, |window, cx| Root::new(app, window, cx));
-    })?;
-    done
+    stage.modpacks(|page, _, cx| while page.back(cx) {})
 }
 
 /// A jar of the Fabric mod `id`.
@@ -318,7 +262,7 @@ pub async fn tab(stage: &Stage, camera: &Camera) -> Result<()> {
     stage.update(|_, cx| LocalPacks::changed(cx))?;
     stage.timer(NETWORK_SETTLE).await;
 
-    in_frame(stage, PACK, async |tab| {
+    in_page(stage, PACK, async |tab| {
         let base = stage.update(|_, cx| Prefs::global(cx).clone())?;
         shoot(stage, camera, &tab, "").await?;
         #[cfg(feature = "launcher")]
@@ -333,7 +277,7 @@ pub async fn tab(stage: &Stage, camera: &Camera) -> Result<()> {
     })
     .await?;
     for (pack, name) in [(EMPTY, "empty"), (BROKEN, "unreadable"), (LARGE, "large")] {
-        in_frame(stage, pack, async |_| {
+        in_page(stage, pack, async |_| {
             stage.settle_frames().await?;
             camera.take(stage, &format!("mods-tab/{name}.png")).await?;
             stage.wheel(-1_000_000.)?;

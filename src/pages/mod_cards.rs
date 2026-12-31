@@ -162,14 +162,6 @@ impl ModCards {
         ModCatalog::global(cx).update(cx, |catalog, cx| catalog.want(mods, cx));
     }
 
-    pub fn retain(&mut self, keep: impl FnMut(&ModCard) -> bool) {
-        self.cards.retain(keep);
-    }
-
-    pub fn cards(&self) -> &[ModCard] {
-        &self.cards
-    }
-
     /// How far the providers got with the cards.
     pub fn tally(&self) -> Tally {
         self.tally
@@ -178,21 +170,6 @@ impl ModCards {
     /// How many of the cards the search finds, once there are any.
     pub fn counts(&self) -> Option<(usize, usize)> {
         (!self.cards.is_empty()).then_some((self.found.len(), self.cards.len()))
-    }
-
-    /// Brings the cards on screen in again, as each time they are shown.
-    pub fn replay_entrance(&mut self) {
-        self.entrance.play(self.list.first_card());
-    }
-
-    #[cfg(test)]
-    pub fn entrance(&mut self) -> &mut Entrance {
-        &mut self.entrance
-    }
-
-    #[cfg(test)]
-    pub fn first_card(&self) -> usize {
-        self.list.first_card()
     }
 
     pub fn query(&self, cx: &App) -> Query {
@@ -453,7 +430,7 @@ mod tests {
         entry.name = name.into();
         entry.slug = slug.into();
         entry.description = description.into();
-        ModCard::installed(&entry, Offer::Delete)
+        ModCard::installed(&entry, Offer::Nothing)
     }
 
     fn query(text: &str) -> Query {

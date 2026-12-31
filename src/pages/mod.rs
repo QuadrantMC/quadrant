@@ -3,8 +3,6 @@ use gpui::{AnyView, App, AppContext as _, Entity, SharedString, Window};
 mod account;
 pub mod add_files;
 mod current_modpack;
-// The entry's page takes its tabs from here once both have landed.
-#[allow(dead_code)]
 pub mod entry_tabs;
 #[cfg_attr(
     not(any(test, feature = "screenshot")),
@@ -123,7 +121,8 @@ impl Page {
             Self::Search(page) => page.update(cx, |page, cx| page.back(cx)),
             Self::Account(page) => page.update(cx, |page, cx| page.back(cx)),
             Self::InstalledContent(page) => page.update(cx, |page, cx| page.back(cx)),
-            Self::CurrentModpack(_) | Self::Settings(_) => false,
+            Self::CurrentModpack(page) => page.update(cx, |page, cx| page.back(cx)),
+            Self::Settings(_) => false,
         }
     }
 
