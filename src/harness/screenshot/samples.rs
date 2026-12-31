@@ -162,6 +162,51 @@ pub fn risky_synced() -> SyncedModpack {
     pack
 }
 
+/// A cloud pack with a mod, two resource packs, one of which is from a link, and
+/// a shader.
+pub fn synced_with_packs() -> SyncedModpack {
+    let mut pack = synced().remove(1);
+    let entry = |id: &str, name: &str, kind: &str, source: &str, url: &str| {
+        serde_json::json!({
+            "id": id, "name": name, "modType": kind, "source": source, "downloadUrl": url,
+            "sha512": "00",
+        })
+    };
+    let modrinth = "ModSource.modRinth";
+    let mods = serde_json::json!([
+        entry(
+            "Q1vvjJYV",
+            "BSL Shaders",
+            "ShaderPack",
+            modrinth,
+            "https://cdn.modrinth.com/data/Q1vvjJYV/versions/WngcIzt8/BSLOriginal_v8.3.zip"
+        ),
+        entry(
+            "Look from a link",
+            "Look from a link",
+            "ResourcePack",
+            "ModSource.online",
+            "https://files.example.com/look.zip"
+        ),
+        entry(
+            "50dA9Sha",
+            "Fresh Animations",
+            "ResourcePack",
+            modrinth,
+            "https://cdn.modrinth.com/data/50dA9Sha/versions/EuGq94MY/FreshAnimations_v1.9.1.zip"
+        ),
+        entry(
+            "AANobbMI",
+            "Sodium",
+            "Mod",
+            modrinth,
+            "https://cdn.modrinth.com/data/AANobbMI/versions/89KWO2YP/sodium.jar"
+        ),
+    ]);
+    pack.mods = mods.to_string();
+    pack
+}
+
 /// The applied modpack of `scripts/store-screenshots.sh`.
 pub const STORE_PACK: &str = "Optimized 26.4";
 

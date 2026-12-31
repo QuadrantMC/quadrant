@@ -354,7 +354,16 @@ fn games() -> Vec<ContentLocation> {
             ContentLocationKind::Minecraft,
             "",
             Some(ModLoader::Fabric),
-            [vec![fresh()], vec![complementary()]],
+            [
+                vec![
+                    fresh(),
+                    ContentFile {
+                        is_of_modpack: true,
+                        ..file("Faithful 32x - 1.21.zip", 14_200_000)
+                    },
+                ],
+                vec![complementary()],
+            ],
         ),
         game(
             "prism:survival",

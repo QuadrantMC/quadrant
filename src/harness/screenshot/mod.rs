@@ -30,6 +30,7 @@ mod modpacks;
 mod mods;
 mod mods_tab;
 mod motion;
+mod pack_content;
 #[cfg(feature = "launcher")]
 mod play;
 mod samples;
@@ -56,6 +57,9 @@ const SETTLE: Duration = Duration::from_secs(3);
 /// Long enough for an install page's own requests and its pictures to arrive.
 const NETWORK_SETTLE: Duration = Duration::from_secs(8);
 
+/// The smallest window there is.
+const SMALLEST: Size<Pixels> = size(px(800.), px(600.));
+
 /// The window most pictures show, the size a run opens it at.
 const WINDOW: Size<Pixels> = size(px(1150.), px(720.));
 
@@ -74,6 +78,7 @@ enum Scene {
     Mods,
     /// The mods of a modpack with everything that is done to them.
     ModsTab,
+    PackContent,
     /// Search for modpacks, the page of one, and the files only the player can
     /// download.
     Packs,
@@ -142,6 +147,7 @@ impl Scene {
         Scene::Snackbars,
         Scene::Mods,
         Scene::ModsTab,
+        Scene::PackContent,
         Scene::Packs,
         Scene::Widths,
         Scene::Busy,
@@ -185,6 +191,7 @@ impl Scene {
             Scene::Snackbars => "snackbars",
             Scene::Mods => "mods",
             Scene::ModsTab => "mods-tab",
+            Scene::PackContent => "pack-content",
             Scene::Packs => "packs",
             Scene::Widths => "widths",
             Scene::Busy => "busy",
@@ -263,6 +270,7 @@ impl Scene {
             Scene::Snackbars => title_bar::snackbars(stage, camera).await,
             Scene::Mods => mods::pages(stage, camera).await,
             Scene::ModsTab => mods_tab::tab(stage, camera).await,
+            Scene::PackContent => pack_content::pages(stage, camera).await,
             Scene::Packs => mods::packs(stage, camera).await,
             Scene::Widths => mods::widths(stage, camera).await,
             Scene::Busy => mods::busy(stage, camera).await,
