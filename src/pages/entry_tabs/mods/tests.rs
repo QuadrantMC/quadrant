@@ -255,7 +255,7 @@ fn a_file_of_the_players_own_is_said_to_win(cx: &mut TestAppContext) {
     let said = tab.read_with(&cx, |tab, _| content_words::kept_out(&tab.kept_out[0]));
     assert_eq!(
         said,
-        "Minecraft folder has its own Look.zip. That one is used there, not the modpack's."
+        "Minecraft folder: your own Look.zip is used there, not the modpack's."
     );
     assert_eq!(std::fs::read(own.join("Look.zip")).unwrap(), b"own");
 }
