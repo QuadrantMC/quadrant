@@ -87,6 +87,9 @@ fn start(id: String, how: PlayOptions, window: &mut Window, cx: &mut App) {
         let _ = handle.update(cx, |_, window, cx| match result {
             Ok(Outcome::NoPlayer(nobody)) => no_player(nobody, id, how, window, cx),
             Ok(Outcome::WrongJava(wrong)) => wrong_java::ask(wrong.clone(), id, how, window, cx),
+            Ok(Outcome::Done) if how.record => {
+                snackbar::show(cx, SnackbarKind::Neutral, t("recordingRuns"))
+            }
             _ => {}
         });
     };

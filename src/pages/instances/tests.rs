@@ -50,6 +50,8 @@ mod export;
 mod play;
 mod prism_import;
 mod rollout;
+#[cfg(unix)]
+mod start;
 
 /// The server of every test here, which all ask it the same.
 static SERVER: LazyLock<&MockServer> = LazyLock::new(|| {
@@ -401,7 +403,7 @@ echo ready
 while [ -e "$0" ]; do sleep 0.05; done
 "#;
 
-    fn script(app: &App) -> InstanceOptions {
+    pub fn script(app: &App) -> InstanceOptions {
         let java = app.dir.path().join("java");
         std::fs::write(&java, JAVA).unwrap();
         std::fs::set_permissions(&java, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -413,7 +415,7 @@ while [ -e "$0" ]; do sleep 0.05; done
         }
     }
 
-    fn log(app: &mut App) -> String {
+    pub fn log(app: &mut App) -> String {
         let lines = app.host().launcher().log("Survival").unwrap();
         lines.into_iter().map(|line| line.text + "\n").collect()
     }

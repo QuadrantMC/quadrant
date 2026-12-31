@@ -16,7 +16,7 @@ use quadrant_core::{
 };
 use quadrant_host::{
     QuadrantHost,
-    launcher::{GiveUp, PlayError, PlayOptions, Stop},
+    launcher::{GiveUp, PlayError, PlayOptions, Profiler, Stop},
     minecraft::NoPlayer,
 };
 use uuid::Uuid;
@@ -107,6 +107,11 @@ pub enum Op {
         take_game: bool,
     },
     DetachModpack(String),
+    /// Opens the program on the instance's running game.
+    Profile {
+        id: String,
+        profiler: Profiler,
+    },
 }
 
 impl Op {
@@ -121,7 +126,8 @@ impl Op {
             | Self::Delete(id)
             | Self::Export { id, .. }
             | Self::ApplyModpack { id, .. }
-            | Self::DetachModpack(id) => Some(id),
+            | Self::DetachModpack(id)
+            | Self::Profile { id, .. } => Some(id),
             Self::PlaceModpack { to, .. } => to.as_deref(),
             Self::Bind { .. } | Self::Create(_) | Self::Defaults(..) => None,
         }
@@ -163,6 +169,8 @@ pub enum Outcome {
     /// The export is written, with this loader that Prism Launcher can't
     /// download.
     MissingLoader(String),
+    /// The user connects the program's window to the game at this port.
+    ListensAt(u16),
 }
 
 impl ops::Op for Op {
@@ -283,6 +291,11 @@ impl ops::Op for Op {
                 take_game,
             } => launcher.apply_modpack(&id, &pack, take_game).await?,
             Self::DetachModpack(id) => launcher.detach_modpack(&id).await?,
+            Self::Profile { id, profiler } => {
+                if let Some(port) = launcher.profile(&id, profiler).await? {
+                    return Ok(Outcome::ListensAt(port));
+                }
+            }
         }
         Ok(Outcome::Done)
     }
@@ -324,6 +337,11 @@ impl ops::Op for Op {
             (Self::Export { .. }, Ok(Outcome::MissingLoader(loader))) => {
                 let text = t_with("exportMissingLoader", &[("loader", loader)]);
                 snackbar::present(cx, snackbar::warning(text));
+            }
+            (Self::Profile { profiler, .. }, Ok(Outcome::ListensAt(port))) => {
+                let port = port.to_string();
+                let values = [("name", profiler.name()), ("port", &port[..])];
+                snackbar::show(cx, SnackbarKind::Neutral, t_with("profilerPort", &values));
             }
             // The page shows these.
             _ => {}

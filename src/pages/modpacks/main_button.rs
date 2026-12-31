@@ -1,6 +1,6 @@
 //! The main button of an entry, which starts its game or puts it where it is
-//! played, beside the arrow with everywhere else it can go (`places`). What the
-//! button does is decided in [`entries`].
+//! played, beside the arrow with the other ways to start it and everywhere else
+//! it can go (`places`). What the button does is decided in [`entries`].
 
 use std::sync::Arc;
 
@@ -200,15 +200,18 @@ pub fn split(subject: &Subject, at: At, prism: &Entity<PrismMenus>, cx: &mut App
         }
     };
     let taken = (main == Main::Taken).then(|| in_use(subject, cx)).flatten();
+    let has_menu = places::has_menu(subject, &main, cx);
     let button: Button = button
-        .pr_3()
-        .rounded_r(px(0.))
+        .when(has_menu, |button| button.pr_3().rounded_r(px(0.)))
         .map(widgets::disabled_when(off == Some(Off::Unable)))
         .when_some(taken, |button, taken| button.tooltip(taken))
         .when(off.is_none(), |button| {
             let (subject, prism) = (subject.clone(), prism.clone());
             button.on_click(move |_, window, cx| press(&main, &subject, &prism, window, cx))
         });
+    if !has_menu {
+        return h_flex().flex_none().child(button);
+    }
     let arrow = widgets::filled(
         SharedString::from(format!("where:{:?}", subject.shown())),
         tone,
@@ -219,8 +222,8 @@ pub fn split(subject: &Subject, at: At, prism: &Entity<PrismMenus>, cx: &mut App
     .px_2()
     .rounded_l(px(0.))
     .child(Icon::new(MdIcon::ExpandMore).size_5())
-    .accessibility_label(t_with("chooseWhereFor", &[("name", subject.name())]))
-    .tooltip(t("chooseWhere"));
+    .accessibility_label(t_with("moreWaysToPlayFor", &[("name", subject.name())]))
+    .tooltip(t("moreWaysToPlay"));
     h_flex()
         .flex_none()
         .gap(px(1.))
@@ -229,7 +232,7 @@ pub fn split(subject: &Subject, at: At, prism: &Entity<PrismMenus>, cx: &mut App
 }
 
 /// Who plays with the instance of `subject`.
-fn in_use(subject: &Subject, cx: &mut App) -> Option<SharedString> {
+pub fn in_use(subject: &Subject, cx: &mut App) -> Option<SharedString> {
     let instances = Instances::global(cx);
     let instances = instances.read(cx);
     let entry = subject.entry(instances);
@@ -249,9 +252,13 @@ pub fn press(
     cx: &mut App,
 ) {
     match (main, subject) {
-        (Main::Play { to }, Subject::Pack(pack)) => {
-            play::play_modpack(pack.name.clone(), to.clone(), PlayOptions::default(), window, cx)
-        }
+        (Main::Play { to }, Subject::Pack(pack)) => play::play_modpack(
+            pack.name.clone(),
+            to.clone(),
+            PlayOptions::default(),
+            window,
+            cx,
+        ),
         (Main::Play { to }, Subject::Own(_)) => {
             if let Some(id) = to {
                 play::play(id.clone(), false, window, cx);
