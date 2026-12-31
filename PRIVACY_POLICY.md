@@ -25,7 +25,7 @@ Quadrant is developed and operated by MrQuantumOFF ("we", "us"). For any privacy
 - Accounts with upload access can **upload mod files**. Uploaded files are public to anyone who has their link.
 - You can choose to sign in to Quadrant ID with **GitHub**, **Discord** or **Microsoft**. We then store which GitHub, Discord or Microsoft account is connected to your Quadrant ID (its ID and username, which for Microsoft is the account's email address). If you create your account with GitHub or Discord, you can also use the email address the provider has verified as your account's email address.
 - If the app offers it to you, you can connect your **Minecraft account** to your Quadrant ID. We then store a sign-in to it, encrypted, so that your other computers don't have to ask Microsoft again. You can add a password that protects your saved Minecraft sign-in.
-- You can permanently delete your account from the account page, and get a copy of all of your account data by emailing [help@usequadrant.dev](mailto:help@usequadrant.dev).
+- From the account page you can permanently delete your account and download a copy of all of your account data.
 
 ## 2. Usage statistics
 
@@ -206,9 +206,9 @@ From your account page you can:
 - **view and edit** your username, display name, email address and notification preferences;
 - **connect or disconnect** a GitHub, Discord or Microsoft account;
 - **disconnect** the Minecraft accounts you connected;
-- **delete your account:** this permanently deletes your account and everything linked to it, including passkeys, connected GitHub, Discord and Microsoft accounts, your connected Minecraft accounts and their saved sign-ins, two-factor settings, notifications, app grants, synced settings, synced skins, account shares, your mod uploads, your Quadrant Sync memberships, and synced modpacks that would be left without an administrator. If you have an active subscription, cancel it before deleting your account.
+- **delete your account:** this permanently deletes your account and everything linked to it, including passkeys, connected GitHub, Discord and Microsoft accounts, your connected Minecraft accounts and their saved sign-ins, two-factor settings, notifications, app grants, synced settings, synced skins, account shares, your mod uploads, your Quadrant Sync memberships, and synced modpacks that would be left without an administrator. If you have an active subscription, cancel it before deleting your account. Our database backups still have the data for about six days after that (see section 13).
 
-**A copy of your data:** email [help@usequadrant.dev](mailto:help@usequadrant.dev) and we send you a copy of your account, its groups and limits, synced modpacks, synced skins with their pictures, synced settings, notifications, passkeys (without key material), connected GitHub, Discord and Microsoft accounts (provider, username and date, without the provider's account ID), your connected Minecraft accounts (name, ID, date, which one is the default and whether it has a password, without the saved sign-ins), app grants, shares with the installation ID they came from, and the list of mods you uploaded.
+**Download a copy of your data** from the account page, as a JSON file. If you can't sign in, email [help@usequadrant.dev](mailto:help@usequadrant.dev). The copy has your account, its groups and limits, synced modpacks, synced skins with their pictures, synced settings, notifications, passkeys (without key material), connected GitHub, Discord and Microsoft accounts (provider, username and date, without the provider's account ID), your connected Minecraft accounts (name, ID, date, which one is the default and whether it has a password, without the saved sign-ins), app grants, shares with the installation ID they came from, and the list of mods you uploaded.
 
 Usage statistics are tied to an installation, not to an account. Deleting your account does not delete them; turn them off in the app as described in section 2. Notifications that other members already received about your activity in a shared modpack remain in their accounts. A mod file you uploaded stays available if another account uploaded the same file.
 
@@ -334,6 +334,7 @@ No system is perfectly secure. If you find a vulnerability, please report it as 
 - **Access tokens:** expire after one hour.
 - **Apps signed in to your account, the Quadrant app included:** for each sign-in and each renewal (about once an hour while the Quadrant app runs), we store which app it is, its permissions and the time. Each record is deleted after 30 days.
 - **Emailed verification codes:** expire after 5 to 15 minutes.
+- **Database backups:** we back up our database every 12 hours and keep the last 12 backups, so that we can restore it after a failure. Anything that is deleted from our database, usage statistics included, is gone from the backups about six days later.
 - **IP addresses:** never written to our database. Held in memory for up to one hour for rate limiting; the country looked up for an IP is cached in memory for up to 30 days.
 
 ## 14. Children
