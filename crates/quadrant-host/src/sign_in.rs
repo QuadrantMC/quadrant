@@ -22,12 +22,14 @@ use crate::{
 pub use crate::loopback::{AnswerPages, NoAnswer, PORTS};
 
 const AUTHORIZE_URL: &str = "https://mrquantumoff.dev/account/oauth2/authorize";
+/// The last one is for the launcher. Everybody is asked for it, shown the
+/// launcher or not, so that nobody has to sign in again once they are.
+#[cfg(feature = "launcher")]
+const SCOPES: &str = "profile:read profile:write sync:read sync:write share:read share:write \
+     settings:read settings:write notifications:read minecraft:access";
+#[cfg(not(feature = "launcher"))]
 const SCOPES: &str = "profile:read profile:write sync:read sync:write share:read share:write \
      settings:read settings:write notifications:read";
-/// Quadrant ID refuses a sign-in that asks for a scope its client may not have,
-/// so only somebody who is shown the launcher asks for this one.
-#[cfg(feature = "launcher")]
-const MINECRAFT_SCOPE: &str = "minecraft:access";
 
 /// The config keys of the sign-in under way. They are in the shared config
 /// because a login link can reach another process than the one that opened the
@@ -90,14 +92,6 @@ impl QuadrantHost {
         self.sign_in_on(listener, open, cancelled, pages).await
     }
 
-    fn scopes(&self) -> String {
-        #[cfg(feature = "launcher")]
-        if self.launcher().is_shown() {
-            return format!("{SCOPES} {MINECRAFT_SCOPE}");
-        }
-        SCOPES.to_string()
-    }
-
     async fn sign_in_on(
         &self,
         listener: Loopback,
@@ -114,7 +108,7 @@ impl QuadrantHost {
         open(&authorize_url(
             &self.options().oauth_client_id,
             &redirect_uri,
-            &self.scopes(),
+            SCOPES,
             &pending.state,
             &challenge,
         ));
@@ -204,7 +198,7 @@ fn authorize_url(
 mod tests {
     use super::*;
     use quadrant_core::ports::SecretStore as _;
-    use std::time::Duration;
+    use std::{collections::HashMap, time::Duration};
     use tokio::{
         io::{AsyncReadExt as _, AsyncWriteExt as _},
         net::TcpStream,
@@ -221,7 +215,7 @@ mod tests {
     /// A sign-in whose browser has been opened.
     struct Attempt {
         port: u16,
-        state: String,
+        asked: HashMap<String, String>,
         cancel: oneshot::Sender<()>,
         outcome: JoinHandle<Result<(), SignInError>>,
     }
@@ -245,10 +239,9 @@ mod tests {
                 .await
             });
             let url = url.await.unwrap();
-            let state = url.query_pairs().find(|(key, _)| key == "state").unwrap().1;
             Self {
                 port,
-                state: state.into_owned(),
+                asked: url.query_pairs().into_owned().collect(),
                 cancel,
                 outcome,
             }
@@ -257,7 +250,7 @@ mod tests {
         /// What the browser shows for `target`, with this sign-in's state for
         /// `STATE`.
         async fn visit(&self, target: &str) -> String {
-            let target = target.replace("STATE", &self.state);
+            let target = target.replace("STATE", &self.asked["state"]);
             let mut stream = TcpStream::connect(("127.0.0.1", self.port)).await.unwrap();
             stream
                 .write_all(format!("GET {target} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").as_bytes())
@@ -270,7 +263,7 @@ mod tests {
 
         fn link(&self) -> SignInLink {
             SignInLink {
-                state: Some(self.state.clone()),
+                state: Some(self.asked["state"].clone()),
                 code: Some("code".into()),
                 redirect_uri: "quadrantnext://login".into(),
             }
@@ -326,16 +319,18 @@ mod tests {
         assert!(!url.as_str().contains(' '));
     }
 
-    #[test]
-    fn only_who_is_shown_the_launcher_asks_for_the_minecraft_account() {
+    #[tokio::test]
+    async fn the_first_sign_in_asks_for_the_minecraft_account_too() {
         let folders = Folders::new();
-        let asks = |host: QuadrantHost| {
-            let scopes = host.scopes();
-            assert!(scopes.split(' ').all(|scope| scope.contains(':')));
-            scopes.split(' ').any(|scope| scope == "minecraft:access")
-        };
-        assert_eq!(asks(folders.host()), cfg!(feature = "launcher"));
-        assert!(!asks(folders.host_with(&[])));
+        // Nobody said yet whether this account is shown the launcher.
+        let host = folders.host_with(&[]);
+        let attempt = Attempt::start(&host).await;
+        let scopes = &attempt.asked["scope"];
+        assert!(scopes.split(' ').all(|scope| scope.contains(':')));
+        assert_eq!(
+            scopes.split(' ').any(|scope| scope == "minecraft:access"),
+            cfg!(feature = "launcher")
+        );
     }
 
     #[tokio::test]
@@ -428,7 +423,7 @@ mod tests {
         let newer = Attempt::start(host).await;
         accept(&fixture, host);
         let stored = pending(host);
-        assert_eq!(stored[0].as_ref(), Some(&newer.state));
+        assert_eq!(stored[0].as_ref(), Some(&newer.asked["state"]));
 
         let link = older.link();
         drop(older.cancel);
