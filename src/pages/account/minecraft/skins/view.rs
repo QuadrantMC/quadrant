@@ -15,7 +15,7 @@ use quadrant_core::account::minecraft::{
 };
 
 use super::{
-    Back, Change, Figures, Kept, Op, SkinsPage, Worn, account, delete, open_folder, rename,
+    Back, Change, Figures, Kept, Op, SkinsPage, Worn, account, delete, is_busy, open_folder, rename,
 };
 use crate::{
     assets::MdIcon,
@@ -64,6 +64,7 @@ impl SkinsPage {
         let id = self.id;
         let knows = self.wardrobe().is_some();
         let has_skin = self.wardrobe().is_some_and(|worn| worn.look.skin.is_some());
+        let changes = InFlight::<Op>::is_any(cx, Op::changes_look);
         let takes_off = InFlight::<Op>::is_any(cx, |op| matches!(op, Op::TakeOff(_)));
         let more = menu_button("skins-more", Tone::Control, None, takes_off, cx)
             .debug_selector(|| "skins-more".into())
@@ -73,7 +74,7 @@ impl SkinsPage {
                         InFlight::start(Op::TakeOff(id), cx);
                     };
                     let reset = entry("skins-menu-reset", "skinReset", MdIcon::Refresh, press);
-                    menu.item(reset.disabled(!has_skin))
+                    menu.item(reset.disabled(!has_skin || changes))
                 })
                 .item(entry(
                     "skins-menu-folder",
@@ -106,12 +107,14 @@ impl SkinsPage {
     /// The skin that is looked at, from both sides.
     fn render_shown(&self, figures: &Figures, cx: &mut Context<Self>) -> Div {
         let skin = figures.skin.clone();
+        let is_busy = is_busy(&skin)(cx);
+        let is_worn = self.worn_file() == Some(&skin.file);
         let arms = |id: &'static str, label, model| {
             let is_model = skin.model == model;
             let file = skin.file.clone();
-            option_chip(id, t(label), None, is_model, false)
+            option_chip(id, t(label), None, is_model, is_busy)
                 .debug_selector(move || id.into())
-                .when(!is_model, |this| {
+                .when(!is_model && !is_busy, |this| {
                     this.on_click(cx.listener(move |_, _, _, cx| {
                         let file = file.clone();
                         let change = SkinChange {
@@ -128,9 +131,7 @@ impl SkinsPage {
             .gap_2()
             .child(arms("skin-wide", "skinWide", SkinModel::Classic))
             .child(arms("skin-slim", "skinSlim", SkinModel::Slim));
-        let changes =
-            InFlight::<Op>::is_any(cx, |op| matches!(op, Op::Change { .. } | Op::Delete(_)));
-        let more = menu_button("skin-more", Tone::Control, Some(skin.name()), changes, cx)
+        let more = menu_button("skin-more", Tone::Control, Some(skin.name()), is_busy, cx)
             .debug_selector(|| "skin-more".into())
             .dropdown_menu_with_anchor(Anchor::TopRight, {
                 let skin = skin.clone();
@@ -146,7 +147,7 @@ impl SkinsPage {
                     .item(danger_entry(
                         "skin-menu-delete",
                         "delete",
-                        move |window, cx| delete(&deleted, window, cx),
+                        move |window, cx| delete(&deleted, is_worn, window, cx),
                     ))
                 }
             });
@@ -219,7 +220,7 @@ impl SkinsPage {
                     Change::Cape => Some("capeUse"),
                     Change::NoCape => Some("capeTakeOff"),
                 };
-                let wears = InFlight::<Op>::is_any(cx, |op| matches!(op, Op::Wear(..)));
+                let changes = InFlight::<Op>::is_any(cx, Op::changes_look);
                 let nothing = match (&self.figures, &wardrobe.look.skin) {
                     (Some(_), _) => "skinWorn",
                     (None, None) => "skinWornDefault",
@@ -243,7 +244,7 @@ impl SkinsPage {
                                 cx,
                             )
                             .debug_selector(|| "skin-use".into())
-                            .loading(wears)
+                            .loading(changes)
                             .on_click(cx.listener(|page, _, _, cx| page.wear(cx))),
                         ),
                         None => this.child(muted(t(nothing))),
@@ -281,6 +282,8 @@ impl SkinsPage {
             .p_2()
             .gap_2()
             .items_center()
+            .tab_index(0)
+            .focus_visible(|this| this.bg(p.card_hover))
             .cursor_pointer()
             .rounded(theme::radius_card())
             .border_2()

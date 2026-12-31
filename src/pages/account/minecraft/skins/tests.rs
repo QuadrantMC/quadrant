@@ -1,6 +1,6 @@
-use gpui::TestAppContext;
+use gpui::{Entity, TestAppContext};
 use httpmock::{
-    Method::{POST, PUT},
+    Method::{GET, POST, PUT},
     Mock,
 };
 use quadrant_core::account::minecraft::skin_image::{Picture as Pixels, SkinImage, SkinModel};
@@ -8,8 +8,9 @@ use serde_json::{Value, json};
 
 use super::{super::Asks, *};
 use crate::{
-    pages::account::minecraft::tests::{
-        App, SEALED, TOKEN, connection, on, serve, serve_locked, serve_xbox,
+    pages::account::{
+        Part,
+        minecraft::tests::{App, SEALED, TOKEN, connection, on, serve, serve_locked, serve_xbox},
     },
     test_app::{self, stand_in},
 };
@@ -40,20 +41,20 @@ fn notch_in(token: &str, skin: &str, wears_cape: bool) -> Value {
 }
 
 /// Minecraft for Notch, who wears a skin that this computer hasn't seen.
-fn serve_minecraft(token: &'static str) {
+fn serve_minecraft(token: &'static str) -> Mock<'static> {
     let tokens = json!({ "access_token": format!("ms-{token}"), "expires_in": 3600 });
     serve(token, POST, TOKEN, 200, tokens);
-    serve_player(token);
+    serve_player(token)
 }
 
-fn serve_player(token: &'static str) {
+fn serve_player(token: &'static str) -> Mock<'static> {
     for (name, height, shade) in [("old", 64, 1), ("cape", 32, 2)] {
         stand_in().mock(|when, then| {
             when.path(format!("/texture/{token}-{name}"));
             then.status(200).body(png(height, shade));
         });
     }
-    serve_xbox(token, (200, notch_in(token, "old", false)));
+    serve_xbox(token, (200, notch_in(token, "old", false)))
 }
 
 /// The page with Notch's skins, over a library that has "Autumn".
@@ -142,10 +143,145 @@ fn after_too_many_changes_none_is_sent_for_a_while(cx: &mut TestAppContext) {
     app.wait_shown("skins-paused");
     assert_eq!(app.told(), Some(t("errorMinecraftTooManyChanges")));
     app.click("skin-use");
-    app.wait("the refusal", |app| {
+    wait_idle(&mut app);
+    assert_eq!(refused.calls(), 1);
+}
+
+/// Waits until nothing is done to a skin or a look any more.
+#[track_caller]
+fn wait_idle(app: &mut App) {
+    app.wait("the changes to end", |app| {
         !app.cx.read(|cx| InFlight::<Op>::is_any(cx, |_| true))
     });
-    assert_eq!(refused.calls(), 1);
+}
+
+fn skins_page(app: &App) -> Entity<SkinsPage> {
+    app.page.read_with(&app.cx, |page, _| match &page.part {
+        Part::Skins(skins) => skins.clone(),
+        _ => panic!("the skins aren't open"),
+    })
+}
+
+fn on_page<R>(app: &mut App, read: impl FnOnce(&SkinsPage) -> R) -> R {
+    let page = skins_page(app);
+    page.read_with(&app.cx, |page, _| read(page))
+}
+
+#[gpui::test]
+fn what_worked_of_an_outfit_is_shown_as_worn(cx: &mut TestAppContext) {
+    let mut profile = serve_minecraft("half");
+    let mut app = open("half", "server", cx);
+    app.wait_shown("skin-1");
+    app.wait_shown("cape-1");
+    let asks = answer_change("half", POST, SKINS, 200, notch_in("half", "new", false));
+    stand_in().mock(|when, then| {
+        when.method(PUT)
+            .path("/minecraft/profile/capes/active")
+            .header("authorization", "Bearer game-half");
+        then.status(429)
+            .delay(std::time::Duration::from_millis(500));
+    });
+    app.click("skin-0");
+    app.click("cape-1");
+    app.click("skin-use");
+    app.wait("the skin", |_| asks.calls() == 1);
+    profile.delete();
+    serve(
+        "game-half",
+        GET,
+        "/minecraft/profile",
+        200,
+        notch_in("half", "new", false),
+    );
+    app.wait_shown("skins-paused");
+    assert_eq!(
+        on_page(&mut app, |page| page.worn_file().map(str::to_string)),
+        Some("Autumn.png".into())
+    );
+}
+
+/// Has Minecraft take half a second to put a skin on.
+fn serve_slowly(token: &str) {
+    stand_in().mock(|when, then| {
+        when.method(POST)
+            .path(SKINS)
+            .header("authorization", format!("Bearer game-{token}"));
+        then.status(200)
+            .delay(std::time::Duration::from_millis(500))
+            .json_body(notch_in(token, "new", false));
+    });
+}
+
+#[gpui::test]
+fn the_library_can_change_while_a_skin_is_put_on(cx: &mut TestAppContext) {
+    serve_minecraft("beside");
+    let mut app = open("beside", "server", cx);
+    app.wait_shown("skin-1");
+    app.wait_shown("cape-1");
+    serve_slowly("beside");
+    app.click("skin-0");
+    app.click("skin-use");
+    let wears = |app: &mut App| {
+        app.cx
+            .read(|cx| InFlight::<Op>::is_any(cx, Op::changes_look))
+    };
+    let start = |app: &mut App, file: &str| {
+        let change = SkinChange {
+            model: Some(SkinModel::Slim),
+            ..SkinChange::default()
+        };
+        let file = file.to_string();
+        app.cx
+            .update(|_, cx| InFlight::start(Op::Change { file, change }, cx))
+    };
+    assert!(wears(&mut app));
+    assert!(!start(&mut app, "Autumn.png"), "it is being put on");
+    assert!(start(&mut app, "Skin.png"));
+
+    // What is picked meanwhile stays picked.
+    app.click("skin-1");
+    assert!(wears(&mut app), "it takes a while");
+    wait_idle(&mut app);
+    app.wait("the other skin", |app| {
+        on_page(app, |page| page.worn_file() == Some("Autumn.png"))
+    });
+    let shown = on_page(&mut app, |page| page.shown().map(|skin| skin.file.clone()));
+    assert_eq!(shown, Some("Skin.png".into()));
+}
+
+#[gpui::test]
+fn a_skin_that_is_being_put_on_is_renamed_afterwards(cx: &mut TestAppContext) {
+    serve_minecraft("renames");
+    let mut app = open("renames", "server", cx);
+    app.wait_shown("skin-1");
+    app.wait_shown("cape-1");
+    serve_slowly("renames");
+    app.click("skin-0");
+    app.click("skin-more");
+    app.wait_shown("skin-menu-rename");
+    app.click("skin-menu-rename");
+    app.write("skin-name", "Leaves");
+    let page = skins_page(&app);
+    app.cx.update(|_, cx| {
+        page.update(cx, |page, cx| page.wear(cx));
+    });
+    app.click("confirm");
+    app.wait_shown("skin-name");
+    wait_idle(&mut app);
+    app.click("confirm");
+    app.wait("the new name", |app| names(app) == ["Leaves", "Skin"]);
+}
+
+#[gpui::test]
+fn the_keyboard_picks_a_skin(cx: &mut TestAppContext) {
+    serve_minecraft("typed");
+    let mut app = open("typed", "server", cx);
+    app.wait_shown("skin-1");
+    app.wait_shown("cape-1");
+    app.click("skin-1");
+    test_app::press_keys("shift-tab space", &mut app.cx);
+    let shown = on_page(&mut app, |page| page.shown().map(|skin| skin.file.clone()));
+    assert_eq!(shown, Some("Autumn.png".into()));
 }
 
 #[gpui::test]
@@ -164,9 +300,7 @@ fn the_library_is_there_without_minecraft(cx: &mut TestAppContext) {
             host.minecraft().skins().get("Autumn.png").unwrap().model == SkinModel::Slim
         })
     });
-    app.wait("the change to end", |app| {
-        !app.cx.read(|cx| InFlight::<Op>::is_any(cx, |_| true))
-    });
+    wait_idle(&mut app);
 
     app.click("skin-more");
     app.wait_shown("skin-menu-rename");
@@ -174,9 +308,7 @@ fn the_library_is_there_without_minecraft(cx: &mut TestAppContext) {
     app.write("skin-name", "Leaves");
     app.click("confirm");
     app.wait("the new name", |app| names(app) == ["Leaves"]);
-    app.wait("the change to end", |app| {
-        !app.cx.read(|cx| InFlight::<Op>::is_any(cx, |_| true))
-    });
+    wait_idle(&mut app);
 
     app.wait_shown("skin-more");
     app.click("skin-more");
@@ -207,11 +339,21 @@ fn a_picture_from_a_folder_is_added_and_picked(cx: &mut TestAppContext) {
     app.wait_shown("skin-more");
     assert_eq!(names(&app), ["Autumn", "Robot"]);
 
-    std::fs::write(&picture, "no picture").unwrap();
+    // One that is none doesn't keep the others out, and is named.
+    let pictures = ["A.png", "bad.png", "C.png"].map(|name| dir.path().join(name));
+    std::fs::write(&pictures[0], png(64, 6)).unwrap();
+    std::fs::write(&pictures[1], "no picture").unwrap();
+    std::fs::write(&pictures[2], png(64, 7)).unwrap();
+    wait_idle(&mut app);
     app.click("skin-add");
     app.cx
-        .simulate_path_prompt_response(|_| Some(vec![picture.clone()]));
-    app.wait("the refusal", |app| app.told() == Some(t("errorNotASkin")));
+        .simulate_path_prompt_response(|_| Some(pictures.to_vec()));
+    let refusal = t_with(
+        "skinsNotAdded",
+        &[("names", "bad.png"), ("error", &t("errorNotASkin"))],
+    );
+    app.wait("the refusal", |app| app.told() == Some(refusal.clone()));
+    assert_eq!(names(&app), ["A", "Autumn", "C", "Robot"]);
 }
 
 #[gpui::test]

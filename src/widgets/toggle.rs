@@ -104,7 +104,12 @@ pub fn radio(
         })
         .flex_shrink_0()
         .size_5()
+        .rounded_full()
         .cursor_pointer()
+        .when(!chosen, |this| {
+            this.tab_index(0)
+                .focus_visible(|this| this.bg(p.control_hover))
+        })
         .child(ring)
 }
 

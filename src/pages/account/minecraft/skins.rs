@@ -26,13 +26,13 @@ use quadrant_host::{
 };
 
 use super::{
-    dialogs::{self, Whose},
+    dialogs::{self, Whose, ready_if},
     known_words, op as account,
     picture::Picture,
 };
 use crate::{
     backend::Backend,
-    dialog::{self, Ask, Ready},
+    dialog::{self, Ask},
     i18n::{describe, t, t_with},
     loadable::Loadable,
     ops::{Ended, InFlight},
@@ -226,26 +226,37 @@ impl SkinsPage {
             return self.list(cx);
         }
         match result {
-            Ok(Ok(Did::Library(shown))) => {
-                if let (Op::Change { file, .. }, Some(now)) = (op, shown) {
+            // It is drawn once the library that has it is read.
+            Ok(Ok(Did::Library(now))) => {
+                if let (Op::Change { file, .. }, Some(now)) = (op, now) {
                     self.follow_name(file, now);
                 }
-                self.picked = shown.clone();
-                // It is drawn once the library that has it is read.
+                if self.picked.as_deref() == op.skin() {
+                    self.picked = now.clone();
+                }
+                return self.list(cx);
+            }
+            Ok(Ok(Did::Added { file, .. })) => {
+                self.picked = file.clone().or(self.picked.take());
                 return self.list(cx);
             }
             Ok(Ok(Did::Wears(wardrobe))) => {
+                // Something else can have been picked since.
+                let (skin, cape) = match op {
+                    Op::Wear(_, outfit) => (outfit.skin.as_deref(), outfit.cape.clone()),
+                    _ => (self.worn_file(), None),
+                };
+                if self.picked.as_deref() == skin {
+                    self.picked = None;
+                }
+                if self.cape == cape {
+                    self.cape = None;
+                }
                 self.worn = Worn::Known(wardrobe.clone());
-                (self.picked, self.cape) = (None, None);
             }
             Ok(Err(MinecraftError::PasswordRequired)) => self.worn = Worn::Locked,
-            Ok(Err(MinecraftError::TooManyChanges)) => {
-                if let Worn::Known(wardrobe) = &mut self.worn {
-                    wardrobe.is_paused = true;
-                }
-            }
             // Part of it may have worked, so what is shown may not be worn.
-            _ if matches!(op, Op::Wear(..) | Op::TakeOff(_)) => self.ask(cx),
+            _ if op.changes_look() => self.ask(cx),
             _ => {}
         }
         self.list(cx);
@@ -422,41 +433,55 @@ fn open_folder(cx: &mut App) {
     .detach();
 }
 
+/// Whether something is being done to `skin`, so nothing else can be.
+fn is_busy(skin: &Skin) -> impl Fn(&App) -> bool + use<> {
+    let file = skin.file.clone();
+    move |cx| InFlight::<Op>::is_any(cx, |op| op.skin() == Some(&file))
+}
+
 fn rename(skin: &Skin, window: &mut Window, cx: &mut App) {
     let input = cx.new(|cx| {
         gpui_component::input::InputState::new(window, cx).default_value(skin.name().to_string())
     });
     let (typed, chosen) = (input.clone(), input.clone());
-    let file = skin.file.clone();
-    Ask::new(t("skinRename"), t("rename")).open_form(
-        move |_, _| dialogs::field("name", "skin-name", &input),
-        move |cx| match typed.read(cx).value().trim().is_empty() {
-            true => Ready::No,
-            false => Ready::Yes,
-        },
-        move |dialog, window, cx| {
-            let change = SkinChange {
-                name: Some(chosen.read(cx).value().to_string()),
-                ..SkinChange::default()
-            };
-            window.close_dialog_by_id(dialog, cx);
-            let file = file.clone();
-            InFlight::start(Op::Change { file, change }, cx);
-        },
-        window,
-        cx,
-    );
+    let (file, waits) = (skin.file.clone(), is_busy(skin));
+    Ask::new(t("skinRename"), t("rename"))
+        .of_launcher()
+        .open_form(
+            move |_, _| dialogs::field("name", "skin-name", &input),
+            move |cx| ready_if(!typed.read(cx).value().trim().is_empty(), waits(cx)),
+            move |dialog, window, cx| {
+                let change = SkinChange {
+                    name: Some(chosen.read(cx).value().to_string()),
+                    ..SkinChange::default()
+                };
+                window.close_dialog_by_id(dialog, cx);
+                let file = file.clone();
+                InFlight::start(Op::Change { file, change }, cx);
+            },
+            window,
+            cx,
+        );
 }
 
-fn delete(skin: &Skin, window: &mut Window, cx: &mut App) {
+fn delete(skin: &Skin, is_worn: bool, window: &mut Window, cx: &mut App) {
     let title = t_with("skinDeleteTitle", &[("name", skin.name())]);
-    let file = skin.file.clone();
-    Ask::destructive(title, t("delete")).open(
-        dialog::text(t("skinDeleteText")),
-        move |_, cx| {
-            InFlight::start(Op::Delete(file), cx);
-        },
-        window,
-        cx,
-    );
+    let text = if is_worn {
+        "skinDeleteWornText"
+    } else {
+        "skinDeleteText"
+    };
+    let (file, waits) = (skin.file.clone(), is_busy(skin));
+    Ask::destructive(title, t("delete"))
+        .of_launcher()
+        .open_form(
+            dialog::text(t(text)),
+            move |cx| ready_if(true, waits(cx)),
+            move |dialog, window, cx| {
+                window.close_dialog_by_id(dialog, cx);
+                InFlight::start(Op::Delete(file.clone()), cx);
+            },
+            window,
+            cx,
+        );
 }
