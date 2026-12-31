@@ -23,7 +23,7 @@ use components::{
     MINECRAFT_UID, loader_for_component_uid, plan_sync, resolve_loader_version, sync_components,
     validated_components,
 };
-use config::ini_value;
+use config::{ini_value, literal_value};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -107,14 +107,20 @@ pub fn find_data_dir(override_dir: Option<PathBuf>) -> Option<PathBuf> {
 
 /// Resolves the instances folder of a Prism data directory.
 pub fn instances_dir(data_dir: &Path) -> PathBuf {
-    match read_ini_value(&data_dir.join("prismlauncher.cfg"), "InstanceDir")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-    {
-        Some(dir) if dir.is_absolute() => dir,
-        Some(dir) => data_dir.join(dir),
-        None => data_dir.join("instances"),
+    let config = std::fs::read_to_string(data_dir.join("prismlauncher.cfg")).unwrap_or_default();
+    // An absolute one stays as it is.
+    let folder = |value: Option<String>| {
+        let value = value.filter(|value| !value.is_empty())?;
+        Some(data_dir.join(value))
+    };
+    let Some(meant) = folder(ini_value(&config, "InstanceDir")) else {
+        return data_dir.join("instances");
+    };
+    if meant.is_dir() {
+        return meant;
     }
+    let literal = folder(literal_value(&config, "InstanceDir"));
+    literal.filter(|dir| dir.is_dir()).unwrap_or(meant)
 }
 
 /// Resolves an existing instance's folder, rejecting an id that is not a single
@@ -421,6 +427,30 @@ mod tests {
         )
         .unwrap();
         assert_eq!(instances_dir(data_dir), absolute);
+    }
+
+    #[test]
+    fn instances_dir_finds_a_folder_whose_backslashes_nobody_escaped() {
+        let dir = tempdir().unwrap();
+        let data_dir = dir.path();
+        // Only on Windows these are folders in each other.
+        let by_hand = dir.path().join(r"my\games\new");
+        for quote in ["", "\""] {
+            let config = format!("InstanceDir={quote}{}{quote}\n", by_hand.display());
+            std::fs::write(data_dir.join("prismlauncher.cfg"), config).unwrap();
+            assert_ne!(instances_dir(data_dir), by_hand, "it isn't there");
+            std::fs::create_dir_all(&by_hand).unwrap();
+            assert_eq!(instances_dir(data_dir), by_hand);
+            std::fs::remove_dir_all(&by_hand).unwrap();
+        }
+
+        // What the value means goes first.
+        std::fs::create_dir_all(&by_hand).unwrap();
+        let meant = dir.path().join("my games");
+        std::fs::create_dir_all(&meant).unwrap();
+        let config = format!("InstanceDir={}\n", meant.display()).replace('\\', r"\\");
+        std::fs::write(data_dir.join("prismlauncher.cfg"), config).unwrap();
+        assert_eq!(instances_dir(data_dir), meant);
     }
 
     #[test]
