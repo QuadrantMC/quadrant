@@ -317,8 +317,9 @@ fn the_first_instance_is_made_and_opened(cx: &mut TestAppContext) {
     app.wait_shown("version");
     // The versions have to be there first.
     app.wait("the instance to be made", |app| {
-        if app.dialog_open() {
-            app.click("confirm");
+        // It can close at any time after the first press.
+        if let Some(confirm) = app.cx.debug_bounds("confirm") {
+            app.cx.simulate_click(confirm.center(), Default::default());
         }
         app.shows("play-open")
     });
