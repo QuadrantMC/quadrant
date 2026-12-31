@@ -327,11 +327,8 @@ mod tests {
     #[tokio::test]
     async fn progress_sent_before_the_stop_is_still_shown() {
         for (interactive, shown) in [
-            (false, "Exporting modpack: 100%\n"),
-            (
-                true,
-                "\rExporting modpack: 50%\x1b[K\rExporting modpack: 100%\x1b[K\n",
-            ),
+            (false, "Exporting: 100%\n"),
+            (true, "\rExporting: 50%\x1b[K\rExporting: 100%\x1b[K\n"),
         ] {
             let (events, receiver) = broadcast::channel(4);
             let (stop, stopped) = oneshot::channel();
