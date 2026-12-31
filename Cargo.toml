@@ -102,7 +102,7 @@ default = ["curseforge", "launcher"]
 curseforge = ["quadrant-host/curseforge"]
 # Minecraft accounts and starting the game, which Quadrant only shows to the
 # accounts the server gives them to (DEVELOP.md, "Rollouts").
-launcher = ["quadrant-host/launcher"]
+launcher = ["quadrant-host/launcher", "dep:uuid"]
 # Adds `--screenshot <dir>`, which renders the window to PNGs for visual checks.
 screenshot = ["gpui/test-support", "gpui_platform/test-support", "dep:zip"]
 # Adds `--perf <scenario|all>`, which drives the window and records its frame times.
@@ -146,6 +146,8 @@ smallvec = "1"
 ttf-parser = "0.25"
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 url = "2"
+# Already in the tree through quadrant-core; what a Minecraft player is known by.
+uuid = { workspace = true, optional = true }
 # Makes the jars of the pictures and the files that they drop on the window.
 zip = { workspace = true, optional = true }
 # Launch at login: registers the app with the system's login items.

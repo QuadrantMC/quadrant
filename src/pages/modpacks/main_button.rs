@@ -27,8 +27,10 @@ use crate::{
         entries::{self, Doing, Entry, Main, doing},
         play::{self, Face},
     },
+    launcher,
     ops::{InFlight, Op as _},
     pages::pack_ui::changeable,
+    sign_in,
     snackbar::{self, SnackbarKind},
     theme::Tone,
     widgets::{self, Button},
@@ -87,7 +89,10 @@ pub fn does(
     let doing = doing(&entry, instances.all());
     let (mut place, pack) = match subject {
         Subject::Pack(pack) => (
-            place.unwrap_or_else(|| instances.place(&pack.name)),
+            place.unwrap_or_else(|| match instances.place(&pack.name) {
+                Place::Quadrant if launcher::needs_sign_in(cx) => Place::Minecraft,
+                place => place,
+            }),
             Some(pack),
         ),
         Subject::Own(_) => (Place::Quadrant, None),
@@ -166,8 +171,11 @@ pub fn split(subject: &Subject, at: At, prism: &Entity<PrismMenus>, cx: &mut App
         At::Row(_) | At::Page => Anchor::TopRight,
     };
     let (main, off) = prism.update(cx, |menus, cx| does(subject, None, menus, cx));
-    let is_busy = off == Some(Off::Busy);
     let name = format!("pack-{at}");
+    if matches!(main, Main::Play { .. }) && launcher::needs_sign_in(cx) {
+        return h_flex().flex_none().child(sign_in::to_play(&name, cx));
+    }
+    let is_busy = off == Some(Off::Busy);
     let game = |face: Face, tone: Tone, cx: &App| (play::face(&name, face, is_busy, cx), tone);
     let (button, tone) = match &main {
         Main::Play { .. } | Main::Taken | Main::Unknown => game(Face::Play, Tone::Positive, cx),
@@ -242,7 +250,7 @@ pub fn press(
 ) {
     match (main, subject) {
         (Main::Play { to }, Subject::Pack(pack)) => {
-            play::play_modpack(pack.name.clone(), to.clone(), window, cx)
+            play::play_modpack(pack.name.clone(), to.clone(), PlayOptions::default(), window, cx)
         }
         (Main::Play { to }, Subject::Own(_)) => {
             if let Some(id) = to {

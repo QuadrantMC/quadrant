@@ -19,6 +19,7 @@ use quadrant_host::{
     launcher::{GiveUp, PlayError, PlayOptions, Stop},
     minecraft::NoPlayer,
 };
+use uuid::Uuid;
 
 use super::{Group, Instances};
 use crate::{
@@ -35,8 +36,9 @@ pub enum Change {
         minecraft_version: String,
         loader: Option<InstanceLoader>,
     },
-    /// The default Minecraft account plays it, instead of one of its own.
-    DefaultAccount,
+    /// The player of this Minecraft account plays it, or with `None` the one of
+    /// the default account.
+    Account(Option<Uuid>),
     /// One group of the options, as it is in these.
     Options(Group, Box<InstanceOptions>),
 }
@@ -245,7 +247,7 @@ impl ops::Op for Op {
                         instance.minecraft_version = minecraft_version;
                         instance.loader = loader;
                     }
-                    Change::DefaultAccount => instance.account = None,
+                    Change::Account(player) => instance.account = player,
                     Change::Options(group, options) => group.copy(&options, &mut instance.options),
                 })?;
             }
