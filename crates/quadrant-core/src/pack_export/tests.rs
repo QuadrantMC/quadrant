@@ -133,7 +133,6 @@ fn export(
 }
 
 #[tokio::test]
-#[cfg(feature = "curseforge")]
 async fn a_mrpack_links_what_it_may_and_says_what_it_can_not() {
     let _server = sites().await;
     let (dir, mc_folder) = setup_mc_folder();
@@ -208,7 +207,6 @@ async fn a_mrpack_links_what_it_may_and_says_what_it_can_not() {
 }
 
 #[tokio::test]
-#[cfg(feature = "curseforge")]
 async fn a_curseforge_zip_names_its_files_by_number() {
     let _server = sites().await;
     let (dir, mc_folder) = setup_mc_folder();

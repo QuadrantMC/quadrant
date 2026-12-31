@@ -96,9 +96,9 @@ impl PackOp {
     }
 
     /// Names the other websites and installs the modpack if that is fine.
-    fn ask(&self, pack: Box<PackFile>, window: &mut Window, cx: &mut App) {
+    fn ask(&self, pack: PackFile, window: &mut Window, cx: &mut App) {
         let sites = pack.other_sites().join(", ");
-        let agreed = self.clone().agreed_to(*pack);
+        let agreed = self.clone().agreed_to(pack);
         Ask::new(
             t_with("reviewInstallTitle", &[("name", &self.name)]),
             t("reviewInstallAnyway"),
@@ -139,7 +139,7 @@ impl Op for PackOp {
         let made = match result {
             Ok(Got::Made(made)) => &made.pack,
             Ok(Got::Asks(pack)) => {
-                let pack = pack.clone();
+                let pack = PackFile::clone(pack);
                 let asked = self
                     .window
                     .update(cx, |_, window, cx| self.ask(pack, window, cx));

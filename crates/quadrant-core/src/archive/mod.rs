@@ -244,7 +244,7 @@ pub(crate) fn relative(path: &str) -> Result<Option<PathBuf>> {
         let is_drive = part.len() == 2 && part.ends_with(':');
         part.is_empty() || matches!(*part, "." | "..") || is_drive || part.contains('\\')
     };
-    if parts.iter().any(|part| leaves(part)) {
+    if parts.iter().any(leaves) {
         return Err(anyhow!("the path {path:?} is not allowed").context(ErrorCode::UnsafeArchive));
     }
     Ok(parts

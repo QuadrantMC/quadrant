@@ -93,7 +93,7 @@ pub fn identify(path: &Path) -> Result<FileKind> {
         })
     };
     let has_folder = |folder: &str| names.iter().any(|name| name.starts_with(folder));
-    let is_save = |name: &&str| {
+    let is_save = |name: &str| {
         let parts: Vec<_> = name.split('/').collect();
         matches!(parts[..], ["saves", _, "level.dat"])
     };
@@ -101,7 +101,7 @@ pub fn identify(path: &Path) -> Result<FileKind> {
         FileKind::Mod
     } else if at_most_one_down("instance.cfg") {
         FileKind::PrismInstance
-    } else if at_most_one_down("level.dat") || names.iter().any(|name| is_save(&name)) {
+    } else if at_most_one_down("level.dat") || names.iter().any(|name| is_save(name)) {
         FileKind::World
     } else if has_folder("shaders/") || names.iter().any(|name| is_wrapped_shader(name)) {
         FileKind::ShaderPack

@@ -377,5 +377,5 @@ fn settings_files(game: &Path) -> Result<Vec<String>> {
     Ok(files)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "curseforge"))]
 mod tests;

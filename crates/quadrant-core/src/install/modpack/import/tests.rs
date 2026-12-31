@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::{
     fs::{Hashes, sha512_hex},
-    identify::{CURSEFORGE_MANIFEST, MODRINTH_INDEX},
+    identify::MODRINTH_INDEX,
     test_support::{
         CollectingEvents, MemorySettings, ProviderServer, read_manifest, seed_pack, set_cache_dir,
         setup_mc_folder, zip_of,
@@ -50,6 +50,7 @@ fn write_zip(dir: &Path, files: &[(&str, &[u8])]) -> PathBuf {
     path
 }
 
+#[cfg(feature = "curseforge")]
 fn numbered(project: u64, file: u64, name: &str, bytes: &[u8], url: Option<String>) -> Value {
     json!({
         "id": file, "modId": project, "isAvailable": true, "fileName": name,
@@ -58,6 +59,7 @@ fn numbered(project: u64, file: u64, name: &str, bytes: &[u8], url: Option<Strin
     })
 }
 
+#[cfg(feature = "curseforge")]
 fn project(id: u64, name: &str, class: u64) -> Value {
     json!({
         "id": id, "name": name, "slug": name.to_lowercase(), "classId": class,
@@ -67,6 +69,7 @@ fn project(id: u64, name: &str, class: u64) -> Value {
 
 /// A CurseForge pack of a mod, an optional mod, a resource pack and a mod whose
 /// author bars other apps, with overrides that try things.
+#[cfg(feature = "curseforge")]
 fn curseforge_pack(dir: &Path, server: &MockServer) -> PathBuf {
     server.mock(|when, then| {
         when.method(POST).path("/v1/mods/files");
@@ -104,7 +107,10 @@ fn curseforge_pack(dir: &Path, server: &MockServer) -> PathBuf {
     write_zip(
         dir,
         &[
-            (CURSEFORGE_MANIFEST, manifest.to_string().as_bytes()),
+            (
+                crate::identify::CURSEFORGE_MANIFEST,
+                manifest.to_string().as_bytes(),
+            ),
             ("overrides/config/a.toml", b"a = 1"),
             ("overrides/options.txt", b"fov:1"),
             ("overrides/mods/Own.jar", b"own"),
@@ -115,6 +121,7 @@ fn curseforge_pack(dir: &Path, server: &MockServer) -> PathBuf {
     )
 }
 
+#[cfg(feature = "curseforge")]
 fn serve_needed(server: &MockServer, status: u16) {
     server.mock(|when, then| {
         when.method(GET).path("/f/Needed.jar");
