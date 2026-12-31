@@ -14,6 +14,9 @@ use futures::StreamExt as _;
 use gpui::{App, AsyncApp, Global, QuitMode, Task, Window, WindowHandle};
 use gpui_component::Root;
 
+#[cfg(feature = "launcher")]
+use crate::while_playing;
+
 /// The tray's menu items, which aren't translated.
 const SHOW_HIDE: &str = "Show/Hide";
 const QUIT: &str = "Quit";
@@ -84,12 +87,11 @@ pub fn install(
 pub fn watch_close(window: WindowHandle<Root>, cx: &mut App) {
     let _ = window.update(cx, |_, window, cx| {
         window.on_window_should_close(cx, |window, cx| {
-            if !cx.has_global::<Tray>() {
-                cx.quit();
-                return true;
+            if cx.has_global::<Tray>() {
+                hide(window, cx);
+                return false;
             }
-            hide(window, cx);
-            false
+            quit(window, cx)
         });
     });
 }
@@ -100,7 +102,46 @@ pub fn close(window: &mut Window, cx: &mut App) {
     if cx.has_global::<Tray>() {
         hide(window, cx);
     } else {
-        cx.quit();
+        quit(window, cx);
+    }
+}
+
+/// Quits, unless the user has to be asked first. Returns whether it does.
+fn quit(window: &mut Window, cx: &mut App) -> bool {
+    #[cfg(feature = "launcher")]
+    if while_playing::has_games(cx) {
+        while_playing::ask_before_quitting(window, cx);
+        return false;
+    }
+    let _ = window;
+    cx.quit();
+    true
+}
+
+/// Hides the window into the tray, if there is one. Returns whether it is
+/// hidden now and wasn't before.
+#[cfg(feature = "launcher")]
+pub fn hide_window(cx: &mut App) -> bool {
+    let Some(tray) = cx.try_global::<Tray>().filter(|tray| !tray.hidden) else {
+        return false;
+    };
+    let Some(window) = tray.window else {
+        return false;
+    };
+    // The window may be what asks for it.
+    cx.global_mut::<Tray>().hidden = true;
+    cx.defer(move |cx| {
+        let _ = window.update(cx, |_, window, cx| platform::hide(window, cx));
+    });
+    true
+}
+
+/// Brings the window back out of the tray.
+#[cfg(feature = "launcher")]
+pub fn show_window(cx: &mut App) {
+    if cx.try_global::<Tray>().is_some_and(|tray| tray.hidden) {
+        cx.spawn(async move |cx: &mut AsyncApp| show(cx).await)
+            .detach();
     }
 }
 
@@ -147,7 +188,7 @@ pub async fn reveal(
 async fn run(command: Command, cx: &mut AsyncApp) {
     let hidden = cx.update(|cx| cx.global::<Tray>().hidden);
     match command {
-        Command::Quit => cx.update(|cx| cx.quit()),
+        Command::Quit => leave(cx).await,
         Command::Show => show(cx).await,
         Command::Toggle if hidden => show(cx).await,
         Command::Toggle => cx.update(|cx| {
@@ -156,6 +197,22 @@ async fn run(command: Command, cx: &mut AsyncApp) {
             }
         }),
     }
+}
+
+/// Quits. What has to be asked first takes the window.
+async fn leave(cx: &mut AsyncApp) {
+    #[cfg(feature = "launcher")]
+    if cx.update(|cx| while_playing::has_games(cx)) {
+        show(cx).await;
+        let asked = cx.update(|cx| {
+            let window = cx.global::<Tray>().window?;
+            window.update(cx, |_, window, cx| quit(window, cx)).ok()
+        });
+        if asked.is_some() {
+            return;
+        }
+    }
+    cx.update(|cx| cx.quit());
 }
 
 fn hide(window: &mut Window, cx: &mut App) {
@@ -175,6 +232,8 @@ async fn show(cx: &mut AsyncApp) {
         };
         let _ = window.update(cx, |_, window, cx| platform::show(window, cx));
         cx.global_mut::<Tray>().hidden = false;
+        #[cfg(feature = "launcher")]
+        while_playing::window_shown(cx);
     });
 }
 

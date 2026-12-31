@@ -159,7 +159,15 @@ async fn details(stage: &Stage, camera: &Camera, made: &InstanceInfos, suffix: &
         .await?;
     stage.close_dialogs().await?;
     let other = made.instances[3].instance.id().to_string();
-    stage.update(|window, cx| play::no_player(&MinecraftError::NotConnected, other, window, cx))?;
+    stage.update(|window, cx| {
+        play::no_player(
+            &MinecraftError::NotConnected,
+            other,
+            Default::default(),
+            window,
+            cx,
+        )
+    })?;
     camera
         .take(stage, &format!("instance-play{suffix}.png"))
         .await?;

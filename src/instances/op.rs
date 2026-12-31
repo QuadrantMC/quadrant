@@ -7,6 +7,7 @@ use quadrant_core::{
     launcher::{
         files::Check,
         instance::{InstanceLoader, NewInstance},
+        java::WrongJava,
         options::InstanceOptions,
     },
 };
@@ -47,7 +48,7 @@ impl Change {
 pub enum Op {
     Play {
         id: String,
-        demo: bool,
+        how: PlayOptions,
     },
     /// Has the instance `to`, or a new one, ready to play a modpack.
     PlaceModpack {
@@ -136,6 +137,9 @@ pub enum Outcome {
     /// There is no player to start the game for. Only a window can ask what to
     /// do about it.
     NoPlayer(MinecraftError),
+    /// The user chose a Java that can't run the version. Only a window can ask
+    /// what to do about it.
+    WrongJava(WrongJava),
     /// The user's command before the game failed, with this exit code if it has
     /// one.
     PreLaunchFailed(Option<i32>),
@@ -183,8 +187,8 @@ impl ops::Op for Op {
                 return Ok(Outcome::Made(id));
             }
             Self::Bind { pack, to } => launcher.bind_modpack(&pack, to.as_deref())?,
-            Self::Play { id, demo } => {
-                match launcher.play(&id, PlayOptions { demo }).await {
+            Self::Play { id, how } => {
+                match launcher.play(&id, how).await {
                     Ok(_) => {}
                     Err(PlayError::Cancelled) => return Ok(Outcome::Cancelled),
                     Err(PlayError::Account(error)) => return Ok(Outcome::NoPlayer(error)),
@@ -192,6 +196,7 @@ impl ops::Op for Op {
                     Err(PlayError::Failed(error)) if is_signed_out(&error) => {
                         return Ok(Outcome::NoPlayer(MinecraftError::Failed(error)));
                     }
+                    Err(PlayError::WrongJava(wrong)) => return Ok(Outcome::WrongJava(wrong)),
                     Err(PlayError::PreLaunch(code)) => return Ok(Outcome::PreLaunchFailed(code)),
                     Err(error) => return Err(error.into()),
                 }

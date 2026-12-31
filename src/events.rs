@@ -7,8 +7,6 @@ use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Task};
 use quadrant_core::events::{HostEvent, ModpackSyncWarning, Progress};
 use tokio::sync::broadcast::error::RecvError;
 
-#[cfg(feature = "launcher")]
-use crate::instances::Instances;
 use crate::{
     backend::Backend,
     i18n::t_with,
@@ -16,6 +14,8 @@ use crate::{
     snackbar::{self, Message, Snack, SnackbarKind},
     taskbar::{self, Job},
 };
+#[cfg(feature = "launcher")]
+use crate::{instances::Instances, while_playing};
 
 /// Emits every event of the host, and [`SettingsChanged`]. Views subscribe to
 /// it, so that nothing else receives from the host.
@@ -115,7 +115,10 @@ fn show(event: &HostEvent, cx: &mut App) {
         | HostEvent::AccountChanged
         | HostEvent::SyncedModpacksChanged { .. } => {}
         #[cfg(feature = "launcher")]
-        HostEvent::Instance(event) => Instances::heard(event, cx),
+        HostEvent::Instance(event) => {
+            Instances::heard(event, cx);
+            while_playing::heard(event, cx);
+        }
         #[cfg(feature = "launcher")]
         HostEvent::LauncherShown(_) => launcher::follow_host(cx),
     }

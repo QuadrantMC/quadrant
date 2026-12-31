@@ -2,14 +2,22 @@
 //!
 //! The update channel shows while the self-updater runs (feature `updater`).
 //! The language, UI scale, color theme, icon shape and window decorations
-//! are [`Prefs`], which apply to the whole window at once.
+//! are [`Prefs`], which apply to the whole window at once. The proxy and the
+//! folder of the games aren't only settings, so their parts of the page change
+//! them through the host.
+
+#[cfg(feature = "launcher")]
+mod folder;
+#[cfg(feature = "launcher")]
+mod games;
+mod network;
 
 use std::path::PathBuf;
 
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, PathPromptOptions, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, prelude::FluentBuilder as _, rems,
+    AnyElement, App, AppContext as _, Context, Div, Entity, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, PathPromptOptions, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, rems,
 };
 use gpui_component::{h_flex, scroll::ScrollableElement as _, v_flex};
 use quadrant_core::{
@@ -98,6 +106,8 @@ pub struct Settings {
     pub preferred_provider: Provider,
     /// By `toggle as usize`.
     pub toggles: [bool; Toggle::ALL.len()],
+    #[cfg(feature = "launcher")]
+    pub games: games::Games,
 }
 
 impl Settings {
@@ -108,6 +118,8 @@ impl Settings {
             prism_folder: settings::PRISM_LAUNCHER_FOLDER.read(&values),
             preferred_provider: settings::PREFERRED_PROVIDER.read(&values),
             toggles: Toggle::ALL.map(|toggle| toggle.setting().read(&values)),
+            #[cfg(feature = "launcher")]
+            games: games::Games::read(&values),
         })
     }
 
@@ -115,11 +127,13 @@ impl Settings {
         self.toggles[toggle as usize]
     }
 
-    /// Shows a switch or the preferred provider as `op` leaves it.
+    /// Shows what isn't a folder as `op` leaves it.
     fn show(&mut self, op: &Op) {
         match op {
             Op::Set(toggle, on) => self.toggles[*toggle as usize] = *on,
             Op::Prefer(provider) => self.preferred_provider = *provider,
+            #[cfg(feature = "launcher")]
+            Op::Games(change) => self.games.show(change),
             Op::MinecraftFolder(_) | Op::PrismFolder(_) => {}
         }
     }
@@ -135,6 +149,8 @@ pub enum Op {
     MinecraftFolder(Option<PathBuf>),
     /// A folder to use, or `None` to find it automatically.
     PrismFolder(Option<PathBuf>),
+    #[cfg(feature = "launcher")]
+    Games(games::Change),
 }
 
 impl Op {
@@ -145,6 +161,8 @@ impl Op {
             Op::Prefer(_) => settings::PREFERRED_PROVIDER.key,
             Op::MinecraftFolder(_) => settings::MC_FOLDER.key,
             Op::PrismFolder(_) => settings::PRISM_LAUNCHER_FOLDER.key,
+            #[cfg(feature = "launcher")]
+            Op::Games(change) => change.key(),
         }
     }
 }
@@ -186,6 +204,8 @@ impl ops::Op for Op {
                 let folder = folder.map(|folder| folder.to_string_lossy().into_owned());
                 host.change_settings(|values| settings::PRISM_LAUNCHER_FOLDER.write(values, folder))
             }
+            #[cfg(feature = "launcher")]
+            Op::Games(change) => host.change_settings(|values| change.write(values)),
         }
     }
 
@@ -213,11 +233,24 @@ pub struct SettingsPage {
     /// Whether the login item is registered, read from the OS; `None`
     /// where this platform has none.
     autostart: Option<bool>,
-    language: Picker<Locale>,
+    language: Picker<Option<Locale>>,
     color_theme: Picker<ThemeId>,
     preferred_provider: Picker<Provider>,
+    network: Entity<network::Network>,
     #[cfg(feature = "launcher")]
     launcher: Entity<super::instances::defaults::LauncherDefaults>,
+    #[cfg(feature = "launcher")]
+    games: games::Controls,
+    #[cfg(feature = "launcher")]
+    folder: Entity<folder::Folder>,
+}
+
+/// The system's language first, which it says in the language in use.
+fn listed_languages() -> Vec<Choice<Option<Locale>>> {
+    let system = Locale::parse(None).native_name();
+    let system = Choice::new(t_with("systemLanguage", &[("language", system)]), None);
+    let named = Locale::ALL.map(|locale| Choice::new(locale.native_name(), Some(locale)));
+    std::iter::once(system).chain(named).collect()
 }
 
 fn listed_themes(cx: &App) -> Vec<Choice<ThemeId>> {
@@ -260,8 +293,8 @@ impl SettingsPage {
         .detach();
         // Settings sync and the zoom shortcuts change these too.
         cx.observe_global_in::<Prefs>(window, |this, window, cx| {
-            let locale = Prefs::global(cx).locale;
-            this.language.select(&locale, window, cx);
+            let chosen = Prefs::global(cx).chosen_locale;
+            this.language.offer(listed_languages(), &chosen, window, cx);
             this.color_theme.select(&shown_theme(cx), window, cx);
             cx.notify();
         })
@@ -272,12 +305,10 @@ impl SettingsPage {
             cx.notify();
         })
         .detach();
-        let locale = Prefs::global(cx).locale;
+        let chosen_locale = Prefs::global(cx).chosen_locale;
         let language = Picker::new(
-            Locale::ALL
-                .map(|locale| Choice::new(locale.native_name(), locale))
-                .to_vec(),
-            &locale,
+            listed_languages(),
+            &chosen_locale,
             Prefs::set_locale,
             window,
             cx,
@@ -311,8 +342,13 @@ impl SettingsPage {
             language,
             color_theme,
             preferred_provider,
+            network: cx.new(|cx| network::Network::new(window, cx)),
             #[cfg(feature = "launcher")]
-            launcher: gpui::AppContext::new(cx, |_| Default::default()),
+            launcher: cx.new(|_| Default::default()),
+            #[cfg(feature = "launcher")]
+            games: games::Controls::new(window, cx),
+            #[cfg(feature = "launcher")]
+            folder: cx.new(folder::Folder::new),
         };
         page.reload(true, cx);
         page
@@ -322,6 +358,9 @@ impl SettingsPage {
     /// user's themes, which may have changed in their folder meanwhile.
     pub fn revalidate(&mut self, cx: &mut Context<Self>) {
         self.reload(true, cx);
+        self.network.update(cx, |network, cx| network.reload(cx));
+        #[cfg(feature = "launcher")]
+        self.folder.update(cx, |folder, cx| folder.reload(cx));
     }
 
     /// Reads the settings, and with `rescan` the themes folder. Config
@@ -405,12 +444,22 @@ impl SettingsPage {
         pick: fn(PathBuf) -> Op,
         cx: &mut Context<Self>,
     ) {
-        let chosen = cx.prompt_for_paths(PathPromptOptions {
+        let options = PathPromptOptions {
             files: false,
             directories: true,
             multiple: false,
             prompt: Some(title),
-        });
+        };
+        self.pick_path(options, pick, cx);
+    }
+
+    fn pick_path(
+        &mut self,
+        options: PathPromptOptions,
+        pick: impl Fn(PathBuf) -> Op + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let chosen = cx.prompt_for_paths(options);
         cx.spawn(
             async move |this, cx| match super::dialog_choice(chosen.await) {
                 Ok(Some(paths)) => {
@@ -543,12 +592,7 @@ impl SettingsPage {
                     let field = v_flex()
                         .gap_2()
                         .child(self.preferred_provider.field())
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(theme::palette().text_muted)
-                                .child(t("preferredProviderHint")),
-                        );
+                        .child(hint(t("preferredProviderHint")));
                     setting(t("preferredProvider"), field).into_any_element()
                 })
             }
@@ -671,7 +715,8 @@ impl SettingsPage {
                     .into_iter()
                     .flat_map(|toggle| self.render_toggle(toggle, settings, cx)),
             )
-            .children(self.launcher_defaults(cx))
+            .child(self.network.clone())
+            .children(self.launcher_defaults(settings, cx))
             .child(
                 v_flex()
                     .items_start()
@@ -694,12 +739,18 @@ impl SettingsPage {
     }
 
     /// How Quadrant's own instances start, while the launcher is shown.
-    fn launcher_defaults(&self, cx: &App) -> Option<AnyElement> {
+    fn launcher_defaults(&self, settings: &Settings, cx: &mut Context<Self>) -> Option<AnyElement> {
         #[cfg(feature = "launcher")]
-        return crate::launcher::is_shown(cx).then(|| self.launcher.clone().into_any_element());
+        return crate::launcher::is_shown(cx).then(|| {
+            v_flex()
+                .child(self.folder.clone())
+                .child(self.launcher.clone())
+                .child(self.render_games(&settings.games, cx))
+                .into_any_element()
+        });
         #[cfg(not(feature = "launcher"))]
         {
-            let _ = cx;
+            let _ = (settings, cx);
             None
         }
     }
@@ -789,6 +840,16 @@ fn setting(label: SharedString, field: Div) -> Div {
         .child(field.my_4())
 }
 
+/// What there is to know about a setting, under it.
+fn hint(text: impl Into<SharedString>) -> Div {
+    div()
+        .max_w(rems(40.))
+        .text_sm()
+        .font_weight(FontWeight::NORMAL)
+        .text_color(theme::palette().text_muted)
+        .child(text.into())
+}
+
 /// A setting's `switch` with its bold label.
 fn switch_row(switch: impl IntoElement, label: SharedString) -> impl IntoElement {
     h_flex()
@@ -845,6 +906,8 @@ impl Render for SettingsPage {
                 let settings = settings.clone();
                 self.preferred_provider
                     .select(&settings.preferred_provider, window, cx);
+                #[cfg(feature = "launcher")]
+                self.show_games(window, cx);
                 self.render_settings(&settings, window, cx)
             }
         };
@@ -1080,18 +1143,20 @@ mod tests {
         let quadrant = ThemeId::default();
         assert_eq!(
             shown(&mut cx),
-            (Some(Locale::English), Some(quadrant.clone()))
+            (Some(None), Some(quadrant.clone())),
+            "nobody chose a language"
         );
 
         let mine = ThemeId::new("custom:mine");
         let prefs = Prefs {
             locale: Locale::Turkish,
+            chosen_locale: Some(Locale::Turkish),
             color_theme: mine.clone(),
             ..Prefs::default()
         };
         // Not `apply`, which would change the language of every test.
         cx.update(|_, cx| cx.set_global(prefs));
-        let turkish = Some(Locale::Turkish);
+        let turkish = Some(Some(Locale::Turkish));
         assert_eq!(
             shown(&mut cx),
             (turkish, Some(quadrant)),
