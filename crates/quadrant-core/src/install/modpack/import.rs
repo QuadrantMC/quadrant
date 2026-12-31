@@ -315,17 +315,16 @@ async fn keep_brought(
     names: &mut Vec<String>,
     staging: &Path,
 ) -> Result<Vec<InstalledMod>> {
+    // One that is off stays off.
     let there: Vec<_> = names
         .iter()
-        .filter(|name| staging.join(name).is_file())
-        .cloned()
+        .filter_map(|name| Some((name.clone(), on_off::find_file(staging, name)?.path)))
+        .filter(|(_, path)| path.is_file())
         .collect();
-    let folder = staging.to_path_buf();
     let jars = tokio::task::spawn_blocking(move || {
-        let read = |name: String| UnknownJar::read(&folder.join(&name), name);
         there
             .into_iter()
-            .map(read)
+            .map(|(name, path)| UnknownJar::read(&path, name))
             .collect::<std::io::Result<Vec<_>>>()
     })
     .await??;
