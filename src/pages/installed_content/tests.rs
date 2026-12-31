@@ -323,7 +323,7 @@ fn what_a_modpack_brought_is_updated_and_deleted_there(cx: &mut TestAppContext) 
     });
 
     test.click("menu-Look.zip");
-    assert!(test.shows("turn-off") && !test.shows("delete"));
+    assert!(test.shows("show-file") && !test.shows("delete"));
     test.cx.simulate_keystrokes("escape");
     test.click("select");
     test.click("file-Look.zip");
