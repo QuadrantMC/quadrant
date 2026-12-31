@@ -343,7 +343,8 @@ fn content_kind(mod_type: ModType) -> Result<ContentKind> {
 
 impl QuadrantHost {
     /// Copies installed packs from one content location into another, returning
-    /// how many were copied.
+    /// how many were copied. An unzipped one that is replaced there goes to what
+    /// was recently deleted.
     pub async fn copy_content(
         &self,
         from_location: &str,
@@ -351,13 +352,15 @@ impl QuadrantHost {
         mod_type: ModType,
         file_names: Vec<String>,
     ) -> Result<usize> {
+        let kind = content_kind(mod_type)?;
         let content = &self.inner.content;
         let from = content.folder(from_location, mod_type)?;
         let to = content.folder(to_location, mod_type)?;
+        let deleted = content.deleted_from(to_location)?;
         let held = content.hold(to_location).await?;
         let copied = tokio::task::spawn_blocking(move || {
             let _held = held;
-            copy_content_files(&from, &to, &file_names)
+            copy_content_files(&from, &to, kind, &file_names, &deleted)
         });
         copied.await?
     }

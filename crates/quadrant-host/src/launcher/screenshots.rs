@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use quadrant_core::{
     Result,
     launcher::screenshots::{self, ScreenshotDay},
-    recently_deleted::DeletedItem,
+    recently_deleted::DeletedFiles,
 };
 
 use super::Launcher;
@@ -35,12 +35,12 @@ impl Launcher {
     }
 
     /// Moves screenshots to what was recently deleted. One that is gone already
-    /// is left out.
+    /// is left out, and one that can't go is among the failed.
     pub async fn delete_screenshots(
         &self,
         id: &str,
         file_names: Vec<String>,
-    ) -> Result<Vec<DeletedItem>> {
+    ) -> Result<DeletedFiles> {
         let files = self.files_of(id)?;
         self.read(id, move |game| {
             screenshots::delete(game, &file_names, &files.deleted)

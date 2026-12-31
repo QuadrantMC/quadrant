@@ -158,7 +158,7 @@ quadrantmc deleted restore ID
 quadrantmc deleted delete ID [--yes]
 ```
 
-Modpacks, installed packs and, with the [launcher](#instances), instances, worlds, screenshots and data packs can be put back for 30 days after they were deleted, or for less when the drive is nearly full. `restore` takes the id from `list`, or the beginning of it. When something else has the name by then, what comes back gets a number. A modpack goes back to the Minecraft folder and the instances that had it, unless they have another one now; Prism Launcher's instances need it applied again. An instance that runs meanwhile doesn't get it, which `restore` says. What was in an instance that was deleted too comes back after the instance. The app deletes for good what is too old when it starts; `delete` does it at once.
+Modpacks, installed packs and, with the [launcher](#instances), instances, worlds, screenshots and data packs can be put back for 30 days after they were deleted, or for less when the drive is nearly full. `restore` takes the id from `list`, or the beginning of it. When something else has the name by then, what comes back gets a number. A modpack goes back to the Minecraft folder and the instances that had it, unless they have another one now; Prism Launcher's instances need it applied again. An instance that runs meanwhile doesn't get it, which `restore` says. If the modpack is always played with that one, `quadrantmc instance play --modpack NAME` gives it back, and `instance play` with the instance alone starts it without the modpack. What was in an instance that was deleted too comes back after the instance. The app deletes for good what is too old when it starts; `delete` does it at once.
 
 ### Instances
 

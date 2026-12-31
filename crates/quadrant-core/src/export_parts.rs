@@ -8,7 +8,10 @@ use std::{
 
 use crate::{
     Result,
-    fs::tree::{Item, Links, Tree},
+    fs::{
+        folders::is_partial,
+        tree::{Item, Links, Tree},
+    },
     pack_dir::SYNC_INFO,
 };
 
@@ -54,6 +57,7 @@ impl ExportPart {
             // A link to this user's cloud, and what an interrupted write or
             // install left.
             ("mods", Some(name)) if name == SYNC_INFO || is_unfinished(&name) => return None,
+            ("resourcepacks" | "shaderpacks", Some(name)) if is_partial(&name) => return None,
             ("mods", _) => Self::Mods,
             ("saves", Some(world)) => Self::World(world.into_owned()),
             ("config" | "defaultconfigs", _) => Self::Config,

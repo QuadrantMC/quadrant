@@ -347,7 +347,7 @@
   "restoredCount_one": "{{count}} öğe geri geldi",
   "restoredCount_other": "{{count}} öğe geri geldi",
   "notRestored": "{{names}} geri getirilemedi. {{error}}",
-  "restoredWithout": "{{names}} içine geri konamadı. {{error}}",
+  "restoredWithout": "Geri konamayan yerler: {{names}}. {{error}}",
   "deleteForGood": "Kalıcı olarak sil",
   "deleteForGoodTitle": "{{name}} kalıcı olarak silinsin mi?",
   "deleteForGoodText": "Bundan sonra geri alınamaz.",

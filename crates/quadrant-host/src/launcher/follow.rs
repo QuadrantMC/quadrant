@@ -122,6 +122,7 @@ mod tests {
     };
 
     use super::*;
+    use crate::PutBack;
     use crate::testing::{Folders, PACK};
 
     #[tokio::test]
@@ -207,17 +208,17 @@ mod tests {
     /// folder of mods, puts the modpack back and returns whether the instance has
     /// it again. `bound` is what the modpack is always played with.
     async fn put_back(own_mods: bool, meanwhile: impl AsyncFnOnce(&Launcher, &Path)) -> bool {
-        let (has_it, without) = put_back_into(true, own_mods, meanwhile).await;
-        assert!(without.is_empty(), "{without:?}");
+        let (has_it, back) = put_back_into(true, own_mods, meanwhile).await;
+        assert!(back.without.is_empty() && back.waits.is_none(), "{back:?}");
         has_it
     }
 
-    /// The same, and which games are said to be without it.
+    /// The same, and what is said about it.
     async fn put_back_into(
         bound: bool,
         own_mods: bool,
         meanwhile: impl AsyncFnOnce(&Launcher, &Path),
-    ) -> (bool, Vec<String>) {
+    ) -> (bool, PutBack) {
         let folders = Folders::new();
         folders.write_pack(&[]);
         let host = folders.host();
@@ -239,15 +240,7 @@ mod tests {
         wait().await;
         meanwhile(launcher, &mods).await;
         let back = host.restore_deleted(&deleted.id).await.unwrap();
-        let mut without = Vec::new();
-        for (name, error) in back.without {
-            assert_eq!(
-                quadrant_core::error::user_facing(error).to_string(),
-                "errorInstanceRunning"
-            );
-            without.push(name);
-        }
-        (launcher.get(&id).unwrap().modpack.is_some(), without)
+        (launcher.get(&id).unwrap().modpack.is_some(), back)
     }
 
     #[tokio::test]
@@ -282,11 +275,18 @@ mod tests {
                 .to_string();
             *slot.borrow_mut() = Some(launcher.claim(&id).await.unwrap());
         };
-        // The game it is always played with gets it before it starts again.
-        assert!(!put_back(false, run).await);
+        // The game it is always played with gets it as the modpack is played.
+        let (has_it, back) = put_back_into(true, false, run).await;
+        assert!(!has_it && back.without.is_empty());
+        assert_eq!(back.waits.as_deref(), Some(PACK));
         slot.take();
-        let (has_it, without) = put_back_into(false, false, run).await;
-        assert!(!has_it);
-        assert_eq!(without, [PACK]);
+        let (has_it, back) = put_back_into(false, false, run).await;
+        assert!(!has_it && back.waits.is_none());
+        let [(name, error)] = <[_; 1]>::try_from(back.without).unwrap();
+        assert_eq!(name, PACK);
+        assert_eq!(
+            quadrant_core::error::user_facing(error).to_string(),
+            "errorInstanceRunning"
+        );
     }
 }

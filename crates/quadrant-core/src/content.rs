@@ -16,7 +16,7 @@ use crate::{
     Result,
     error::ErrorCode,
     fs::{
-        folders::{partial_beside, remove_any},
+        folders::{partial_beside, remove_abandoned, remove_any},
         is_single_path_component, write_atomically,
     },
     game_dir::{ContentKind, GameDir},
@@ -244,8 +244,15 @@ fn location(
 /// Every name is resolved before anything is written, so a bad name anywhere in
 /// the batch leaves the destination untouched. Copying is idempotent: an entry
 /// that already exists in `to_dir` is replaced rather than refused, and stays on
-/// or off there. A new one is what it was.
-pub fn copy_content_files(from_dir: &Path, to_dir: &Path, file_names: &[String]) -> Result<usize> {
+/// or off there. A new one is what it was. A folder that is replaced can have
+/// files of the user's own, so it goes to what was recently deleted from `to`.
+pub fn copy_content_files(
+    from_dir: &Path,
+    to_dir: &Path,
+    kind: ContentKind,
+    file_names: &[String],
+    to: &DeletedFrom,
+) -> Result<usize> {
     if is_same_dir(from_dir, to_dir) {
         return Err(anyhow::Error::from(ErrorCode::InvalidRequest));
     }
@@ -255,12 +262,13 @@ pub fn copy_content_files(from_dir: &Path, to_dir: &Path, file_names: &[String])
         .collect::<Result<Vec<_>>>()?;
 
     std::fs::create_dir_all(to_dir)?;
+    remove_abandoned(to_dir);
     for (file_name, (source, is_directory)) in file_names.iter().zip(&packs) {
         let there = find_file(to_dir, read_name(file_name).0);
         let new = || to_dir.join(source.file_name().unwrap_or_default());
         let target = there.map_or_else(new, |there| there.path);
         if *is_directory {
-            copy_folder_over(source, &target)?;
+            copy_folder_over(source, &target, kind, to)?;
         } else {
             copy_file_atomically(source, &target)?;
         }
@@ -301,13 +309,16 @@ pub fn delete_content_files(
         .filter_map(|file_name| resolve_pack_to_delete(dir, file_name).transpose())
         .collect::<Result<Vec<_>>>()?;
 
-    let kind = match kind {
-        ContentKind::ResourcePack => DeletedKind::ResourcePack,
-        ContentKind::ShaderPack => DeletedKind::ShaderPack,
-    };
     // A pack linked in from elsewhere is only unlinked: the link moves, and
     // never what it points at.
-    Ok(from.put_files(kind, &packs))
+    Ok(from.put_files(deleted_kind(kind), &packs))
+}
+
+fn deleted_kind(kind: ContentKind) -> DeletedKind {
+    match kind {
+        ContentKind::ResourcePack => DeletedKind::ResourcePack,
+        ContentKind::ShaderPack => DeletedKind::ShaderPack,
+    }
 }
 
 /// Locates one pack to delete, or `None` when nothing by that name is there.
@@ -348,10 +359,15 @@ fn copy_file_atomically(source: &Path, target: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Puts a copy of an unzipped pack at `target`. One that is there gives way once
-/// the copy is whole, and says whether the copy is on, which a folder does by the
-/// name of what makes it a pack.
-fn copy_folder_over(source: &Path, target: &Path) -> Result<()> {
+/// Puts a copy of an unzipped pack at `target`. One that is there is deleted from
+/// `to` once the copy is whole, and says whether the copy is on, which a folder
+/// does by the name of what makes it a pack.
+fn copy_folder_over(
+    source: &Path,
+    target: &Path,
+    kind: ContentKind,
+    to: &DeletedFrom,
+) -> Result<()> {
     let copy = partial_beside(target)?;
     let copied = copy_dir_into(source, &copy).and_then(|()| {
         for marker in ContentKind::ALL.map(switch::marker) {
@@ -360,30 +376,20 @@ fn copy_folder_over(source: &Path, target: &Path) -> Result<()> {
                 switch_file(&copy, marker, is_on)?;
             }
         }
-        replace_path(&copy, target)
+        let old = match target.symlink_metadata() {
+            Ok(_) => Some(to.put_file(deleted_kind(kind), target)?),
+            Err(_) => None,
+        };
+        let placed = std::fs::rename(&copy, target);
+        if let (Err(_), Some(old)) = (&placed, old) {
+            to.put_back(&old)?;
+        }
+        Ok(placed?)
     });
     if copied.is_err() {
         let _ = remove_any(&copy);
     }
     copied
-}
-
-/// Moves the folder `new` to `target`, in place of what is there. That is still
-/// there if this fails.
-fn replace_path(new: &Path, target: &Path) -> Result<()> {
-    if target.symlink_metadata().is_err() {
-        return Ok(std::fs::rename(new, target)?);
-    }
-    let old = partial_beside(target)?;
-    std::fs::rename(target, &old)?;
-    if let Err(error) = std::fs::rename(new, target) {
-        std::fs::rename(&old, target)?;
-        return Err(error.into());
-    }
-    if let Err(error) = remove_any(&old) {
-        log::warn!("Couldn't delete {}: {error}", old.display());
-    }
-    Ok(())
 }
 
 /// Copies what is in the folder `source` into `target`, over what is there.
@@ -414,9 +420,16 @@ pub(crate) fn copy_dir_into(source: &Path, target: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::recently_deleted::RecentlyDeleted;
 
     fn list(dir: &Path) -> Vec<ContentFile> {
         list_content_files(dir, ContentKind::ResourcePack)
+    }
+
+    /// Copies resource packs into the folder of packs of the game around it.
+    fn copy(from_dir: &Path, to_dir: &Path, file_names: &[String]) -> Result<usize> {
+        let to = DeletedFrom::minecraft(to_dir.parent().unwrap());
+        copy_content_files(from_dir, to_dir, ContentKind::ResourcePack, file_names, &to)
     }
 
     /// How many went.
@@ -580,7 +593,7 @@ mod tests {
         std::fs::write(from_dir.join("Unzipped").join("pack.mcmeta"), "meta").unwrap();
         std::fs::write(assets.join("grass.png"), "png").unwrap();
 
-        let copied = copy_content_files(
+        let copied = copy(
             &from_dir,
             &to_dir,
             &["Faithful.zip".to_string(), "Unzipped".to_string()],
@@ -621,14 +634,8 @@ mod tests {
         std::fs::write(to_dir.join("folder").join("extra.png"), "stale").unwrap();
 
         let file_names = ["pack.zip".to_string(), "folder".to_string()];
-        assert_eq!(
-            copy_content_files(&from_dir, &to_dir, &file_names).unwrap(),
-            2
-        );
-        assert_eq!(
-            copy_content_files(&from_dir, &to_dir, &file_names).unwrap(),
-            2
-        );
+        assert_eq!(copy(&from_dir, &to_dir, &file_names).unwrap(), 2);
+        assert_eq!(copy(&from_dir, &to_dir, &file_names).unwrap(), 2);
 
         assert_eq!(
             std::fs::read_to_string(to_dir.join("pack.zip")).unwrap(),
@@ -641,6 +648,36 @@ mod tests {
         // Nor is anything left of the old one, in there or beside it.
         assert!(!to_dir.join("folder").join("extra.png").exists());
         assert_eq!(std::fs::read_dir(&to_dir).unwrap().count(), 2);
+
+        // What the user had changed in it can be put back.
+        let deleted = RecentlyDeleted::of(to_dir.parent().unwrap());
+        let first = deleted.list().pop().unwrap();
+        assert_eq!(first.kind, DeletedKind::ResourcePack);
+        let back = deleted.restore(&first.id).unwrap().path;
+        assert_eq!(back, to_dir.join("folder (2)"));
+        assert!(back.join("extra.png").is_file());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_a_crash_has_left_of_a_copy_goes_with_a_later_one() {
+        use std::time::{Duration, SystemTime};
+
+        let (_dir, from_dir, to_dir) = pack_folders();
+        std::fs::write(from_dir.join("pack.zip"), "new").unwrap();
+        let [old, new] = ["old", "new"].map(|name| to_dir.join(format!(".quadrant-{name}.part")));
+        for folder in [&old, &new] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        let days_ago = SystemTime::now() - Duration::from_secs(2 * 24 * 60 * 60);
+        let folder = std::fs::File::open(&old).unwrap();
+        folder.set_modified(days_ago).unwrap();
+
+        copy(&from_dir, &to_dir, &["pack.zip".to_string()]).unwrap();
+
+        assert!(!old.exists());
+        // Another Quadrant may be at this one.
+        assert!(new.exists());
     }
 
     #[cfg(unix)]
@@ -655,7 +692,7 @@ mod tests {
         std::fs::create_dir_all(&to_dir).unwrap();
         std::os::unix::fs::symlink(&mine, to_dir.join("Pack")).unwrap();
 
-        copy_content_files(&from_dir, &to_dir, &["Pack".to_string()]).unwrap();
+        copy(&from_dir, &to_dir, &["Pack".to_string()]).unwrap();
 
         let read = |folder: PathBuf| std::fs::read_to_string(folder.join("pack.mcmeta")).unwrap();
         assert_eq!(read(to_dir.join("Pack")), "new");
@@ -672,7 +709,7 @@ mod tests {
                 std::fs::write(dir.join(marker(state)), text).unwrap();
             }
 
-            copy_content_files(&from_dir, &to_dir, &["Unzipped".to_string()]).unwrap();
+            copy(&from_dir, &to_dir, &["Unzipped".to_string()]).unwrap();
 
             assert_eq!(list(&to_dir)[0].is_on, to.is_empty());
             assert_eq!(
@@ -696,7 +733,7 @@ mod tests {
         for file_name in ["../escape", "a/b", absolute, "", ".", ".."] {
             let file_names = ["good.zip".to_string(), file_name.to_string()];
             assert!(
-                copy_content_files(&from_dir, &to_dir, &file_names)
+                copy(&from_dir, &to_dir, &file_names)
                     .unwrap_err()
                     .to_string()
                     .contains("errorInvalidRequest"),
@@ -716,7 +753,7 @@ mod tests {
         for file_name in ["ghost.zip", "Foo.zip.txt", ".hidden.zip"] {
             let file_names = ["good.zip".to_string(), file_name.to_string()];
             assert!(
-                copy_content_files(&from_dir, &to_dir, &file_names)
+                copy(&from_dir, &to_dir, &file_names)
                     .unwrap_err()
                     .to_string()
                     .contains("errorContentMissing"),
@@ -734,7 +771,7 @@ mod tests {
 
         for to_dir in [from_dir.clone(), from_dir.join("..").join("resourcepacks")] {
             assert!(
-                copy_content_files(&from_dir, &to_dir, &file_names)
+                copy(&from_dir, &to_dir, &file_names)
                     .unwrap_err()
                     .to_string()
                     .contains("errorInvalidRequest"),

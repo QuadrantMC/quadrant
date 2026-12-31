@@ -43,10 +43,10 @@ impl QuadrantHost {
 
     /// Deletes the pictures that are no icon of anything any more.
     pub(crate) fn prune_pictures(&self) -> Result<()> {
-        let roots = self.deleted_roots()?;
+        let deleted = self.deleted_anywhere()?;
         let icons = icons::Icons::read(&self.config_values()?);
         pictures::prune(&self.pictures(), |name| {
-            icons.have_picture(name) || roots.iter().any(|root| root.deleted.have_picture(name))
+            icons.have_picture(name) || deleted.iter().any(|it| it.have_picture(name))
         });
         Ok(())
     }

@@ -8,8 +8,7 @@ use quadrant_core::{
 
 use crate::{
     Ctx, args,
-    deleted::ways_back,
-    i18n,
+    deleted::report_deleted,
     loose::{self, RuleArgs},
     output::{Report, confirm, table},
 };
@@ -194,15 +193,7 @@ pub async fn run(command: ContentCommand, ctx: &Ctx) -> Result<Report> {
                 yes,
             )?;
             let done = host.delete_content(&location, mod_type, files).await?;
-            let failed = done.failed.len();
-            for (name, error) in done.failed {
-                ctx.out.warn(format!("{name}: {}", i18n::describe(error)));
-            }
-            let failure = (failed > 0).then(|| anyhow!("couldn't delete {}", packs(failed)));
-            let report = Report::new(&done.deleted.len(), |deleted| {
-                format!("Deleted {}. {}", packs(*deleted), ways_back())
-            })?;
-            Ok(report.failing_with(failure))
+            report_deleted(done, ["pack", "packs"], <[_]>::len, ctx)
         }
         ContentCommand::Folder {
             location,

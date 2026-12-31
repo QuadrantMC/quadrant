@@ -347,7 +347,7 @@
   "restoredCount_one": "{{count}} thing is back",
   "restoredCount_other": "{{count}} things are back",
   "notRestored": "Couldn't bring back {{names}}. {{error}}",
-  "restoredWithout": "It isn't back in {{names}}. {{error}}",
+  "restoredWithout": "Still without it: {{names}}. {{error}}",
   "deleteForGood": "Delete for good",
   "deleteForGoodTitle": "Delete {{name}} for good?",
   "deleteForGoodText": "It can't be put back after that.",

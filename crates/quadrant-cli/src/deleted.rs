@@ -1,8 +1,9 @@
 //! What was recently deleted and can still be put back.
 
-use anyhow::{Result, bail};
+use anyhow::{Result, anyhow, bail};
 use clap::Subcommand;
-use quadrant_core::recently_deleted::{DAYS_KEPT, DeletedItem, DeletedKind};
+use quadrant_core::recently_deleted::{DAYS_KEPT, DeletedFiles, DeletedItem, DeletedKind};
+use serde::Serialize;
 
 use crate::{
     Ctx,
@@ -40,8 +41,19 @@ pub async fn run(command: DeletedCommand, ctx: &Ctx) -> Result<Report> {
             let item = find(ctx, &id).await?;
             let back = host.restore_deleted(&item.id).await?;
             for (game, error) in back.without {
+                let game = if game.is_empty() {
+                    "the Minecraft folder"
+                } else {
+                    &game
+                };
                 let why = i18n::describe(error);
                 ctx.out.warn(format!("It isn't back in {game}. {why}"));
+            }
+            if let Some(game) = back.waits {
+                let name = &back.name;
+                ctx.out.warn(format!(
+                    "{game} can't have it right now. It gets it when you play the modpack: `quadrantmc instance play --modpack {name:?}`."
+                ));
             }
             Report::new(&back.name, |name| {
                 format!("Put back {}, now {name}.", describe(&item))
@@ -78,9 +90,31 @@ pub fn way_back(item: &DeletedItem) -> String {
     )
 }
 
-/// [`way_back`] for any number of things.
-pub fn ways_back() -> String {
-    format!("`quadrantmc deleted list` has them for {DAYS_KEPT} days.")
+/// Says which files went and how to undo that, and fails if some couldn't go.
+/// One and several of them are called `names`, and `json` makes the value of the
+/// command.
+pub fn report_deleted<T: Serialize>(
+    done: DeletedFiles,
+    names: [&str; 2],
+    json: impl FnOnce(&[DeletedItem]) -> T,
+    ctx: &Ctx,
+) -> Result<Report> {
+    let counted = |count: usize| format!("{count} {}", names[usize::from(count != 1)]);
+    let failed = done.failed.len();
+    for (name, error) in done.failed {
+        ctx.out.warn(format!("{name}: {}", i18n::describe(error)));
+    }
+    let failure = (failed > 0).then(|| anyhow!("couldn't delete {}", counted(failed)));
+    let deleted = &done.deleted;
+    let report = Report::new(&json(deleted), |_| match deleted.len() {
+        0 if failed > 0 => String::new(),
+        0 => format!("No such {}.", names[1]),
+        count => format!(
+            "Deleted {}. `quadrantmc deleted list` has them for {DAYS_KEPT} days.",
+            counted(count)
+        ),
+    })?;
+    Ok(report.failing_with(failure))
 }
 
 /// Enough of an id to name it.
@@ -135,6 +169,22 @@ fn kind(kind: DeletedKind) -> &'static str {
 mod tests {
     use super::*;
     use quadrant_core::models::ModLoader;
+
+    #[test]
+    fn only_what_is_gone_is_said_to_be() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = Ctx::in_dir(dir.path());
+        let text = |failed: Vec<(String, anyhow::Error)>| {
+            let done = DeletedFiles {
+                deleted: Vec::new(),
+                failed,
+            };
+            let report = report_deleted(done, ["pack", "packs"], <[_]>::len, &ctx).unwrap();
+            report.rendered(false).unwrap()
+        };
+        assert_eq!(text(Vec::new()).as_deref(), Some("No such packs."));
+        assert_eq!(text(vec![("a.zip".into(), anyhow!("in use"))]), None);
+    }
 
     #[tokio::test]
     async fn a_deleted_modpack_is_listed_and_put_back() {

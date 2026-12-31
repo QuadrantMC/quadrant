@@ -73,7 +73,7 @@ use quadrant_core::{
 use serde::Serialize;
 use tokio::sync::Semaphore;
 
-use crate::{config_store::ConfigStore, events::Events, minecraft::Minecraft};
+use crate::{PutBack, config_store::ConfigStore, events::Events, minecraft::Minecraft};
 
 pub use from_prism::{Imported, PrismChoice};
 pub use logs::LAST_RUN;
@@ -324,14 +324,14 @@ impl Launcher {
 
     /// Applies a modpack that is back to the instances that had it when it was
     /// `deleted`, unless they are gone, run right now or have other mods since.
-    /// Returns the names of those that can't have it now and why, but not of the
-    /// one it is always played with, which gets it before the next game.
+    /// Notes in `back` which of them can't have it now, if the user sees them.
     pub(crate) async fn give_back_modpack(
         &self,
-        name: &str,
+        back: &mut PutBack,
         places: &ModpackPlaces,
         deleted: DateTime<Utc>,
-    ) -> Vec<(String, anyhow::Error)> {
+    ) {
+        let name = &back.name;
         let mut without = Vec::new();
         for id in &places.instances {
             if let Err(error) = self.give_back_to(id, name, deleted).await {
@@ -346,13 +346,20 @@ impl Launcher {
             }
         }
         self.give_back_place(name, places.place.clone());
+        if !self.is_shown() {
+            return;
+        }
         let bound = self.bound_to(name);
-        without.retain(|(id, _)| bound.as_ref() != Some(id));
-        let named = without.into_iter().filter_map(|(id, error)| {
-            let instance = self.inner.instances.get(id).ok()?;
-            Some((instance.name, error))
-        });
-        named.collect()
+        for (id, error) in without {
+            let Ok(instance) = self.inner.instances.get(id) else {
+                continue;
+            };
+            if bound.as_ref() == Some(id) {
+                back.waits = Some(instance.name);
+            } else {
+                back.without.push((instance.name, error));
+            }
+        }
     }
 
     async fn give_back_to(&self, id: &str, modpack: &str, deleted: DateTime<Utc>) -> Result<()> {

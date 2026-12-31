@@ -369,7 +369,7 @@
   "restoredCount_many": "Повернуто {{count}} елементів",
   "restoredCount_other": "Повернуто {{count}} елемента",
   "notRestored": "Не вдалося повернути {{names}}. {{error}}",
-  "restoredWithout": "Його немає в {{names}}. {{error}}",
+  "restoredWithout": "Досі без нього: {{names}}. {{error}}",
   "deleteForGood": "Видалити назавжди",
   "deleteForGoodTitle": "Видалити {{name}} назавжди?",
   "deleteForGoodText": "Після цього повернути його не можна.",

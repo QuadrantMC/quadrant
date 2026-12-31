@@ -7,7 +7,7 @@ use quadrant_core::launcher::screenshots::ScreenshotDay;
 use crate::{
     Ctx,
     content::format_size,
-    deleted::ways_back,
+    deleted::report_deleted,
     instance::find,
     output::{Report, confirm, table},
 };
@@ -42,12 +42,8 @@ pub async fn run(command: ScreenshotCommand, ctx: &Ctx) -> Result<Report> {
         } => {
             let id = find(launcher, &instance)?;
             confirm(&format!("Delete {} of {id}?", files.join(", ")), yes)?;
-            let deleted = launcher.delete_screenshots(&id, files).await?;
-            Report::new(&deleted, |deleted| match deleted.len() {
-                0 => "No such screenshots.".to_string(),
-                1 => format!("Deleted 1 screenshot. {}", ways_back()),
-                count => format!("Deleted {count} screenshots. {}", ways_back()),
-            })
+            let done = launcher.delete_screenshots(&id, files).await?;
+            report_deleted(done, ["screenshot", "screenshots"], <[_]>::to_vec, ctx)
         }
     }
 }

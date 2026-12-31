@@ -110,6 +110,11 @@ impl ops::Op for Op {
                                 if done.without.is_empty() {
                                     done.why_without = describe(error);
                                 }
+                                // The Minecraft folder has no name.
+                                let game = match game.is_empty() {
+                                    true => t("installedContentMinecraft").to_string(),
+                                    false => game,
+                                };
                                 done.without.push(game);
                             }
                         }
@@ -391,6 +396,6 @@ mod tests {
         }
         .told();
         assert_eq!(kind, SnackbarKind::Warning);
-        assert_eq!(text, "Pack is back. It isn't back in Survival. It runs.");
+        assert_eq!(text, "Pack is back. Still without it: Survival. It runs.");
     }
 }

@@ -50,6 +50,11 @@ impl DeletedFrom {
         self.put(kind, path, read_name(&name).0)
     }
 
+    /// Undoes a [`Self::put_file`], for whoever fails afterwards.
+    pub(crate) fn put_back(&self, item: &DeletedItem) -> Result<()> {
+        self.deleted.restore(&item.id).map(drop)
+    }
+
     /// [`Self::put_file`] for several, of which one that can't go keeps none of
     /// the others.
     pub(crate) fn put_files(&self, kind: DeletedKind, paths: &[PathBuf]) -> DeletedFiles {
@@ -73,4 +78,14 @@ pub struct DeletedFiles {
     pub deleted: Vec<DeletedItem>,
     /// The names of those that are still there, and why.
     pub failed: Vec<(String, anyhow::Error)>,
+}
+
+impl DeletedFiles {
+    /// For whoever asked for one file: it is gone, or why not.
+    pub fn whole(self) -> Result<Vec<DeletedItem>> {
+        match self.failed.into_iter().next() {
+            Some((_, error)) => Err(error),
+            None => Ok(self.deleted),
+        }
+    }
 }
