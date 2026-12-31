@@ -215,6 +215,14 @@ pub(crate) fn online_mod(id: &str, download_url: String) -> InstalledMod {
     }
 }
 
+/// A resource pack or shader from a link that ends in `file`, which is its id.
+pub(crate) fn content(mod_type: ModType, file: &str) -> InstalledMod {
+    InstalledMod {
+        mod_type: mod_type.into(),
+        ..online_mod(file, format!("https://example.invalid/{file}"))
+    }
+}
+
 pub(crate) fn incoming(mods: Vec<InstalledMod>) -> InstalledModpack {
     InstalledModpack {
         mod_config_version: "2".to_string(),
@@ -251,7 +259,9 @@ pub(crate) fn seed_pack(
     .unwrap();
     std::fs::write(folder.join("modConfigV2.json"), &manifest).unwrap();
     for (name, contents) in files {
-        std::fs::write(folder.join(name), contents).unwrap();
+        let file = folder.join(name);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, contents).unwrap();
     }
     manifest
 }

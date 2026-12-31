@@ -4,17 +4,16 @@ use std::path::Path;
 
 use crate::{
     Result,
-    download::download_file_name,
     error::ErrorCode,
     fs::{Hasher, copy_hashing, write_atomically},
-    game_dir::{ContentKind, GameDir},
-    models::InstalledMod,
-    on_off::{DiskFile, entry_file, find_file, off_name},
+    game_dir::GameDir,
+    models::{ContentKind, FileInPack, InstalledMod},
+    on_off::{DiskFile, entry_file, file_of, find_file, off_name},
     pack_dir::PackDir,
 };
 
-/// Puts a mod's file into a pack instead of the files the mod had there, and
-/// records it with the SHA-512 of the bytes written. Another entry that names
+/// Puts a file into the folder of its type in a pack, instead of the files its
+/// mod, resource pack or shader had there, and records it with the SHA-512 of the bytes written. Another entry that names
 /// the same file goes too: its file is gone, and a pack that lists one twice
 /// can't be installed. A mod that was off stays off.
 pub(crate) fn put_in_pack(
@@ -25,11 +24,14 @@ pub(crate) fn put_in_pack(
 ) -> Result<()> {
     let lock = pack.lock()?;
     let mut manifest = pack.manifest_or_empty()?;
-    let folder = pack.path();
+    let file_in_pack =
+        FileInPack::new(installed.content_type(), file_name).ok_or(ErrorCode::InvalidRequest)?;
+    let folder = file_in_pack.folder_in(&pack.path());
+    std::fs::create_dir_all(&folder)?;
     let old: Vec<_> = manifest
         .mods
         .iter()
-        .map(|entry| entry_file(&folder, entry))
+        .map(|entry| entry_file(&pack.path(), entry))
         .collect();
     // Compare resolved paths: on a case-insensitive filesystem `Sodium.jar`
     // and `sodium.jar` are one jar.
@@ -37,7 +39,7 @@ pub(crate) fn put_in_pack(
     let there = find_file(&folder, file_name).as_ref().and_then(resolved);
     let is_replaced = |entry: &InstalledMod, file: &Option<DiskFile>| {
         entry.is_same_mod(&installed)
-            || download_file_name(&entry.download_url).as_deref() == Some(file_name)
+            || file_of(entry).as_ref() == Some(&file_in_pack)
             || there.is_some() && file.as_ref().and_then(resolved) == there
     };
     let (replaced, kept): (Vec<_>, Vec<_>) = manifest

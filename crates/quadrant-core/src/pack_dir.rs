@@ -19,6 +19,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod files;
+pub(crate) use files::move_into_folders;
 pub(crate) mod rules;
 
 pub(crate) const MANIFEST: &str = "modConfigV2.json";
@@ -238,12 +240,15 @@ impl PackDir {
         lock_packs(&self.mc_folder)
     }
 
+    /// Files that an older version put at the top move into their folders with
+    /// it.
     pub(crate) fn write_manifest(
         &self,
         _lock: &PacksLock,
         manifest: InstalledModpack,
     ) -> Result<()> {
         let folder = self.path();
+        move_into_folders(&folder, &manifest.mods);
         let replaces_legacy = self.has_legacy_manifest();
         write_file_atomically(folder.join(MANIFEST), self.manifest_text(manifest)?)?;
         if replaces_legacy {

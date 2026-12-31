@@ -22,14 +22,16 @@ pub async fn enrich_installed_mod(mod_: InstalledMod) -> Result<InstalledMod> {
     Ok(described(mod_, details))
 }
 
-/// The entry with what its project says.
+/// The entry with what its project says. What it says it is itself stays, since
+/// its file is where those are.
 pub(crate) fn described(mod_: InstalledMod, details: Project) -> InstalledMod {
+    let mod_type = mod_.mod_type.known().unwrap_or(details.mod_type);
     InstalledMod {
         id: details.id,
         name: details.name,
         download_count: details.download_count,
         version: details.version,
-        mod_type: details.mod_type.into(),
+        mod_type: mod_type.into(),
         slug: details.slug,
         thumbnail_urls: details.thumbnail_urls,
         description: details.description,

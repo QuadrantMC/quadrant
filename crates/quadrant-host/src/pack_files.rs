@@ -7,16 +7,14 @@ use std::path::PathBuf;
 use quadrant_core::events::LauncherAccess;
 use quadrant_core::{
     Result,
-    error::ErrorCode,
-    game_dir::GameDir,
+    content::MINECRAFT_LOCATION_ID,
     give_up::GiveUp,
     install::{
-        InstallTarget, ProjectRef,
+        ProjectRef,
         modpack::{ImportedPack, PackImport, fetch_pack, free_pack_name, import_modpack},
     },
     local_files::{self, AddTarget, AddedFile, FoundFile},
     missing_files,
-    models::ModType,
     pack_dir::PackDir,
     pack_export::{self, ExportFormat, ExportOptions, ExportPlan},
     pack_file::{PackFile, missing::MissingFile},
@@ -51,7 +49,7 @@ impl QuadrantHost {
 
     /// Makes a modpack of a file and, while the launcher is shown and doesn't
     /// wait for a Quadrant ID, an instance that plays it with `memory` in MB and
-    /// gets its settings, resource packs and shaders. It is all of it or
+    /// gets its settings. It is all of it or
     /// nothing, also when the future is dropped.
     pub async fn import_modpack(
         &self,
@@ -130,7 +128,7 @@ impl QuadrantHost {
         file: PathBuf,
     ) -> Result<String> {
         let mc_folder = self.get_minecraft_folder()?;
-        let games = self.games_of(Some(&modpack), None)?;
+        let games = self.inner.content.games_for(&modpack)?;
         let take = move || missing_files::take(&mc_folder, &modpack, &wanted, &file, &games);
         tokio::task::spawn_blocking(take).await?
     }
@@ -144,7 +142,7 @@ impl QuadrantHost {
         folder: PathBuf,
     ) -> Result<Vec<String>> {
         let mc_folder = self.get_minecraft_folder()?;
-        let games = self.games_of(Some(&modpack), None)?;
+        let games = self.inner.content.games_for(&modpack)?;
         let look = move || missing_files::look_into(&mc_folder, &modpack, &wanted, &folder, &games);
         tokio::task::spawn_blocking(look).await?
     }
@@ -168,7 +166,7 @@ impl QuadrantHost {
     }
 
     /// Adds mods to `modpack`, and resource packs and shaders to the game at
-    /// `content_location`, or else to those that play the modpack. See
+    /// `content_location`, or else to the modpack too. See
     /// [`local_files::add`]. While a game runs with the modpack, no file may take
     /// the place of one it has open.
     pub async fn add_files(
@@ -195,21 +193,19 @@ impl QuadrantHost {
 
     fn add_target(&self, modpack: Option<&str>, location: Option<&str>) -> Result<AddTarget> {
         let mc_folder = self.get_minecraft_folder()?;
+        let pack = modpack.map(|modpack| PackDir::open(&mc_folder, modpack));
+        let games = match (modpack, location) {
+            (Some(_), None) => Vec::new(),
+            _ => vec![
+                self.inner
+                    .content
+                    .game_dir(location.unwrap_or(MINECRAFT_LOCATION_ID))?,
+            ],
+        };
         Ok(AddTarget {
-            pack: modpack
-                .map(|modpack| PackDir::open(&mc_folder, modpack))
-                .transpose()?,
-            games: self.games_of(modpack, location)?,
+            pack: pack.transpose()?,
+            games,
         })
-    }
-
-    /// The game at `location`, or else those that play the modpack.
-    fn games_of(&self, modpack: Option<&str>, location: Option<&str>) -> Result<Vec<GameDir>> {
-        let content = &self.inner.content;
-        match content.install_target(ModType::ResourcePack, modpack, location)? {
-            InstallTarget::GameDirs { dirs, .. } => Ok(dirs),
-            InstallTarget::Pack(_) => Err(ErrorCode::InvalidRequest.into()),
-        }
     }
 
     /// What an export of the modpack would have. Its settings, resource packs
@@ -222,7 +218,7 @@ impl QuadrantHost {
         if let Some((game, loader)) = self.launcher().game_to_export(modpack)? {
             return pack_export::plan(&pack, format, Some(&game), loader).await;
         }
-        let games = self.games_of(Some(modpack), None)?;
+        let games = self.inner.content.games_for(modpack)?;
         pack_export::plan(&pack, format, games.first(), None).await
     }
 

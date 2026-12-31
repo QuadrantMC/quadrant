@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Result,
-    models::ModType,
+    models::{ContentKind, ModType},
     providers::{FileRef, NamedFile, curseforge_files},
 };
 
@@ -123,12 +123,12 @@ impl Missing {
                     page: None,
                     size: *size,
                     sha1: Some(sha1.clone()),
-                    mod_type: match folder {
-                        "mods" => ModType::Mod,
-                        "resourcepacks" => ModType::ResourcePack,
-                        "shaderpacks" => ModType::ShaderPack,
-                        _ => ModType::Unknown,
-                    },
+                    mod_type: ContentKind::ALL
+                        .into_iter()
+                        .find(|kind| kind.folder() == folder)
+                        .map(ContentKind::mod_type)
+                        .or((folder == "mods").then_some(ModType::Mod))
+                        .unwrap_or_default(),
                     is_optional: *is_optional,
                     folder: Some(folder.to_string()),
                 }
@@ -142,10 +142,8 @@ impl Missing {
 pub(super) fn folder_of(mod_type: ModType) -> Option<&'static str> {
     match mod_type {
         ModType::Mod => Some("mods"),
-        ModType::ResourcePack => Some("resourcepacks"),
-        ModType::ShaderPack => Some("shaderpacks"),
         ModType::DataPack => Some("datapacks"),
-        ModType::Modpack | ModType::Unknown => None,
+        _ => ContentKind::of(mod_type).map(ContentKind::folder),
     }
 }
 

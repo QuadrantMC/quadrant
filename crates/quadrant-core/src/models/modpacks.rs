@@ -9,7 +9,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize, de::Error as DeError};
 use serde_json::{Value, json};
 
-use super::{InstalledMod, ModLoader, ModSource};
+use super::{InstalledMod, ModLoader, ModSource, ModType};
 use crate::fs::sha512_hex;
 
 static QUADRANT_VERSION: OnceLock<String> = OnceLock::new();
@@ -76,12 +76,13 @@ pub struct LocalModpack {
     pub mod_loader: ModLoader,
     /// Mods currently registered in the modpack manifest.
     pub mods: Vec<InstalledMod>,
-    /// Whether the modpack directory holds `.jar` files the manifest doesn't name.
+    /// Whether the modpack directory holds jars, resource packs or shaders the
+    /// manifest doesn't name.
     pub unknown_mods: bool,
     /// Those files, by name. A pack whose manifest can't be read says nothing
     /// of them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub unlisted: Vec<UnlistedJar>,
+    pub unlisted: Vec<UnlistedFile>,
     /// Whether this modpack is currently applied as the active `mods` folder.
     pub is_applied: bool,
     /// Last successful sync time in milliseconds since the Unix epoch.
@@ -100,12 +101,16 @@ pub struct LocalModpack {
     pub mod_states: Vec<ModState>,
 }
 
-/// A jar in a modpack's folder that its manifest doesn't name.
+/// A jar, resource pack or shader in a modpack's folder that its manifest
+/// doesn't name.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct UnlistedJar {
-    /// What a [`PackItem::File`](crate::modpacks::items::PackItem) calls it.
+pub struct UnlistedFile {
+    /// What a [`PackItem::File`](crate::modpacks::items::PackItem) calls it: a
+    /// [`FileInPack`](super::FileInPack) as text, so with the folder of a resource
+    /// pack or shader.
     pub name: String,
+    pub mod_type: ModType,
     pub is_off: bool,
 }
 

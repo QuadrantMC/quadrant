@@ -14,9 +14,10 @@ use serde::Serialize;
 
 use crate::{
     Result,
+    models::ContentKind,
     modpacks::{
         items::PackItem,
-        jars::{pack_jars, unlisted},
+        jars::{pack_files, unlisted},
     },
     on_off::entry_file,
     pack_dir::PackDir,
@@ -96,6 +97,7 @@ impl PackNeeds {
         let mut mods: Vec<_> = manifest
             .mods
             .iter()
+            .filter(|entry| ContentKind::of(entry.content_type()).is_none())
             .filter_map(|entry| {
                 let file = entry_file(&folder, entry)?;
                 let jar = read_jar(&file.path, loader);
@@ -108,15 +110,16 @@ impl PackNeeds {
                 })
             })
             .collect();
-        for file in unlisted(pack_jars(&folder)?, &manifest.mods) {
+        let files = unlisted(&folder, pack_files(&folder)?, &manifest.mods);
+        for file in files.into_iter().filter(|it| it.file.kind.is_none()) {
             let jar = read_jar(&file.path, loader);
             if let Some(known) = mods.iter_mut().find(|known| Arc::ptr_eq(&known.jar, &jar)) {
-                known.items.push(PackItem::File(file.name));
+                known.items.push(PackItem::File(file.file.name));
                 continue;
             }
             mods.push(PackMod {
-                name: jar.name_or("", &file.name),
-                items: vec![PackItem::File(file.name)],
+                name: jar.name_or("", &file.file.name),
+                items: vec![PackItem::File(file.file.name)],
                 is_on: file.is_on,
                 path: file.path,
                 jar,

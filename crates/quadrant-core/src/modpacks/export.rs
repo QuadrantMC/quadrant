@@ -4,12 +4,15 @@ use crate::{
     Result,
     events::{HostEvent, Progress},
     give_up::GiveUp,
-    on_off::{entry_file, read_name},
+    models::FileInPack,
+    modpacks::jars::pack_files,
+    on_off::{entry_file, file_of, read_name},
     pack_dir::{LEGACY_MANIFEST, MANIFEST, PackDir, SYNC_INFO, validate_modpack_name},
     ports::EventSink,
 };
 use anyhow::anyhow;
 use std::{
+    collections::HashMap,
     io::Write as _,
     path::{Path, PathBuf},
 };
@@ -43,14 +46,20 @@ pub fn export_modpack_to(
     };
     // Only regular files belong in the archive. Subdirectories (for example a
     // staging folder left by an interrupted install) must not abort the export.
+    let places = places_of_old_content(&pack);
     let mut files = std::fs::read_dir(&modpack_folder)?
         .collect::<std::result::Result<Vec<_>, _>>()?
         .into_iter()
         .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
         .map(|entry| {
-            let name = entry.file_name().to_string_lossy().to_string();
-            (name, Contents::File(entry.path()))
+            let path = entry.path();
+            let name = places
+                .get(&path)
+                .cloned()
+                .unwrap_or_else(|| entry.file_name().to_string_lossy().to_string());
+            (name, Contents::File(path))
         })
+        .chain(content_files(&modpack_folder)?)
         .filter(|(name, _)| is_exported_file(name) && (with_off || read_name(name).1))
         .collect::<Vec<_>>();
     if let Some(manifest) = manifest {
@@ -87,6 +96,40 @@ pub fn export_modpack_to(
 /// interrupted atomic write (`.modConfigV2.json.<pid>.<n>.tmp`) or of the OS.
 pub(crate) fn is_exported_file(name: &str) -> bool {
     !name.eq_ignore_ascii_case(SYNC_INFO) && !name.starts_with('.')
+}
+
+/// The resource packs and shaders in their folders of the pack's.
+fn content_files(folder: &Path) -> Result<impl Iterator<Item = (String, Contents)>> {
+    let content = pack_files(folder)?.into_iter();
+    Ok(content
+        .filter(|there| there.file.kind.is_some())
+        .map(|there| {
+            (
+                name_of(&there.file, &there.path),
+                Contents::File(there.path),
+            )
+        }))
+}
+
+/// Where the archive has the resource packs and shaders that are still at the
+/// top of the pack's folder.
+fn places_of_old_content(pack: &PackDir) -> HashMap<PathBuf, String> {
+    let folder = pack.path();
+    let manifest = pack.manifest().ok().flatten();
+    let entries = manifest.into_iter().flat_map(|manifest| manifest.mods);
+    entries
+        .filter_map(|entry| {
+            let file = file_of(&entry).filter(|file| file.kind.is_some())?;
+            let path = entry_file(&folder, &entry)?.path;
+            Some((path.clone(), name_of(&file, &path)))
+        })
+        .collect()
+}
+
+/// What the archive calls `file`, which is at `path`, on or off.
+fn name_of(file: &FileInPack, path: &Path) -> String {
+    let on_disk = path.file_name().unwrap_or_default().to_string_lossy();
+    file.renamed(on_disk.into_owned()).to_string()
 }
 
 /// The pack's manifest without the mods that are off, if it lists any. One
@@ -160,9 +203,9 @@ fn write_export_archive(
 mod tests {
     use super::*;
     use crate::{
-        models::{InstalledModpack, ModLoader, modpack_path},
+        models::{InstalledModpack, ModLoader, ModType, modpack_path},
         modpacks::edit::create_modpack,
-        test_support::{CollectingEvents, online_mod, seed_pack, setup_mc_folder},
+        test_support::{CollectingEvents, content, online_mod, seed_pack, setup_mc_folder},
     };
     use std::io::Read as _;
 
@@ -285,8 +328,17 @@ mod tests {
         let entry = |id: &str| online_mod(id, format!("https://example.invalid/{id}.jar"));
         seed_pack(
             &mc_folder,
-            vec![entry("on"), entry("off")],
+            vec![
+                entry("on"),
+                entry("off"),
+                content(ModType::ResourcePack, "Look.zip"),
+                content(ModType::ShaderPack, "Glow.zip"),
+            ],
             &[
+                // As an older version left it.
+                ("Look.zip", "look"),
+                ("shaderpacks/Glow.zip.disabled", "glow"),
+                ("shaderpacks/notes.txt", "mine"),
                 ("on.jar", "on"),
                 ("off.jar.disabled", "off"),
                 ("mine.jar.disabled", "mine"),
@@ -319,13 +371,20 @@ mod tests {
         };
 
         let (names, listed) = exported(false);
-        assert_eq!(names, [MANIFEST, "on.jar"]);
-        assert_eq!(listed, ["on"]);
+        assert_eq!(names, [MANIFEST, "on.jar", "resourcepacks/Look.zip"]);
+        assert_eq!(listed, ["on", "Look.zip"]);
         let (names, listed) = exported(true);
         assert_eq!(
             names,
-            ["mine.jar.disabled", MANIFEST, "off.jar.disabled", "on.jar"].map(String::from)
+            [
+                "mine.jar.disabled",
+                MANIFEST,
+                "off.jar.disabled",
+                "on.jar",
+                "resourcepacks/Look.zip",
+                "shaderpacks/Glow.zip.disabled"
+            ]
         );
-        assert_eq!(listed, ["on", "off"]);
+        assert_eq!(listed, ["on", "off", "Look.zip", "Glow.zip"]);
     }
 }

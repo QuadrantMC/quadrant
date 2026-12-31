@@ -10,9 +10,10 @@ use super::*;
 use crate::{
     fs::{Hashes, sha512_hex},
     identify::MODRINTH_INDEX,
+    models::ModType,
     test_support::{
-        CollectingEvents, MemorySettings, ProviderServer, read_manifest, seed_pack, set_cache_dir,
-        setup_mc_folder, zip_of,
+        CollectingEvents, MemorySettings, ProviderServer, content, read_manifest, seed_pack,
+        set_cache_dir, setup_mc_folder, zip_of,
     },
 };
 
@@ -66,6 +67,10 @@ fn modrinth_pack(dir: &Path, server: &MockServer, sha512: &str) -> PathBuf {
             "path": "mods/nowhere.jar",
             "hashes": {"sha1": Hashes::of(b"nowhere").sha1, "sha512": sha512},
             "downloads": ["https://evil.example/nowhere.jar"], "fileSize": 7
+        }, {
+            "path": "resourcepacks/Look.zip",
+            "hashes": {"sha1": Hashes::of(b"look").sha1, "sha512": sha512_hex(b"look")},
+            "downloads": ["https://evil.example/Look.zip"], "fileSize": 4
         }],
         "dependencies": {"minecraft": "1.21.1", "fabric-loader": "0.16.0"}
     });
@@ -76,6 +81,7 @@ fn modrinth_pack(dir: &Path, server: &MockServer, sha512: &str) -> PathBuf {
             ("overrides/config/a.toml", b"server"),
             ("client-overrides/config/a.toml", b"client"),
             ("overrides/mods/own.jar", b"own"),
+            ("overrides/shaderpacks/Glow.zip", b"glow"),
             ("server-overrides/server.properties", b"x"),
         ],
     )
@@ -106,7 +112,10 @@ async fn a_modrinth_pack_takes_the_overrides_of_the_player_last() {
     // Nobody vouches for the site, so the file is the player's to find.
     assert_eq!(imported.missing[0].file_name, "nowhere.jar");
     assert_eq!(imported.missing[0].page, None);
-    assert_eq!(missing_files::count(&mc_folder, "Fast").unwrap(), 1);
+    assert_eq!(imported.missing[1].file_name, "Look.zip");
+    assert_eq!(missing_files::count(&mc_folder, "Fast").unwrap(), 2);
+    let pack = mc_folder.join("modpacks/Fast");
+    assert_eq!(names(&pack.join("shaderpacks")), ["Glow.zip"]);
 }
 
 #[tokio::test]
@@ -191,9 +200,18 @@ async fn an_export_of_quadrant_comes_back_with_what_is_what_it_says() {
             "https://cdn.modrinth.com/data/ABCD/versions/1/faked.jar".to_string(),
         )
     };
+    let brought = |mod_type, file: &str, bytes: &[u8]| InstalledMod {
+        sha512: Some(sha512_hex(bytes)),
+        ..content(mod_type, file)
+    };
     let manifest = json!({
         "modConfigVersion": "2", "name": "Mine", "version": "1.21.1", "modLoader": "Fabric",
-        "mods": [gone, faked]
+        "mods": [
+            gone,
+            faked,
+            brought(ModType::ResourcePack, "Look.zip", b"look"),
+            brought(ModType::ShaderPack, "Glow.zip", b"glow")
+        ]
     });
     let file = write_zip(
         dir.path(),
@@ -202,6 +220,12 @@ async fn an_export_of_quadrant_comes_back_with_what_is_what_it_says() {
             ("link.jar", b"link"),
             ("faked.jar", b"not what Modrinth has"),
             ("own.jar", b"own"),
+            // As an older version put it into the archive.
+            ("Look.zip", b"look"),
+            ("shaderpacks/Glow.zip", b"glow"),
+            ("shaderpacks/Own.zip", b"own"),
+            ("shaderpacks/notes.txt", b"notes"),
+            ("config/a.toml", b"a"),
         ],
     );
     import_modpack(
@@ -216,9 +240,22 @@ async fn an_export_of_quadrant_comes_back_with_what_is_what_it_says() {
     let pack = mc_folder.join("modpacks/Mine");
     assert_eq!(
         names(&pack),
-        ["faked.jar", "link.jar", "modConfigV2.json", "own.jar"]
+        [
+            "faked.jar",
+            "link.jar",
+            "modConfigV2.json",
+            "own.jar",
+            "resourcepacks",
+            "shaderpacks"
+        ]
     );
+    assert_eq!(names(&pack.join("resourcepacks")), ["Look.zip"]);
+    assert_eq!(names(&pack.join("shaderpacks")), ["Glow.zip", "Own.zip"]);
     let listed = read_manifest(&mc_folder, "Mine").mods;
     let listed: Vec<_> = listed.iter().map(|it| it.name.as_str()).collect();
-    assert_eq!(listed, ["Gone"], "the file isn't the one of that project");
+    assert_eq!(
+        listed,
+        ["Gone", "Look.zip", "Glow.zip"],
+        "the file isn't the one of that project"
+    );
 }

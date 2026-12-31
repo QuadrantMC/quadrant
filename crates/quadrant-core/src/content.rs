@@ -16,8 +16,8 @@ use crate::{
     Result,
     error::ErrorCode,
     fs::{is_single_path_component, write_atomically},
-    game_dir::{ContentKind, GameDir},
-    models::{ModLoader, ModType},
+    game_dir::GameDir,
+    models::{ContentKind, ModLoader, ModType},
     on_off::{DiskFile, find_file, read_name},
     recently_deleted::{DeletedFrom, DeletedItem, DeletedKind},
 };

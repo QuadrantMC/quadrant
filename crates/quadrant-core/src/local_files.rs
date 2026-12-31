@@ -2,38 +2,42 @@
 //! [`look_at`] says what each is and whether it fits, then [`add`] copies those
 //! the user wants. The files themselves stay where they are.
 
+mod adding;
 mod already;
 
-use std::path::{Path, PathBuf};
+pub use adding::add;
+
+use std::path::PathBuf;
 
 use futures::StreamExt as _;
 
 use crate::{
     Result,
-    content::copy_dir_into,
-    download::{download_file_name, safe_download_file_name},
-    error::ErrorCode,
-    fs::{hash_file, is_portable_file_name, is_refused_in_names},
-    game_dir::{ContentKind, GameDir},
+    fs::hash_file,
+    game_dir::GameDir,
     identify::{FileKind, identify, jar_info::JarInfo},
-    install::put_in_pack,
-    jar::has_jar_extension,
-    models::{InstalledMod, InstalledModpack, ModLoader, stated_version},
+    models::{ContentKind, InstalledMod, InstalledModpack, ModLoader, ModType, stated_version},
     modpacks::enrich::enrich_installed_mod,
-    on_off::{find_file, read_name},
     pack_dir::PackDir,
-    placing::put_copy,
     providers::{Provider, UnknownJar, identify_jars},
 };
-use already::{in_games, in_pack, same_jar};
+use already::{in_games, in_pack};
 
 /// Where files are added to.
 #[derive(Debug, Clone, Default)]
 pub struct AddTarget {
-    /// The modpack that mods go into.
     pub pack: Option<PackDir>,
-    /// The folders of the games that resource packs and shaders go into.
+    /// The folders of the games that resource packs and shaders go into, if not
+    /// into the modpack.
     pub games: Vec<GameDir>,
+}
+
+impl AddTarget {
+    /// The kind of the games' folders that a file of `mod_type` goes into,
+    /// rather than into the modpack.
+    fn game_folder_for(&self, mod_type: ModType) -> Option<ContentKind> {
+        ContentKind::of(mod_type).filter(|_| self.pack.is_none() || !self.games.is_empty())
+    }
 }
 
 /// What a file is, and what would become of it.
@@ -90,7 +94,8 @@ pub struct AddedFile {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Added {
-    /// What it is called where it is now.
+    /// What it is called where it is now. In a modpack that is a
+    /// [`FileInPack`] as text.
     pub file_name: String,
     /// Whether the pack lists it, so that it is updated and shared.
     pub is_listed: bool,
@@ -100,10 +105,7 @@ impl FoundFile {
     /// Whether [`add`] can add it to some target. Modpacks are imported
     /// instead, and worlds and data packs go into a game or a world.
     pub fn can_be_added(&self) -> bool {
-        matches!(
-            self.kind,
-            FileKind::Mod | FileKind::ResourcePack | FileKind::ShaderPack
-        )
+        self.kind.mod_type().is_some()
     }
 
     /// Whether [`add`] takes a file of the modpack away for it.
@@ -114,10 +116,12 @@ impl FoundFile {
 }
 
 impl FileKind {
-    fn content(self) -> Option<ContentKind> {
+    /// What it is in a modpack.
+    fn mod_type(self) -> Option<ModType> {
         match self {
-            Self::ResourcePack => Some(ContentKind::ResourcePack),
-            Self::ShaderPack => Some(ContentKind::ShaderPack),
+            Self::Mod => Some(ModType::Mod),
+            Self::ResourcePack => Some(ModType::ResourcePack),
+            Self::ShaderPack => Some(ModType::ShaderPack),
             _ => None,
         }
     }
@@ -174,7 +178,11 @@ pub async fn look_at(
     for found in known {
         // The preferred one comes last.
         if let Ok(index) = found.file_name.parse::<usize>() {
-            files[index].known = Some(found.installed_mod);
+            let file = &mut files[index];
+            file.known = Some(InstalledMod {
+                mod_type: file.kind.mod_type().unwrap_or_default().into(),
+                ..found.installed_mod
+            });
         }
     }
     name_known(&mut files).await;
@@ -281,163 +289,12 @@ fn is_there(
     target: &AddTarget,
     manifest: Option<&InstalledModpack>,
 ) -> Option<Already> {
-    if let Some(kind) = file.kind.content() {
+    let mod_type = file.kind.mod_type()?;
+    if let Some(kind) = target.game_folder_for(mod_type) {
         return in_games(file, kind, &target.games);
     }
     let (pack, manifest) = target.pack.as_ref().zip(manifest)?;
-    (file.kind == FileKind::Mod)
-        .then(|| in_pack(file, &pack.path(), &manifest.mods))
-        .flatten()
-}
-
-/// Adds `files`, each by itself, so that one that can't be added keeps none of
-/// the others out. A file that changed since it was looked at isn't added.
-pub fn add(files: Vec<FoundFile>, target: &AddTarget) -> Vec<AddedFile> {
-    let files = files.into_iter().map(|file| AddedFile {
-        result: add_one(&file, target).inspect_err(|error| {
-            log::warn!("Can't add {}: {error:#}", file.path.display());
-        }),
-        path: file.path,
-    });
-    files.collect()
-}
-
-fn add_one(file: &FoundFile, target: &AddTarget) -> Result<Added> {
-    if let Some(kind) = file.kind.content() {
-        return add_content(file, kind, &target.games);
-    }
-    if file.kind != FileKind::Mod {
-        return Err(ErrorCode::UnsupportedDownload.into());
-    }
-    let pack = target.pack.as_ref().ok_or(ErrorCode::ModpackRequired)?;
-    let sha512 = file.sha512.as_deref().ok_or(ErrorCode::FileAccess)?;
-    let same = same_jar(file, &pack.path());
-    let same_name = same.as_ref().map(|same| {
-        let name = same.file_name().unwrap_or_default().to_string_lossy();
-        read_name(&name).0.to_string()
-    });
-    if let Some(name) = same_name.clone().filter(|name| lists(pack, name)) {
-        return Ok(Added {
-            file_name: name,
-            is_listed: true,
-        });
-    }
-    if let Some((entry, file_name)) = file.listed_as(pack, sha512)? {
-        put_in_pack(pack, &file.path, &file_name, entry)?;
-        // The game doesn't start with a mod that is there twice.
-        if let Some(same) = same.filter(|same| *same != pack.path().join(&file_name)) {
-            std::fs::remove_file(same)?;
-        }
-        return Ok(Added {
-            file_name,
-            is_listed: true,
-        });
-    }
-    let _lock = pack.lock()?;
-    let file_name = match same_name {
-        Some(name) => name,
-        None => put_copy(&file.path, &pack.path(), &file.own_name(), sha512)?,
-    };
-    Ok(Added {
-        file_name,
-        is_listed: false,
-    })
-}
-
-/// Whether an entry of the pack installed the file of this name.
-fn lists(pack: &PackDir, name: &str) -> bool {
-    let manifest = pack.manifest_or_empty();
-    manifest.is_ok_and(|manifest| {
-        let mut names = manifest
-            .mods
-            .iter()
-            .filter_map(|entry| download_file_name(&entry.download_url));
-        names.any(|listed| listed.eq_ignore_ascii_case(name))
-    })
-}
-
-impl FoundFile {
-    /// The entry to list the file as in `pack`, and the name the file gets
-    /// then. `None` when no provider has it, or when a file that the pack
-    /// doesn't list has that name and would be lost.
-    fn listed_as(&self, pack: &PackDir, sha512: &str) -> Result<Option<(InstalledMod, String)>> {
-        let Some(entry) = &self.known else {
-            return Ok(None);
-        };
-        let Ok(name) = safe_download_file_name(&entry.download_url, &entry.source) else {
-            return Ok(None);
-        };
-        if hash_file(&self.path)?.sha512 != sha512 {
-            return Err(ErrorCode::LocalFileChanged.into());
-        }
-        let is_foreign = find_file(&pack.path(), &name).is_some_and(|there| {
-            !lists(pack, &name)
-                && hash_file(&there.path).map_or(true, |there| there.sha512 != sha512)
-        });
-        Ok((!is_foreign).then(|| (entry.clone(), name)))
-    }
-
-    /// The name of a file that no provider has: its own, if every system can
-    /// have it, and one that the game loads.
-    fn own_name(&self) -> String {
-        let own = self.path.file_name().unwrap_or_default().to_string_lossy();
-        let mut name = own.replace(is_refused_in_names, "_");
-        if self.kind == FileKind::Mod && !has_jar_extension(&name) {
-            let stem = name
-                .rsplit_once('.')
-                .map_or(name.as_str(), |(stem, _)| stem);
-            name = format!("{stem}.jar");
-        }
-        if is_portable_file_name(&name) && !name.starts_with('.') {
-            return name;
-        }
-        match self.kind {
-            FileKind::Mod => "mod.jar".to_string(),
-            _ => "pack.zip".to_string(),
-        }
-    }
-}
-
-fn add_content(file: &FoundFile, kind: ContentKind, games: &[GameDir]) -> Result<Added> {
-    if games.is_empty() {
-        return Err(ErrorCode::InvalidRequest.into());
-    }
-    let name = file.own_name();
-    let mut file_name = name.clone();
-    for game in games {
-        let folder = game.content_folder(kind);
-        file_name = match &file.sha512 {
-            Some(sha512) => put_copy(&file.path, &folder, &name, sha512)?,
-            None if file.path.is_dir() => put_folder(&file.path, &folder)?,
-            None => return Err(ErrorCode::FileAccess.into()),
-        };
-    }
-    Ok(Added {
-        file_name,
-        is_listed: false,
-    })
-}
-
-/// Copies an unzipped pack into `to`, under its name or one with a number.
-fn put_folder(from: &Path, to: &Path) -> Result<String> {
-    let own = from.file_name().unwrap_or_default().to_string_lossy();
-    let base = own.replace(is_refused_in_names, "_");
-    if !is_portable_file_name(&base) || base.starts_with('.') {
-        return Err(ErrorCode::InvalidRequest.into());
-    }
-    std::fs::create_dir_all(to)?;
-    let numbered = (2..).map(|number| format!("{base}-{number}"));
-    let mut names = std::iter::once(base.clone()).chain(numbered);
-    let name = names
-        .find(|name| find_file(to, name).is_none())
-        .ok_or(ErrorCode::InvalidRequest)?;
-    let partial = to.join(format!(".{}", uuid::Uuid::new_v4().simple()));
-    let copied =
-        copy_dir_into(from, &partial).and_then(|()| Ok(std::fs::rename(&partial, to.join(&name))?));
-    if copied.is_err() {
-        let _ = std::fs::remove_dir_all(&partial);
-    }
-    copied.map(|()| name)
+    in_pack(file, mod_type, &pack.path(), &manifest.mods)
 }
 
 #[cfg(test)]

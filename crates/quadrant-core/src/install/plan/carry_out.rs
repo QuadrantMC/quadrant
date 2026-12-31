@@ -66,7 +66,7 @@ async fn download<'a, E: EventSink>(
                 modpack: Some(pack.name().to_string()),
                 events,
             };
-            let download = Download::start(&file.chosen, &progress).await;
+            let download = Download::start(&file.chosen, file.mod_type, &progress).await;
             (file, download.map(|download| (download, progress)))
         })
         .collect();

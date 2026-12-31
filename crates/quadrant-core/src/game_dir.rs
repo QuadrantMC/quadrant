@@ -5,46 +5,13 @@ use crate::{
     Result,
     error::ErrorCode,
     fs::folders::create_link,
-    models::ModType,
+    models::ContentKind,
     pack_dir::{PackDir, PacksLock},
 };
 use std::path::{Path, PathBuf};
 
 /// Name prefix of the folder a real `mods` directory is set aside under.
 const MODS_BACKUP_PREFIX: &str = "mods-backup-";
-
-/// What a game folder holds beside `mods`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ContentKind {
-    ResourcePack,
-    ShaderPack,
-}
-
-impl ContentKind {
-    /// In the order every listing reports them.
-    pub const ALL: [Self; 2] = [Self::ResourcePack, Self::ShaderPack];
-
-    /// `None` for a type game folders have no folder for.
-    pub fn of(mod_type: ModType) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|kind| kind.mod_type() == mod_type)
-    }
-
-    pub fn mod_type(self) -> ModType {
-        match self {
-            Self::ResourcePack => ModType::ResourcePack,
-            Self::ShaderPack => ModType::ShaderPack,
-        }
-    }
-
-    fn folder(self) -> &'static str {
-        match self {
-            Self::ResourcePack => "resourcepacks",
-            Self::ShaderPack => "shaderpacks",
-        }
-    }
-}
 
 /// The Minecraft folder or the game folder of an instance. A
 /// modpack is applied to one by making its `mods` a link to the pack's folder.
@@ -254,6 +221,7 @@ fn put_back_on_error(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::ModType;
     use crate::models::modpack_path;
     #[cfg(not(target_os = "windows"))]
     use crate::pack_dir::lock_packs;

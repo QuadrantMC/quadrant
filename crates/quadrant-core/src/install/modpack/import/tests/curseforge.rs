@@ -104,12 +104,13 @@ async fn a_curseforge_pack_becomes_a_modpack_and_fills_a_game() {
             "Extra.jar.disabled",
             "Needed.jar",
             "Own.jar",
-            "modConfigV2.json"
+            "modConfigV2.json",
+            "resourcepacks"
         ]
     );
     assert_eq!(std::fs::read(pack.join("Needed.jar")).unwrap(), b"needed");
-    assert_eq!(names(&game), ["config", "options.txt", "resourcepacks"]);
-    assert_eq!(names(&game.join("resourcepacks")), ["Look.zip"]);
+    assert_eq!(names(&game), ["config", "options.txt"]);
+    assert_eq!(names(&pack.join("resourcepacks")), ["Look.zip"]);
     assert_eq!(imported.turned_off, ["Extra"]);
     assert_eq!(imported.left_out, 0);
     let [missing] = &imported.missing[..] else {
@@ -124,7 +125,8 @@ async fn a_curseforge_pack_becomes_a_modpack_and_fills_a_game() {
     let manifest = read_manifest(&mc_folder, "Big");
     assert_eq!(manifest.version, "1.20.1");
     let listed: Vec<_> = manifest.mods.iter().map(|it| it.name.as_str()).collect();
-    assert_eq!(listed, ["Needed", "Extra"]);
+    assert_eq!(listed, ["Needed", "Extra", "Look"]);
+    assert_eq!(manifest.mods[2].content_type(), ModType::ResourcePack);
     assert_eq!(manifest.mods[0].sha512, Some(sha512_hex(b"needed")));
     let all = events.all();
     assert_eq!(
@@ -216,8 +218,8 @@ async fn a_barred_file_is_taken_from_modrinth_when_that_has_the_same() {
     .await
     .unwrap();
     assert_eq!(imported.missing, []);
-    // The settings, the options and the resource pack have no game to go to.
-    assert_eq!(imported.left_out, 3);
+    // The settings and the options have no game to go to.
+    assert_eq!(imported.left_out, 2);
     let manifest = read_manifest(&mc_folder, "Big");
     let barred = manifest.mods.iter().find(|it| it.id == "ABCD").unwrap();
     assert_eq!(barred.source, ModSource::Modrinth);

@@ -14,7 +14,7 @@ use super::{
 use crate::{
     Error, Result,
     error::{ErrorCode, is_temporary, user_facing},
-    models::{InstalledMod, ModType},
+    models::InstalledMod,
     modpacks::{
         items::PackItem,
         needs::{PackNeeds, RelatedMod},
@@ -119,8 +119,8 @@ impl<'a> Planner<'a> {
                     .get(&(provider, dependency.project_id.clone()))
                     .cloned();
                 match (dependency.kind, project) {
-                    // Nothing else goes into a modpack.
-                    (kind, Some(project)) if project.mod_type != ModType::Mod => {
+                    // A data pack or a modpack.
+                    (kind, Some(project)) if !project.mod_type.is_in_modpacks() => {
                         if kind == DependencyKind::Required {
                             let error = ErrorCode::UnsupportedDownload.into();
                             self.miss(project.name, project.url, vec![name.clone()], error);
@@ -155,6 +155,7 @@ impl<'a> Planner<'a> {
                     log::warn!("Left {} out of an endless install", wanted.details.name);
                 }
                 Ok((details, chosen)) => self.plan.files.push(PlannedFile {
+                    mod_type: details.mod_type,
                     details,
                     listed: chosen.listed.clone(),
                     needed_by: wanted.needed_by,
@@ -295,13 +296,17 @@ impl<'a> Planner<'a> {
     ) -> Result<(Project, Chosen)> {
         let details = &wanted.details;
         let provider = details.source.provider()?;
+        let target = FileTarget {
+            mod_type: details.mod_type,
+            ..self.target.clone()
+        };
         let project = ProjectRef {
             provider,
             id: details.id.clone(),
         };
         if let Some(file_id) = &wanted.file_id {
             match provider.release(&project.id, file_id).await {
-                Ok(release) if release.fits(&self.target) && !release.file.is_barred() => {
+                Ok(release) if release.fits(&target) && !release.file.is_barred() => {
                     return Ok((details.clone(), Chosen::new(project, release)));
                 }
                 Ok(_) => {}
@@ -311,7 +316,7 @@ impl<'a> Planner<'a> {
         }
         let target = FileTarget {
             prereleases: wants_prereleases(&project, Some(details), None, settings)?,
-            ..self.target.clone()
+            ..target
         };
         let others = self.enabled.iter().filter(|it| **it != provider);
         let order: Vec<_> = [provider].into_iter().chain(others.copied()).collect();

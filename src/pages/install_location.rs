@@ -7,8 +7,7 @@ use gpui::{App, AppContext as _, Context, Entity, SharedString, Window};
 use gpui_component::select::{SearchableVec, Select, SelectState};
 use quadrant_core::{
     content::{ContentLocation, ContentLocationKind},
-    game_dir::ContentKind,
-    models::ModType,
+    models::{ContentKind, ModType},
 };
 use quadrant_host::QuadrantHost;
 

@@ -35,8 +35,8 @@ pub struct InstallRequest {
     pub source: ModSource,
     pub mod_type: ModType,
     pub file: FileChoice,
-    /// The modpack a mod goes into. A pack follows it to wherever it is
-    /// applied, or without one goes to the Minecraft folder.
+    /// The modpack it goes into. A resource pack or shader goes to the Minecraft
+    /// folder without one.
     pub modpack: Option<String>,
     /// A content location a pack goes to instead, from the "Install to"
     /// picker. Never set for a mod.
@@ -115,11 +115,11 @@ impl ModOp {
         }
     }
 
-    /// The modpack whose mod it changes. A resource or shader pack goes into
-    /// game folders, whichever modpack it was picked for.
+    /// The modpack it changes. A resource pack or shader sent to a content
+    /// location changes none.
     pub fn modpack(&self) -> Option<&str> {
         match self {
-            Self::Install(request) if is_pack(request.mod_type) => None,
+            Self::Install(request) if request.content_location.is_some() => None,
             Self::Install(request) => request.modpack.as_deref(),
             Self::Register { modpack, .. } => Some(modpack),
         }
@@ -163,7 +163,7 @@ impl Op for ModOp {
         match self {
             Self::Install(request) => {
                 if let Some(modpack) = &request.modpack
-                    && request.mod_type == ModType::Mod
+                    && request.content_location.is_none()
                 {
                     let wishes = request.wishes()?;
                     return host.install_with_needed(modpack, &wishes).await.map(Some);
@@ -456,7 +456,7 @@ mod tests {
     }
 
     #[test]
-    fn a_shader_is_downloaded_once_at_a_time_whatever_for() {
+    fn a_shader_goes_into_two_modpacks_side_by_side() {
         let shader = |modpack: Option<&str>, location: Option<&str>| {
             ModOp::Install(InstallRequest {
                 id: "bliss".into(),
@@ -470,9 +470,11 @@ mod tests {
             })
         };
         let running = shader(Some("Alpha"), None);
-        assert!(shader(Some("Beta"), None).waits_for(&running));
-        assert!(shader(None, Some("prism:survival")).waits_for(&running));
-        assert!(running.downloads("bliss", Some("Beta")));
+        assert!(shader(Some("Alpha"), None).waits_for(&running));
+        assert!(!shader(Some("Beta"), None).waits_for(&running));
+        assert!(!running.downloads("bliss", Some("Beta")));
+        let to_game = shader(Some("Alpha"), Some("prism:survival"));
+        assert!(!to_game.waits_for(&running));
     }
 
     #[gpui::test]

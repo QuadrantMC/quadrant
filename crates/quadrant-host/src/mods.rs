@@ -16,9 +16,9 @@ use quadrant_core::{
 use crate::QuadrantHost;
 
 impl QuadrantHost {
-    /// Installs one of a project's files: a mod into `modpack`, a resource or
-    /// shader pack to `content_location`, or else to wherever `modpack` is
-    /// applied, or else into the Minecraft folder.
+    /// Installs one of a project's files into `modpack`, or a resource pack or
+    /// shader to `content_location` if there is one, and into the Minecraft
+    /// folder if there is neither.
     pub async fn install(
         &self,
         project: &ProjectRef,

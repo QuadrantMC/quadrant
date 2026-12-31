@@ -326,9 +326,7 @@ pub(crate) fn instances_running(instances_dir: Option<&Path>, pack: &PackDir) ->
     dirs
 }
 
-/// Every game folder the modpack is applied to, which is where its resource and
-/// shader packs go: they live beside `mods` and not in the modpack. The
-/// Minecraft folder stands in for a modpack that is applied nowhere.
+/// Every game folder the modpack is applied to, the Minecraft folder first.
 pub fn game_dirs_of(mc_folder: &Path, instances_dir: Option<&Path>, modpack: &str) -> Vec<GameDir> {
     let pack = PackDir::at(mc_folder, modpack);
     let mut dirs: Vec<_> = instances_running(instances_dir, &pack)
@@ -336,7 +334,7 @@ pub fn game_dirs_of(mc_folder: &Path, instances_dir: Option<&Path>, modpack: &st
         .map(|dir| GameDir::prism(dir))
         .collect();
     let minecraft = GameDir::minecraft(mc_folder);
-    if dirs.is_empty() || minecraft.runs(&pack) {
+    if minecraft.runs(&pack) {
         dirs.insert(0, minecraft);
     }
     dirs
@@ -862,7 +860,7 @@ mod tests {
         let alpha = GameDir::prism(&instances_dir.join("alpha"));
         let dirs_of = |modpack| game_dirs_of(&mc_folder, Some(&instances_dir), modpack);
 
-        assert_eq!(dirs_of("pack"), [minecraft.clone()]);
+        assert_eq!(dirs_of("pack"), []);
 
         apply(
             &mc_folder,
@@ -875,7 +873,7 @@ mod tests {
 
         crate::modpacks::apply_modpack(&mc_folder, "pack").unwrap();
         assert_eq!(dirs_of("pack"), [minecraft.clone(), alpha]);
-        assert_eq!(dirs_of("other"), [minecraft.clone()]);
+        assert_eq!(dirs_of("other"), []);
         assert_eq!(game_dirs_of(&mc_folder, None, "pack"), [minecraft]);
     }
 

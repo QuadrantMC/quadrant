@@ -9,7 +9,7 @@ use crate::{
     Result,
     error::ErrorCode,
     fs::is_single_path_component,
-    game_dir::ContentKind,
+    models::ContentKind,
     on_off::{find_file, off_name, switch_file},
 };
 

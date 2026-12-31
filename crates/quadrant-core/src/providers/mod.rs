@@ -80,11 +80,11 @@ pub struct Project {
 
 impl Project {
     /// The entry of a modpack's `mods` that installs this mod, from whichever
-    /// provider. Resource and shader packs aren't in modpacks.
+    /// provider. Data packs and modpacks aren't in one.
     pub fn installed_in<'a>(&self, mods: &'a [InstalledMod]) -> Option<&'a InstalledMod> {
         mods.iter()
-            .filter(|_| self.mod_type == ModType::Mod)
-            .find(|entry| entry.is_mod(&self.id, &self.source, &self.slug))
+            .filter(|_| self.mod_type.is_in_modpacks())
+            .find(|entry| entry.is_mod(&self.id, &self.source, &self.slug, self.mod_type))
     }
 
     /// Whether `other` is this project on the other provider. They share no id,
@@ -372,11 +372,22 @@ mod tests {
         let sodium = Project::from(&entry("AANobbMI", ModSource::Modrinth, "sodium"));
         assert_eq!(jei.installed_in(&mods), Some(&mods[0]));
         assert_eq!(sodium.installed_in(&mods), None);
-        let pack = Project {
-            mod_type: ModType::ResourcePack,
+        let look = InstalledMod {
+            mod_type: ModType::ResourcePack.into(),
+            ..entry("looks", ModSource::CurseForge, "jei")
+        };
+        let same_look = Project::from(&InstalledMod {
+            mod_type: ModType::ResourcePack.into(),
+            ..entry("L00ks", ModSource::Modrinth, "jei")
+        });
+        let mods = [mods, [look]].concat();
+        assert_eq!(same_look.installed_in(&mods), Some(&mods[1]));
+        assert_eq!(jei.installed_in(&mods), Some(&mods[0]));
+        let data_pack = Project {
+            mod_type: ModType::DataPack,
             ..jei
         };
-        assert_eq!(pack.installed_in(&mods), None);
+        assert_eq!(data_pack.installed_in(&mods), None);
     }
 
     #[test]

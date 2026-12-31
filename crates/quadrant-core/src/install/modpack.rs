@@ -9,9 +9,9 @@ use crate::{
     fs::hash_file,
     install::count_installed,
     missing_files,
-    models::{CloudLink, InstalledMod, InstalledModpack, ModSource, SyncInfo},
+    models::{CloudLink, FileInPack, InstalledMod, InstalledModpack, ModSource, SyncInfo},
     modpacks::enrich::enrich_unnamed_mods,
-    on_off::find_file,
+    on_off::entry_file,
     pack_dir::{PackDir, validate_modpack_name, validate_new_modpack_name},
     ports::{EventSink, SettingsStore},
     providers::Provider,
@@ -29,7 +29,7 @@ mod same_file;
 pub use import::{ImportedPack, PackImport, fetch_pack, free_pack_name, import_modpack};
 
 use folders::{FileSwap, NewPackFolder, StagingDir, move_files_in};
-use same_file::keep_one_per_file;
+use same_file::{files_of, keep_one_per_file};
 
 /// What installing a pack replaces.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -226,7 +226,7 @@ async fn install_files(
 
     let listed = mod_config.mods.len();
     let preferred = enabled_providers(&settings.entries()?).first().copied();
-    let expected_file_names = keep_one_per_file(&mut mod_config.mods, preferred)?;
+    keep_one_per_file(&mut mod_config.mods, preferred)?;
     let installed = if mod_config.mods.len() < listed {
         CloudInstall::Mended
     } else {
@@ -239,6 +239,8 @@ async fn install_files(
     let old_mod_config = pack.manifest()?;
 
     enrich_unnamed_mods(&mut mod_config).await;
+    // Only now every entry says what it is.
+    let expected_files = files_of(&mod_config.mods)?;
 
     let staging = modpack_folder.join(format!(
         ".quadrant-install-{}",
@@ -248,7 +250,7 @@ async fn install_files(
     let staging = StagingDir(staging);
     let downloaded = download_missing_files(
         &mut mod_config,
-        &expected_file_names,
+        &expected_files,
         &modpack_folder,
         &staging.0,
         old_mod_config.as_ref(),
@@ -275,7 +277,7 @@ async fn install_files(
         &modpack_folder,
         &old_mods,
         &mod_config.mods,
-        &expected_file_names,
+        &expected_files,
         is_own_copy,
     )?;
     if is_own_copy {
@@ -335,7 +337,7 @@ const DOWNLOAD_CONCURRENCY: usize = 6;
 /// file it downloaded from a provider came from.
 async fn download_missing_files(
     mod_config: &mut InstalledModpack,
-    file_names: &[String],
+    files: &[FileInPack],
     modpack_folder: &Path,
     staging: &Path,
     old_mod_config: Option<&InstalledModpack>,
@@ -344,7 +346,7 @@ async fn download_missing_files(
     let mods = &mut mod_config.mods;
     let total_mods = mods.len() as u64;
     let mut downloads = Vec::new();
-    for (index, (mod_, file_name)) in mods.iter_mut().zip(file_names).enumerate() {
+    for (index, (mod_, file)) in mods.iter_mut().zip(files).enumerate() {
         // A version may keep its filename while changing its download URL.
         // Reuse only a file recorded as the same download in the old manifest.
         let same_download = old_mod_config.is_some_and(|old| {
@@ -355,7 +357,7 @@ async fn download_missing_files(
             })
         });
         if same_download
-            && let Some(there) = find_file(modpack_folder, file_name)
+            && let Some(there) = entry_file(modpack_folder, mod_)
             && there.path.is_file()
         {
             let local_hash = tokio::task::spawn_blocking(move || hash_file(&there.path))
@@ -370,7 +372,8 @@ async fn download_missing_files(
             }
         }
 
-        let download = download_mod(mod_.clone(), staging.join(file_name));
+        std::fs::create_dir_all(file.folder_in(staging))?;
+        let download = download_mod(mod_.clone(), file.path_in(staging));
         downloads.push(async move { download.await.map(|hash| (index, hash)) });
     }
 
@@ -1611,5 +1614,111 @@ mod tests {
         std::fs::remove_dir(pack.path().join("new.jar")).unwrap();
         assert_eq!(jars_of(&mc_folder), before);
         assert_eq!(pack.rules().ids().count(), 1);
+    }
+
+    /// Every file of the pack "alpha" but the manifest, with what is in it.
+    fn files_with_contents(folder: &Path) -> Vec<(String, String)> {
+        let mut found = Vec::new();
+        for place in ["", "resourcepacks", "shaderpacks"] {
+            let Ok(entries) = std::fs::read_dir(folder.join(place)) else {
+                continue;
+            };
+            for path in entries.map(|entry| entry.unwrap().path()) {
+                if path.is_file() && !path.ends_with(crate::pack_dir::MANIFEST) {
+                    let name = path.strip_prefix(folder).unwrap().to_string_lossy();
+                    found.push((name.into_owned(), std::fs::read_to_string(&path).unwrap()));
+                }
+            }
+        }
+        found.sort();
+        found
+    }
+
+    /// The pack "alpha" as an older version left it, and what replaces it: a
+    /// resource pack that stays, one with a new version and a new shader.
+    fn pack_with_content(mc_folder: &Path, server: &MockServer) -> InstalledModpack {
+        for name in ["Look.zip", "New.zip", "Glow.zip", "a.jar"] {
+            server.mock(|when, then| {
+                when.method(GET).path(format!("/{name}"));
+                then.status(200).body(format!("new {name}"));
+            });
+        }
+        let at = |mod_type: ModType, id: &str, file: &str| InstalledMod {
+            mod_type: mod_type.into(),
+            ..online_mod(id, server.url(format!("/{file}")))
+        };
+        let look = at(ModType::ResourcePack, "look", "Look.zip");
+        seed_pack(
+            mc_folder,
+            vec![
+                look.clone(),
+                at(ModType::ResourcePack, "changes", "Old.zip"),
+                at(ModType::ShaderPack, "goes", "Goes.zip"),
+            ],
+            &[
+                ("Look.zip", "look"),
+                ("Old.zip", "old"),
+                ("shaderpacks/Goes.zip", "goes"),
+                ("shaderpacks/Mine.zip", "mine"),
+                ("resourcepacks/Mine.zip", "mine"),
+            ],
+        );
+        incoming(vec![
+            at(ModType::Mod, "a", "a.jar"),
+            look,
+            at(ModType::ResourcePack, "changes", "New.zip"),
+            at(ModType::ShaderPack, "glow", "Glow.zip"),
+        ])
+    }
+
+    fn owned(files: &[(&str, &str)]) -> Vec<(String, String)> {
+        let owned = |(name, text): &(&str, &str)| (name.to_string(), text.to_string());
+        files.iter().map(owned).collect()
+    }
+
+    #[tokio::test]
+    async fn resource_packs_and_shaders_are_installed_into_their_folders() {
+        let server = MockServer::start();
+        let (_dir, mc_folder) = setup_mc_folder();
+        let new = pack_with_content(&mc_folder, &server);
+        for _ in 0..2 {
+            let settings = MemorySettings::default();
+            install_modpack(
+                &mc_folder,
+                new.clone(),
+                &settings,
+                &CollectingEvents::default(),
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                files_with_contents(&modpack_path(&mc_folder, "alpha")),
+                owned(&[
+                    ("a.jar", "new a.jar"),
+                    ("resourcepacks/Look.zip", "look"),
+                    ("resourcepacks/Mine.zip", "mine"),
+                    ("resourcepacks/New.zip", "new New.zip"),
+                    ("shaderpacks/Glow.zip", "new Glow.zip"),
+                    ("shaderpacks/Mine.zip", "mine"),
+                ])
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn an_install_that_cant_place_a_shader_puts_everything_back() {
+        let server = MockServer::start();
+        let (_dir, mc_folder) = setup_mc_folder();
+        let new = pack_with_content(&mc_folder, &server);
+        let folder = modpack_path(&mc_folder, "alpha");
+        let before = files_with_contents(&folder);
+        std::fs::create_dir(folder.join("shaderpacks/Glow.zip")).unwrap();
+        let settings = MemorySettings::default();
+        install_modpack(&mc_folder, new, &settings, &CollectingEvents::default())
+            .await
+            .unwrap_err();
+        assert_eq!(files_with_contents(&folder), before);
+        assert_eq!(read_manifest(&mc_folder, "alpha").mods.len(), 3);
+        assert!(!has_staging_folder(&folder));
     }
 }

@@ -1,69 +1,97 @@
-//! The jars in a modpack's folder, on and off, and which of them its manifest
-//! names.
+//! The files in a modpack's folder, on and off, and which of them its manifest
+//! names. An unzipped resource pack or shader isn't one.
 
 use std::{
     collections::{HashMap, HashSet},
+    io::ErrorKind,
     path::{Path, PathBuf},
     sync::{LazyLock, Mutex, PoisonError},
     time::SystemTime,
 };
 
 use crate::{
-    download::download_file_name,
     fs::hash_file,
     jar::has_jar_extension,
-    models::{InstalledMod, ModSource, ModState},
+    models::{ContentKind, FileInPack, InstalledMod, ModSource, ModState, ModType},
     on_off::{entry_file, read_name},
     pack_dir::PackDir,
 };
 
-/// A jar in a pack's folder.
+/// A file that is in a pack's folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct PackJar {
+pub(crate) struct FileThere {
     /// What it is called while it is on. One that is off beside another of its
     /// name goes by the name it has on disk, since the other one is loaded.
-    pub name: String,
+    pub file: FileInPack,
     pub path: PathBuf,
     pub is_on: bool,
 }
 
-/// The jars in a pack's folder.
-pub(crate) fn pack_jars(folder: &Path) -> std::io::Result<Vec<PackJar>> {
-    let names: HashSet<String> = std::fs::read_dir(folder)?
+/// The jars, resource packs and shaders in a pack's folder.
+pub(crate) fn pack_files(pack_folder: &Path) -> std::io::Result<Vec<FileThere>> {
+    let mut files = files_of(pack_folder, ModType::Mod)?;
+    for kind in ContentKind::ALL {
+        match files_of(pack_folder, kind.mod_type()) {
+            Ok(more) => files.extend(more),
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(files)
+}
+
+fn files_of(pack_folder: &Path, mod_type: ModType) -> std::io::Result<Vec<FileThere>> {
+    let folder = match ContentKind::of(mod_type) {
+        Some(kind) => pack_folder.join(kind.folder()),
+        None => pack_folder.to_path_buf(),
+    };
+    let names: HashSet<String> = std::fs::read_dir(&folder)?
         .flatten()
         .filter(|entry| !entry.file_type().is_ok_and(|kind| kind.is_dir()))
         .map(|entry| entry.file_name().to_string_lossy().to_string())
-        .filter(|name| has_jar_extension(read_name(name).0))
+        .filter(|name| is_of_a_pack(mod_type, name))
         .collect();
-    Ok(names
-        .iter()
-        .map(|on_disk| {
-            let (name, is_on) = read_name(on_disk);
-            let is_second = !is_on && names.contains(name);
-            PackJar {
-                name: if is_second { on_disk } else { name }.to_string(),
-                path: folder.join(on_disk),
-                is_on,
-            }
+    let files = names.iter().filter_map(|on_disk| {
+        let (name, is_on) = read_name(on_disk);
+        let is_second = !is_on && names.contains(name);
+        Some(FileThere {
+            file: FileInPack::new(mod_type, if is_second { on_disk } else { name })?,
+            path: folder.join(on_disk),
+            is_on,
         })
-        .collect())
+    });
+    Ok(files.collect())
 }
 
-/// The `jars` none of `mods` put there: a pack's unknown mods, which a listing
-/// announces and identification looks up. An uploaded entry is named by its
-/// file's hash, so a jar rebuilt over an uploaded one is unknown again: the
-/// entry would install the old build.
-pub(crate) fn unlisted(mut jars: Vec<PackJar>, mods: &[InstalledMod]) -> Vec<PackJar> {
-    let listed: HashMap<String, &InstalledMod> = mods
+/// Whether a file of this name, on or off, is one where files of `mod_type`
+/// are in a pack: a jar at the top, a zip archive in the other folders.
+pub(crate) fn is_of_a_pack(mod_type: ModType, name: &str) -> bool {
+    let (name, _) = read_name(name);
+    match ContentKind::of(mod_type) {
+        Some(_) => !name.starts_with('.') && name.to_lowercase().ends_with(".zip"),
+        None => has_jar_extension(name),
+    }
+}
+
+/// The `files` of `pack_folder` that none of `mods` put there: a pack's unknown
+/// mods, which a listing announces and identification looks up. An uploaded
+/// entry is named by its file's hash, so a jar rebuilt over an uploaded one is
+/// unknown again: the entry would install the old build.
+pub(crate) fn unlisted(
+    pack_folder: &Path,
+    mut files: Vec<FileThere>,
+    mods: &[InstalledMod],
+) -> Vec<FileThere> {
+    let listed: HashMap<PathBuf, &InstalledMod> = mods
         .iter()
-        .filter_map(|mod_| Some((download_file_name(&mod_.download_url)?, mod_)))
+        .filter_map(|entry| Some((entry_file(pack_folder, entry)?.path, entry)))
         .collect();
-    jars.retain(|jar| {
+    files.retain(|there| {
         listed
-            .get(&jar.name)
-            .is_none_or(|entry| is_changed_upload(entry, &jar.path))
+            .get(&there.path)
+            .is_none_or(|entry| is_changed_upload(entry, &there.path))
     });
-    jars
+    files
 }
 
 /// How those of `mods` are here that aren't as usual.
@@ -113,7 +141,7 @@ fn cached_sha512(file: &Path) -> std::io::Result<String> {
 mod tests {
     use super::*;
     use crate::{
-        models::UnlistedJar,
+        models::UnlistedFile,
         modpacks::get_modpack,
         test_support::{hashed, online_mod, seed_pack, setup_mc_folder},
     };
@@ -141,8 +169,9 @@ mod tests {
         std::fs::write(folder.join("notes.txt.disabled"), "notes").unwrap();
         let listed = get_modpack(&mc_folder, "alpha").await.unwrap().unwrap();
         assert!(listed.unknown_mods);
-        let named = |name: &str| UnlistedJar {
+        let named = |name: &str| UnlistedFile {
             name: name.into(),
+            mod_type: ModType::Mod,
             is_off: true,
         };
         assert_eq!(
@@ -165,8 +194,9 @@ mod tests {
         };
         for (contents, unknown) in [("uploaded", 0), ("rebuilt", 1)] {
             std::fs::write(dir.path().join("up.jar.disabled"), contents).unwrap();
-            let jars = pack_jars(dir.path()).unwrap();
-            assert_eq!(unlisted(jars, &[entry.clone()]).len(), unknown);
+            let files = pack_files(dir.path()).unwrap();
+            let entry = std::slice::from_ref(&entry);
+            assert_eq!(unlisted(dir.path(), files, entry).len(), unknown);
         }
     }
 }

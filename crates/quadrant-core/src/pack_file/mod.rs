@@ -15,11 +15,13 @@ pub(crate) use modrinth::{ModrinthFile, download as allowed_link};
 use crate::{
     Result,
     archive::Archive,
-    download::download_file_name,
     error::ErrorCode,
     identify::{CURSEFORGE_MANIFEST, FileKind, MODRINTH_INDEX, QUADRANT_MANIFESTS, identify},
-    jar::has_jar_extension,
-    models::{InstalledMod, InstalledModpack, ModLoader, ModSource, stated_version},
+    models::{
+        FileInPack, InstalledMod, InstalledModpack, ModLoader, ModSource, ModType, stated_version,
+    },
+    modpacks::jars::is_of_a_pack,
+    on_off::{file_of, read_name},
 };
 
 /// What a modpack's file says of itself.
@@ -36,8 +38,8 @@ pub struct PackFile {
     pub loader_version: Option<String>,
     /// How much memory it asks for, in MB.
     pub memory: Option<u64>,
-    /// How many mods come in the file itself without a website that they are
-    /// from. Say so before the pack is installed.
+    /// How many mods, resource packs and shaders come in the file itself without
+    /// a website that they are from. Say so before the pack is installed.
     pub unlisted: usize,
     pub(crate) files: PackFiles,
     /// The folders in the archive whose files go to the game as they are. A
@@ -92,24 +94,29 @@ impl PackFile {
     fn count_unlisted(&self, archive: &mut Archive) -> Result<usize> {
         let mut count = 0;
         for entry in archive.entries().to_vec() {
-            let is_mod = match &self.files {
-                PackFiles::Quadrant(_) => !entry.path.contains('/'),
-                _ => {
-                    let mut folders = self.overrides.iter();
-                    folders.any(|folder| entry.path.starts_with(&format!("{folder}mods/")))
-                }
+            let file = match &self.files {
+                PackFiles::Quadrant(_) => FileInPack::read(&entry.path),
+                _ => self
+                    .overrides
+                    .iter()
+                    .filter_map(|folder| entry.path.strip_prefix(folder.as_str()))
+                    .find_map(|path| match path.strip_prefix("mods/") {
+                        Some(path) => FileInPack::new(ModType::Mod, path.rsplit('/').next()?),
+                        None => FileInPack::read(path).filter(|file| file.kind.is_some()),
+                    }),
             };
-            if !is_mod || !has_jar_extension(&entry.path) {
+            let is_one = |file: &FileInPack| {
+                read_name(&file.name).1 && is_of_a_pack(file.mod_type(), &file.name)
+            };
+            let Some(file) = file.filter(is_one) else {
                 continue;
-            }
+            };
             let mut listed = match &self.files {
                 PackFiles::Quadrant(mods) => mods.as_slice(),
                 _ => &[],
             }
             .iter()
-            .filter(|listed| {
-                download_file_name(&listed.download_url).as_deref() == Some(&*entry.path)
-            })
+            .filter(|listed| file_of(listed).as_ref() == Some(&file))
             .peekable();
             if listed.peek().is_some() {
                 let sha512 = archive.sha512(&entry)?;

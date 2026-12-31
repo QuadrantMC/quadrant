@@ -2,7 +2,6 @@
 
 use crate::{
     Result,
-    download::download_file_name,
     error::ErrorCode,
     fs::hash_file,
     game_dir::GameDir,
@@ -11,7 +10,7 @@ use crate::{
         enrich::enrich_installed_mod,
         items::{PackItem, delete_mods},
     },
-    on_off::entry_file,
+    on_off::{entry_file, file_of},
     pack_dir::{PackDir, PacksLock, lock_packs, validate_modpack_name, validate_new_modpack_name},
     prism,
     recently_deleted::{DeletedItem, DeletedKind, Deletion, ModpackPlaces, RecentlyDeleted},
@@ -214,7 +213,7 @@ pub async fn register_mod(mc_folder: &Path, modpack: &str, mut mod_: InstalledMo
 
     // The file already in the pack is what this entry installs. A hash sent
     // along (from identifying a renamed file) only stands in when it is absent.
-    let file_name = download_file_name(&mod_.download_url);
+    let file = file_of(&mod_);
     let installed_file = entry_file(&pack.path(), &mod_)
         .map(|file| file.path)
         .filter(|path| path.is_file());
@@ -246,7 +245,7 @@ pub async fn register_mod(mc_folder: &Path, modpack: &str, mut mod_: InstalledMo
             manifest.mods.retain(|existing| {
                 existing.source != ModSource::Quadrant
                     || existing.id == sha512
-                    || download_file_name(&existing.download_url) != file_name
+                    || file_of(existing) != file
             });
         }
         manifest.mods.push(mod_);

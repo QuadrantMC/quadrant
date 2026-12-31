@@ -398,11 +398,6 @@ mod tests {
         let pushes = fixture.accept_pushes();
         let host = &fixture.host;
 
-        // Beside the mods rather than in the manifest, so nothing to push.
-        fixture
-            .install_file("faithful", ModType::ResourcePack)
-            .await;
-
         host.set_config_value("autoQuadrantSync", json!(false))
             .unwrap();
         fixture.install_file("quiet", ModType::Mod).await;
@@ -413,6 +408,18 @@ mod tests {
         fixture.install_file("local", ModType::Mod).await;
 
         assert_eq!(pushes.count(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_new_resource_pack_is_pushed_like_a_mod() {
+        let fixture = Fixture::new();
+        let pushes = fixture.accept_pushes();
+        let kept = pushes.count();
+        fixture
+            .install_file("faithful", ModType::ResourcePack)
+            .await;
+        assert_eq!(pushes.count(), kept + 1);
+        assert!(pushes.last_mods().contains(&"faithful".to_string()));
     }
 
     /// The API stores a push for a modpack it no longer has as a new one, so a

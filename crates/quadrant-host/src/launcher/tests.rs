@@ -658,15 +658,8 @@ async fn a_modpack_finds_its_instance_and_keeps_it() {
     assert_eq!(instance.loader, Some(newest(ModLoader::Fabric)));
     assert_eq!(launcher.for_modpack(PACK).unwrap().id(), instance.id());
 
-    // Its packs go where the modpack runs, and not into the Minecraft folder.
-    let content = folders.content();
-    let target = content
-        .install_target(ModType::ShaderPack, Some(PACK), None)
-        .unwrap();
     let game_folder = launcher.game_folder(instance.id()).unwrap();
-    let quadrant_core::install::InstallTarget::GameDirs { dirs, .. } = target else {
-        panic!("a shader pack doesn't go into a modpack");
-    };
+    let dirs = folders.content().games_for(PACK).unwrap();
     let dirs: Vec<_> = dirs.iter().map(|dir| dir.root().to_path_buf()).collect();
     assert_eq!(dirs, std::slice::from_ref(&game_folder));
     let locations = host.get_installed_content(true).unwrap();

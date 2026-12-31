@@ -1,5 +1,5 @@
-//! The jars in a modpack that no entry of its manifest installs: whose they
-//! are, and what would stop their upload.
+//! The jars, resource packs and shaders in a modpack that no entry of its
+//! manifest installs: whose they are, and what would stop their upload.
 
 use crate::{
     Result,
@@ -7,17 +7,17 @@ use crate::{
     error::ErrorCode,
     fs::is_portable_file_name,
     jar::has_jar_extension,
-    models::{InstalledMod, ModSource, modpack_path},
+    models::{FileInPack, InstalledMod, ModSource, modpack_path},
     modpacks::{
         get_modpack,
-        jars::{PackJar, pack_jars, unlisted},
+        jars::{FileThere, pack_files, unlisted},
     },
-    providers::{IdentifiedMod, UnknownJar, identify_jars},
+    providers::{IdentifiedJars, IdentifiedMod, UnknownJar, identify_jars},
 };
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-/// Reads and hashes the pack's unknown jars once, on a blocking thread, for
+/// Reads and hashes the pack's unknown files once, on a blocking thread, for
 /// every provider to look up.
 pub(crate) async fn unknown_jars(mc_folder: &Path, modpack: &str) -> Result<Vec<UnknownJar>> {
     let listed = get_modpack(mc_folder, modpack)
@@ -26,8 +26,9 @@ pub(crate) async fn unknown_jars(mc_folder: &Path, modpack: &str) -> Result<Vec<
     let modpack_folder = modpack_path(mc_folder, modpack);
     tokio::task::spawn_blocking(move || {
         let mut jars = Vec::new();
-        for PackJar { name, path, is_on } in unlisted(pack_jars(&modpack_folder)?, &listed.mods) {
-            match UnknownJar::read(&path, name) {
+        let files = pack_files(&modpack_folder)?;
+        for FileThere { file, path, is_on } in unlisted(&modpack_folder, files, &listed.mods) {
+            match UnknownJar::read(&path, file.to_string()) {
                 Ok(jar) => jars.push(UnknownJar { is_on, ..jar }),
                 Err(error) => log::warn!("Skipping unreadable file {}: {error}", path.display()),
             }
@@ -35,6 +36,18 @@ pub(crate) async fn unknown_jars(mc_folder: &Path, modpack: &str) -> Result<Vec<
         Ok(jars)
     })
     .await?
+}
+
+/// Looks the files up. One in the folder of resource packs or shaders is one of
+/// those, whatever else its project has.
+async fn identify(jars: &[UnknownJar], curseforge: bool, modrinth: bool) -> IdentifiedJars {
+    let mut found = identify_jars(jars, curseforge, modrinth).await;
+    for found in &mut found.mods {
+        if let Some(kind) = FileInPack::read(&found.file_name).and_then(|file| file.kind) {
+            found.installed_mod.mod_type = kind.mod_type().into();
+        }
+    }
+    found
 }
 
 /// Attempts to identify local mod files in a modpack using enabled providers.
@@ -48,7 +61,7 @@ pub async fn identify_modpack(
         "Identifying mods in modpack \"{modpack}\" (curseforge={curseforge_enabled}, modrinth={modrinth_enabled})"
     );
     let jars = unknown_jars(mc_folder, &modpack).await?;
-    let found = identify_jars(&jars, curseforge_enabled, modrinth_enabled).await;
+    let found = identify(&jars, curseforge_enabled, modrinth_enabled).await;
     if let Some(error) = found.modrinth_error {
         return Err(error);
     }
@@ -56,7 +69,7 @@ pub async fn identify_modpack(
     Ok(found.mods)
 }
 
-/// A pack's unknown jars, and whether the providers could be asked about them.
+/// A pack's unknown files, and whether the providers could be asked about them.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UnknownModFiles {
     pub files: Vec<UnknownModFile>,
@@ -65,11 +78,12 @@ pub struct UnknownModFiles {
     pub provider_check_failed: bool,
 }
 
-/// A jar in a pack that no manifest entry installs: one nothing names, or a new
-/// build saved over an uploaded file.
+/// A jar, resource pack or shader in a pack that no manifest entry installs: one
+/// nothing names, or a new build saved over an uploaded file.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UnknownModFile {
-    /// What it is called while it is on.
+    /// What it is called while it is on, with its folder if it isn't a mod: a
+    /// [`FileInPack`] as text.
     pub file_name: String,
     /// Whether it is turned off, so that the game doesn't load it.
     #[serde(default)]
@@ -92,7 +106,7 @@ pub struct UnknownModFile {
 pub enum UploadBlocker {
     /// The name breaks the file rules every client must be able to install.
     BadName,
-    /// The file is not a jar: not a complete zip archive, or one with no
+    /// The file is not a jar: a resource pack, a shader, not a complete zip archive, or one with no
     /// manifest, mod loader metadata or class in it.
     NotAJar,
     /// The pack already installs this exact file under another file name.
@@ -112,7 +126,7 @@ pub async fn list_unknown_mods(
         .await?
         .map(|listed| listed.mods)
         .unwrap_or_default();
-    let found = identify_jars(&jars, curseforge_enabled, modrinth_enabled).await;
+    let found = identify(&jars, curseforge_enabled, modrinth_enabled).await;
     if let Some(error) = &found.modrinth_error {
         log::warn!("Modrinth could not identify the unknown mods: {error:#}");
     }
@@ -156,7 +170,9 @@ pub(crate) fn is_uploadable_name(file_name: &str) -> bool {
 }
 
 pub(crate) fn upload_blocker(file_name: &str, is_jar: bool) -> Option<UploadBlocker> {
-    if !is_uploadable_name(file_name) {
+    if FileInPack::read(file_name).is_some_and(|file| file.kind.is_some()) {
+        Some(UploadBlocker::NotAJar)
+    } else if !is_uploadable_name(file_name) {
         Some(UploadBlocker::BadName)
     } else if !is_jar {
         Some(UploadBlocker::NotAJar)

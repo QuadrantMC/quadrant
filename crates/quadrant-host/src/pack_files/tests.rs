@@ -127,7 +127,7 @@ async fn a_failed_import_leaves_no_instance() {
 }
 
 #[tokio::test]
-async fn resource_packs_go_to_the_games_of_the_modpack_and_other_files_nowhere() {
+async fn resource_packs_go_into_the_modpack_and_other_files_nowhere() {
     let folders = Folders::new();
     let host = folders.host_with(&[]);
     let files = [("pack.mcmeta", "{}"), ("assets/minecraft/a.png", "")];
@@ -143,7 +143,15 @@ async fn resource_packs_go_to_the_games_of_the_modpack_and_other_files_nowhere()
     let kinds: Vec<_> = found.iter().map(|file| file.kind).collect();
     assert_eq!(kinds, [FileKind::ResourcePack, FileKind::Unknown]);
     let added = host.add_files(found, Some(PACK), None).await.unwrap();
-    assert_eq!(added[0].result.as_ref().unwrap().file_name, "Look.zip");
+    assert_eq!(
+        added[0].result.as_ref().unwrap().file_name,
+        "resourcepacks/Look.zip"
+    );
     assert!(added[1].result.is_err());
-    assert!(folders.mc_folder.join("resourcepacks/Look.zip").is_file());
+    assert!(
+        folders
+            .mc_folder
+            .join("modpacks/pack/resourcepacks/Look.zip")
+            .is_file()
+    );
 }

@@ -16,10 +16,10 @@ use quadrant_core::{
         switch_content_files, update_content_file,
     },
     error::ErrorCode,
-    game_dir::{ContentKind, GameDir},
+    game_dir::GameDir,
     install::InstallTarget,
     loose::{LooseFile, LooseFiles},
-    models::{InstalledModpack, ModLoader, ModSource, ModType, stated_version},
+    models::{ContentKind, InstalledModpack, ModLoader, ModSource, ModType, stated_version},
     pack_dir::PackDir,
     prism,
     recently_deleted::{DeletedFrom, DeletedItem},
@@ -127,27 +127,14 @@ impl InstalledContent {
             .collect()
     }
 
-    /// Quadrant's own instances that a modpack is applied to are among `dirs`
-    /// afterwards. The Minecraft folder is there when nothing runs the modpack,
-    /// so it goes if one of them does.
+    /// The folders of Quadrant's own instances that a modpack is applied to.
     #[cfg(feature = "launcher")]
-    fn add_instances_running(&self, modpack: &str, dirs: &mut Vec<GameDir>) -> Result<()> {
-        let mc_folder = self.config.minecraft_folder()?;
+    fn instances_running(&self, modpack: &str) -> Result<Vec<GameDir>> {
         let Some(instances) = self.launcher.shown_instances() else {
-            return Ok(());
+            return Ok(Vec::new());
         };
-        let running = instances.running_pack(&mc_folder, modpack)?;
-        if running.is_empty() {
-            return Ok(());
-        }
-        let minecraft = GameDir::minecraft(&mc_folder);
-        if minecraft.applied_pack(&mc_folder).as_deref() != Some(modpack) {
-            dirs.retain(|dir| *dir != minecraft);
-        }
-        for id in running {
-            dirs.push(instances.game_dir(&id)?);
-        }
-        Ok(())
+        let running = instances.running_pack(&self.config.minecraft_folder()?, modpack)?;
+        running.iter().map(|id| instances.game_dir(id)).collect()
     }
 
     fn prism_locations(&self, describe: DescribeLocation) -> Result<Vec<ContentLocation>> {
@@ -172,7 +159,7 @@ impl InstalledContent {
     }
 
     /// The game directory a content location id points at.
-    fn game_dir(&self, location_id: &str) -> Result<GameDir> {
+    pub(crate) fn game_dir(&self, location_id: &str) -> Result<GameDir> {
         match parse_location_id(location_id).ok_or(ErrorCode::InvalidRequest)? {
             LocationRef::Minecraft => Ok(GameDir::minecraft(&self.config.minecraft_folder()?)),
             LocationRef::Prism(instance_id) => self.prism.game_dir(instance_id),
@@ -257,9 +244,9 @@ impl InstalledContent {
         }
     }
 
-    /// Where an install of `mod_type` goes: a mod into the modpack, a pack to
-    /// the content location the caller names, or else to every game folder the
-    /// modpack is applied to.
+    /// Where an install of `mod_type` goes: into the modpack or, a resource pack
+    /// or shader, to the content location that the caller names. Without either
+    /// one of those goes into the Minecraft folder.
     pub(crate) fn install_target(
         &self,
         mod_type: ModType,
@@ -267,25 +254,37 @@ impl InstalledContent {
         content_location: Option<&str>,
     ) -> Result<InstallTarget> {
         let mc_folder = self.config.minecraft_folder()?;
-        if mod_type == ModType::Mod {
-            let modpack = modpack.ok_or(ErrorCode::ModpackRequired)?;
-            return Ok(InstallTarget::Pack(PackDir::open(&mc_folder, modpack)?));
-        }
         // A modpack is imported, and a data pack goes into a world.
-        let kind = ContentKind::of(mod_type).ok_or(ErrorCode::UnsupportedDownload)?;
-        let dirs = match (content_location, modpack) {
-            (Some(location_id), _) => vec![self.game_dir(location_id)?],
-            (None, Some(modpack)) => {
-                let instances_dir = self.prism.instances_dir()?;
-                #[cfg_attr(not(feature = "launcher"), expect(unused_mut))]
-                let mut dirs = prism::game_dirs_of(&mc_folder, instances_dir.as_deref(), modpack);
-                #[cfg(feature = "launcher")]
-                self.add_instances_running(modpack, &mut dirs)?;
-                dirs
+        if !mod_type.is_in_modpacks() {
+            return Err(ErrorCode::UnsupportedDownload.into());
+        }
+        let kind = ContentKind::of(mod_type);
+        match (kind, content_location, modpack) {
+            (None, _, None) => Err(ErrorCode::ModpackRequired.into()),
+            (None, _, Some(modpack)) | (Some(_), None, Some(modpack)) => Ok(InstallTarget::Pack {
+                pack: PackDir::open(&mc_folder, modpack)?,
+                mod_type,
+            }),
+            (Some(kind), location, _) => {
+                let location = location.unwrap_or(MINECRAFT_LOCATION_ID);
+                let dirs = vec![self.game_dir(location)?];
+                Ok(InstallTarget::GameDirs { kind, dirs })
             }
-            (None, None) => vec![GameDir::minecraft(&mc_folder)],
-        };
-        Ok(InstallTarget::GameDirs { kind, dirs })
+        }
+    }
+
+    /// The game folders that the modpack is applied to, or the Minecraft folder
+    /// if it is to none.
+    pub(crate) fn games_for(&self, modpack: &str) -> Result<Vec<GameDir>> {
+        let mc_folder = self.config.minecraft_folder()?;
+        let instances_dir = self.prism.instances_dir()?;
+        let mut dirs = prism::game_dirs_of(&mc_folder, instances_dir.as_deref(), modpack);
+        #[cfg(feature = "launcher")]
+        dirs.extend(self.instances_running(modpack)?);
+        if dirs.is_empty() {
+            dirs.push(GameDir::minecraft(&mc_folder));
+        }
+        Ok(dirs)
     }
 }
 
@@ -586,14 +585,10 @@ mod tests {
                 .unwrap(),
             into(ContentKind::ShaderPack, minecraft.clone())
         );
-        // No location falls back to following the modpack, which is applied
-        // nowhere here.
-        for modpack in [Some("pack"), None] {
-            assert_eq!(
-                resource_pack(modpack, None).unwrap(),
-                into(ContentKind::ResourcePack, minecraft.clone())
-            );
-        }
+        assert_eq!(
+            resource_pack(None, None).unwrap(),
+            into(ContentKind::ResourcePack, minecraft.clone())
+        );
 
         for (location_id, expected) in [
             ("nowhere", "errorInvalidRequest"),
@@ -611,18 +606,22 @@ mod tests {
     }
 
     #[test]
-    fn a_mod_goes_into_a_modpack_and_other_types_nowhere() {
+    fn what_a_modpack_has_goes_into_it_and_other_types_nowhere() {
         let folders = Folders::new();
         let content = folders.content();
         fs::create_dir_all(folders.mc_folder.join("modpacks/pack")).unwrap();
         fs::create_dir_all(folders.mc_folder.join("outside")).unwrap();
 
-        assert_eq!(
-            content
-                .install_target(ModType::Mod, Some("pack"), None)
-                .unwrap(),
-            InstallTarget::Pack(PackDir::open(&folders.mc_folder, "pack").unwrap())
-        );
+        for mod_type in [ModType::Mod, ModType::ResourcePack, ModType::ShaderPack] {
+            let target = content.install_target(mod_type, Some("pack"), None);
+            assert_eq!(
+                target.unwrap(),
+                InstallTarget::Pack {
+                    pack: PackDir::open(&folders.mc_folder, "pack").unwrap(),
+                    mod_type,
+                }
+            );
+        }
         for (mod_type, modpack, expected) in [
             (ModType::Mod, None, "modpackRequired"),
             (ModType::Mod, Some("ghost"), "errorModpackMissing"),
@@ -637,7 +636,7 @@ mod tests {
 
     #[cfg(not(target_os = "windows"))]
     #[tokio::test]
-    async fn resource_packs_follow_a_modpack_into_its_prism_instances() {
+    async fn the_games_of_a_modpack_are_where_it_is_applied() {
         let folders = Folders::new();
         let (prism, content) = (folders.prism(), folders.content());
         let instance = folders.write_instance("alpha", "Alpha");
@@ -650,19 +649,11 @@ mod tests {
         let instances = prism.instances().unwrap();
         assert_eq!(instances.len(), 1);
         assert_eq!(instances[0].applied_modpack.as_deref(), Some("pack"));
-        let target = || {
-            content
-                .install_target(ModType::ResourcePack, Some("pack"), None)
-                .unwrap()
-        };
-        assert_eq!(
-            target(),
-            into(ContentKind::ResourcePack, GameDir::prism(&instance))
-        );
+        let games = || content.games_for("pack").unwrap();
+        assert_eq!(games(), [GameDir::prism(&instance)]);
 
         folders.use_prism(false);
-        let minecraft = GameDir::minecraft(&folders.mc_folder);
-        assert_eq!(target(), into(ContentKind::ResourcePack, minecraft));
+        assert_eq!(games(), [GameDir::minecraft(&folders.mc_folder)]);
 
         folders.use_prism(true);
         prism.detach("alpha").unwrap();

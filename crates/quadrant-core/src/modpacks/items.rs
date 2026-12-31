@@ -1,5 +1,5 @@
-//! Changing several mods of a pack at once: turning them on and off, deleting
-//! them, and deciding which updates they get.
+//! Changing several mods, resource packs and shaders of a pack at once: turning
+//! them on and off, deleting them, and deciding which updates they get.
 
 use std::{io::ErrorKind, path::PathBuf};
 
@@ -7,24 +7,22 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Result,
-    download::{download_file_name, safe_download_file_name},
+    download::safe_download_file_name,
     error::ErrorCode,
-    fs::is_single_path_component,
-    jar::has_jar_extension,
-    models::{InstalledMod, InstalledModpack, ModSource, PrereleaseChoice},
-    modpacks::jars::{pack_jars, unlisted},
-    on_off::{entry_file, find_file, read_name, switch_file},
+    models::{FileInPack, InstalledMod, InstalledModpack, ModSource, PrereleaseChoice},
+    modpacks::jars::{is_of_a_pack, pack_files, unlisted},
+    on_off::{entry_file, file_of, read_name, switch_file},
     pack_dir::PackDir,
 };
 
-/// One of the mods in a pack's folder.
+/// One of the mods, resource packs or shaders in a pack's folder.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PackItem {
     /// The mod the manifest lists with this id from this provider.
     Mod { source: ModSource, id: String },
-    /// The jar of this name, as [`UnknownModFile`](crate::unknown_mods::UnknownModFile)
-    /// gives it, which the manifest doesn't list.
+    /// The file of this name, as [`UnlistedFile`](crate::models::UnlistedFile)
+    /// gives it, which the manifest doesn't list. It is a [`FileInPack`] as text.
     File(String),
 }
 
@@ -54,34 +52,34 @@ pub fn switch_mods(pack: &PackDir, items: &[PackItem], on: bool) -> Result<usize
     let _lock = pack.lock()?;
     let manifest = pack.manifest_or_empty()?;
     let folder = pack.path();
-    let mut names = Vec::new();
+    let mut files: Vec<(PathBuf, String)> = Vec::new();
     for item in items {
-        let name = match item {
+        let file = match item {
             PackItem::Mod { .. } => {
-                let entry = listed(&manifest, item)?;
-                download_file_name(&entry.download_url)
-                    .filter(|name| find_file(&folder, name).is_some())
-                    .ok_or(ErrorCode::ModFileMissing)?
+                let there = entry_file(&folder, listed(&manifest, item)?);
+                there.ok_or(ErrorCode::ModFileMissing)?.path
             }
-            PackItem::File(name) => {
-                unlisted_jar(pack, &manifest, name)?;
-                name.clone()
-            }
+            PackItem::File(name) => unlisted_file(pack, &manifest, name)?,
         };
-        if !names.contains(&name) {
-            names.push(name);
+        let name = file.file_name().unwrap_or_default().to_string_lossy();
+        let file = (
+            file.parent().unwrap_or(&folder).to_path_buf(),
+            name.into_owned(),
+        );
+        if !files.contains(&file) {
+            files.push(file);
         }
     }
 
-    log::info!("Turning {names:?} of \"{}\" on: {on}", pack.name());
-    let mut switched: Vec<&str> = Vec::new();
-    for name in &names {
-        match switch_file(&folder, name, on) {
-            Ok(true) => switched.push(name),
+    log::info!("Turning {files:?} of \"{}\" on: {on}", pack.name());
+    let mut switched: Vec<&(PathBuf, String)> = Vec::new();
+    for file in &files {
+        match switch_file(&file.0, &file.1, on) {
+            Ok(true) => switched.push(file),
             Ok(false) => {}
             Err(error) => {
-                for name in switched {
-                    if let Err(error) = switch_file(&folder, read_name(name).0, !on) {
+                for (folder, name) in switched {
+                    if let Err(error) = switch_file(folder, read_name(name).0, !on) {
                         log::warn!("Couldn't turn {name} back: {error}");
                     }
                 }
@@ -106,7 +104,7 @@ pub fn delete_mods(pack: &PackDir, items: &[PackItem]) -> Result<()> {
     for item in items {
         match item {
             PackItem::Mod { .. } => drop(listed(&manifest, item)?),
-            PackItem::File(name) => files.push(unlisted_jar(pack, &manifest, name)?),
+            PackItem::File(name) => files.push(unlisted_file(pack, &manifest, name)?),
         }
     }
 
@@ -161,15 +159,18 @@ fn listed<'a>(manifest: &'a InstalledModpack, item: &PackItem) -> Result<&'a Ins
         .ok_or(ErrorCode::ModMissing)?)
 }
 
-/// Where the jar called `name` is. A jar that the manifest lists by now isn't
+/// Where the file called `name` is. One that the manifest lists by now isn't
 /// meant: whoever asked saw it without its entry.
-fn unlisted_jar(pack: &PackDir, manifest: &InstalledModpack, name: &str) -> Result<PathBuf> {
-    if !is_single_path_component(name) || !has_jar_extension(read_name(name).0) {
-        return Err(ErrorCode::InvalidRequest.into());
-    }
-    let jars = unlisted(pack_jars(&pack.path())?, &manifest.mods);
-    let jar = jars.into_iter().find(|jar| jar.name == name);
-    Ok(jar.ok_or(ErrorCode::ModMissing)?.path)
+fn unlisted_file(pack: &PackDir, manifest: &InstalledModpack, name: &str) -> Result<PathBuf> {
+    let file = named_file(name).ok_or(ErrorCode::InvalidRequest)?;
+    let folder = pack.path();
+    let files = unlisted(&folder, pack_files(&folder)?, &manifest.mods);
+    let there = files.into_iter().find(|there| there.file == file);
+    Ok(there.ok_or(ErrorCode::ModMissing)?.path)
+}
+
+fn named_file(name: &str) -> Option<FileInPack> {
+    FileInPack::read(name).filter(|file| is_of_a_pack(file.mod_type(), &file.name))
 }
 
 /// An entry whose download URL fails the current policy, from an old or edited
@@ -190,7 +191,7 @@ fn delete_file_of(pack: &PackDir, entry: &InstalledMod) -> std::io::Result<()> {
 }
 
 /// The items that `id` names in a pack that lists `mods`: the entries with that
-/// project id or Modrinth slug, or else the jar with that name which the pack
+/// project id or Modrinth slug, or else the file with that name which the pack
 /// doesn't list. None when it can be neither.
 pub fn items_named(mods: &[InstalledMod], id: &str) -> Vec<PackItem> {
     let wanted = InstalledMod::minimal(id.to_string(), ModSource::Modrinth, String::new());
@@ -199,23 +200,25 @@ pub fn items_named(mods: &[InstalledMod], id: &str) -> Vec<PackItem> {
         .filter(|entry| entry.is_same_mod(&wanted))
         .map(PackItem::of)
         .collect();
-    if named.is_empty() && has_jar_extension(read_name(id).0) {
+    if named.is_empty() && named_file(id).is_some() {
         return vec![PackItem::File(id.to_string())];
     }
     named
 }
 
-/// The one of `mods` whose jar is called `file`, if they list it.
+/// The one of `mods` whose file is `file`, a [`FileInPack`] as text, if they list
+/// it.
 pub fn entry_of_file<'a>(mods: &'a [InstalledMod], file: &str) -> Option<&'a InstalledMod> {
-    let file = read_name(file).0;
+    let file = FileInPack::read(read_name(file).0)?;
     let mut mods = mods.iter();
-    mods.find(|entry| download_file_name(&entry.download_url).as_deref() == Some(file))
+    mods.find(|entry| file_of(entry).as_ref() == Some(&file))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{online_mod, read_manifest, seed_pack, setup_mc_folder};
+    use crate::models::ModType;
+    use crate::test_support::{content, online_mod, read_manifest, seed_pack, setup_mc_folder};
     use std::path::Path;
 
     fn entry(id: &str) -> InstalledMod {
@@ -266,6 +269,72 @@ mod tests {
         assert_eq!(entry_of_file(&mods, "b.jar"), Some(&mods[1]));
         assert_eq!(entry_of_file(&mods, "b.jar.disabled"), Some(&mods[1]));
         assert_eq!(entry_of_file(&mods, "mine.jar"), None);
+    }
+
+    #[test]
+    fn resource_packs_and_shaders_are_switched_and_deleted_in_their_folders() {
+        let (_dir, mc_folder) = setup_mc_folder();
+        let look = content(ModType::ResourcePack, "Look.zip");
+        let glow = content(ModType::ShaderPack, "Glow.zip");
+        let gone = content(ModType::ShaderPack, "gone.zip");
+        seed_pack(
+            &mc_folder,
+            vec![entry("a"), look.clone(), glow.clone(), gone.clone()],
+            &[
+                ("a.jar", "a"),
+                ("resourcepacks/Look.zip", "look"),
+                // Where an older version put it.
+                ("Glow.zip", "glow"),
+                ("resourcepacks/mine.zip", "mine"),
+                ("shaderpacks/mine.zip", "another"),
+                ("shaderpacks/Glow.txt", "its settings"),
+                ("resourcepacks/Unzipped/pack.mcmeta", "{}"),
+                ("mine.zip", "no mod"),
+            ],
+        );
+        let pack = alpha(&mc_folder);
+        let is_there = |file: &str| pack.path().join(file).exists();
+        let mine = |name: &str| PackItem::File(name.into());
+        let items = [
+            PackItem::of(&look),
+            PackItem::of(&glow),
+            mine("resourcepacks/mine.zip"),
+        ];
+
+        assert_eq!(switch_mods(&pack, &items, false).unwrap(), 3);
+        for file in [
+            "resourcepacks/Look.zip",
+            "Glow.zip",
+            "resourcepacks/mine.zip",
+        ] {
+            assert!(is_there(&format!("{file}.disabled")) && !is_there(file));
+        }
+        assert!(is_there("shaderpacks/mine.zip"));
+        assert_eq!(switch_mods(&pack, &items, true).unwrap(), 3);
+
+        for name in ["mine.zip", "resourcepacks/Unzipped", "shaderpacks/Glow.txt"] {
+            let error = delete_mods(&pack, &[mine(name)]).unwrap_err();
+            assert_eq!(error.downcast_ref(), Some(&ErrorCode::InvalidRequest));
+        }
+        delete_mods(&pack, &items).unwrap();
+        delete_mods(&pack, &[PackItem::of(&gone)]).unwrap();
+        for file in [
+            "resourcepacks/Look.zip",
+            "Glow.zip",
+            "resourcepacks/mine.zip",
+        ] {
+            assert!(!is_there(file), "{file}");
+        }
+        for file in [
+            "a.jar",
+            "mine.zip",
+            "shaderpacks/mine.zip",
+            "shaderpacks/Glow.txt",
+            "resourcepacks/Unzipped/pack.mcmeta",
+        ] {
+            assert!(is_there(file), "{file}");
+        }
+        assert_eq!(read_manifest(&mc_folder, "alpha").mods, [entry("a")]);
     }
 
     #[test]
@@ -397,9 +466,10 @@ mod tests {
         ];
         assert_eq!(items_named(&mods, "394468").len(), 2);
         assert_eq!(items_named(&mods[..2], "sodium"), [PackItem::of(&mods[1])]);
-        for name in ["mine.jar", "mine.jar.disabled"] {
+        for name in ["mine.jar", "mine.jar.disabled", "shaderpacks/Glow.zip"] {
             assert_eq!(items_named(&mods, name), [PackItem::File(name.into())]);
         }
+        assert!(items_named(&mods, "../mine.jar").is_empty());
         assert!(items_named(&mods, "lithium").is_empty());
     }
 }

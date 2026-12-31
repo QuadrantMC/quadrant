@@ -3,7 +3,7 @@
 
 use std::{io::ErrorKind, path::Path};
 
-use crate::{Result, fs::write_file_atomically, game_dir::ContentKind};
+use crate::{Result, fs::write_file_atomically, models::ContentKind};
 
 /// Has the game in `root` use the pack `new` wherever it used `old`. Both are
 /// files among its packs of this kind.

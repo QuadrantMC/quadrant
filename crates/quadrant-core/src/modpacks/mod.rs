@@ -4,12 +4,12 @@ use crate::{
     Result,
     game_dir::GameDir,
     models::{
-        InstalledMod, LocalModpack, ModLoader, ModSource, NO_VERSION, UnlistedJar,
+        ContentKind, InstalledMod, LocalModpack, ModLoader, ModSource, NO_VERSION, UnlistedFile,
         UnreadableManifest, pack_matches,
     },
     modpacks::{
         enrich::{enrich_unnamed_mods, record_names},
-        jars::{PackJar, mod_states, pack_jars, unlisted},
+        jars::{FileThere, mod_states, pack_files, unlisted},
     },
     pack_dir::{PackDir, validate_modpack_name},
 };
@@ -107,8 +107,8 @@ pub async fn get_modpack(mc_folder: &Path, name: &str) -> Result<Option<LocalMod
 async fn list_modpack(pack: &PackDir) -> Result<Option<LocalModpack>> {
     let folder = pack.path();
     // One unreadable pack must not blank the whole listing.
-    let jars = match pack_jars(&folder) {
-        Ok(jars) => jars,
+    let files = match pack_files(&folder) {
+        Ok(files) => files,
         Err(error) => {
             log::warn!(
                 "Skipping unreadable modpack folder {}: {error}",
@@ -126,13 +126,13 @@ async fn list_modpack(pack: &PackDir) -> Result<Option<LocalModpack>> {
         is_applied: GameDir::minecraft(pack.mc_folder()).runs(pack),
         last_synced: 0,
         modpack_id: None,
-        unknown_mods: !jars.is_empty(),
+        unknown_mods: !files.is_empty(),
         unlisted: Vec::new(),
         manifest_error: None,
         mod_states: Vec::new(),
     };
     let Some(manifest) = pack.manifest().transpose() else {
-        listed.unlisted = unlisted_jars(jars, &[]).await?;
+        listed.unlisted = unlisted_files(pack, files, &[]).await?;
         return Ok(Some(listed));
     };
     if let Some(sync_info) = pack.sync_info() {
@@ -165,7 +165,7 @@ async fn list_modpack(pack: &PackDir) -> Result<Option<LocalModpack>> {
         );
     }
 
-    listed.unlisted = unlisted_jars(jars, &manifest.mods).await?;
+    listed.unlisted = unlisted_files(pack, files, &manifest.mods).await?;
     listed.unknown_mods = !listed.unlisted.is_empty();
     listed.mod_states = mod_states(pack, &manifest.mods);
     listed.version = manifest.version;
@@ -174,19 +174,26 @@ async fn list_modpack(pack: &PackDir) -> Result<Option<LocalModpack>> {
     Ok(Some(listed))
 }
 
-/// The unknown mods among `jars`, by name. Uploaded jars are hashed for it, on
-/// a blocking thread.
-async fn unlisted_jars(jars: Vec<PackJar>, mods: &[InstalledMod]) -> Result<Vec<UnlistedJar>> {
+/// The unknown mods among `files`, by name, and after them the resource packs
+/// and shaders. Uploaded jars are hashed for it, on a blocking thread.
+async fn unlisted_files(
+    pack: &PackDir,
+    files: Vec<FileThere>,
+    mods: &[InstalledMod],
+) -> Result<Vec<UnlistedFile>> {
+    let folder = pack.path();
     let mut found = if mods.iter().all(|mod_| mod_.source != ModSource::Quadrant) {
-        unlisted(jars, mods)
+        unlisted(&folder, files, mods)
     } else {
         let mods = mods.to_vec();
-        tokio::task::spawn_blocking(move || unlisted(jars, &mods)).await?
+        tokio::task::spawn_blocking(move || unlisted(&folder, files, &mods)).await?
     };
-    found.sort_by_cached_key(|jar| jar.name.to_lowercase());
-    let named = found.into_iter().map(|jar| UnlistedJar {
-        name: jar.name,
-        is_off: !jar.is_on,
+    let place = |kind| ContentKind::ALL.iter().position(|it| Some(*it) == kind);
+    found.sort_by_cached_key(|there| (place(there.file.kind), there.file.key()));
+    let named = found.into_iter().map(|there| UnlistedFile {
+        name: there.file.to_string(),
+        mod_type: there.file.mod_type(),
+        is_off: !there.is_on,
     });
     Ok(named.collect())
 }
