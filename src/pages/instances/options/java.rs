@@ -3,7 +3,7 @@
 use gpui::{
     Context, Div, Entity, InteractiveElement as _, ParentElement as _, PathPromptOptions,
     SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
-    prelude::FluentBuilder as _, rems,
+    prelude::FluentBuilder as _,
 };
 use gpui_component::{h_flex, input::InputState, v_flex};
 use quadrant_core::{
@@ -339,39 +339,37 @@ impl OptionsForm {
             .vendor
             .offer(vendors.collect(), &vendor, window, cx);
 
-        let mut hints = match shown {
-            Version::Own => vec![t("javaOwnPathHint")],
-            Version::Major(_) => vec![t("javaManagedHint")],
-            Version::Automatic => {
-                let from = vendor.map_or("Eclipse Adoptium", JavaVendor::name);
-                vec![t_with("javaAutomaticHint", &[("provider", from)])]
-            }
-        };
-        if shown != Version::Own && vendor == Some(JavaVendor::Semeru) {
-            hints.push(t("javaSemeruHint"));
+        let about = t(match shown {
+            Version::Own => "javaOwnPathHint",
+            Version::Major(_) => "javaManagedHint",
+            Version::Automatic => "javaAutomaticHint",
+        });
+        let mut about_vendor = Vec::new();
+        if vendor.is_none() {
+            about_vendor.push(t("javaAnyProviderHint"));
+        }
+        if vendor == Some(JavaVendor::Semeru) {
+            about_vendor.push(t("javaSemeruHint"));
         }
         if shown == Version::Automatic && vendor.is_some_and(|it| it != JavaVendor::Mojang) {
-            hints.push(t("javaOldForgeHint"));
+            about_vendor.push(t("javaOldForgeHint"));
         }
+        let about_vendor = about_vendor.join(" ");
+        let about_vendor = (!about_vendor.is_empty()).then(|| ui::hint(about_vendor));
         let is_listed = matches!(self.java.javas, Loadable::Ready(_));
         let version = self.java.version.field();
+        let version = ui::wide(version.debug_selector(|| "java-choice".into()));
         let provider = self.java.vendor.field();
+        let provider = ui::wide(provider.debug_selector(|| "java-provider".into()));
         v_flex()
             .when(is_listed, |this| {
                 this.debug_selector(|| "java-listed".into())
             })
-            .gap_4()
-            .child(ui::field(
-                t("javaVersion"),
-                version.debug_selector(|| "java-choice".into()),
-            ))
+            .gap_3()
+            .child(ui::row(t("javaVersion"), Some(ui::hint(about)), version))
             .when(shown != Version::Own, |this| {
-                this.child(ui::field(
-                    t("javaProvider"),
-                    provider.debug_selector(|| "java-provider".into()),
-                ))
+                this.child(ui::row(t("javaProvider"), about_vendor, provider))
             })
-            .child(ui::hint(hints.join(" ")))
             .when(self.java.by_path, |this| this.child(self.render_path(cx)))
     }
 
@@ -428,7 +426,6 @@ impl OptionsForm {
             .collect();
         v_flex()
             .gap_4()
-            .max_w(rems(40.))
             .child(ui::text_field("java-path", "javaPath", &self.java.path))
             .child(buttons)
             .children(checked.map(|checked| checked.debug_selector(|| "java-checked".into())))

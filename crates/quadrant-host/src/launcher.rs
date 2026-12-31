@@ -18,6 +18,7 @@
 
 mod copying;
 mod data_packs;
+mod duplicate;
 mod follow;
 mod from_prism;
 pub(crate) mod gate;
@@ -51,6 +52,7 @@ use std::{
     time::SystemTime,
 };
 
+use chrono::{DateTime, Utc};
 use quadrant_core::{
     Result,
     error::ErrorCode,
@@ -263,7 +265,7 @@ impl Launcher {
 
     pub fn create(&self, new: NewInstance) -> Result<Instance> {
         self.require_quadrant_id()?;
-        self.inner.instances.create(new)
+        self.inner.instances.create(new).map(|new| self.as_new(new))
     }
 
     /// Changes what the instance is and how it starts. A game that runs keeps
@@ -272,22 +274,18 @@ impl Launcher {
         self.inner.instances.edit(id, change)
     }
 
-    /// See [`Instances::duplicate`].
-    pub async fn duplicate(&self, id: &str, name: String) -> Result<Instance> {
-        self.require_quadrant_id()?;
-        let slot = self.claim(id).await?;
+    /// Deletes an instance for good, which is for one that nobody has used yet.
+    pub async fn erase(&self, id: &str) -> Result<()> {
+        let mut slot = self.claim(id).await?;
+        slot.unlock_file();
+        lock(&self.inner.outputs).remove(id);
         let instances = self.inner.instances.clone();
-        let from = id.to_string();
-        let copy = tokio::task::spawn_blocking(move || {
+        let id = id.to_string();
+        let erased = tokio::task::spawn_blocking(move || {
             let _slot = slot;
-            instances.duplicate(&from, &name)
+            instances.erase(&id)
         });
-        copy.await?
-    }
-
-    /// [`Self::move_to_deleted`] for whoever offers no way back.
-    pub async fn delete(&self, id: &str) -> Result<()> {
-        self.move_to_deleted(id).await.map(drop)
+        erased.await?
     }
 
     /// Moves the instance with its worlds to what was recently deleted, and
@@ -321,22 +319,16 @@ impl Launcher {
         self.claim(id).await
     }
 
-    /// Applies a modpack that is back to the instances that had it, unless they
-    /// are gone or run something else by now.
-    pub(crate) fn give_back_modpack(&self, name: &str, places: &ModpackPlaces) {
+    /// Applies a modpack that is back to the instances that had it when it was
+    /// `deleted`, unless they are gone, run right now or have other mods since.
+    pub(crate) async fn give_back_modpack(
+        &self,
+        name: &str,
+        places: &ModpackPlaces,
+        deleted: DateTime<Utc>,
+    ) {
         for id in &places.instances {
-            let given = self.inner.config.minecraft_folder().and_then(|mc_folder| {
-                let game_dir = self.inner.instances.game_dir(id)?;
-                let runs_another = game_dir.applied_pack(&mc_folder).is_some()
-                    || game_dir
-                        .stray_mods(&mc_folder)
-                        .is_some_and(|it| it.is_there);
-                if runs_another || self.inner.instances.get(id).is_err() {
-                    return Ok(());
-                }
-                self.inner.instances.apply_modpack(id, &mc_folder, name)
-            });
-            if let Err(error) = given {
+            if let Err(error) = self.give_back_to(id, name, deleted).await {
                 log::warn!("The instance {id:?} didn't get {name:?} back: {error:#}");
             }
         }
@@ -346,6 +338,34 @@ impl Launcher {
                 log::warn!("The modpack {name:?} didn't get its instance back: {error:#}");
             }
         }
+        self.give_back_place(name, places.place.clone());
+    }
+
+    async fn give_back_to(&self, id: &str, modpack: &str, deleted: DateTime<Utc>) -> Result<()> {
+        let Inner {
+            instances, config, ..
+        } = &*self.inner;
+        let Ok(instance) = instances.get(id) else {
+            return Ok(());
+        };
+        let _slot = self.claim(id).await?;
+        // Mods that were played with aren't taken away either.
+        let was_played = instance.last_played.is_some_and(|played| played > deleted);
+        let since = match was_played {
+            true => DateTime::UNIX_EPOCH,
+            false => deleted,
+        };
+        let mc_folder = config.minecraft_folder()?;
+        let game_dir = instances.game_dir(id)?;
+        let runs_another = game_dir.applied_pack(&mc_folder).is_some()
+            || game_dir
+                .stray_mods(&mc_folder)
+                .is_some_and(|it| it.is_there)
+            || game_dir.has_mods_since(since);
+        if runs_another {
+            return Ok(());
+        }
+        instances.apply_modpack(id, &mc_folder, modpack)
     }
 
     /// The instance that a modpack is always played with.

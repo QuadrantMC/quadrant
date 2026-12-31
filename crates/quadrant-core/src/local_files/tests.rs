@@ -220,6 +220,33 @@ async fn a_mod_that_is_there_under_another_name_is_not_there_twice() {
 }
 
 #[tokio::test]
+async fn a_known_mod_that_is_off_keeps_its_new_file() {
+    let (dir, mc_folder) = setup_mc_folder();
+    let old = InstalledMod {
+        slug: "sodium".to_string(),
+        ..online_mod("x", "https://a.example/old.jar".to_string())
+    };
+    seed_pack(&mc_folder, vec![old], &[("old.jar.disabled", "old")]);
+    let pack = mc_folder.join("modpacks/alpha");
+    let sodium = fabric_jar("sodium", "2");
+    std::fs::write(pack.join("sodium-2.jar.disabled"), &sodium).unwrap();
+    let _server = modrinth_with(&sodium, "sodium-2.jar").await;
+    let file = dir.path().join("sodium-2.jar");
+    std::fs::write(&file, &sodium).unwrap();
+
+    let target = target(&mc_folder);
+    let found = look_at(vec![file], &target, &[Provider::Modrinth]);
+    let added = results(add(found.await.unwrap(), &target));
+
+    assert!(added[0].is_listed);
+    assert_eq!(
+        std::fs::read(pack.join("sodium-2.jar.disabled")).unwrap(),
+        sodium
+    );
+    assert!(!pack.join("sodium-2.jar").exists() && !pack.join("old.jar.disabled").exists());
+}
+
+#[tokio::test]
 async fn a_file_that_changed_since_is_not_added() {
     let (dir, mc_folder) = setup_mc_folder();
     seed_pack(&mc_folder, vec![], &[]);

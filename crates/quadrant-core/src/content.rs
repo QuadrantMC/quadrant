@@ -17,7 +17,7 @@ use crate::{
     fs::{is_single_path_component, write_atomically},
     game_dir::GameDir,
     models::{ContentKind, ModLoader, ModType},
-    on_off::{DiskFile, find_file, read_name},
+    on_off::{DiskFile, find_file, read_name, switch_file},
     recently_deleted::{DeletedFrom, DeletedItem, DeletedKind},
 };
 use serde::{Deserialize, Serialize};
@@ -267,7 +267,7 @@ pub fn copy_content_files(from_dir: &Path, to_dir: &Path, file_names: &[String])
         let new = || to_dir.join(source.file_name().unwrap_or_default());
         let target = there.map_or_else(new, |there| there.path);
         if *is_directory {
-            copy_dir_into(source, &target)?;
+            copy_folder_over(source, &target)?;
         } else {
             copy_file_atomically(source, &target)?;
         }
@@ -363,6 +363,26 @@ fn copy_file_atomically(source: &Path, target: &Path) -> Result<()> {
     let mut reader = std::fs::File::open(source)?;
     write_atomically(target, |file| std::io::copy(&mut reader, file).map(|_| ()))?;
     Ok(())
+}
+
+/// Copies an unzipped pack into the folder `target`. One that is there stays on
+/// or off, which its folder says by the name of what makes it a pack.
+fn copy_folder_over(source: &Path, target: &Path) -> Result<()> {
+    let mut differ = Vec::new();
+    for marker in ContentKind::ALL.map(switch::marker) {
+        let states = switch::folder_state(source, marker).zip(switch::folder_state(target, marker));
+        differ.extend(states.filter(|(from, to)| from != to).map(|_| marker));
+    }
+    // As in the source for as long as it takes, so that no file is there twice.
+    let switch = |back: bool| -> Result<()> {
+        for marker in &differ {
+            let is_on = switch::folder_state(source, marker) == Some(true);
+            switch_file(target, marker, is_on != back)?;
+        }
+        Ok(())
+    };
+    switch(false)?;
+    copy_dir_into(source, target).and(switch(true))
 }
 
 /// Copies what is in the folder `source` into `target`, over what is there.
@@ -623,6 +643,27 @@ mod tests {
             std::fs::read_to_string(to_dir.join("folder").join("extra.png")).unwrap(),
             "kept"
         );
+    }
+
+    #[test]
+    fn a_folder_that_is_there_stays_on_or_off() {
+        for (from, to) in [("", ".disabled"), (".disabled", "")] {
+            let (_dir, from_dir, to_dir) = pack_folders();
+            let marker = |state| format!("Unzipped/pack.mcmeta{state}");
+            for (dir, state, text) in [(&from_dir, from, "new"), (&to_dir, to, "old")] {
+                std::fs::create_dir_all(dir.join("Unzipped")).unwrap();
+                std::fs::write(dir.join(marker(state)), text).unwrap();
+            }
+
+            copy_content_files(&from_dir, &to_dir, &["Unzipped".to_string()]).unwrap();
+
+            assert_eq!(list(&to_dir)[0].is_on, to.is_empty());
+            assert_eq!(
+                std::fs::read_to_string(to_dir.join(marker(to))).unwrap(),
+                "new"
+            );
+            assert!(!to_dir.join(marker(from)).exists());
+        }
     }
 
     #[test]

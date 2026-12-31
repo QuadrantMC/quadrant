@@ -283,7 +283,7 @@ async fn what_was_in_a_deleted_instance_waits_for_it() {
     assert!(host.recently_deleted().await.unwrap().is_empty());
 
     // Hidden, there are no instances to put something back into.
-    launcher.delete("b").await.unwrap();
+    launcher.erase("b").await.unwrap();
     let hidden = both.folders.host_with(&[]);
     assert!(hidden.recently_deleted().await.unwrap().is_empty());
 }

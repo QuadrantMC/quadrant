@@ -16,6 +16,7 @@ use quadrant_core::{
     launcher::{
         instance::{Instance, InstanceLoader, LoaderVersion, NewInstance},
         options::InstanceOptions,
+        places::Place,
     },
     models::{
         EnvVar, GameWindow, GraphicsChoice, InstallProgress, JavaChoice, JavaVendor, LogLevel,
@@ -49,7 +50,7 @@ const TABS: [(Tab, &str); 5] = [
 ];
 
 /// The smallest window there can be.
-const SMALLEST: Size<Pixels> = size(px(800.), px(500.));
+pub const SMALLEST: Size<Pixels> = size(px(800.), px(500.));
 
 /// The button in the list's toolbar that makes something new, from the right.
 const NEW: Point<Pixels> = point(px(151.), px(129.));
@@ -58,14 +59,14 @@ const NEW: Point<Pixels> = point(px(151.), px(129.));
 const BESIDE: Point<Pixels> = point(px(93.), px(250.));
 
 /// The menu of the entry on top, from the left.
-const MORE_ON_TOP: Point<Pixels> = point(px(411.), px(376.));
+const MORE_ON_TOP: Point<Pixels> = point(px(557.), px(375.));
 
 /// The menu of the entry after it, from the right.
-const MORE: Point<Pixels> = point(px(102.), px(525.));
+const MORE: Point<Pixels> = point(px(102.), px(485.));
 
 /// How far the list is scrolled for the menus of the entries, which the
 /// smallest window doesn't show otherwise.
-const SCROLLED: f32 = 200.;
+const SCROLLED: f32 = 100.;
 
 pub async fn page(stage: &Stage, camera: &Camera) -> Result<()> {
     camera.take(stage, "play-new.png").await?;
@@ -90,7 +91,7 @@ pub async fn page(stage: &Stage, camera: &Camera) -> Result<()> {
     let ids: Vec<_> = ids.map(str::to_string).collect();
     on_host(stage, |host| async move {
         for id in ids {
-            host.launcher().delete(&id).await?;
+            host.launcher().erase(&id).await?;
         }
         Ok(())
     })
@@ -209,6 +210,19 @@ async fn entries(stage: &Stage, camera: &Camera, made: &InstanceInfos, suffix: &
             stage.resize(small)?;
         }
     }
+    let go = |place| {
+        stage.update(|_, cx| {
+            let instances = Instances::global(cx);
+            instances.update(cx, |instances, cx| {
+                instances.choose_place(ALPHA_PACK, place, cx)
+            })
+        })
+    };
+    go(Place::Minecraft)?;
+    open(id(0), Tab::Mods)?;
+    let picture = format!("entry-applied{suffix}.png");
+    camera.take(stage, &picture).await?;
+    go(Place::Quadrant)?;
     open(id(3), Tab::Worlds)?;
     let picture = format!("entry-own{suffix}.png");
     camera.take(stage, &picture).await?;
@@ -312,7 +326,7 @@ where
     task.await
 }
 
-async fn make(host: &QuadrantHost) -> Result<InstanceInfos> {
+pub async fn make(host: &QuadrantHost) -> Result<InstanceInfos> {
     let launcher = host.launcher();
     let latest = |kind| {
         Some(InstanceLoader {
@@ -356,11 +370,7 @@ async fn make(host: &QuadrantHost) -> Result<InstanceInfos> {
     let infos = launcher.list()?;
     let first = infos.instances.first().context("none was made")?;
     let id = first.instance.id().to_string();
-    let saves = launcher.game_folder(&id)?.join("saves");
-    for world in ["New World", "Creative test", "Hardcore, day 812"] {
-        std::fs::create_dir_all(saves.join(world))?;
-        std::fs::write(saves.join(world).join("level.dat"), "world")?;
-    }
+    super::entry_tabs::fill(&launcher.game_folder(&id)?)?;
     launcher.edit(&id, |instance| {
         instance.options = InstanceOptions {
             java: Some(JavaChoice::Managed {
@@ -389,7 +399,7 @@ async fn make(host: &QuadrantHost) -> Result<InstanceInfos> {
 }
 
 /// The instances with something to show on every card.
-fn show_states(stage: &Stage, made: &InstanceInfos) -> Result<()> {
+pub fn show_states(stage: &Stage, made: &InstanceInfos) -> Result<()> {
     let states = [
         InstanceState::Idle,
         InstanceState::Installing {

@@ -2,6 +2,7 @@
 
 mod wrong_java;
 
+use futures::{StreamExt as _, channel::mpsc};
 use gpui::{
     AnyElement, App, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _,
     SharedString, Styled as _, Window, div,
@@ -24,13 +25,16 @@ use crate::{
     assets::MdIcon,
     dialog::Ask,
     i18n::{t, t_with},
+    loadable::Loadable,
     local_packs::LocalPacks,
     ops::InFlight,
     pages::{
         minecraft::{self, Whose},
         muted,
     },
+    prefs::Prefs,
     route::Route,
+    sign_in,
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
     widgets::{self, Button},
@@ -45,47 +49,36 @@ pub fn play(id: String, demo: bool, window: &mut Window, cx: &mut App) {
     play_with(id, how, window, cx);
 }
 
-/// [`start`] once the modpack that the instance would play is sure to stay with
-/// its own worlds.
+/// Starts the game of the instance `id`, once the modpack that it has is sure to
+/// stay with its own worlds. Without a player to start it for, asks the user for
+/// the password, or whether to connect an account or play the demo. With a Java
+/// that can't run it, asks whether to take the right one.
 pub fn play_with(id: String, how: PlayOptions, window: &mut Window, cx: &mut App) {
-    let instances = Instances::global(cx);
-    let rival = instances.read(cx).rival_of(&id);
-    // Else the modpack would be played with this one from now on, whose worlds
-    // are others.
-    let keep = rival.map(|(pack, rival)| Op::Bind {
-        pack: pack.to_string(),
-        to: Some(rival.to_string()),
-        keep: None,
-    });
-    let Some(keep) = keep else {
-        return start(id, how, window, cx);
-    };
-    let handle = window.window_handle();
-    let then = move |result: &Result<Outcome, SharedString>, cx: &mut App| {
-        if result.is_ok() {
-            let _ = handle.update(cx, |_, window, cx| start(id, how, window, cx));
-        }
-    };
-    InFlight::start_then(keep, then, cx);
-}
-
-/// Starts the game of the instance `id`. Without a player to start it for, asks the user for the
-/// password, or whether to connect an account or play the demo. With a Java that can't run it, asks
-/// whether to take the right one.
-fn start(id: String, how: PlayOptions, window: &mut Window, cx: &mut App) {
+    if sign_in::asks_first(window, cx) {
+        return;
+    }
     let handle = window.window_handle();
     let op = Op::Play {
         id: id.clone(),
         how: how.clone(),
     };
+    let played = id.clone();
     let then = move |result: &Result<Outcome, SharedString>, cx: &mut App| {
         let _ = handle.update(cx, |_, window, cx| match result {
-            Ok(Outcome::NoPlayer(nobody)) => no_player(nobody, id, how, window, cx),
-            Ok(Outcome::WrongJava(wrong)) => wrong_java::ask(wrong.clone(), id, how, window, cx),
+            Ok(Outcome::NoPlayer(nobody)) => no_player(nobody, played, how, window, cx),
+            Ok(Outcome::WrongJava(wrong)) => {
+                wrong_java::ask(wrong.clone(), played, how, window, cx)
+            }
+            Ok(Outcome::Done) if how.record => {
+                snackbar::show(cx, SnackbarKind::Neutral, t("recordingRuns"))
+            }
             _ => {}
         });
     };
-    InFlight::start_then(op, then, cx);
+    let start = move |cx: &mut App| {
+        InFlight::start_then(op, then, cx);
+    };
+    Instances::settle(&id, start, cx);
 }
 
 /// Says why there is nobody to play as, and what can be done about it.
@@ -103,7 +96,7 @@ pub fn no_player(
             let Some(whose) = Whose::of_player(nobody, cx) else {
                 return snackbar::show(cx, SnackbarKind::Error, said);
             };
-            let again = move |window: &mut Window, cx: &mut App| start(id, how, window, cx);
+            let again = move |window: &mut Window, cx: &mut App| play_with(id, how, window, cx);
             return minecraft::unlock(&whose, again, window, cx);
         }
         MinecraftError::Failed(error) if is_signed_out(error) => t("playSignInText"),
@@ -118,7 +111,9 @@ pub fn no_player(
         MinecraftError::NotConnected => t("playConnectText"),
         _ => said,
     };
-    let is_gone = matches!(error, MinecraftError::AccountGone);
+    // One that was chosen for this start alone says nothing of the others.
+    let is_own = how.player.account.is_none();
+    let is_gone = is_own && matches!(error, MinecraftError::AccountGone);
     let body = move |_: &mut Window, cx: &mut App| {
         let default = is_gone.then(|| {
             let (label, id, how) = (t("playDefaultAccount"), id.clone(), how.clone());
@@ -142,7 +137,7 @@ pub fn no_player(
             .debug_selector(|| "play-demo".into())
             .on_click(move |_, window, cx| {
                 window.close_dialog(cx);
-                start(id.clone(), how.clone(), window, cx);
+                play_with(id.clone(), how.clone(), window, cx);
             });
         v_flex()
             .gap_4()
@@ -173,20 +168,102 @@ fn play_as_default(id: String, how: PlayOptions, window: &mut Window, cx: &mut A
     let handle = window.window_handle();
     let change = Op::Edit {
         id: id.clone(),
-        change: Change::DefaultAccount,
+        change: Change::Account(None),
     };
     let then = move |result: &Result<Outcome, SharedString>, cx: &mut App| {
         if result.is_ok() {
-            let _ = handle.update(cx, |_, window, cx| start(id, how, window, cx));
+            let _ = handle.update(cx, |_, window, cx| play_with(id, how, window, cx));
         }
     };
     InFlight::start_then(change, then, cx);
 }
 
-/// Plays the modpack `pack` with the instance `to`, or with a new one, which it
-/// is bound to from now on. When the modpack is made for another game, asks
-/// first whether to change the instance's to it.
-pub fn play_modpack(pack: String, to: Option<String>, window: &mut Window, cx: &mut App) {
+/// Plays the modpack `pack` with the instance `to`, or with a new one.
+pub fn play_modpack(
+    pack: String,
+    to: Option<String>,
+    how: PlayOptions,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let play = move |id, window: &mut Window, cx: &mut App| play_with(id, how.clone(), window, cx);
+    with_modpack(pack, to, play, window, cx);
+}
+
+/// Plays the modpack `pack` with what it is played with now, or with the
+/// instance `id`, which it was played with once. The app can have just started,
+/// so this first waits until both are known. A modpack that is gone isn't
+/// played, as the instance may have another one's mods by now.
+pub fn play_kept(pack: String, id: String, window: &mut Window, cx: &mut App) {
+    let (packs, instances) = (LocalPacks::global(cx), Instances::global(cx));
+    let (told, mut news) = mpsc::unbounded();
+    let of_packs = told.clone();
+    let watching = [
+        cx.observe(&packs, move |_, _| drop(of_packs.unbounded_send(()))),
+        cx.observe(&instances, move |_, _| drop(told.unbounded_send(()))),
+    ];
+    let handle = window.window_handle();
+    cx.spawn(async move |cx| {
+        loop {
+            match cx.update(|cx| plays_now(&pack, &id, cx)) {
+                Some(Ok(to)) => {
+                    let _ = handle.update(cx, |_, window, cx| {
+                        play_modpack(pack, to, PlayOptions::default(), window, cx);
+                    });
+                    break;
+                }
+                Some(Err(why)) => {
+                    cx.update(|cx| snackbar::show(cx, SnackbarKind::Error, why));
+                    break;
+                }
+                None if news.next().await.is_none() => break,
+                None => {}
+            }
+        }
+        drop(watching);
+    })
+    .detach();
+}
+
+/// The instance for [`play_kept`], none for a new one, or why it can't be
+/// played. `None` while that isn't known.
+fn plays_now(pack: &str, id: &str, cx: &mut App) -> Option<Result<Option<String>, SharedString>> {
+    let packs = LocalPacks::global(cx);
+    let packs = packs.read(cx);
+    match packs.packs() {
+        Loadable::Idle | Loadable::Loading => return None,
+        Loadable::Failed(error) => return Some(Err(error.clone())),
+        Loadable::Ready(_) if packs.named(pack).is_none() => {
+            return Some(Err(t("errorModpackMissing")));
+        }
+        Loadable::Ready(_) => {}
+    }
+    let instances = Instances::global(cx);
+    let instances = instances.read(cx);
+    if instances.is_reading() {
+        return None;
+    }
+    let plays = instances.played_with(pack).or_else(|| instances.get(id));
+    match (plays, instances.doubt()) {
+        (Some(plays), _) => Some(Ok(Some(plays.instance.id().to_string()))),
+        (None, Some(doubt)) => Some(Err(doubt)),
+        (None, None) => Some(Ok(None)),
+    }
+}
+
+/// Has the instance `to`, or a new one, ready to play the modpack `pack`, which
+/// is bound to it from now on, and does `then` with it. When the modpack is made
+/// for another game, asks first whether to change the instance's to it.
+pub fn with_modpack(
+    pack: String,
+    to: Option<String>,
+    then: impl Fn(String, &mut Window, &mut App) + Clone + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if sign_in::asks_first(window, cx) {
+        return;
+    }
     let instances = Instances::global(cx);
     let info = to.as_ref().and_then(|id| instances.read(cx).get(id));
     let info = info.cloned();
@@ -206,33 +283,38 @@ pub fn play_modpack(pack: String, to: Option<String>, window: &mut Window, cx: &
         .and_then(|pack| PackGame::stated(&pack.version, pack.mod_loader).ok());
     let other = info.zip(needs);
     let Some((info, needs)) = other.filter(|(info, needs)| !needs.runs_in(&info.instance)) else {
-        return place_and_play(place, window, cx);
+        return place_and(place, then, window, cx);
     };
     let game = mismatch::game(needs.loader, &needs.minecraft_version);
     let text = mismatch::text(&pack, &game, &info.instance);
-    let then = move |takes, window: &mut Window, cx: &mut App| {
+    let chosen = move |takes, window: &mut Window, cx: &mut App| {
         let mut place = place.clone();
         if let Op::PlaceModpack { take_game, .. } = &mut place {
             *take_game = takes;
         }
-        place_and_play(place, window, cx);
+        place_and(place, then.clone(), window, cx);
     };
     mismatch::ask(
         text,
         &needs.minecraft_version,
         &info.instance,
-        then,
+        chosen,
         window,
         cx,
     );
 }
 
-fn place_and_play(place: Op, window: &mut Window, cx: &mut App) {
+fn place_and(
+    place: Op,
+    then: impl FnOnce(String, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let handle = window.window_handle();
     let then = move |result: &Result<Outcome, SharedString>, cx: &mut App| {
         if let Ok(Outcome::Made(id)) = result {
             let id = id.clone();
-            let _ = handle.update(cx, |_, window, cx| play(id, false, window, cx));
+            let _ = handle.update(cx, |_, window, cx| then(id, window, cx));
         }
     };
     InFlight::start_then(place, then, cx);
@@ -269,7 +351,7 @@ pub fn face(name: &str, face: Face, busy: bool, cx: &App) -> Button {
 }
 
 /// What the instance does now.
-pub fn activity_line(info: &InstanceInfo) -> Option<AnyElement> {
+pub fn activity_line(info: &InstanceInfo, cx: &App) -> Option<AnyElement> {
     match &info.state {
         InstanceState::Idle => None,
         InstanceState::Installing { progress } => {
@@ -294,7 +376,7 @@ pub fn activity_line(info: &InstanceInfo) -> Option<AnyElement> {
                         .rounded_full()
                         .bg(theme::palette().positive),
                 )
-                .child(div().min_w_0().child(running_line(game)));
+                .child(div().min_w_0().child(running_line(game, cx)));
             Some(line.into_any_element())
         }
     }
@@ -316,10 +398,11 @@ fn progress_line(progress: Option<InstallProgress>) -> SharedString {
 }
 
 /// Who plays, and how.
-fn running_line(game: &RunningGame) -> SharedString {
+fn running_line(game: &RunningGame, cx: &App) -> SharedString {
+    let line = |key, name| t_with(key, &[("name", &Prefs::hide(name, cx))]);
     match &game.player {
-        PlayingAs::Player { name } => t_with("playingAs", &[("name", name)]),
-        PlayingAs::Offline { name } => t_with("playingOfflineAs", &[("name", name)]),
+        PlayingAs::Player { name } => line("playingAs", name),
+        PlayingAs::Offline { name } => line("playingOfflineAs", name),
         PlayingAs::Demo => t("playingDemo"),
     }
 }

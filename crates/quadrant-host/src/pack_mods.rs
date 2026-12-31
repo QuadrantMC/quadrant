@@ -7,7 +7,7 @@ use quadrant_core::{
     Result,
     install::{
         FileChoice, ProjectRef,
-        plan::{self, InstallPlan, Wish, plan_install},
+        plan::{self, InstallPlan, Undo, Wish, plan_install},
     },
     models::{InstalledMod, LocalModpack},
     modpacks::{
@@ -146,6 +146,13 @@ impl QuadrantHost {
             self.modpack_changed(modpack).await;
         }
         installed
+    }
+
+    /// Takes an install back, as long as its mods are still there.
+    pub async fn undo_install(&self, modpack: &str, install: Undo) -> Result<()> {
+        self.delete_mods(modpack, install.installed).await?;
+        self.switch_mods(modpack, install.turned_on, false).await?;
+        Ok(())
     }
 
     /// Looks for updates of those of the pack's mods that are `items`, or of

@@ -165,7 +165,8 @@ fn a_named_mod_is_turned_off_with_what_needs_it_and_on_again(cx: &mut TestAppCon
     assert_eq!(app.labels(), ["Turn off Iris Shaders"]);
     assert!(app.cx.debug_bounds("open-the-log").is_some());
 
-    click(&mut app.cx, "fix-0");
+    // The first button opens the log.
+    test_app::press_keys("tab tab enter", &mut app.cx);
     app.wait("the question", |app| {
         app.cx.debug_bounds("turned-off-too").is_some()
     });
@@ -284,7 +285,10 @@ fn to_play_again_needs_a_quadrant_id_once_everybody_has_the_launcher(cx: &mut Te
         test_app::make_survival(&host);
         leave_game(&host, "Survival", LOG, Some(NAMES_IRIS));
         Page {
-            note: CrashNote::new(CrashId::last("Survival"), Place::List, cx),
+            note: {
+                let place = Place::Log { open_report: None };
+                CrashNote::new(CrashId::last("Survival"), place, cx)
+            },
         }
     });
     cx.update(|_, cx| Instances::changed(cx));

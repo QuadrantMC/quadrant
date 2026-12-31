@@ -114,6 +114,7 @@ impl Versions {
             content_location: None,
             extras: Vec::new(),
             one_of_many: false,
+            is_quick: false,
         }))
     }
 

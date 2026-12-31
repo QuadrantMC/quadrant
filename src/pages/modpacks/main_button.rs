@@ -1,6 +1,6 @@
 //! The main button of an entry, which starts its game or puts it where it is
-//! played, beside the arrow with everywhere else it can go (`places`). What the
-//! button does is decided in [`entries`].
+//! played, beside the arrow with the other ways to start it and everywhere else
+//! it can go (`places`). What the button does is decided in [`entries`].
 
 use std::sync::Arc;
 
@@ -27,8 +27,10 @@ use crate::{
         entries::{self, Doing, Entry, Main, doing},
         play::{self, Face},
     },
+    launcher,
     ops::{InFlight, Op as _},
     pages::pack_ui::changeable,
+    sign_in,
     snackbar::{self, SnackbarKind},
     theme::Tone,
     widgets::{self, Button},
@@ -87,7 +89,10 @@ pub fn does(
     let doing = doing(&entry, instances.all());
     let (mut place, pack) = match subject {
         Subject::Pack(pack) => (
-            place.unwrap_or_else(|| instances.place(&pack.name)),
+            place.unwrap_or_else(|| match instances.place(&pack.name) {
+                Place::Quadrant if launcher::needs_sign_in(cx) => Place::Minecraft,
+                place => place,
+            }),
             Some(pack),
         ),
         Subject::Own(_) => (Place::Quadrant, None),
@@ -103,7 +108,8 @@ pub fn does(
         },
         _ => {}
     }
-    let main = entries::main_button(&entry, &doing, &place, applied, instances.is_known());
+    let is_sure = instances.is_known() && instances.unreadable().is_none();
+    let main = entries::main_button(&entry, &doing, &place, applied, is_sure);
     let is_reading = instances.is_reading();
 
     let waits =
@@ -166,8 +172,11 @@ pub fn split(subject: &Subject, at: At, prism: &Entity<PrismMenus>, cx: &mut App
         At::Row(_) | At::Page => Anchor::TopRight,
     };
     let (main, off) = prism.update(cx, |menus, cx| does(subject, None, menus, cx));
-    let is_busy = off == Some(Off::Busy);
     let name = format!("pack-{at}");
+    if matches!(main, Main::Play { .. }) && launcher::needs_sign_in(cx) {
+        return h_flex().flex_none().child(sign_in::to_play(&name, cx));
+    }
+    let is_busy = off == Some(Off::Busy);
     let game = |face: Face, tone: Tone, cx: &App| (play::face(&name, face, is_busy, cx), tone);
     let (button, tone) = match &main {
         Main::Play { .. } | Main::Taken | Main::Unknown => game(Face::Play, Tone::Positive, cx),
@@ -182,7 +191,7 @@ pub fn split(subject: &Subject, at: At, prism: &Entity<PrismMenus>, cx: &mut App
             (button, tone)
         }
         Main::Applied(_) => {
-            let tone = Tone::Neutral;
+            let tone = at.quiet();
             let id = SharedString::from(format!("applied:{}", subject.name()));
             let icon = Some(MdIcon::Check);
             let button = widgets::pill_button(id, tone, t("applied"), icon, cx)
@@ -191,16 +200,33 @@ pub fn split(subject: &Subject, at: At, prism: &Entity<PrismMenus>, cx: &mut App
             (button, tone)
         }
     };
-    let taken = (main == Main::Taken).then(|| in_use(subject, cx)).flatten();
+    let why = match (&main, subject) {
+        (Main::Taken, _) => in_use(subject, cx),
+        (Main::Unknown, Subject::Pack(pack)) if off == Some(Off::Unable) && changeable(pack) => {
+            Instances::global(cx).read(cx).doubt()
+        }
+        _ => None,
+    };
+    // An open menu stays, since it would come back by itself with its arrow.
+    let has_menu = prism.read(cx).is_open(&subject.shown()) || places::has_menu(subject, &main, cx);
     let button: Button = button
-        .pr_3()
-        .rounded_r(px(0.))
+        .when(has_menu, |button| button.pr_3().rounded_r(px(0.)))
         .map(widgets::disabled_when(off == Some(Off::Unable)))
-        .when_some(taken, |button, taken| button.tooltip(taken))
+        .when_some(why, |button, why| button.tooltip(why))
         .when(off.is_none(), |button| {
             let (subject, prism) = (subject.clone(), prism.clone());
-            button.on_click(move |_, window, cx| press(&main, &subject, &prism, window, cx))
+            button.on_click(move |event, window, cx| {
+                // The first press of a double click can have put another entry
+                // under the pointer.
+                if event.click_count() < 2 {
+                    press(&main, &subject, &prism, window, cx);
+                }
+            })
         });
+    let buttons = h_flex().flex_none().gap(px(1.)).child(button);
+    if !has_menu {
+        return buttons;
+    }
     let arrow = widgets::filled(
         SharedString::from(format!("where:{:?}", subject.shown())),
         tone,
@@ -211,17 +237,13 @@ pub fn split(subject: &Subject, at: At, prism: &Entity<PrismMenus>, cx: &mut App
     .px_2()
     .rounded_l(px(0.))
     .child(Icon::new(MdIcon::ExpandMore).size_5())
-    .accessibility_label(t_with("chooseWhereFor", &[("name", subject.name())]))
-    .tooltip(t("chooseWhere"));
-    h_flex()
-        .flex_none()
-        .gap(px(1.))
-        .child(button)
-        .child(places::menu(prism, subject, arrow, anchor, cx).into_any_element())
+    .accessibility_label(t_with("moreWaysToPlayFor", &[("name", subject.name())]))
+    .tooltip(t("moreWaysToPlay"));
+    buttons.child(places::menu(prism, subject, arrow, anchor, cx).into_any_element())
 }
 
 /// Who plays with the instance of `subject`.
-fn in_use(subject: &Subject, cx: &mut App) -> Option<SharedString> {
+pub fn in_use(subject: &Subject, cx: &mut App) -> Option<SharedString> {
     let instances = Instances::global(cx);
     let instances = instances.read(cx);
     let entry = subject.entry(instances);
@@ -241,9 +263,13 @@ pub fn press(
     cx: &mut App,
 ) {
     match (main, subject) {
-        (Main::Play { to }, Subject::Pack(pack)) => {
-            play::play_modpack(pack.name.clone(), to.clone(), window, cx)
-        }
+        (Main::Play { to }, Subject::Pack(pack)) => play::play_modpack(
+            pack.name.clone(),
+            to.clone(),
+            PlayOptions::default(),
+            window,
+            cx,
+        ),
         (Main::Play { to }, Subject::Own(_)) => {
             if let Some(id) = to {
                 play::play(id.clone(), false, window, cx);

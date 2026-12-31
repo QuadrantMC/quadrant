@@ -38,24 +38,30 @@ use crate::{
 mod cards;
 mod cloud;
 mod details;
+mod duplicate;
 #[cfg(feature = "launcher")]
 mod entry;
 #[cfg(feature = "launcher")]
 mod entry_cards;
 mod form;
+mod groups;
 mod install;
 mod layers;
 mod list;
+mod look;
 #[cfg(feature = "launcher")]
 mod main_button;
 pub(super) mod menu;
 mod op;
+mod order_menu;
 #[cfg(feature = "launcher")]
 mod places;
 #[cfg(any(feature = "screenshot", feature = "perf"))]
 mod preview;
 mod prism;
 mod review;
+#[cfg(feature = "launcher")]
+mod starts;
 mod sync_panel;
 #[cfg(test)]
 mod tests;
@@ -74,6 +80,8 @@ pub use op::is_installing;
 use op::{Op, Outcome};
 #[cfg(feature = "launcher")]
 pub(super) use places::in_words;
+#[cfg(all(feature = "launcher", feature = "screenshot"))]
+pub use preview::Dialog as ListDialog;
 
 /// A modpack of the list.
 type Pack = Modpack<Arc<LocalModpack>, CloudPack>;

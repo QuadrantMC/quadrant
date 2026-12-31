@@ -10,6 +10,10 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Number, Value, json};
 use uuid::Uuid;
 
+mod channel;
+
+pub use channel::Channel;
+
 /// The stored values by their keys.
 pub type Values = Map<String, Value>;
 
@@ -156,43 +160,6 @@ impl<T: SettingValue> AnySetting for Setting<T> {
     }
 }
 
-/// Which releases the app updates itself to.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Channel {
-    #[default]
-    Stable,
-    /// Stored under two other names by Quadrant-Native, which became Quadrant.
-    #[serde(alias = "gpui-preview", alias = "gpui-experimental")]
-    Preview,
-}
-
-impl Channel {
-    /// In the order the app lists them.
-    pub const ALL: [Self; 2] = [Self::Stable, Self::Preview];
-
-    /// The stored value, which is also the channel's name on the update server
-    /// and its locale key.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Stable => "stable",
-            Self::Preview => "preview",
-        }
-    }
-}
-
-impl std::fmt::Display for Channel {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-impl From<Channel> for Value {
-    fn from(channel: Channel) -> Self {
-        channel.as_str().into()
-    }
-}
-
 macro_rules! settings {
     ($(
         $(#[doc = $doc:literal])* $(#[cfg($when:meta)])?
@@ -272,6 +239,12 @@ settings! {
     COLOR_THEME: Option<String> = Setting::new("colorTheme", || None)
         .synced()
         .accepting(is_short);
+    /// The family everything is written in instead of the color theme's fonts.
+    /// Only for this computer: another may not have it.
+    FONT: Option<String> = Setting::new("font", || None);
+    /// The family logs are written in instead of the system's monospace one.
+    #[cfg(feature = "launcher")]
+    LOG_FONT: Option<String> = Setting::new("logFont", || None);
     EXPERIMENTAL_FEATURES: bool = Setting::new("experimentalFeatures", || false).synced();
     /// Whether Prism Launcher's instances are listed and can be changed.
     PRISM_LAUNCHER: bool = Setting::new("prismLauncher", || true).synced();
@@ -380,6 +353,13 @@ settings! {
             ProxyChoice::Own(own) => own.is_usable(),
             ProxyChoice::System | ProxyChoice::None => true,
         });
+    /// What the list of modpacks is ordered by, which `entries::order` reads.
+    ENTRY_ORDER: Option<String> = Setting::new("entryOrder", || None);
+    /// The groups in that list and what is in them, for `entries::groups`. This
+    /// and the next name what is on this computer, so they may never be synced.
+    ENTRY_GROUPS: Values = Setting::new("entryGroups", Values::new).left_unset();
+    /// The icons chosen for what is in the list, for `entries::icons`.
+    ENTRY_ICONS: Values = Setting::new("entryIcons", Values::new).left_unset();
     /// Where each modpack goes, which `launcher::places` reads. It names what is
     /// on this computer, so it may never be synced.
     #[cfg(feature = "launcher")]

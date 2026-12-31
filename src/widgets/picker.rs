@@ -90,7 +90,6 @@ impl<V: Clone + PartialEq + 'static> Picker<V> {
     }
 
     /// [`Self::new`] with a field to search a long list in.
-    #[cfg(feature = "launcher")]
     pub fn searchable(
         choices: Vec<Choice<V>>,
         selected: &V,
@@ -152,6 +151,12 @@ impl<V: Clone + PartialEq + 'static> Picker<V> {
 
     pub fn selected<'a>(&self, cx: &'a App) -> Option<&'a V> {
         self.state.read(cx).selected_value()
+    }
+
+    /// Has the next key press go to it.
+    #[cfg(feature = "screenshot")]
+    pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        gpui::Focusable::focus_handle(&self.state, cx).focus(window, cx);
     }
 
     pub fn field(&self) -> Div {

@@ -17,13 +17,19 @@ mod camera;
 #[cfg(feature = "launcher")]
 mod entry_tabs;
 mod files;
+#[cfg(feature = "launcher")]
+mod game_settings;
 #[cfg(windows)]
 mod hit_test;
 mod installed_content;
 #[cfg(feature = "launcher")]
+mod list;
+#[cfg(feature = "launcher")]
 mod log_tab;
 #[cfg(feature = "launcher")]
 mod log_text;
+#[cfg(feature = "launcher")]
+mod log_window;
 #[cfg(feature = "launcher")]
 mod minecraft;
 mod modpacks;
@@ -37,6 +43,8 @@ mod samples;
 mod settings;
 #[cfg(feature = "launcher")]
 mod sign_in;
+#[cfg(feature = "launcher")]
+mod start;
 mod store;
 mod title_bar;
 
@@ -96,6 +104,8 @@ enum Scene {
     /// The settings that change the whole window.
     Prefs,
     Themes,
+    /// The fonts to choose from and what they do to the pages.
+    Fonts,
     InstalledContent,
     /// Files dropped on the window, what they are, and the export dialog.
     Files,
@@ -103,12 +113,25 @@ enum Scene {
     /// The Play page and what it opens, with games made for it.
     #[cfg(feature = "launcher")]
     Play,
+    /// What there is to choose for a game, in its entry and in the settings.
+    #[cfg(feature = "launcher")]
+    GameSettings,
+    /// The menu of the arrow beside Play.
+    #[cfg(feature = "launcher")]
+    Start,
+    /// The order, the groups and the icons of the list, with the launcher or
+    /// without.
+    #[cfg(feature = "launcher")]
+    List,
     /// The lines of a log, searched and selected.
     #[cfg(feature = "launcher")]
     Log,
     /// The Log tab, its dialogs, and a crash wherever it is told of.
     #[cfg(feature = "launcher")]
     LogTab,
+    /// The log in a window of its own.
+    #[cfg(feature = "launcher")]
+    LogWindow,
     /// The worlds, servers and data packs of a game.
     #[cfg(feature = "launcher")]
     Worlds,
@@ -157,15 +180,24 @@ impl Scene {
         Scene::Settings,
         Scene::Prefs,
         Scene::Themes,
+        Scene::Fonts,
         Scene::InstalledContent,
         Scene::Files,
         Scene::Account,
         #[cfg(feature = "launcher")]
         Scene::Play,
         #[cfg(feature = "launcher")]
+        Scene::GameSettings,
+        #[cfg(feature = "launcher")]
+        Scene::Start,
+        #[cfg(feature = "launcher")]
+        Scene::List,
+        #[cfg(feature = "launcher")]
         Scene::Log,
         #[cfg(feature = "launcher")]
         Scene::LogTab,
+        #[cfg(feature = "launcher")]
+        Scene::LogWindow,
         #[cfg(feature = "launcher")]
         Scene::Worlds,
         #[cfg(feature = "launcher")]
@@ -201,15 +233,24 @@ impl Scene {
             Scene::Settings => "settings",
             Scene::Prefs => "prefs",
             Scene::Themes => "themes",
+            Scene::Fonts => "fonts",
             Scene::InstalledContent => "installed-content",
             Scene::Files => "files",
             Scene::Account => "account",
             #[cfg(feature = "launcher")]
             Scene::Play => "play",
             #[cfg(feature = "launcher")]
+            Scene::GameSettings => "game-settings",
+            #[cfg(feature = "launcher")]
+            Scene::Start => "start",
+            #[cfg(feature = "launcher")]
+            Scene::List => "list",
+            #[cfg(feature = "launcher")]
             Scene::Log => "log",
             #[cfg(feature = "launcher")]
             Scene::LogTab => "log-tab",
+            #[cfg(feature = "launcher")]
+            Scene::LogWindow => "log-window",
             #[cfg(feature = "launcher")]
             Scene::Worlds => "worlds",
             #[cfg(feature = "launcher")]
@@ -234,8 +275,11 @@ impl Scene {
         return matches!(
             self,
             Scene::Play
+                | Scene::GameSettings
+                | Scene::Start
                 | Scene::Log
                 | Scene::LogTab
+                | Scene::LogWindow
                 | Scene::Worlds
                 | Scene::Screenshots
                 | Scene::SignIn
@@ -280,15 +324,24 @@ impl Scene {
             Scene::Settings => settings::page(stage, camera).await,
             Scene::Prefs => settings::prefs(stage, camera).await,
             Scene::Themes => settings::themes(stage, camera).await,
+            Scene::Fonts => settings::fonts(stage, camera).await,
             Scene::InstalledContent => installed_content::page(stage, camera).await,
             Scene::Files => files::page(stage, camera).await,
             Scene::Account => account::page(stage, camera).await,
             #[cfg(feature = "launcher")]
             Scene::Play => play::page(stage, camera).await,
             #[cfg(feature = "launcher")]
+            Scene::GameSettings => game_settings::page(stage, camera).await,
+            #[cfg(feature = "launcher")]
+            Scene::Start => start::menus(stage, camera).await,
+            #[cfg(feature = "launcher")]
+            Scene::List => list::arranged(stage, camera).await,
+            #[cfg(feature = "launcher")]
             Scene::Log => log_text::log(stage, camera).await,
             #[cfg(feature = "launcher")]
             Scene::LogTab => log_tab::tab(stage, camera).await,
+            #[cfg(feature = "launcher")]
+            Scene::LogWindow => log_window::window(stage, camera).await,
             #[cfg(feature = "launcher")]
             Scene::Worlds => entry_tabs::worlds(stage, camera).await,
             #[cfg(feature = "launcher")]
@@ -323,6 +376,8 @@ fn in_private_session() -> bool {
 /// session the window never shows or takes focus, so the user's clicks can't
 /// reach it.
 pub fn run(dir: PathBuf, cx: &mut App) {
+    #[cfg(feature = "launcher")]
+    crate::fonts::find_log_font(cx);
     let mut options = app::window_options(cx);
     options.show = in_private_session();
     options.focus = options.show;

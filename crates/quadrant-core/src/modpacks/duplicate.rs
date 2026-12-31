@@ -1,0 +1,136 @@
+//! A copy of a modpack that goes its own way from then on.
+
+use std::path::Path;
+
+use crate::{
+    Result,
+    error::ErrorCode,
+    fs::{folders::copy_folder, write_file_atomically},
+    pack_dir::{
+        IMPORTING, LEGACY_MANIFEST, MANIFEST, PackDir, SYNC_INFO, validate_new_modpack_name,
+    },
+};
+
+/// Makes the modpack `name` with the mods of `of`, those that are off and what
+/// was said about single ones. It is in no game and not in Quadrant Sync. This
+/// can take a while, and nothing is there under its name until all of it is.
+pub fn duplicate_modpack(mc_folder: &Path, of: &str, name: &str) -> Result<()> {
+    validate_new_modpack_name(name)?;
+    let pack = PackDir::open(mc_folder, of)?;
+    let copy = PackDir::at(mc_folder, name);
+    log::info!("Duplicating modpack \"{of}\" as \"{name}\"");
+    let lock = pack.lock()?;
+    let manifest = pack.manifest()?.ok_or(ErrorCode::ModpackMissing)?;
+    let is_taken = || copy.path().symlink_metadata().is_ok();
+    if is_taken() {
+        return Err(ErrorCode::ModpackExists.into());
+    }
+    // There is only ever one, as the lock is held until it has its name.
+    let partial = PackDir::at(mc_folder, &format!("{IMPORTING}copy")).path();
+    remove(&partial)?;
+    let copied = copy_folder(&pack.path(), &partial, &|path| {
+        let own = [MANIFEST, LEGACY_MANIFEST, SYNC_INFO];
+        own.iter().any(|name| path == Path::new(name))
+    })
+    .map_err(crate::Error::from)
+    .and_then(|()| {
+        write_file_atomically(partial.join(MANIFEST), copy.manifest_text(manifest)?)?;
+        Ok(std::fs::rename(&partial, copy.path())?)
+    });
+    if copied.is_err() {
+        let _ = remove(&partial);
+    }
+    drop(lock);
+    copied
+}
+
+fn remove(folder: &Path) -> std::io::Result<()> {
+    match std::fs::remove_dir_all(folder) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        removed => removed,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        error::user_facing,
+        models::ModLoader,
+        modpacks::{
+            apply_modpack,
+            edit::{create_modpack, set_modpack_sync_date},
+            get_modpacks,
+        },
+    };
+
+    #[tokio::test]
+    async fn a_copy_has_the_mods_and_no_ties() {
+        let mc = tempfile::tempdir().unwrap();
+        let mc = mc.path();
+        create_modpack(mc, "Alpha", "1.21.1", ModLoader::Fabric).unwrap();
+        let folder = mc.join("modpacks/Alpha");
+        for (name, text) in [
+            ("a.jar", "a"),
+            ("b.jar.disabled", "b"),
+            (".quadrantPack.json", "{}"),
+            ("resourcepacks/Look.zip", "look"),
+        ] {
+            let path = folder.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        set_modpack_sync_date(mc, 5, "Alpha", Some("cloud")).unwrap();
+        apply_modpack(mc, "Alpha").unwrap();
+        // One that was cut short.
+        std::fs::create_dir(mc.join("modpacks/.quadrant-import-copy")).unwrap();
+        std::fs::write(mc.join("modpacks/.quadrant-import-copy/old.jar"), "").unwrap();
+
+        duplicate_modpack(mc, "Alpha", "Alpha 2").unwrap();
+        let packs = get_modpacks(mc, false).await.unwrap();
+        assert_eq!(packs.len(), 2);
+        let copy = packs.iter().find(|pack| pack.name == "Alpha 2").unwrap();
+        assert_eq!(copy.version, "1.21.1");
+        assert_eq!(copy.mod_loader, ModLoader::Fabric);
+        assert!(!copy.is_applied && copy.modpack_id.is_none() && copy.last_synced == 0);
+        let copied = mc.join("modpacks/Alpha 2");
+        let mut files: Vec<_> = std::fs::read_dir(&copied)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        files.sort();
+        assert_eq!(
+            files,
+            [
+                ".quadrantPack.json",
+                "a.jar",
+                "b.jar.disabled",
+                MANIFEST,
+                "resourcepacks"
+            ]
+        );
+        assert!(copied.join("resourcepacks/Look.zip").is_file());
+
+        std::fs::write(copied.join("a.jar"), "changed").unwrap();
+        assert_eq!(std::fs::read_to_string(folder.join("a.jar")).unwrap(), "a");
+    }
+
+    #[test]
+    fn nothing_is_replaced_or_left_when_it_cannot_be_made() {
+        let mc = tempfile::tempdir().unwrap();
+        let mc = mc.path();
+        for name in ["Alpha", "Beta"] {
+            create_modpack(mc, name, "1.21.1", ModLoader::Fabric).unwrap();
+        }
+        let code = |of: &str, name: &str| {
+            user_facing(duplicate_modpack(mc, of, name).unwrap_err()).to_string()
+        };
+        assert_eq!(code("Alpha", "Beta"), "errorModpackExists");
+        assert_eq!(code("Alpha", "../Gamma"), "errorInvalidModpackName");
+        assert_eq!(code("Gone", "Gamma"), "errorModpackMissing");
+        std::fs::write(mc.join("modpacks/Alpha").join(MANIFEST), "{").unwrap();
+        duplicate_modpack(mc, "Alpha", "Gamma").unwrap_err();
+        assert!(!mc.join("modpacks/Gamma").exists());
+        assert!(!mc.join("modpacks/.quadrant-import-copy").exists());
+    }
+}

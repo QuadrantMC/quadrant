@@ -1267,6 +1267,7 @@ pub mod tests {
         let sodium = result("Sodium", ModSource::Online, 10, "2026-01-01");
         let filters = page.read_with(&cx, |page, _| page.filters.clone());
         wait_until_booted(&filters, &mut cx);
+        test_app::wait_for(&mut cx, "the host", test_app::has_answers);
         page.update(&mut cx, |page, cx| {
             let alpha = modpack("Alpha", "1.21.1", ModLoader::Fabric);
             page.filters.update(cx, |filters, _| {

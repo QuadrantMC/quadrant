@@ -380,8 +380,11 @@ async fn an_instance_does_one_thing_at_a_time_and_is_stopped() {
     let busy = "errorInstanceRunning";
     for launcher in [&games.launcher, &games.other().launcher] {
         assert_eq!(code(launcher.play("a", demo()).await), busy);
-        assert_eq!(code(launcher.delete("a").await), busy);
-        assert_eq!(code(launcher.duplicate("a", "b".to_string()).await), busy);
+        assert_eq!(code(launcher.erase("a").await), busy);
+        assert_eq!(
+            code(launcher.duplicate("a", "b".to_string(), true).await),
+            busy
+        );
         assert_eq!(code(launcher.apply_modpack("a", PACK, false).await), busy);
     }
 
@@ -401,7 +404,7 @@ async fn an_instance_does_one_thing_at_a_time_and_is_stopped() {
     asked.await.unwrap().unwrap();
     assert_eq!(games.end().await.exit_code, None);
 
-    games.launcher.delete("a").await.unwrap();
+    games.launcher.erase("a").await.unwrap();
     assert_eq!(code(games.launcher.get("a")), "errorInstanceMissing");
 }
 
@@ -899,7 +902,7 @@ async fn without_a_quadrant_id_nothing_starts_or_is_made() {
     let installed = launcher.install("a", Check::Full).await;
     needs_one(installed.unwrap_err().into());
     needs_one(launcher.create(games.instance("quick")).unwrap_err());
-    needs_one(launcher.duplicate("a", "b".into()).await.unwrap_err());
+    needs_one(launcher.duplicate("a", "b".into(), true).await.unwrap_err());
     let nowhere = PathBuf::from("nowhere");
     let give_up = GiveUp::default();
     let refused = launcher.import_prism(vec!["a".into()], give_up.clone());
@@ -919,7 +922,7 @@ async fn without_a_quadrant_id_nothing_starts_or_is_made() {
     launcher
         .edit("a", |instance| instance.name = "Isles".into())
         .unwrap();
-    launcher.delete("a").await.unwrap();
+    launcher.erase("a").await.unwrap();
 }
 
 /// From the button on, before there is a game or a download to see.

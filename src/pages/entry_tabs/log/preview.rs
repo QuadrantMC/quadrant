@@ -24,6 +24,13 @@ impl LogTab {
         self.toggle_errors(cx);
     }
 
+    /// Whether the copy button says that it copied, for as long as a picture
+    /// takes.
+    pub fn preview_copied(&mut self, copied: bool, cx: &mut Context<Self>) {
+        self.copied = copied.then(|| gpui::Task::ready(()));
+        cx.notify();
+    }
+
     pub fn preview_share(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(run) = self.shown_run() {
             let (run, has_report) = (run.name.clone(), run.report.is_some());

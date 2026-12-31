@@ -7,6 +7,7 @@ use quadrant_core::{
 
 use super::*;
 use crate::{
+    i18n::t_count,
     pages::{
         mod_install::tests::{from_host, opened},
         search::logic::tests::result,
@@ -180,6 +181,34 @@ fn an_install_makes_the_modpack_and_closes_the_page(cx: &mut TestAppContext) {
         assert_eq!(instances.len(), 1);
         assert_eq!(instances[0].modpack.as_deref(), Some("Big Pack"));
     }
+}
+
+/// Nobody could tell otherwise why its settings are missing.
+#[gpui::test]
+fn an_install_without_a_game_says_what_it_left_out(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (view, mut cx) = open(dir.path(), &[], None, cx);
+    let cx = &mut cx;
+    let file = dir.path().join("big.mrpack");
+    let index = r#"{
+        "formatVersion": 1, "game": "minecraft", "versionId": "1", "name": "Big Pack",
+        "files": [], "dependencies": {"minecraft": "1.21.1"}
+    }"#;
+    let files = [
+        ("modrinth.index.json", index),
+        ("overrides/options.txt", ""),
+    ];
+    test_app::write_zip(&file, &files);
+    let pack = from_host(cx, |host| async move { host.read_pack_file(file).await });
+    let op = view.update_in(cx, |view, window, cx| {
+        view.op(window, cx).unwrap().agreed_to(pack)
+    });
+    cx.update(|_, cx| assert!(InFlight::start(op, cx)));
+    let left_out = t_count("filesLeftOut", 1, &[]);
+    test_app::wait_for(cx, "what was left out", |cx| {
+        let said = cx.update(|_, cx| snackbar::text(cx));
+        said.is_some_and(|said| said.contains(left_out.as_ref()))
+    });
 }
 
 #[gpui::test]

@@ -200,7 +200,7 @@ pub async fn run(command: InstanceCommand, ctx: &Ctx) -> Result<Report> {
         InstanceCommand::Set(args) => set(*args, ctx).await,
         InstanceCommand::Duplicate { instance, name } => {
             let id = find(launcher, &instance)?;
-            let copy = launcher.duplicate(&id, name).await?;
+            let copy = launcher.duplicate(&id, name, true).await?;
             shown(ctx, copy.id())
         }
         InstanceCommand::Delete { instance, yes } => {
@@ -241,7 +241,7 @@ pub async fn run(command: InstanceCommand, ctx: &Ctx) -> Result<Report> {
         InstanceCommand::Shortcut { instance, menu } => {
             let place = if menu { Place::Menu } else { Place::Desktop };
             let app = app_start(ctx)?;
-            let path = launcher.make_shortcut(&find(launcher, &instance)?, place, app)?;
+            let path = launcher.make_shortcut(&find(launcher, &instance)?, None, place, app)?;
             Report::new(&path, |path| format!("The shortcut is {}.", path.display()))
         }
         InstanceCommand::Bind { modpack, instance } => {

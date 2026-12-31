@@ -132,7 +132,7 @@ impl Worlds {
             format!("join-server-{index}"),
             t("joinServer"),
             into,
-            &self.id,
+            (&self.id, self.pack.as_deref()),
             !busy,
             cx,
         );

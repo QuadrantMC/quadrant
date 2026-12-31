@@ -159,8 +159,16 @@ impl App {
         (app, status)
     }
 
-    /// Has the server answer something else for the connection.
-    fn now_serve(&self, mut status: Mock<'static>, account: Value) {
+    /// Has the server answer something else for the connection, once the page
+    /// has read what it answered so far.
+    #[track_caller]
+    fn now_serve(&mut self, mut status: Mock<'static>, account: Value) {
+        self.wait("the reading", |app| {
+            app.page.read_with(&app.cx, |page, cx| {
+                let section = page.minecraft.as_ref();
+                section.is_none_or(|(_, section)| section.read(cx).reading.is_ready())
+            })
+        });
         status.delete();
         serve(self.token, GET, API, 200, account);
     }
@@ -190,6 +198,11 @@ impl App {
     #[track_caller]
     pub fn click(&mut self, part: &'static str) {
         test_app::click(&mut self.cx, part);
+    }
+
+    #[track_caller]
+    pub fn click_meanwhile(&mut self, part: &'static str) {
+        test_app::click_meanwhile(&mut self.cx, part);
     }
 
     #[track_caller]
@@ -807,10 +820,11 @@ fn an_account_is_disconnected_once_nothing_else_is_done_to_it(cx: &mut TestAppCo
     let gone = serve_disconnect("waits", on(Value::Null));
     app.wait_shown("minecraft-check-0");
     app.click("minecraft-check-0");
-    app.choose("minecraft-menu-disconnect");
+    app.click_meanwhile("minecraft-menu-0");
+    app.click_meanwhile("minecraft-menu-disconnect");
     let checks = |app: &mut App| app.cx.read(|cx| InFlight::<Op>::is_any(cx, |_| true));
     assert!(checks(&mut app));
-    app.click("confirm");
+    app.click_meanwhile("confirm");
     assert!(app.dialog_open(), "it would be lost");
     app.wait("the check", |app| !checks(app));
     app.click("confirm");
@@ -1101,6 +1115,10 @@ fn an_account_without_a_name_has_sentences_of_its_own() {
 #[gpui::test]
 fn signing_in_to_another_account_starts_over(cx: &mut TestAppContext) {
     let _ports = test_app::browser_ports();
+    // Another program may have one.
+    let is_free = |port: &u16| std::net::TcpListener::bind(("127.0.0.1", *port)).is_ok();
+    let port = quadrant_host::sign_in::PORTS.into_iter().find(is_free);
+    let port = port.expect("a free port");
     let (mut app, _) = App::open("first", (200, on(Value::Null)), cx);
     app.serve_microsoft("first", notch());
     app.wait_shown("minecraft-connect");
@@ -1116,11 +1134,7 @@ fn signing_in_to_another_account_starts_over(cx: &mut TestAppContext) {
     });
     app.wait_shown("minecraft-connect");
     // The wait for the first one's browser is over too.
-    app.wait("the port", |_| {
-        quadrant_host::sign_in::PORTS
-            .take(1)
-            .all(|port| std::net::TcpListener::bind(("127.0.0.1", port)).is_ok())
-    });
+    app.wait("the port", |_| is_free(&port));
 }
 
 #[gpui::test]

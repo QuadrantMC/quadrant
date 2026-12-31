@@ -12,13 +12,16 @@ use gpui_component::{
     scroll::{Scrollbar, ScrollbarMode},
     v_flex,
 };
-use quadrant_core::launcher::to_prism::{ExportChoice, ExportChoices, ExportPart, LostSetting};
+use quadrant_core::{
+    error::ErrorCode,
+    launcher::to_prism::{ExportChoice, ExportChoices, ExportPart, LostSetting},
+};
 use quadrant_host::launcher::GiveUp;
 
 use crate::{
     backend::Backend,
-    i18n::{t, t_with},
-    instances::Op,
+    i18n::{describe, t, t_with},
+    instances::{Instances, Op, Outcome},
     loadable::Loadable,
     ops::InFlight,
     pages::{installed_content::format_size, pack_ui::muted},
@@ -27,6 +30,8 @@ use crate::{
 
 pub struct PrismParts {
     id: String,
+    /// The modpack that is exported, whose mods the instance has to have.
+    pack: Option<String>,
     choices: Loadable<ExportChoices>,
     ticked: BTreeSet<ExportPart>,
     _looking: Task<()>,
@@ -51,7 +56,9 @@ pub fn running(cx: &App) -> Option<GiveUp> {
 }
 
 impl PrismParts {
-    pub fn new(id: &str, cx: &mut Context<Self>) -> Self {
+    /// Of the instance `id`, which gets the mods of the modpack `pack` first if
+    /// another one that is played with it was last.
+    pub fn new(id: &str, pack: Option<&str>, cx: &mut Context<Self>) -> Self {
         let stop_looking = GiveUp::default();
         cx.on_app_quit(|this, _| {
             this.stop_looking.now();
@@ -60,6 +67,7 @@ impl PrismParts {
         .detach();
         let mut this = Self {
             id: id.to_string(),
+            pack: pack.map(str::to_string),
             choices: Loadable::Loading,
             ticked: BTreeSet::new(),
             _looking: Task::ready(()),
@@ -68,8 +76,45 @@ impl PrismParts {
             reached: None,
             scroll: ScrollHandle::new(),
         };
-        this.look(cx);
+        this.begin(cx);
         this
+    }
+
+    /// Also what "Try again" does: what failed can be the first step.
+    fn begin(&mut self, cx: &mut Context<Self>) {
+        let instances = Instances::global(cx);
+        let info = instances.read(cx).get(&self.id);
+        let has = info.and_then(|info| info.modpack.clone());
+        match self.pack.clone().filter(|_| has != self.pack) {
+            Some(pack) => self.place(pack, cx),
+            None => self.look(cx),
+        }
+    }
+
+    fn place(&mut self, pack: String, cx: &mut Context<Self>) {
+        let place = Op::PlaceModpack {
+            pack,
+            to: Some(self.id.clone()),
+            take_game: false,
+            bind: None,
+        };
+        let this = cx.weak_entity();
+        let then = move |result: &Result<Outcome, SharedString>, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(_) => this.look(cx),
+                Err(error) => this.fail(error.clone(), cx),
+            });
+        };
+        self.choices = Loadable::Loading;
+        cx.notify();
+        if !InFlight::start_then(place, then, cx) {
+            self.fail(describe(ErrorCode::Busy.into()), cx);
+        }
+    }
+
+    fn fail(&mut self, error: SharedString, cx: &mut Context<Self>) {
+        self.choices = Loadable::Failed(error);
+        cx.notify();
     }
 
     fn look(&mut self, cx: &mut Context<Self>) {
@@ -101,6 +146,7 @@ impl PrismParts {
     pub fn op(&self, to: PathBuf) -> Op {
         Op::Export {
             id: self.id.clone(),
+            pack: self.pack.clone(),
             parts: self.ticked.clone(),
             to,
             give_up: GiveUp::default(),
@@ -277,7 +323,7 @@ impl Render for PrismParts {
                 super::waiting(super::is_low(window)).into_any_element()
             }
             Loadable::Failed(error) => {
-                super::failed(error, cx.listener(|this, _, _, cx| this.look(cx)), cx)
+                super::failed(error, cx.listener(|this, _, _, cx| this.begin(cx)), cx)
                     .into_any_element()
             }
             Loadable::Ready(choices) => self.render_parts(choices, cx),

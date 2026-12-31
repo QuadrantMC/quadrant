@@ -1,6 +1,6 @@
 use std::{fs, io::Write as _, path::Path};
 
-use quadrant_core::{identify::FileKind, models::ModLoader};
+use quadrant_core::{entries::icons::Icons, identify::FileKind, models::ModLoader};
 use zip::{ZipWriter, write::SimpleFileOptions};
 
 use super::*;
@@ -41,6 +41,7 @@ async fn import(host: &QuadrantHost, folder: &Path) -> MadePack {
         name: host.free_pack_name(&pack.name).unwrap(),
         pack,
         turn_on_optional: false,
+        icon: Some("https://cdn.modrinth.com/big.png".into()),
     };
     host.import_modpack(import, Some(1024)).await.unwrap()
 }
@@ -62,6 +63,12 @@ async fn without_the_launcher_an_import_is_a_modpack_alone() {
         ("1.20.1", ModLoader::Fabric)
     );
     assert!(pack.unknown_mods, "own.jar is there");
+    let icons = Icons::read(&host.config_values().unwrap());
+    let icon = icons.of(&EntryKey::pack("Big pack"));
+    assert_eq!(
+        icon.website.as_deref(),
+        Some("https://cdn.modrinth.com/big.png")
+    );
 }
 
 /// A modpack is everybody's, an instance needs somebody signed in.
@@ -121,6 +128,7 @@ async fn a_failed_import_leaves_no_instance() {
         pack,
         name: PACK.to_string(),
         turn_on_optional: false,
+        icon: Some("https://cdn.modrinth.com/big.png".into()),
     };
     assert!(host.import_modpack(import, None).await.is_err());
     assert!(host.launcher().list().unwrap().instances.is_empty());
@@ -154,4 +162,31 @@ async fn resource_packs_go_into_the_modpack_and_other_files_nowhere() {
             .join("modpacks/pack/resourcepacks/Look.zip")
             .is_file()
     );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_export_has_nothing_of_a_game_that_does_not_play_the_modpack() {
+    let folders = Folders::new();
+    folders.write_pack(&[]);
+    // Its export asks nobody for the version of a loader.
+    let manifest = folders.pack_file("modConfigV2.json");
+    let vanilla = fs::read_to_string(&manifest).unwrap();
+    fs::write(&manifest, vanilla.replace("Fabric", "Unknown")).unwrap();
+    let game = &folders.mc_folder;
+    fs::create_dir_all(game.join("config")).unwrap();
+    fs::write(game.join("config/other.toml"), "token = 1").unwrap();
+    for features in [&["launcher"][..], &[]] {
+        let host = folders.host_with(features);
+        let other = host.create_modpack("other".into(), "1.21.1".into(), ModLoader::Fabric);
+        let _ = other.await;
+        let settings = async || {
+            let plan = host.plan_export(PACK, ExportFormat::Modrinth).await;
+            plan.unwrap().settings
+        };
+        host.frontend_apply_modpack("other".into()).unwrap();
+        assert_eq!(settings().await, 0);
+        host.frontend_apply_modpack(PACK.into()).unwrap();
+        assert_eq!(settings().await, 1);
+    }
 }

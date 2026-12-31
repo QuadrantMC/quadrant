@@ -5,22 +5,31 @@ use gpui::{
     AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Window, div,
 };
-use gpui_component::{h_flex, v_flex};
-use quadrant_core::launcher::instance::Instance;
+use gpui_component::h_flex;
+use quadrant_core::launcher::{instance::Instance, options::InstanceOptions};
 use quadrant_host::launcher::{InstanceInfo, InstanceState};
 
 use super::{
     game::{Game, GameForm},
     options::{OptionsForm, Subject},
+    performance::Performance,
+    player::PlayerChoice,
     ui::{self, last_played, time_played},
 };
 use crate::{
     i18n::t,
-    instances::{Change, Group, Instances, Op, mismatch},
+    instances::{Change, Group, Instances, Op, Players, mismatch},
     ops::InFlight,
     theme::{self, Tone},
     widgets::{self, Inside},
 };
+
+const OPTIONS: [Group; 4] = [
+    Group::Java,
+    Group::Memory,
+    Group::Graphics,
+    Group::WhilePlaying,
+];
 
 /// The options that few people change, which are folded.
 const LAUNCH_OPTIONS: [Group; 5] = [
@@ -39,12 +48,22 @@ pub struct GamePage {
     known: Option<InstanceInfo>,
     game: Entity<GameForm>,
     options: Entity<OptionsForm>,
+    /// The options as they were when no change of them was under way.
+    settled: Option<InstanceOptions>,
+    player: Entity<PlayerChoice>,
+    performance: Entity<Performance>,
     /// Whether the [`LAUNCH_OPTIONS`] are unfolded.
     is_open: bool,
 }
 
 impl GamePage {
-    pub fn new(id: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// Of the instance `id`, on the page of the modpack `pack` if it has one.
+    pub fn new(
+        id: String,
+        pack: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let instances = Instances::global(cx);
         cx.observe_in(&instances, window, |this, _, window, cx| {
             this.follow(window, cx)
@@ -53,17 +72,25 @@ impl GamePage {
         InFlight::<Op>::follow(cx);
         let known = instances.read(cx).get(&id).cloned();
         let game = known.as_ref().map(|info| Game::of(&info.instance));
-        let game = cx.new(|cx| GameForm::new(game, window, cx));
+        let game = cx.new(|cx| GameForm::new(game, window, cx).in_rows());
         cx.observe(&game, |_, _, cx| cx.notify()).detach();
-        let own = known.as_ref().map(|info| info.instance.options.clone());
+        let settled = known.as_ref().map(|info| info.instance.options.clone());
+        let own = settled.clone().unwrap_or_default();
         let subject = Subject::Instance(id.clone());
-        let options = cx.new(|cx| OptionsForm::new(subject, own.unwrap_or_default(), window, cx));
+        let options = cx.new(|cx| OptionsForm::new(subject, own, window, cx));
+        let account = known.as_ref().and_then(|info| info.instance.account);
+        let player = cx.new(|cx| PlayerChoice::new(id.clone(), account, window, cx));
+        let performance = cx.new(|cx| Performance::of_game(id.clone(), pack, cx));
+        cx.observe(&player, |_, _, cx| cx.notify()).detach();
         let mut this = Self {
             id,
             instances,
             known,
             game,
             options,
+            settled,
+            player,
+            performance,
             is_open: false,
         };
         this.read_worlds(cx);
@@ -71,13 +98,29 @@ impl GamePage {
     }
 
     /// The game makes worlds, and so does whoever copies them there.
-    pub fn read_worlds(&mut self, cx: &mut Context<Self>) {
+    fn read_worlds(&mut self, cx: &mut Context<Self>) {
         self.options
             .update(cx, |options, cx| options.read_worlds(cx));
     }
 
+    /// The page is shown again. Meanwhile there can be other worlds, accounts to
+    /// play with and recordings.
+    pub fn revalidate(&mut self, cx: &mut Context<Self>) {
+        self.read_worlds(cx);
+        Players::changed(cx);
+        self.performance.update(cx, |it, cx| it.read(cx));
+    }
+
     pub fn toggle_launch_options(&mut self, cx: &mut Context<Self>) {
         self.is_open = !self.is_open;
+        cx.notify();
+    }
+
+    /// Unfolds everything.
+    #[cfg(feature = "screenshot")]
+    pub fn preview(&mut self, cx: &mut Context<Self>) {
+        self.is_open = true;
+        self.performance.update(cx, |it, cx| it.toggle(cx));
         cx.notify();
     }
 
@@ -93,14 +136,22 @@ impl GamePage {
         if before.as_ref().map(|info| Game::of(&info.instance)) != Some(game.clone()) {
             self.game.update(cx, |form, cx| form.choose(game, cx));
         }
-        match before {
-            None => {
-                let own = now.instance.options;
-                self.options
-                    .update(cx, |options, cx| options.show_own(own, window, cx));
-            }
-            Some(before) if is_running(&before) && !is_running(&now) => self.read_worlds(cx),
-            Some(_) => {}
+        let account = |info: &InstanceInfo| info.instance.account;
+        if before.as_ref().map(account) != Some(account(&now)) {
+            self.player
+                .update(cx, |player, cx| player.show(account(&now), cx));
+        }
+        let instances = self.instances.read(cx);
+        let is_settled = instances.is_known() && !instances.is_editing(&self.id, cx);
+        let own = &now.instance.options;
+        if (self.settled.is_none() || is_settled) && self.settled.as_ref() != Some(own) {
+            self.settled = Some(own.clone());
+            self.options
+                .update(cx, |options, cx| options.follow(own.clone(), window, cx));
+        }
+        if before.is_some_and(|before| is_running(&before)) && !is_running(&now) {
+            self.read_worlds(cx);
+            self.performance.update(cx, |it, cx| it.read(cx));
         }
     }
 
@@ -123,9 +174,13 @@ impl GamePage {
                         loader: game.loader,
                     };
                     let id = id.clone();
-                    Instances::change(Op::Edit { id, change }, cx);
+                    let change = Op::Edit {
+                        id: id.clone(),
+                        change,
+                    };
+                    Instances::settle(&id, |cx| Instances::change(change, cx), cx);
                 });
-            h_flex().child(save)
+            h_flex().justify_end().child(save)
         });
         let notes = [
             older.then(mismatch::older_warning),
@@ -163,12 +218,9 @@ fn is_running(info: &InstanceInfo) -> bool {
 }
 
 fn render_play_time(instance: &Instance) -> AnyElement {
-    let mut lines = vec![last_played(instance.last_played)];
-    lines.extend(time_played(instance.seconds_played));
-    let lines = lines.into_iter().map(|line| div().child(line));
-    ui::section(t("played"))
-        .child(v_flex().gap_1().children(lines))
-        .into_any_element()
+    let mut parts = vec![last_played(instance.last_played)];
+    parts.extend(time_played(instance.seconds_played));
+    ui::section_with(t("played"), ui::hint(parts.join(" · "))).into_any_element()
 }
 
 impl Render for GamePage {
@@ -178,7 +230,12 @@ impl Render for GamePage {
             return div().into_any_element();
         };
         let version = self.render_version(&info, cx);
-        let java = self.render_options(&[Group::Java, Group::Memory], window, cx);
+        let options = self.render_options(&OPTIONS, window, cx);
+        let player = self
+            .player
+            .read(cx)
+            .is_a_question(cx)
+            .then(|| self.player.clone().into_any_element());
         let (title, hint) = (t("tabLaunchOptions"), t("launchOptionsHint"));
         let fold = ui::fold("launch-options", title, hint, self.is_open)
             .on_click(cx.listener(|this, _, _, cx| this.toggle_launch_options(cx)))
@@ -187,10 +244,12 @@ impl Render for GamePage {
             true => self.render_options(&LAUNCH_OPTIONS, window, cx),
             false => Vec::new(),
         };
-        let graphics = self.render_options(&[Group::Graphics], window, cx);
-        let cards = [version].into_iter().chain(java);
-        let cards = cards.chain([fold]).chain(launch).chain(graphics);
-        let cards = cards.chain([render_play_time(&info.instance)]);
+        let cards = [version].into_iter().chain(options).chain(player);
+        let cards = cards.chain([fold]).chain(launch);
+        let cards = cards.chain([
+            self.performance.clone().into_any_element(),
+            render_play_time(&info.instance),
+        ]);
         ui::cards("game-settings", cards).into_any_element()
     }
 }

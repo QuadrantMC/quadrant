@@ -11,22 +11,24 @@ mod files;
 
 use super::{
     AnnouncedInstall, download_missing_files,
-    folders::{FileSwap, NewPackFolder, StagingDir},
     same_file::{files_of, keep_one_per_file},
+    unfinished::Unfinished,
 };
 use crate::{
     Result,
     download::{get_file, safe_download_file_name},
     error::ErrorCode,
     events::{HostEvent, ModProgress, ModStage, Progress},
-    fs::{hash_file, is_portable_file_name},
+    fs::{hash_file, is_portable_file_name, write_file_atomically},
     give_up::GiveUp,
     identify::FileKind,
     install::{ProjectRef, count_installed},
     missing_files,
     models::{FileInPack, InstalledMod, InstalledModpack, ModSource, NO_VERSION},
     on_off,
-    pack_dir::{PackDir, clean_name, files::move_into_folders, validate_new_modpack_name},
+    pack_dir::{
+        MANIFEST, PackDir, clean_name, files::move_into_folders, validate_new_modpack_name,
+    },
     pack_file::{
         PackFile,
         contents::{Contents, PackMod, resolve},
@@ -46,6 +48,8 @@ pub struct PackImport {
     pub name: String,
     /// Whether the mods that the pack leaves to the player are turned on.
     pub turn_on_optional: bool,
+    /// The address of the picture it has on the website it is from.
+    pub icon: Option<String>,
 }
 
 /// Downloads a modpack's file, called a version on Modrinth, from its provider.
@@ -132,12 +136,18 @@ pub async fn import_modpack(
         pack: file,
         name,
         turn_on_optional,
+        icon: _,
     } = import;
     validate_new_modpack_name(&name)?;
     log::info!("Making the modpack \"{name}\" of {}", file.path.display());
     let pack = PackDir::at(mc_folder, &name);
     let folder = pack.path();
-    let mut new_folder = NewPackFolder::create(&folder)?.ok_or(ErrorCode::ModpackExists)?;
+    let is_taken = || folder.symlink_metadata().is_ok();
+    if is_taken() {
+        return Err(ErrorCode::ModpackExists.into());
+    }
+    let unfinished = Unfinished::create(mc_folder)?;
+    let files = unfinished.folder().to_path_buf();
     let mut announced = AnnouncedInstall {
         modpack: name.clone(),
         event_sink: events,
@@ -165,13 +175,8 @@ pub async fn import_modpack(
     keep_one_per_file(&mut config.mods, enabled.first().copied())?;
     let mut wanted = files_of(&config.mods)?;
 
-    let staging = folder.join(".quadrant-import");
-    std::fs::create_dir(&staging)?;
-    let staging = StagingDir(staging);
-    let files = staging.0.join("files");
-    std::fs::create_dir(&files)?;
     let give_up = GiveUp::default();
-    // After the folders, so that it is dropped before they are deleted.
+    // After the folder, so that it is dropped before that is deleted.
     let _gives_up = give_up.when_dropped();
 
     let mut left_out = {
@@ -241,17 +246,16 @@ pub async fn import_modpack(
     missing_files::write(&files, &kept)?;
 
     let lock = pack.lock()?;
-    let entries = std::fs::read_dir(&files)?.collect::<std::io::Result<Vec<_>>>()?;
-    let mut swap = FileSwap::new(&folder, &staging)?;
-    for entry in entries {
-        swap.place(&entry.path(), Path::new(&entry.file_name()))?;
+    write_file_atomically(files.join(MANIFEST), pack.manifest_text(config)?)?;
+    // Asked again, as the downloads can take long. A new name would replace an
+    // empty folder.
+    if is_taken() {
+        return Err(ErrorCode::ModpackExists.into());
     }
-    pack.write_manifest(&lock, config)?;
-    swap.finished = true;
-    new_folder.installed = true;
+    std::fs::rename(&files, &folder)?;
     announced.finished = true;
-    drop(swap);
-    drop(staging);
+    drop(lock);
+    drop(unfinished);
 
     events.publish(HostEvent::ModpackDownloadProgress {
         modpack: name.clone(),
@@ -315,17 +319,19 @@ async fn keep_brought(
     files: &mut Vec<FileInPack>,
     staging: &Path,
 ) -> Result<Vec<InstalledMod>> {
+    // One that is off stays off.
     let there: Vec<_> = files
         .iter()
-        .filter(|file| file.path_in(staging).is_file())
-        .cloned()
+        .filter_map(|file| {
+            let there = on_off::find_file(&file.folder_in(staging), &file.name)?;
+            Some((file.to_string(), there.path))
+        })
+        .filter(|(_, path)| path.is_file())
         .collect();
-    let folder = staging.to_path_buf();
     let jars = tokio::task::spawn_blocking(move || {
-        let read = |file: FileInPack| UnknownJar::read(&file.path_in(&folder), file.to_string());
         there
             .into_iter()
-            .map(read)
+            .map(|(name, path)| UnknownJar::read(&path, name))
             .collect::<std::io::Result<Vec<_>>>()
     })
     .await??;

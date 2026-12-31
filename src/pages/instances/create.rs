@@ -10,17 +10,17 @@ use gpui::{
 use gpui_component::{input::InputState, scroll::ScrollableElement as _, v_flex};
 use quadrant_core::launcher::{instance::NewInstance, options::InstanceOptions};
 
-use super::{
-    dialogs::{self, close_when_done},
-    game::GameForm,
-    ui,
-};
+use super::{dialogs::close_when_done, game::GameForm, ui};
 use crate::{
     dialog::{Ask, Ready},
     i18n::t,
     instances::{Op, Outcome},
     ops::InFlight,
-    pages::modpacks::{Tab, in_page},
+    pages::{
+        entry_tabs::name,
+        modpacks::{Tab, in_page},
+    },
+    sign_in,
 };
 
 pub struct CreateForm {
@@ -46,9 +46,9 @@ impl CreateForm {
         let form = self.game.read(cx);
         // The one it gets while none is typed.
         let name = if typed.trim().is_empty() {
-            dialogs::name(&form.suggested_name())?
+            name(&form.suggested_name())?
         } else {
-            dialogs::name(&typed)?
+            name(&typed)?
         };
         let game = form.chosen()?;
         Some(Op::Create(Box::new(NewInstance {
@@ -81,7 +81,11 @@ impl Render for CreateForm {
                             .pr_3()
                             .gap_4()
                             .child(ui::text_field("instance-name", "name", &self.name))
-                            .child(self.game.clone()),
+                            .child(self.game.clone())
+                            .child(
+                                ui::hint(t("newMinecraftLoaderHint"))
+                                    .debug_selector(|| "loader-hint".into()),
+                            ),
                     ),
             )
             .vertical_scrollbar(&self.scroll)
@@ -90,6 +94,9 @@ impl Render for CreateForm {
 
 /// Opens the dialog, and what it made once it is there.
 pub fn open(window: &mut Window, cx: &mut App) {
+    if sign_in::asks_first(window, cx) {
+        return;
+    }
     let form = cx.new(|cx| CreateForm::new(window, cx));
     open_with(form, window, cx);
 }

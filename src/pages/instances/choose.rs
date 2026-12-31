@@ -6,17 +6,18 @@ use gpui::{
     Render, SharedString, Styled as _, Window,
 };
 use gpui_component::v_flex;
+use quadrant_core::error::ErrorCode;
 
 use super::ui;
 use crate::{
     dialog::Ask,
     i18n::{t, t_with},
     instances::{
-        Instances, Op,
+        self, Instances, Op,
         entries::{Entry, PackEntry},
         mismatch,
     },
-    ops::InFlight,
+    ops::{InFlight, Op as _},
     pages::modpacks::in_words,
     snackbar::{self, SnackbarKind},
     widgets::{Choice, Picker},
@@ -24,10 +25,9 @@ use crate::{
 
 #[derive(Clone, Debug, PartialEq)]
 enum Worlds {
-    /// Only for this modpack: those it has, or new ones once it is played if it
-    /// shared them.
+    /// Only for this modpack: those it has, or new ones if it shared them.
     Own,
-    /// New ones in place of its own.
+    /// New ones, in place of its own or although some can't be read.
     New,
     /// Those of the instance with this id.
     Of(String),
@@ -56,7 +56,9 @@ impl Chooser {
         let instances = Instances::global(cx);
         let instances = instances.read(cx);
         let has_own = entry.plays.is_some() && entry.shared_with.is_empty();
-        let new = has_own.then(|| Choice::translated("newWorlds", Worlds::New));
+        // Until it is known that it has none, Play makes none.
+        let may_have = entry.plays.is_none() && instances.doubt().is_some();
+        let new = (has_own || may_have).then(|| Choice::translated("newWorlds", Worlds::New));
         let others = instances.all().iter().map(|info| info.instance.clone());
         let others = others.filter(|instance| entry.plays.as_deref() != Some(instance.id()));
         let others = others.map(|instance| {
@@ -101,7 +103,10 @@ impl Chooser {
         match &self.chosen {
             Worlds::Own => match shared {
                 Some(names) => t_with("ownWorldsSharedHint", &[("name", pack), ("names", &names)]),
-                None => t("ownWorldsHint"),
+                None => {
+                    let doubt = self.entry.plays.is_none().then(|| instances.doubt());
+                    doubt.flatten().unwrap_or_else(|| t("ownWorldsHint"))
+                }
             },
             Worlds::New => with_old(t("newWorldsHint")),
             Worlds::Of(id) => {
@@ -116,16 +121,9 @@ impl Chooser {
 
     fn confirm(&self, cx: &mut App) {
         let pack = self.entry.pack.clone();
-        match &self.chosen {
-            Worlds::Own if self.entry.shared_with.is_empty() => {}
-            Worlds::Own => {
-                let bind = Op::Bind {
-                    pack,
-                    to: None,
-                    keep: None,
-                };
-                InFlight::start(bind, cx);
-            }
+        let started = match &self.chosen {
+            Worlds::Own if self.entry.shared_with.is_empty() => true,
+            Worlds::Own => InFlight::start(Op::Unshare(pack), cx),
             Worlds::New => {
                 let new = Op::PlaceModpack {
                     pack,
@@ -133,16 +131,19 @@ impl Chooser {
                     take_game: false,
                     bind: Some(true),
                 };
-                InFlight::start(new, cx);
+                InFlight::start(new, cx)
             }
             Worlds::Of(id) => share(pack, id.clone(), cx),
+        };
+        if !started {
+            instances::fail(ErrorCode::Busy.into(), cx);
         }
     }
 }
 
 /// Has the modpack `pack` played with the instance `id`, as those are that are
-/// played with it already.
-fn share(pack: String, id: String, cx: &mut App) {
+/// played with it already. Answers whether that could start.
+fn share(pack: String, id: String, cx: &mut App) -> bool {
     let instances = Instances::global(cx);
     let instances = instances.read(cx);
     let players = players(&id, &pack, instances);
@@ -153,7 +154,7 @@ fn share(pack: String, id: String, cx: &mut App) {
     });
     let bind = Op::Bind {
         pack: pack.clone(),
-        to: Some(id),
+        to: id,
         keep: keep.cloned(),
     };
     let then = move |result: &Result<_, SharedString>, cx: &mut App| {
@@ -164,7 +165,14 @@ fn share(pack: String, id: String, cx: &mut App) {
             snackbar::show(cx, SnackbarKind::Saved, text);
         }
     };
-    InFlight::start_then(bind, then, cx);
+    InFlight::start_then(bind, then, cx)
+}
+
+/// Whether something that runs gives the modpack `pack` other worlds, so that
+/// none can be chosen now.
+pub fn is_changing(pack: &str, cx: &App) -> bool {
+    let change = Op::Unshare(pack.to_string());
+    InFlight::<Op>::is_any(cx, |running| change.waits_for(running))
 }
 
 impl Render for Chooser {

@@ -75,15 +75,23 @@ pub fn field(label: SharedString, control: impl IntoElement) -> Div {
         .child(control)
 }
 
+/// A text field, called `name` in the tests.
+pub fn text_input(name: &'static str, label: SharedString, state: &Entity<InputState>) -> Div {
+    div()
+        .debug_selector(move || name.into())
+        .child(theme::field(
+            Input::new(state)
+                .aria_label(label)
+                .appearance(false)
+                .h_10()
+                .rounded(theme::radius_pill()),
+        ))
+}
+
 /// The name of a new modpack under its label.
 pub fn name_field(name: &Entity<InputState>) -> Div {
     let label = t("name");
-    let input = Input::new(name)
-        .aria_label(label.clone())
-        .appearance(false)
-        .h_10()
-        .rounded(theme::radius_pill());
-    field(label, theme::field(input)).debug_selector(|| "pack-name".into())
+    field(label.clone(), text_input("pack-name", label, name))
 }
 
 /// Changes the name of a new modpack from `wanted` to one that no modpack has,

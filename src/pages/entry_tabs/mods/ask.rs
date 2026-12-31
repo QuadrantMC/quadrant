@@ -8,7 +8,7 @@ use gpui::{
 use gpui_component::{WindowExt as _, h_flex, v_flex};
 use quadrant_core::modpacks::{
     items::PackItem,
-    needs::{Lacking, RelatedMod},
+    needs::{Lacking, MissingNeed, RelatedMod},
 };
 
 use super::{ModsTab, text};
@@ -19,6 +19,9 @@ use crate::{
     theme::Tone,
     widgets,
 };
+
+/// How many sentences say what is missing.
+const SENTENCES: usize = 3;
 
 fn related(mods: &[RelatedMod]) -> String {
     text::names(mods.iter().map(|it| it.name.as_str()))
@@ -81,10 +84,7 @@ pub fn turn_on(
     cx: &mut Context<ModsTab>,
 ) {
     let names = tab.names(&turned);
-    if let [first, ..] = lacking.missing.as_slice() {
-        let ids = text::names(lacking.missing.iter().map(|it| it.id.as_str()));
-        let needer = text::names(first.needed_by.iter().map(String::as_str));
-        let text = t_with("needIsMissing", &[("name", &needer), ("needs", &ids)]);
+    if let Some(text) = missing(&lacking.missing) {
         snackbar::show(cx, SnackbarKind::Warning, text);
     }
     if lacking.off.is_empty() {
@@ -110,6 +110,28 @@ pub fn turn_on(
         only: of("onlyModsNamed", "onlyMods", &names),
     };
     with_others(words, turned, items(&lacking.off), true, window, cx);
+}
+
+/// Says what isn't in the modpack, and what needs it: a sentence for those that
+/// the same mods need, of which there are only so many.
+fn missing(needs: &[MissingNeed]) -> Option<SharedString> {
+    let mut groups: Vec<(&[String], Vec<&str>)> = Vec::new();
+    for need in needs {
+        match groups.iter_mut().find(|(by, _)| *by == need.needed_by) {
+            Some((_, ids)) => ids.push(&need.id),
+            None => groups.push((&need.needed_by, vec![&need.id])),
+        }
+    }
+    let sentences = groups.into_iter().take(SENTENCES).map(|(by, ids)| {
+        let by = text::names(by.iter().map(String::as_str));
+        let values = [
+            ("name", by.as_str()),
+            ("needs", &text::names(ids.iter().copied())),
+        ];
+        t_count("needIsMissing", ids.len(), &values).to_string()
+    });
+    let text = sentences.collect::<Vec<_>>().join(" ");
+    (!text.is_empty()).then(|| text.into())
 }
 
 struct Words {
@@ -199,4 +221,28 @@ pub fn delete(
         window,
         cx,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_missing_mod_is_named_with_those_that_need_it() {
+        let need = |id: &str, by: &[&str]| MissingNeed {
+            id: id.to_string(),
+            needed_by: by.iter().map(|name| (*name).to_string()).collect(),
+        };
+        let needs = [
+            need("indium", &["Iris"]),
+            need("cloth-config", &["Mod Menu"]),
+            need("fabric-api", &["Iris"]),
+        ];
+        assert_eq!(
+            missing(&needs).unwrap().as_ref(),
+            "Iris needs indium and fabric-api, which aren't in the modpack. \
+             Mod Menu needs cloth-config, which isn't in the modpack."
+        );
+        assert_eq!(missing(&[]), None);
+    }
 }

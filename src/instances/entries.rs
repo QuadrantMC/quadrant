@@ -9,6 +9,7 @@
 
 use std::cmp::Reverse;
 
+use chrono::{DateTime, Utc};
 use quadrant_core::launcher::places::{PackPlaces, Place};
 use quadrant_host::launcher::{InstanceInfo, InstanceState, instance_name};
 
@@ -135,6 +136,60 @@ pub fn doing<'a>(entry: &Entry, instances: &'a [InstanceInfo]) -> Doing<'a> {
     }
 }
 
+/// The instance whose last game was this entry's: another modpack that shares it
+/// may have been played last.
+pub fn its_game<'a>(entry: &Entry, instances: &'a [InstanceInfo]) -> Option<&'a InstanceInfo> {
+    let (id, pack) = match entry {
+        Entry::Own(id) => (id, None),
+        Entry::Pack(entry) => (entry.plays.as_ref()?, Some(&entry.pack)),
+    };
+    let info = instances.iter().find(|info| info.instance.id() == id)?;
+    (pack.is_none() || info.modpack.as_ref() == pack).then_some(info)
+}
+
+/// When the entry was last played or applied.
+pub fn last_used(
+    entry: &Entry,
+    instances: &[InstanceInfo],
+    used: &PackPlaces,
+) -> Option<DateTime<Utc>> {
+    match entry {
+        Entry::Own(_) => its_game(entry, instances)?.instance.last_played,
+        Entry::Pack(entry) => {
+            let at = used.get(&entry.pack).and_then(|used| used.at);
+            at.max(last_played(entry, instances, used))
+        }
+    }
+}
+
+/// When the modpack was last played with its instance. A modpack that has it now
+/// needn't be the one that was played then: it can have been tried only.
+pub fn last_played(
+    entry: &PackEntry,
+    instances: &[InstanceInfo],
+    used: &PackPlaces,
+) -> Option<DateTime<Utc>> {
+    let known = used.get(&entry.pack).and_then(|used| used.played);
+    let id = entry.plays.as_ref();
+    let info = id.and_then(|id| instances.iter().find(|info| info.instance.id() == id));
+    let has_it = info.filter(|info| info.modpack.as_ref() == Some(&entry.pack));
+    let last = has_it.and_then(|info| info.instance.last_played);
+    let is_anothers = |at: &DateTime<Utc>| {
+        let mut others = used.iter().filter(|(pack, _)| **pack != entry.pack);
+        others.any(|(_, used)| used.played == Some(*at))
+    };
+    known.max(last.filter(|at| !is_anothers(at)))
+}
+
+/// The modpacks whose games run, with when those started.
+pub fn started(instances: &[InstanceInfo]) -> Vec<(String, DateTime<Utc>)> {
+    let games = instances.iter().filter_map(|info| match &info.state {
+        InstanceState::Running { game } => Some((info.modpack.clone()?, game.started)),
+        _ => None,
+    });
+    games.collect()
+}
+
 /// The place in the list of the entry on top: what runs, else what is
 /// installed, else what was used last, else what is `applied` in the Minecraft
 /// folder. `None` when nothing was used yet.
@@ -144,7 +199,7 @@ pub fn on_top(
     used: &PackPlaces,
     applied: Option<&str>,
 ) -> Option<usize> {
-    let greatest = |rank: &dyn Fn(&Entry) -> Option<chrono::DateTime<chrono::Utc>>| {
+    let greatest = |rank: &dyn Fn(&Entry) -> Option<DateTime<Utc>>| {
         let ranked = entries.iter().enumerate();
         ranked
             .filter_map(|(place, entry)| Some((rank(entry)?, Reverse(place))))
@@ -159,27 +214,13 @@ pub fn on_top(
         _ => None,
     };
     let installs = |entry: &Entry| matches!(doing(entry, instances), Doing::Here(_));
-    let last_used = |entry: &Entry| {
-        let played = |id: &str, pack: Option<&str>| {
-            let info = instances.iter().find(|info| info.instance.id() == id)?;
-            let is_its = pack.is_none() || info.modpack.as_deref() == pack;
-            info.instance.last_played.filter(|_| is_its)
-        };
-        match entry {
-            Entry::Own(id) => played(id, None),
-            Entry::Pack(PackEntry { pack, plays, .. }) => {
-                let at = used.get(pack).and_then(|used| used.at);
-                at.max(plays.as_ref().and_then(|id| played(id, Some(pack))))
-            }
-        }
-    };
     let is_applied = |entry: &Entry| match entry {
         Entry::Pack(entry) => Some(entry.pack.as_str()) == applied,
         Entry::Own(_) => false,
     };
     greatest(&started)
         .or_else(|| entries.iter().position(installs))
-        .or_else(|| greatest(&last_used))
+        .or_else(|| greatest(&|entry| last_used(entry, instances, used)))
         .or_else(|| entries.iter().position(is_applied))
 }
 
@@ -242,7 +283,7 @@ pub fn main_button(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::{DateTime, TimeDelta, Utc};
+    use chrono::TimeDelta;
     use quadrant_core::{
         events::{PlayingAs, RunningGame},
         launcher::{instance::Instances, places::UsedPlace},
@@ -558,6 +599,7 @@ mod tests {
                 let used = UsedPlace {
                     place: Place::Minecraft,
                     at: Some(at(*minutes)),
+                    played: None,
                 };
                 (pack.to_string(), used)
             });
@@ -602,6 +644,47 @@ mod tests {
             info("d").running(1),
         ];
         assert_eq!(top(&runs, &used(&[("Y", 99)]), Some("X")), is("Z"));
+    }
+
+    #[test]
+    fn what_modpacks_share_is_played_by_one_of_them() {
+        let played = |all: &[(&str, i64)]| -> PackPlaces {
+            let used = all.iter().map(|(pack, minutes)| {
+                let used = UsedPlace {
+                    played: Some(at(*minutes)),
+                    ..UsedPlace::default()
+                };
+                (pack.to_string(), used)
+            });
+            used.collect()
+        };
+        let times = |instance: InstanceInfo, used: &PackPlaces| {
+            let instances = [instance];
+            let entries = of(&["X", "Y"], &instances);
+            let times = entries.iter().map(|entry| match entry {
+                Entry::Pack(entry) => last_played(entry, &instances, used),
+                Entry::Own(_) => None,
+            });
+            times.collect::<Vec<_>>()
+        };
+        let shared = || bound("a", &["X", "Y"]).played(5);
+        // Nothing was seen of the game that ran then.
+        let none = played(&[]);
+        assert_eq!(times(shared().runs("X"), &none), [Some(at(5)), None]);
+        // Y was played, then X was tried.
+        let y = played(&[("Y", 5)]);
+        for runs in ["X", "Y"] {
+            assert_eq!(times(shared().runs(runs), &y), [None, Some(at(5))]);
+        }
+        let both = played(&[("X", 3), ("Y", 5)]);
+        assert_eq!(
+            times(shared().runs("X"), &both),
+            [Some(at(3)), Some(at(5))],
+            "each has a time of its own"
+        );
+        // X was played since by something that didn't tell.
+        let since = shared().runs("X").played(9);
+        assert_eq!(times(since, &both), [Some(at(9)), Some(at(5))]);
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! The page of an entry, and what it does as the entry changes under it.
 
 use super::{play::folders, *};
+use crate::pages::entry_tabs::samples;
 
 const TABS: [&str; 5] = [
     "tabMods",
@@ -62,6 +63,19 @@ fn a_press_on_a_modpack_opens_its_page(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_tabs_are_reached_with_the_keyboard(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.has_pack("Pack");
+    app.go("pack-0");
+    // Back, Play, its arrow, the menu, then the tabs.
+    for _ in 0..6 {
+        app.press("tab");
+    }
+    app.press("enter");
+    app.wait_shown("no-worlds");
+}
+
+#[gpui::test]
 fn the_menu_of_a_row_opens_the_game_settings(cx: &mut TestAppContext) {
     let mut app = App::open(cx);
     app.has_pack("Pack");
@@ -102,6 +116,46 @@ fn a_modpack_changes_its_worlds_on_its_page(cx: &mut TestAppContext) {
     assert_eq!(folders(&app), ["Pack", "Survival"]);
 }
 
+/// The worlds would lose what is of its mods.
+#[gpui::test]
+fn a_world_is_played_with_the_mods_of_the_page_it_is_on(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    let id = app.shares(InstanceOptions::default());
+    let game = app.host().launcher().game_folder(&id).unwrap();
+    let level = samples::Level {
+        name: "Castle",
+        mode: 0,
+        difficulty: 1,
+        hardcore: false,
+        played: chrono::Utc::now(),
+        version: "1.21.1",
+    };
+    samples::make_world(&game, "Castle", &level).unwrap();
+    app.go("pack-0");
+    assert_eq!(app.title(), Some("Alpha".into()));
+    app.click("tabWorlds");
+    app.wait_shown("play-world-Castle");
+    assert_eq!(app.runs(&id).as_deref(), Some("Beta"));
+    app.click("play-world-Castle");
+    // It is for another game than the modpack's.
+    app.click("keep-game");
+    app.wait_shown("play-demo");
+    assert_eq!(app.runs(&id).as_deref(), Some("Alpha"));
+}
+
+#[gpui::test]
+fn the_log_is_shown_on_the_page_of_what_is_played(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    let id = app.shares(InstanceOptions::default());
+    app.show(&id, Tab::Log);
+    app.wait_shown("log-tab");
+    assert_eq!(app.title(), Some("Beta".into()));
+    app.go("back");
+    app.apply(&id, "Alpha", false);
+    app.show(&id, Tab::Log);
+    assert_eq!(app.title(), Some("Alpha".into()));
+}
+
 #[gpui::test]
 fn a_page_outlives_the_worlds_of_its_modpack(cx: &mut TestAppContext) {
     let mut app = App::open(cx);
@@ -126,7 +180,7 @@ fn what_only_runs_a_modpacks_mods_gets_its_own_back(cx: &mut TestAppContext) {
         app.make(name, InstanceOptions::default());
         app.apply(name, "Pack", true);
     }
-    app.go("entry-1");
+    app.go("entry-0");
     app.wait_shown("own-mods");
     assert!(!app.shows("stray-mods") && !app.shows("change-worlds"));
     let open = app.title().unwrap();

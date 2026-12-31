@@ -3,6 +3,9 @@
 //!
 //! The run on show stays until another is picked or a new game starts. What it
 //! says is read once; the lines a running game prints meanwhile are added.
+//!
+//! The same view fills the window that a log can have of its own
+//! (`log_window`).
 
 mod op;
 #[cfg(feature = "screenshot")]
@@ -14,10 +17,10 @@ mod shared;
 #[cfg(test)]
 mod tests;
 
-use std::{path::PathBuf, rc::Rc, sync::Arc};
+use std::{path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 
 use gpui::{
-    Anchor, AnyElement, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
+    Anchor, AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled as _, Task, Window, div, prelude::FluentBuilder as _,
     rems,
@@ -45,14 +48,17 @@ use crate::{
     instances::{self, Instances},
     launcher,
     loadable::{Loadable, Reload},
+    log_window,
     pages::modpacks::menu::{button as menu_button, entry},
     prefs::Prefs,
     theme::{self, Tone},
-    widgets::{self, LogText, Round},
+    widgets::{self, Button, LogText, Round},
 };
 
 /// How many lines of a running game are kept.
 const KEPT: usize = 5000;
+/// How long the copy button says that it copied.
+const COPIED: Duration = Duration::from_millis(1500);
 
 pub struct LogTab {
     id: String,
@@ -65,6 +71,8 @@ pub struct LogTab {
     stale: bool,
     /// The name of the run on show.
     shown: Option<String>,
+    /// The run to open once they are read, instead of the first.
+    wanted: Option<String>,
     /// How many lines it has, once they are in `text`.
     lines: Loadable<usize>,
     reading: Task<()>,
@@ -77,6 +85,10 @@ pub struct LogTab {
     scroll: ScrollHandle,
     /// Why the run on show crashed, if it did.
     note: Option<Note>,
+    /// Waits for the end of [`COPIED`].
+    copied: Option<Task<()>>,
+    /// It fills a window of its own, and offers none.
+    is_window: bool,
 }
 
 struct Note {
@@ -118,6 +130,7 @@ impl LogTab {
             picker,
             stale: false,
             shown: None,
+            wanted: None,
             lines: Loadable::Loading,
             reading: Task::ready(()),
             meanwhile: None,
@@ -126,9 +139,37 @@ impl LogTab {
             errors_only: false,
             scroll: ScrollHandle::new(),
             note: None,
+            copied: None,
+            is_window: false,
         };
         this.read_runs(cx);
         this
+    }
+
+    /// The tab as all there is in a window, with the run `name` open if there
+    /// is one. Its lines have the keyboard.
+    pub fn for_window(
+        id: String,
+        name: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let this = Self::new(id, window, cx);
+        this.text
+            .clone()
+            .update(cx, |text, cx| text.focus(window, cx));
+        Self {
+            is_window: true,
+            wanted: name,
+            ..this
+        }
+    }
+
+    /// Shows the run `name`, unless it is on show.
+    pub fn open_run(&mut self, name: &str, cx: &mut Context<Self>) {
+        if self.shown.as_deref() != Some(name) {
+            self.show(name.to_string(), cx);
+        }
     }
 
     /// For Ctrl+F.
@@ -199,7 +240,9 @@ impl LogTab {
         if self.shown.as_deref() == Some(LAST_RUN) && self.is_running(cx) {
             return;
         }
-        match runs.first().map(|run| run.name.clone()) {
+        let wanted = self.wanted.take();
+        let wanted = wanted.and_then(|name| runs.iter().find(|run| run.name == name));
+        match wanted.or(runs.first()).map(|run| run.name.clone()) {
             Some(first) => self.show(first, cx),
             None => self.shown = None,
         }
@@ -385,6 +428,51 @@ impl LogTab {
         cx.notify();
     }
 
+    /// Copies the selection, or all that is on show: with only the errors
+    /// shown, only them.
+    fn copy(&mut self, cx: &mut Context<Self>) {
+        self.text.update(cx, |text, cx| text.copy_shown(cx));
+        self.copied = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(COPIED).await;
+            let _ = this.update(cx, |this, cx| {
+                this.copied = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn render_copy(&self, cx: &mut Context<Self>) -> Button {
+        let text = self.text.read(cx);
+        let is_narrowed = self.errors_only && !self.shows_report();
+        let (icon, label) = match self.copied {
+            Some(_) => (MdIcon::Check, t("copied")),
+            None if text.has_selection() => (MdIcon::ContentCopy, t("copySelected")),
+            None if is_narrowed => (MdIcon::ContentCopy, t("copyErrors")),
+            None => (MdIcon::ContentCopy, t("copyLog")),
+        };
+        let has_lines = matches!(self.lines, Loadable::Ready(_)) && !text.is_empty();
+        widgets::round_button("copy-log", Tone::Control, icon, Round::Window, cx)
+            .debug_selector(|| "copy-log".into())
+            .accessibility_label(label.clone())
+            .tooltip(label)
+            .map(widgets::disabled_when(!has_lines))
+            .on_click(cx.listener(|this, _, _, cx| this.copy(cx)))
+    }
+
+    fn render_open_window(&self, cx: &App) -> Button {
+        let (id, run) = (self.id.clone(), self.shown.clone());
+        let (icon, label) = (MdIcon::OpenInNew, t("logInWindow"));
+        widgets::round_button("log-window", Tone::Control, icon, Round::Window, cx)
+            .debug_selector(|| "log-window".into())
+            .accessibility_label(label.clone())
+            .tooltip(label)
+            .on_click(move |_, _, cx| match run.clone() {
+                Some(run) => log_window::open_run(id.clone(), run, cx),
+                None => log_window::open(id.clone(), cx),
+            })
+    }
+
     fn render_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let run = self.shown_run().cloned();
         let has_lines = matches!(self.lines, Loadable::Ready(1..));
@@ -441,33 +529,21 @@ impl LogTab {
             )
             .child(errors)
             .child(share)
-            .child(self.render_menu(run, has_lines, cx))
+            .child(self.render_menu(run, cx))
     }
 
     fn render_menu(
         &self,
         run: Option<Arc<Run>>,
-        has_lines: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let (id, text) = (self.id.clone(), self.text.clone());
+        let id = self.id.clone();
         menu_button("log-menu", Tone::Control, None, false, cx)
             .debug_selector(|| "log-menu".into())
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-                let (text, run) = (text.clone(), run.clone());
+                let run = run.clone();
                 let (of_folder, of_recordings) = (id.clone(), id.clone());
-                menu.item(
-                    entry(
-                        "menu-copy-log",
-                        "copyLog",
-                        MdIcon::ContentCopy,
-                        move |_, cx| {
-                            text.update(cx, |text, cx| text.copy_all(cx));
-                        },
-                    )
-                    .disabled(!has_lines),
-                )
-                .item(entry(
+                menu.item(entry(
                     "menu-log-folder",
                     "openGameFolder",
                     MdIcon::Folder,
@@ -489,7 +565,8 @@ impl LogTab {
             })
     }
 
-    /// One line that is always there, so that the log doesn't move.
+    /// What the log is of or what a search found, and what can be done with
+    /// all of it. It is always there, so that the log doesn't move.
     fn render_about(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let matches = self.text.read(cx).matches();
         let about = match (matches, self.shown_run()) {
@@ -532,7 +609,8 @@ impl LogTab {
         });
         h_flex()
             .h_8()
-            .px_4()
+            .pl_4()
+            .pr_3()
             .gap_3()
             .flex_shrink_0()
             .text_sm()
@@ -546,6 +624,12 @@ impl LogTab {
                     .child(about),
             )
             .children(steps)
+            .child(
+                h_flex()
+                    .gap_1()
+                    .child(self.render_copy(cx))
+                    .children((!self.is_window).then(|| self.render_open_window(cx))),
+            )
     }
 
     /// The log, or why there is none.
@@ -595,30 +679,17 @@ impl LogTab {
     }
 
     fn render_failure(&self, error: SharedString, cx: &mut Context<Self>) -> AnyElement {
-        let again = widgets::small_pill_button("log-again", Tone::Control, t("tryAgain"), None, cx)
-            .debug_selector(|| "log-again".into())
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.runs.reload();
-                this.lines = Loadable::Loading;
-                if let Some(shown) = this.shown.clone() {
-                    this.show(shown, cx);
-                }
-                this.read_runs(cx);
-                cx.notify();
-            }));
-        v_flex()
+        let again = widgets::try_again("log-again", cx).on_click(cx.listener(|this, _, _, cx| {
+            this.runs.reload();
+            this.lines = Loadable::Loading;
+            if let Some(shown) = this.shown.clone() {
+                this.show(shown, cx);
+            }
+            this.read_runs(cx);
+            cx.notify();
+        }));
+        widgets::failed_state(&error)
             .size_full()
-            .items_center()
-            .justify_center()
-            .gap_3()
-            .p_4()
-            .child(
-                div()
-                    .text_center()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(theme::palette().text_danger)
-                    .child(error),
-            )
             .child(again)
             .into_any_element()
     }

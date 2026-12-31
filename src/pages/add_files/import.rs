@@ -69,6 +69,7 @@ pub fn open_with(import: Entity<Import>, window: &mut Window, cx: &mut App) {
             move |dialog, window, cx| {
                 let op = import.update(cx, |import, cx| import.op(window, cx));
                 let Some(op) = op else { return };
+                let waiting = import.clone();
                 let (window, import) = (window.window_handle(), import.clone());
                 let then = move |result: &Result<Report, SharedString>, cx: &mut App| {
                     let made = result.as_ref().ok().filter(|report| !report.is_empty());
@@ -80,7 +81,9 @@ pub fn open_with(import: Entity<Import>, window: &mut Window, cx: &mut App) {
                         show(made, cx);
                     }
                 };
-                InFlight::start_then(op, then, cx);
+                if !InFlight::start_then(op, then, cx) {
+                    waiting.update(cx, |import, cx| import.stay(cx));
+                }
             },
             window,
             cx,
@@ -268,7 +271,7 @@ impl Render for Import {
                 "import-form",
                 &self.scroll,
                 dialog::room(window),
-                about,
+                [about],
             ))
             .children(bar)
     }

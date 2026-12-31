@@ -11,18 +11,23 @@
 //! it can move together.
 
 mod empty;
+mod from;
+mod packs;
+
+pub use from::DeletedFrom;
 
 use crate::{
     Result,
+    entries::{Kept, icons::Icon},
     error::ErrorCode,
     fs::{
         folders::{free_path, is_partial, move_path, numbered, size_of},
         lock_file, write_file_atomically,
     },
-    on_off::read_name,
 };
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::{
     fs::File,
     path::{Component, Path, PathBuf},
@@ -67,7 +72,8 @@ pub struct DeletedItem {
     pub size: u64,
 }
 
-/// Where a deleted modpack was applied, to apply it there again.
+/// What a deleted modpack gets back: where it was applied, and what is kept
+/// under its name, which another one can have meanwhile.
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ModpackPlaces {
@@ -78,6 +84,12 @@ pub struct ModpackPlaces {
     /// The instance it was always played with.
     #[serde(default)]
     pub bound: Option<String>,
+    /// Its group and icon in the list.
+    #[serde(default)]
+    pub entry: Kept,
+    /// Its place as `launcher::places` stores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<Value>,
 }
 
 /// What is to be deleted.
@@ -105,6 +117,9 @@ struct Record {
     path: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     inside: Option<Vec<String>>,
+    /// The id of the world a data pack was in, once that is deleted too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    world: Option<String>,
     /// Counted when somebody asks for the first time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     size: Option<u64>,
@@ -118,6 +133,7 @@ pub struct Restored {
     pub kind: DeletedKind,
     /// Its name may have got a number.
     pub path: PathBuf,
+    pub deleted: DateTime<Utc>,
     pub places: Option<ModpackPlaces>,
 }
 
@@ -159,6 +175,7 @@ impl RecentlyDeleted {
             deleted: Utc::now(),
             path: self.parts(deletion.path)?,
             inside: deletion.inside.map(|path| self.parts(path)).transpose()?,
+            world: None,
             size: deletion
                 .path
                 .symlink_metadata()?
@@ -181,6 +198,9 @@ impl RecentlyDeleted {
                 let _ = std::fs::remove_dir(&folder);
             }
             return Err(error);
+        }
+        if record.kind == DeletedKind::World {
+            self.keep_packs_with(&id, &record.path);
         }
         log::info!("Deleted {} for now", deletion.path.display());
         Ok(record.describe(&id, record.size.unwrap_or_default()))
@@ -215,6 +235,18 @@ impl RecentlyDeleted {
         Some((record.kind, record.path.into_iter().next()?))
     }
 
+    /// Whether something that can be put back has the picture kept under this
+    /// name as its icon.
+    pub fn have_picture(&self, name: &str) -> bool {
+        self.records().iter().any(|(_, record)| {
+            let icon = record
+                .places
+                .as_ref()
+                .and_then(|it| it.entry.icon.chosen.as_ref());
+            matches!(icon, Some(Icon::Picture(picture)) if picture == name)
+        })
+    }
+
     /// The names that instances had here, so that no new one takes over what
     /// was deleted from an old one.
     #[cfg(feature = "launcher")]
@@ -237,6 +269,9 @@ impl RecentlyDeleted {
         {
             return Err(ErrorCode::DeletedFromMissing.into());
         }
+        if !self.has_world_of(&record)? {
+            return Err(ErrorCode::DeletedFromMissing.into());
+        }
         let wanted = self.at(&record.path)?;
         let (Some(folder), Some(name)) = (wanted.parent(), record.path.last()) else {
             return Err(ErrorCode::DeletedMissing.into());
@@ -249,10 +284,12 @@ impl RecentlyDeleted {
         });
         move_path(&item, &path)?;
         self.forget(id);
+        self.free_packs_of(id, &path);
         log::info!("Put {} back", path.display());
         Ok(Restored {
             kind: record.kind,
             path,
+            deleted: record.deleted,
             places: record.places,
         })
     }
@@ -263,14 +300,12 @@ impl RecentlyDeleted {
         let lock = self.lock()?;
         let (record, _) = self.find(id).ok_or(ErrorCode::DeletedMissing)?;
         let mut gone = vec![self.make_gone(id)?];
-        if record.kind == DeletedKind::Instance {
-            for (id, _) in self
-                .records()
-                .iter()
-                .filter(|(_, it)| it.inside.as_ref() == Some(&record.path))
-            {
-                gone.push(self.make_gone(id)?);
-            }
+        let was_in_it = |it: &Record| match record.kind {
+            DeletedKind::Instance => it.inside.as_ref() == Some(&record.path),
+            _ => it.world.as_deref() == Some(id),
+        };
+        for (id, _) in self.records().iter().filter(|(_, it)| was_in_it(it)) {
+            gone.push(self.make_gone(id)?);
         }
         drop(lock);
         for gone in gone {
@@ -378,52 +413,6 @@ impl Record {
             kept_until: self.kept_until(),
             size,
         }
-    }
-}
-
-/// The game that something is deleted from.
-#[derive(Debug, Clone)]
-pub struct DeletedFrom {
-    deleted: RecentlyDeleted,
-    /// Its folder, unless that is the one the deleted things are kept in.
-    inside: Option<PathBuf>,
-    name: Option<String>,
-}
-
-impl DeletedFrom {
-    pub fn minecraft(mc_folder: &Path) -> Self {
-        Self {
-            deleted: RecentlyDeleted::of(mc_folder),
-            inside: None,
-            name: None,
-        }
-    }
-
-    /// The instance called `name` in the folder `id` of `instances`, which
-    /// belongs to Prism or to Quadrant.
-    pub fn instance(instances: &Path, id: &str, name: &str) -> Self {
-        Self {
-            deleted: RecentlyDeleted::of(instances),
-            inside: Some(instances.join(id)),
-            name: Some(name.to_string()),
-        }
-    }
-
-    pub(crate) fn put(&self, kind: DeletedKind, path: &Path, name: &str) -> Result<DeletedItem> {
-        self.deleted.put(Deletion {
-            kind,
-            path,
-            name,
-            from: self.name.as_deref(),
-            inside: self.inside.as_deref(),
-            places: None,
-        })
-    }
-
-    /// [`Self::put`] for a file or a folder that is called what it is.
-    pub(crate) fn put_file(&self, kind: DeletedKind, path: &Path) -> Result<DeletedItem> {
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        self.put(kind, path, read_name(&name).0)
     }
 }
 

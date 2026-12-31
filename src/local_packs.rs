@@ -18,6 +18,7 @@ use gpui::{App, AppContext as _, Context, Entity, Global, SharedString, Task};
 use quadrant_core::{models::LocalModpack, modpacks::FREE_MODPACK, pack_dir::clean_name};
 
 use crate::{
+    arrangement::Arrangement,
     backend::Backend,
     i18n::t,
     loadable::{Loadable, Reload},
@@ -35,6 +36,9 @@ pub struct LocalPacks {
     last: Option<Vec<Arc<LocalModpack>>>,
     reading: Reload,
     folders: Weak<Task<()>>,
+    /// Whether they are a test's, which no read replaces.
+    #[cfg(test)]
+    made_up: bool,
 }
 
 /// Keeps the Minecraft folder watched for as long as a page holds it.
@@ -57,6 +61,8 @@ impl LocalPacks {
                 last: None,
                 reading: Reload::default(),
                 folders: Weak::new(),
+                #[cfg(test)]
+                made_up: false,
             };
             packs.start_read(cx);
             packs
@@ -139,12 +145,17 @@ impl LocalPacks {
     /// meanwhile follows it, so the answer shown last is never older than the
     /// last time anyone asked.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        #[cfg(test)]
+        if self.made_up {
+            return;
+        }
         if self.reading.ask() {
             self.start_read(cx);
         }
     }
 
     fn start_read(&mut self, cx: &mut Context<Self>) {
+        Arrangement::changed(cx);
         let known = self.known();
         let task = Backend::global(cx).run(cx, |host| async move {
             let read = host.get_modpacks(false).await?;
@@ -168,13 +179,21 @@ impl LocalPacks {
         }
     }
 
-    /// Shows `read` as if the host had answered it. A read in flight is
-    /// dropped.
+    /// Shows `read` as if the host had answered it, until
+    /// [`Self::stop_making_up`]. The app reads the folder again whenever it may
+    /// have changed, so what is made up would be gone at any moment.
     #[cfg(test)]
     pub fn found(&mut self, read: anyhow::Result<Vec<LocalModpack>>, cx: &mut Context<Self>) {
+        self.made_up = true;
         self.reading = Reload::default();
         let known = self.known();
         self.show(read.map(|packs| news(known, packs)), cx);
+    }
+
+    /// Has the next read replace what [`Self::found`] shows.
+    #[cfg(all(test, feature = "launcher"))]
+    pub fn stop_making_up(&mut self) {
+        self.made_up = false;
     }
 
     /// Takes a read's answer: `None` when nothing changed, which observers
@@ -270,6 +289,7 @@ mod tests {
             cx.executor().advance_clock(watch::DEBOUNCE);
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
+        test_app::wait_for(cx, "the read", test_app::has_answers);
     }
 
     #[gpui::test]

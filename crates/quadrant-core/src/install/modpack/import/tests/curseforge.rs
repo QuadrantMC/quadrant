@@ -96,6 +96,10 @@ async fn a_curseforge_pack_becomes_a_modpack_and_fills_a_game() {
     .await
     .unwrap();
 
+    assert_eq!(
+        names(&mc_folder.join("modpacks")),
+        [".modpacks.lock", "Big"]
+    );
     let pack = mc_folder.join("modpacks/Big");
     assert_eq!(
         names(&pack),
@@ -164,7 +168,7 @@ async fn a_pack_with_a_file_that_fails_leaves_nothing() {
     )
     .await;
     imported.unwrap_err();
-    assert!(!mc_folder.join("modpacks/Big").exists());
+    assert_eq!(names(&mc_folder.join("modpacks")), [".modpacks.lock"]);
     assert_eq!(
         events.all().last(),
         Some(&HostEvent::ModpackDownloadFailed {

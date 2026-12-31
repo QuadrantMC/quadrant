@@ -21,7 +21,7 @@ use crate::{
         FileInPack, InstalledMod, InstalledModpack, ModLoader, ModSource, ModType, stated_version,
     },
     on_off::{file_of, read_name},
-    pack_dir::files::is_of_a_pack,
+    pack_dir::{files::is_of_a_pack, is_own_file},
 };
 
 /// What a modpack's file says of itself.
@@ -92,23 +92,27 @@ impl PackFile {
     }
 
     fn count_unlisted(&self, archive: &mut Archive) -> Result<usize> {
+        // A path in a game's folder, as an import finds it.
+        let in_a_game = |path: &str| {
+            let path = self.overrides.iter().find_map(|it| path.strip_prefix(it))?;
+            match path.split_once('/')? {
+                (folder, name) if folder.eq_ignore_ascii_case("mods") => {
+                    FileInPack::new(ModType::Mod, name.rsplit('/').next()?)
+                }
+                _ => FileInPack::read(path).filter(|file| file.kind.is_some()),
+            }
+        };
         let mut count = 0;
         for entry in archive.entries().to_vec() {
             let file = match &self.files {
                 PackFiles::Quadrant(_) => FileInPack::read(&entry.path),
-                _ => self
-                    .overrides
-                    .iter()
-                    .filter_map(|folder| entry.path.strip_prefix(folder.as_str()))
-                    .find_map(|path| match path.strip_prefix("mods/") {
-                        Some(path) => FileInPack::new(ModType::Mod, path.rsplit('/').next()?),
-                        None => FileInPack::read(path).filter(|file| file.kind.is_some()),
-                    }),
+                _ => in_a_game(&entry.path),
             };
             let is_one = |file: &FileInPack| {
-                read_name(&file.name).1 && is_of_a_pack(file.mod_type(), &file.name)
+                is_of_a_pack(file.mod_type(), &file.name) && !is_own_file(&file.name)
             };
-            let Some(file) = file.filter(is_one) else {
+            let on = |file: FileInPack| file.renamed(read_name(&file.name).0.to_string());
+            let Some(file) = file.map(on).filter(is_one) else {
                 continue;
             };
             let mut listed = match &self.files {
@@ -362,6 +366,24 @@ mod tests {
         manifest["overrides"] = json!("../..");
         let error = pack(CURSEFORGE_MANIFEST, &manifest).unwrap_err();
         assert_eq!(ErrorCode::classify(&error), Some(ErrorCode::UnsafeArchive));
+    }
+
+    #[test]
+    fn jars_that_come_inside_are_counted_wherever_an_import_finds_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pack.mrpack");
+        let index = index().to_string();
+        let files = [
+            (MODRINTH_INDEX, index.as_bytes()),
+            ("overrides/mods/a.jar", b"a"),
+            ("overrides/Mods/b.jar", b"b"),
+            ("client-overrides/mods/c.jar.disabled", b"c"),
+            ("overrides/mods/.hidden.jar", b"d"),
+            ("overrides/mods/notes.txt", b"e"),
+            ("overrides/config/f.jar", b"f"),
+        ];
+        std::fs::write(&path, zip_of(&files)).unwrap();
+        assert_eq!(PackFile::read(&path).unwrap().unlisted, 3);
     }
 
     #[test]

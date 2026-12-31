@@ -397,6 +397,7 @@ mod tests {
             &file_name,
             entry,
         )
+        .map(drop)
     }
 
     fn install_into_alpha(mc_folder: &Path, entry: InstalledMod) -> InstalledModpack {

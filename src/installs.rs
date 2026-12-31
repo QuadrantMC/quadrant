@@ -12,7 +12,7 @@ use quadrant_core::{
     events::{HostEvent, ModProgress, ModStage},
     install::{
         FileChoice, ProjectRef,
-        plan::{InstallPlan, Wish},
+        plan::{Clash, InstallPlan, Undo, Wish},
     },
     models::{ContentKind, InstalledMod, LocalModpack, ModSource, ModType},
     providers::Project,
@@ -20,12 +20,13 @@ use quadrant_core::{
 use quadrant_host::QuadrantHost;
 
 use crate::{
+    app,
     events::HostEvents,
     i18n::{t, t_with},
     local_packs::LocalPacks,
     ops::{Ended, InFlight, Op},
     pages::{is_installing, is_pack},
-    snackbar::{self, SnackbarKind},
+    snackbar::{self, Action, SnackbarKind},
 };
 
 /// An install or an update of a mod or a pack.
@@ -47,6 +48,9 @@ pub struct InstallRequest {
     /// Whether whoever asked for it with others tells the user how all went,
     /// so that nothing is said of each.
     pub one_of_many: bool,
+    /// Whether it was one press in a place that doesn't show the modpack. What
+    /// is said of it then leads there, and takes it back.
+    pub is_quick: bool,
 }
 
 impl InstallRequest {
@@ -66,6 +70,7 @@ impl InstallRequest {
             content_location: location.filter(|_| is_pack(item.mod_type)),
             extras: Vec::new(),
             one_of_many: false,
+            is_quick: true,
         }
     }
 
@@ -229,13 +234,72 @@ impl Op for ModOp {
             }
             Err(error) => (SnackbarKind::Error, error.clone()),
         };
-        snackbar::show(cx, kind, text);
+        let quick = match (self, result) {
+            (Self::Install(request), Ok(Some(plan))) if request.is_quick => {
+                request.modpack.as_ref().zip(Some(plan))
+            }
+            _ => None,
+        };
+        let Some((modpack, plan)) = quick else {
+            return snackbar::show(cx, kind, text);
+        };
+        let name = modpack.clone();
+        let mut actions = vec![Action::new("seeMods", move |window, cx| {
+            app::go_to_modpack(name.clone(), window, cx)
+        })];
+        if let Some(install) = plan.undo() {
+            let undo = UndoInstall {
+                modpack: modpack.clone(),
+                install,
+            };
+            actions.push(Action::new("undo", move |_, cx| {
+                InFlight::start(undo.clone(), cx);
+            }));
+        }
+        snackbar::offer(cx, kind, text, actions);
+    }
+}
+
+/// Takes back what an install did.
+#[derive(Clone, Debug)]
+pub struct UndoInstall {
+    modpack: String,
+    install: Undo,
+}
+
+impl Op for UndoInstall {
+    type Done = ();
+
+    fn waits_for(&self, running: &Self) -> bool {
+        self.modpack == running.modpack
+    }
+
+    fn blocked(&self, cx: &App) -> bool {
+        is_installing(&self.modpack, cx)
+            || InFlight::<ModOp>::is_any(cx, |op| op.modpack() == Some(&self.modpack))
+    }
+
+    async fn perform(self, host: QuadrantHost) -> anyhow::Result<()> {
+        host.undo_install(&self.modpack, self.install).await
+    }
+
+    fn ended(&self, result: &Result<(), SharedString>, cx: &mut App) {
+        LocalPacks::changed(cx);
+        match result {
+            Ok(()) => snackbar::show(cx, SnackbarKind::Success, t("installUndone")),
+            Err(error) => snackbar::show(cx, SnackbarKind::Error, error.clone()),
+        }
     }
 }
 
 /// How to say that the installs of `plan` are `done`, with what else it did.
 pub fn installed(plan: &InstallPlan, done: SharedString) -> (SnackbarKind, SharedString) {
     Brought::of(plan).message(done)
+}
+
+/// Says that two mods don't work together.
+pub fn clash_text(clash: &Clash) -> SharedString {
+    t_with("modClash", &[("name", &clash.name), ("with", &clash.with)])
 }
 
 /// What an install did besides what was asked for, by name.
@@ -245,6 +309,8 @@ struct Brought {
     came: Vec<(String, String)>,
     turned_on: Vec<String>,
     missing: Vec<String>,
+    /// What doesn't work together with what, in words.
+    clashes: Vec<SharedString>,
 }
 
 impl Brought {
@@ -257,6 +323,7 @@ impl Brought {
             came: came.collect(),
             turned_on: plan.turned_on.iter().map(|it| it.name.clone()).collect(),
             missing: plan.missing.iter().map(|it| it.name.clone()).collect(),
+            clashes: plan.clashes.iter().map(clash_text).collect(),
         }
     }
 
@@ -278,6 +345,10 @@ impl Brought {
         if !self.missing.is_empty() {
             kind = SnackbarKind::Warning;
             say("couldntComeAlong", &[("names", &self.missing.join(", "))]);
+        }
+        if !self.clashes.is_empty() {
+            kind = SnackbarKind::Warning;
+            says.extend(self.clashes.iter().map(ToString::to_string));
         }
         let sentences: Vec<_> = says.iter().map(|it| it.trim_end_matches('.')).collect();
         let text = match sentences.as_slice() {
@@ -362,6 +433,7 @@ impl Installs {
                 content_location: None,
                 extras: Vec::new(),
                 one_of_many: false,
+                is_quick: false,
             });
             let progress = Progress {
                 download,
@@ -416,9 +488,10 @@ impl Installs {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_app;
+    use crate::{app::QuadrantApp, route::Route, test_app};
     use gpui::{Empty, TestAppContext};
-    use quadrant_core::{events, models::ModLoader};
+    use quadrant_core::{cache::file_hash, events, fs::sha512_hex, models::ModLoader};
+    use serde_json::json;
 
     #[test]
     fn an_install_says_what_came_along() {
@@ -438,6 +511,23 @@ mod tests {
         assert!(text.contains("Lib"), "{text}");
     }
 
+    #[test]
+    fn an_install_names_what_doesnt_work_together() {
+        let plan = InstallPlan {
+            clashes: vec![Clash {
+                name: "OptiFabric".into(),
+                with: "Sodium".into(),
+            }],
+            ..InstallPlan::default()
+        };
+        let (kind, text) = installed(&plan, t("downloadSuccess"));
+        assert_eq!(kind, SnackbarKind::Warning);
+        assert_eq!(
+            text,
+            "Mod(s) installed successfully. OptiFabric doesn't work together with Sodium."
+        );
+    }
+
     /// No provider has an Online mod, so installing it asks nothing and fails.
     fn install(id: &str, modpack: &str) -> ModOp {
         ModOp::Install(InstallRequest {
@@ -453,6 +543,7 @@ mod tests {
             content_location: None,
             extras: Vec::new(),
             one_of_many: false,
+            is_quick: false,
         })
     }
 
@@ -485,6 +576,7 @@ mod tests {
                 content_location: location.map(str::to_string),
                 extras: Vec::new(),
                 one_of_many: false,
+                is_quick: false,
             })
         };
         let running = shader(Some("Alpha"), None);
@@ -543,6 +635,116 @@ mod tests {
             let fresh = Some(Progress::default());
             let shown = installs.read(cx).download("sodium", Some("Alpha"), cx);
             assert_eq!(shown, fresh);
+        });
+    }
+
+    /// Answers for the mod `id`, which needs `needs`, with one file.
+    fn publish(id: &str, needs: &[&str]) {
+        let needs = needs.iter();
+        let needs = needs.map(|id| json!({ "project_id": id, "dependency_type": "required" }));
+        let (server, file) = (
+            test_app::stand_in(),
+            format!("/data/{id}/versions/1/{id}.jar"),
+        );
+        let version = json!({
+            "id": format!("{id}-1"), "project_id": id, "version_type": "release",
+            "date_published": "2026-01-01T00:00:00Z", "dependencies": needs.collect::<Vec<_>>(),
+            "game_versions": ["1.21.1"], "loaders": ["fabric"],
+            "files": [{
+                "hashes": { "sha1": file_hash(id.as_bytes()), "sha512": sha512_hex(id.as_bytes()) },
+                "filename": format!("{id}.jar"), "primary": true, "size": id.len(),
+                "url": server.url(&file),
+            }],
+        });
+        let project = json!({ "id": id, "slug": id, "title": id, "project_type": "mod" });
+        let answers = [
+            (format!("/v2/project/{id}/version"), json!([version])),
+            (format!("/v2/project/{id}"), project),
+        ];
+        for (path, answer) in answers {
+            server.mock(|when, then| {
+                when.path(path);
+                then.status(200).json_body(answer);
+            });
+        }
+        server.mock(|when, then| {
+            when.path(file);
+            then.status(200).body(id);
+        });
+    }
+
+    #[gpui::test]
+    fn a_quick_install_leads_to_the_modpack_and_is_taken_back(cx: &mut TestAppContext) {
+        publish("quick-iris", &["quick-sodium"]);
+        publish("quick-sodium", &[]);
+        test_app::stand_in().mock(|when, then| {
+            when.path("/v2/projects")
+                .query_param("ids", "[\"quick-sodium\"]");
+            let title = "quick-sodium";
+            let project =
+                json!({ "id": title, "slug": title, "title": title, "project_type": "mod" });
+            then.status(200).json_body(json!([project]));
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("mc/modpacks/Alpha");
+        std::fs::create_dir_all(&folder).unwrap();
+        let manifest = json!({
+            "modConfigVersion": "2", "name": "Alpha", "version": "1.21.1",
+            "modLoader": "Fabric", "mods": [],
+        });
+        std::fs::write(folder.join("modConfigV2.json"), manifest.to_string()).unwrap();
+        let (page, mut cx) = test_app::open(dir.path(), cx, |window, cx| {
+            QuadrantApp::new(Route::Search, window, cx)
+        });
+        let packs = cx.update(|_, cx| LocalPacks::global(cx));
+        test_app::wait_for(&mut cx, "the modpack", |cx| {
+            packs.read_with(cx, |packs, _| packs.named("Alpha").is_some())
+        });
+        let jars =
+            || ["quick-iris", "quick-sodium"].map(|id| folder.join(format!("{id}.jar")).exists());
+        let install = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|_, cx| {
+                let request = InstallRequest {
+                    id: "quick-iris".into(),
+                    source: ModSource::Modrinth,
+                    mod_type: ModType::Mod,
+                    file: FileChoice::Newest {
+                        minecraft: "1.21.1".into(),
+                        loader: ModLoader::Fabric,
+                        record: None,
+                    },
+                    modpack: Some("Alpha".into()),
+                    content_location: None,
+                    extras: Vec::new(),
+                    one_of_many: false,
+                    is_quick: true,
+                };
+                InFlight::start(ModOp::Install(request), cx)
+            });
+            test_app::wait_for(cx, "its end", |cx| {
+                cx.update(|_, cx| !InFlight::<ModOp>::is_any(cx, |_| true))
+            });
+            test_app::at_rest(cx);
+            let said = cx.update(|_, cx| snackbar::text(cx));
+            assert!(cx.debug_bounds("snackbar-seeMods").is_some(), "{said:?}");
+        };
+        install(&mut cx);
+        assert_eq!(jars(), [true, true]);
+        let said = cx.update(|_, cx| snackbar::text(cx)).unwrap();
+        assert!(said.contains("quick-sodium was installed too"), "{said}");
+        test_app::click(&mut cx, "snackbar-undo");
+        test_app::wait_for(&mut cx, "them to go", |_| jars() == [false, false]);
+        let undone = t("installUndone");
+        test_app::wait_for(&mut cx, "the word", |cx| {
+            cx.update(|_, cx| snackbar::text(cx)) == Some(undone.clone())
+        });
+
+        install(&mut cx);
+        install(&mut cx);
+        assert!(cx.debug_bounds("snackbar-undo").is_none(), "it was there");
+        test_app::click(&mut cx, "snackbar-seeMods");
+        test_app::wait_for(&mut cx, "its page", |cx| {
+            page.read_with(cx, |app, _| app.route()) == Route::Modpacks
         });
     }
 }

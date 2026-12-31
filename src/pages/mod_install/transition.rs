@@ -57,8 +57,10 @@ impl Transition {
         self.closing
     }
 
+    /// Whether the page is still on its way out of its card this frame. Ask
+    /// [`Self::beneath`] first, which finds out where it is.
     pub fn growing(&self) -> bool {
-        self.flight.is_some() && !self.closing
+        self.flight.is_some() && !self.closing && self.shown.moving()
     }
 
     /// How opaque what the page lies over is this frame, for what is drawn

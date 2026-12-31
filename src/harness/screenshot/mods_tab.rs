@@ -312,7 +312,7 @@ async fn while_playing(stage: &Stage, camera: &Camera) -> Result<()> {
             launcher.create(game)?;
             let made = launcher.list()?;
             for info in &made.instances {
-                launcher.delete(info.instance.id()).await?;
+                launcher.erase(info.instance.id()).await?;
             }
             Ok(made)
         })

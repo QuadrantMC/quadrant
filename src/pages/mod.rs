@@ -4,11 +4,8 @@ mod account;
 pub mod add_files;
 mod content_words;
 mod current_modpack;
+mod entry_icon;
 pub mod entry_tabs;
-#[cfg_attr(
-    not(any(test, feature = "screenshot")),
-    allow(dead_code, reason = "no page opens it yet")
-)]
 pub mod export;
 mod install_location;
 mod installed_content;
@@ -36,11 +33,13 @@ pub use current_modpack::{ChooseModpack, CurrentModpackPage};
 pub use install_location::is_pack;
 pub use installed_content::InstalledContentPage;
 #[cfg(feature = "launcher")]
-pub use instances::last_played;
+pub use instances::{last_played, time_played};
 #[cfg(all(feature = "launcher", feature = "screenshot"))]
-pub use instances::prism_import::PrismImport;
+pub use instances::{preview_cards, prism_import::PrismImport};
 #[cfg(feature = "screenshot")]
 pub use mod_install::OpenedFrom;
+#[cfg(all(feature = "launcher", feature = "screenshot"))]
+pub use modpacks::ListDialog;
 #[cfg(feature = "launcher")]
 pub use modpacks::Tab as EntryTab;
 pub use modpacks::{ModpacksPage, is_installing};

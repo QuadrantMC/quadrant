@@ -185,7 +185,7 @@ async fn delete_an_instance(host: &quadrant_host::QuadrantHost) -> Result<()> {
         loader: None,
         options: InstanceOptions::default(),
     })?;
-    launcher.delete(instance.id()).await?;
+    launcher.erase(instance.id()).await?;
     Ok(())
 }
 

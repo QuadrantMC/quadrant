@@ -174,7 +174,7 @@ impl Source {
         match self {
             Self::Folder(folder) => {
                 let world = root.iter().fold(folder.clone(), |path, it| path.join(it));
-                let _session = SessionLock::take(&world)?;
+                let _session = SessionLock::take_to_read(&world)?;
                 room(size_of(&world))?;
                 copy_folder(&world, to, &|path| {
                     path == Path::new(session::FILE) || world.join(path).is_symlink()
@@ -234,6 +234,19 @@ mod tests {
             zip.write_all(contents).unwrap();
         }
         zip.finish().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_world_that_may_only_be_read_can_be_brought_in() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let (from, to) = (tempdir().unwrap(), tempdir().unwrap());
+        let world = make_world(from.path(), "Hill", "Hill", "1.21.1");
+        let lock = world.join(session::FILE);
+        std::fs::write(&lock, "").unwrap();
+        std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o444)).unwrap();
+        assert_eq!(import(to.path(), &world).unwrap(), ["Hill"]);
     }
 
     #[test]

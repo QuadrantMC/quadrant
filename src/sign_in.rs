@@ -19,12 +19,9 @@ use crate::{
     snackbar::{self, SnackbarKind},
 };
 
-// The Play list shows them once it is there.
 #[cfg(feature = "launcher")]
-#[cfg_attr(not(test), expect(dead_code))]
 mod card;
 #[cfg(feature = "launcher")]
-#[expect(unused_imports)]
 pub use card::{SignInCard, asks_first, to_play};
 
 const REGISTER_URL: &str = "https://mrquantumoff.dev/account/register";
@@ -106,7 +103,7 @@ impl SignIn {
         let again = session.read(cx).signed_in().is_some();
         let (browser, opened) = oneshot::channel();
         let (cancel, cancelled) = oneshot::channel();
-        let task = Backend::global(cx).run(cx, move |host| async move {
+        let task = Backend::global(cx).start(cx, move |host| async move {
             let open = |url: &Url| {
                 let _ = browser.send(url.to_string());
             };

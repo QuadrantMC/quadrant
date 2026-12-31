@@ -18,7 +18,7 @@ use futures::{
     FutureExt as _,
     future::{Either, Shared, select},
 };
-use gpui::{App, AppContext as _, Context, Entity, Global, Task};
+use gpui::{App, AppContext as _, Context, Entity, Global, Task, Window};
 use quadrant_core::{
     events::{HostEvent, InstanceChange, InstanceEvent},
     launcher::crash::Explanation,
@@ -34,6 +34,7 @@ use crate::{
     events::HostEvents,
     i18n::t_with,
     instances::Instances,
+    log_window,
     pages::EntryTab,
     snackbar::{self, Action},
 };
@@ -183,14 +184,24 @@ pub fn tell(id: String, name: String, cx: &mut App) {
                 Some(why) => t_with("instanceCrashedWhy", &[("name", &name), ("why", &why)]),
                 None => t_with("instanceCrashed", &[("name", &name)]),
             };
-            let open = Action::new("openTheLog", move |_, cx| open_log(&id, cx));
-            snackbar::put_up(cx, snackbar::warning(text), vec![open]);
+            let crashed = snackbar::warning(text);
+            if log_window::is_used(&id, cx) {
+                // It says so itself, above the lines that this would cover.
+                return snackbar::remember(cx, crashed);
+            }
+            let open = Action::new("openTheLog", move |window, cx| open_log(&id, window, cx));
+            snackbar::put_up(cx, crashed, vec![open]);
         });
     })
     .detach();
 }
 
-/// Shows the instance's log, wherever the user is.
-fn open_log(id: &str, cx: &mut App) {
-    app::show_instance(id.to_string(), EntryTab::Log, cx);
+/// Shows the log of the instance's last game: in the window it has of its own,
+/// or else on its page.
+fn open_log(id: &str, window: &mut Window, cx: &mut App) {
+    if log_window::is_open(id, cx) {
+        log_window::open_run(id.to_string(), LAST_RUN.to_string(), cx);
+    } else {
+        app::go_to_instance(id.to_string(), EntryTab::Log, window, cx);
+    }
 }

@@ -1,6 +1,6 @@
 //! Putting a downloaded file where it belongs.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::{
     Result,
@@ -15,13 +15,14 @@ use crate::{
 /// Puts a file into the folder of its type in a pack, instead of the files its
 /// mod, resource pack or shader had there, and records it with the SHA-512 of the bytes written. Another entry that names
 /// the same file goes too: its file is gone, and a pack that lists one twice
-/// can't be installed. A mod that was off stays off.
+/// can't be installed. A mod that was off stays off. Returns where the file is,
+/// as the file system resolves it.
 pub(crate) fn put_in_pack(
     pack: &PackDir,
     file: &Path,
     file_name: &str,
     mut installed: InstalledMod,
-) -> Result<()> {
+) -> Result<PathBuf> {
     let lock = pack.lock()?;
     let mut manifest = pack.manifest_or_empty()?;
     let file_in_pack =
@@ -76,7 +77,8 @@ pub(crate) fn put_in_pack(
         .collect();
     let old = std::mem::replace(&mut manifest.mods, mods);
     pack.carry_rules(&lock, &old, &manifest.mods)?;
-    pack.write_manifest(&lock, manifest)
+    pack.write_manifest(&lock, manifest)?;
+    Ok(target)
 }
 
 pub(super) fn put_in_game_dir(

@@ -58,6 +58,10 @@ pub struct UsedPlace {
     /// When the modpack was last applied or played there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<DateTime<Utc>>,
+    /// When its game last started in Quadrant. Modpacks can share an instance,
+    /// which doesn't know which of them was played then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub played: Option<DateTime<Utc>>,
 }
 
 /// By the names of the modpacks.
@@ -84,6 +88,11 @@ pub fn used(values: &mut Values, pack: &str, at: DateTime<Utc>) {
     change(values, pack, |used| used.at = Some(at));
 }
 
+/// Remembers when the modpack's game last started in Quadrant.
+pub fn played(values: &mut Values, pack: &str, at: DateTime<Utc>) {
+    change(values, pack, |used| used.played = Some(at));
+}
+
 fn change(values: &mut Values, pack: &str, change: impl FnOnce(&mut UsedPlace)) {
     let mut places = PACK_PLACES.read(values);
     let mut used = places.get(pack).and_then(parse).unwrap_or_default();
@@ -107,6 +116,25 @@ pub fn follow(values: &mut Values, pack: &str, to: Option<&str>) -> bool {
     }
     PACK_PLACES.write(values, places);
     true
+}
+
+/// What is stored for the modpack, for as long as it is deleted.
+pub fn kept(values: &Values, pack: &str) -> Option<Value> {
+    PACK_PLACES.read(values).remove(pack)
+}
+
+/// Gives a modpack that is back its place, or takes that of another away.
+pub fn give(values: &mut Values, pack: &str, kept: Option<Value>) {
+    let mut places = PACK_PLACES.read(values);
+    let had = places.get(pack);
+    if had == kept.as_ref() {
+        return;
+    }
+    match kept {
+        Some(kept) => places.insert(pack.to_string(), kept),
+        None => places.remove(pack),
+    };
+    PACK_PLACES.write(values, places);
 }
 
 #[cfg(test)]
@@ -149,10 +177,13 @@ mod tests {
         let mut values = Values::new();
         choose(&mut values, "A", &Place::Minecraft);
         used(&mut values, "A", at);
+        let started = "2026-12-30T11:00:00.123456789Z".parse().unwrap();
+        played(&mut values, "A", started);
         let now = |values: &Values| read(values)["A"].clone();
         let expected = |place| UsedPlace {
             place,
             at: Some(at),
+            played: Some(started),
         };
         assert_eq!(now(&values), expected(Place::Minecraft));
         choose(&mut values, "A", &Place::Quadrant);
@@ -201,5 +232,21 @@ mod tests {
         choose(&mut values, "A", &Place::Minecraft);
         assert!(follow(&mut values, "A", None));
         assert!(read(&values).is_empty());
+    }
+
+    #[test]
+    fn a_modpack_that_is_back_has_the_place_it_had() {
+        let mut values = Values::new();
+        choose(&mut values, "A", &Place::Minecraft);
+        let had = kept(&values, "A");
+        follow(&mut values, "A", None);
+        give(&mut values, "A 2", had);
+        assert_eq!(read(&values)["A 2"].place, Place::Minecraft);
+        give(&mut values, "A 2", None);
+        assert!(read(&values).is_empty());
+
+        let mut untouched = Values::new();
+        give(&mut untouched, "A", kept(&Values::new(), "A"));
+        assert!(untouched.is_empty());
     }
 }

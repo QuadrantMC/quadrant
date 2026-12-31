@@ -7,21 +7,23 @@
 //! an [`Op`] has them read again.
 //!
 //! [`entries`] decides which entry of the list of all that can be played an
-//! instance is in, [`play`] is what every Play button does, and [`Group`] a
-//! part of the options that is chosen as a whole.
+//! instance is in, [`play`] is what every Play button does, [`Players`] who can
+//! play, and [`Group`] a part of the options that is chosen as a whole.
 
 use std::collections::HashMap;
 
-use chrono::Utc;
-use gpui::{App, AppContext as _, Context, Entity, Global};
+use chrono::{DateTime, Utc};
+use gpui::{App, AppContext as _, Context, Entity, Global, SharedString};
 use quadrant_core::{
+    error::ErrorCode,
     events::{GameEnd, InstanceChange, InstanceEvent, RunningGame},
     launcher::places::{self, PackPlaces, Place},
     settings::Values,
 };
-use quadrant_host::launcher::{InstanceInfo, InstanceInfos, InstanceState};
+use quadrant_host::launcher::{InstanceInfo, InstanceInfos, InstanceState, Profiler};
 
 use crate::{
+    arrangement::Arrangement,
     backend::Backend,
     game_crash,
     i18n::t_with,
@@ -31,6 +33,7 @@ use crate::{
     ops::InFlight,
     snackbar::{self, SnackbarKind},
     taskbar::{self, Job},
+    while_playing,
 };
 
 pub mod entries;
@@ -39,6 +42,7 @@ mod import;
 pub mod mismatch;
 mod op;
 pub mod play;
+mod players;
 #[cfg(test)]
 mod tests;
 
@@ -46,6 +50,7 @@ use entries::{Entry, PackEntry};
 pub use group::Group;
 pub use import::Import;
 pub use op::{Change, Op, Outcome};
+pub use players::Players;
 
 pub struct Instances {
     /// What the last read that worked found. An instance that can't be read for
@@ -62,6 +67,8 @@ pub struct Instances {
     /// The modpacks whose place changed since the read in flight began, which
     /// it may have been too early for, with how many changes aren't saved yet.
     placed: HashMap<String, usize>,
+    /// The programs that can look into a running game.
+    profilers: Vec<Profiler>,
     /// How the last game of an instance ended.
     ends: HashMap<String, GameEnd>,
     /// The last change asked for to what a running op still changes.
@@ -97,6 +104,7 @@ impl Instances {
                 entries: Vec::new(),
                 places: PackPlaces::new(),
                 placed: HashMap::new(),
+                profilers: Vec::new(),
                 ends: HashMap::new(),
                 waiting: Vec::new(),
             };
@@ -132,6 +140,23 @@ impl Instances {
     /// to be missing can be there.
     pub fn is_known(&self) -> bool {
         self.is_ready() && !self.reading.runs()
+    }
+
+    /// Why a modpack that seems to have no instance may have one all the same,
+    /// unless they are only being read.
+    pub fn doubt(&self) -> Option<SharedString> {
+        match &self.read {
+            Loadable::Failed(error) => Some(error.clone()),
+            _ => self.unreadable(),
+        }
+    }
+
+    /// Says which instances can't be read, if any can't. One of them can be what
+    /// a modpack is bound to.
+    pub fn unreadable(&self) -> Option<SharedString> {
+        let names = &self.found.unreadable;
+        let text = || t_with("instancesUnreadable", &[("names", &names.join(", "))]);
+        (!names.is_empty()).then(text)
     }
 
     /// Whether they are being read, for the first time or again.
@@ -196,6 +221,15 @@ impl Instances {
         })
     }
 
+    /// The modpack whose mods the instance has, unless that is played with
+    /// another one. Of several that share an instance it is the one that was
+    /// played last, where [`Self::entry_with`] has the owner.
+    pub fn plays(&self, id: &str) -> Option<&str> {
+        let pack = self.get(id)?.modpack.as_deref()?;
+        let plays = self.played_with(pack)?;
+        (plays.instance.id() == id).then_some(pack)
+    }
+
     /// The entry that is shown before the others, which can be the one of the
     /// modpack `applied` in the Minecraft folder.
     pub fn on_top(&self, applied: Option<&str>) -> Option<&Entry> {
@@ -203,13 +237,72 @@ impl Instances {
         self.entries.get(place)
     }
 
-    /// Another instance that a modpack is played with only as long as it is the
-    /// best one that has it, which the instance `id` would be once it is played.
-    pub fn rival_of(&self, id: &str) -> Option<(&str, &str)> {
-        let pack = self.get(id)?.modpack.as_deref()?;
-        let plays = self.played_with(pack)?;
-        let rival = plays.instance.id();
-        (rival != id && !plays.instance.is_bound_to(pack)).then_some((pack, rival))
+    /// When the entry was last played or applied, and for how many seconds it was
+    /// played.
+    pub fn play_of(&self, entry: &Entry) -> (Option<DateTime<Utc>>, u64) {
+        let played = entries::its_game(entry, self.all());
+        let seconds = played.map_or(0, |info| info.instance.seconds_played);
+        let last_used = entries::last_used(entry, self.all(), &self.places);
+        (last_used, seconds)
+    }
+
+    /// Does `then` once the modpack that the instance `id` has stays with the
+    /// one it is played with now, as [`Self::settle_modpack`] has it.
+    pub fn settle(id: &str, then: impl FnOnce(&mut App) + 'static, cx: &mut App) {
+        let info = Self::global(cx);
+        let info = info.read(cx).get(id);
+        match info.and_then(|info| info.modpack.clone()) {
+            Some(pack) => Self::settle_modpack(&pack, then, cx),
+            None => then(cx),
+        }
+    }
+
+    /// Does `then` once the modpack stays with the instance it is played with
+    /// now. Without being bound to it, it is only as long as that is the best
+    /// one that has it, and `then` may make another the best, whose worlds are
+    /// others.
+    pub fn settle_modpack(pack: &str, then: impl FnOnce(&mut App) + 'static, cx: &mut App) {
+        let plays = Self::global(cx);
+        let plays = plays.read(cx).played_with(pack);
+        let unbound = plays.filter(|plays| !plays.instance.is_bound_to(pack));
+        let Some(plays) = unbound else {
+            return then(cx);
+        };
+        let keep = Op::Bind {
+            pack: pack.to_string(),
+            to: plays.instance.id().to_string(),
+            keep: None,
+        };
+        let then = |result: &Result<Outcome, SharedString>, cx: &mut App| {
+            if result.is_ok() {
+                then(cx);
+            }
+        };
+        if !InFlight::start_then(keep, then, cx) {
+            fail(ErrorCode::Busy.into(), cx);
+        }
+    }
+
+    /// When the modpack was last played in Quadrant.
+    pub fn last_played(&self, pack: &str) -> Option<DateTime<Utc>> {
+        let (_, entry) = self.entry_of(pack)?;
+        entries::last_played(entry, self.all(), &self.places)
+    }
+
+    /// Remembers which modpacks the games that run are of, since what modpacks
+    /// share only knows when it was played.
+    fn remember_games(&mut self, cx: &mut Context<Self>) {
+        for (pack, at) in entries::started(self.all()) {
+            let used = self.places.entry(pack.clone()).or_default();
+            if used.played < Some(at) {
+                used.played = Some(at);
+                self.save_place(
+                    &pack,
+                    move |values, pack| places::played(values, pack, at),
+                    cx,
+                );
+            }
+        }
     }
 
     /// Where the modpack was last chosen to go.
@@ -250,9 +343,9 @@ impl Instances {
         let pack = pack.to_string();
         *self.placed.entry(pack.clone()).or_default() += 1;
         cx.notify();
-        let task = Backend::global(cx).run(cx, {
+        let task = Backend::global(cx).change_settings(cx, {
             let pack = pack.clone();
-            |host| async move { host.change_settings(|values| change(values, &pack)) }
+            move |values| change(values, &pack)
         });
         cx.spawn(async move |this, cx| {
             if let Err(error) = task.await {
@@ -280,14 +373,21 @@ impl Instances {
         cx.notify();
     }
 
+    /// The programs that can look into a running game, as the settings said when
+    /// the instances were last read, which they are as a game starts.
+    pub fn profilers(&self) -> &[Profiler] {
+        &self.profilers
+    }
+
     /// How the instance's last game ended, if that was seen.
     pub fn last_end(&self, id: &str) -> Option<&GameEnd> {
         self.ends.get(id)
     }
 
-    /// Reads the instances again. A read asked for while one runs follows it.
+    /// Reads the instances again. A read asked for while one runs follows it,
+    /// but while the launcher is hidden, they are forgotten at once.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        if self.reading.ask() {
+        if !launcher::is_shown(cx) || self.reading.ask() {
             self.start_read(cx);
         }
     }
@@ -295,6 +395,7 @@ impl Instances {
     fn start_read(&mut self, cx: &mut Context<Self>) {
         self.meanwhile.clear();
         if !launcher::is_shown(cx) {
+            self.reading = Reload::default();
             self.found = InstanceInfos::default();
             self.read = Loadable::Idle;
             self.places.clear();
@@ -303,20 +404,27 @@ impl Instances {
             return;
         }
         self.placed.retain(|_, unsaved| *unsaved > 0);
+        Arrangement::changed(cx);
         let task = Backend::global(cx).run(cx, |host| async move {
             let places = host.config_values().map(|values| places::read(&values));
             let places = places.inspect_err(|error| {
                 log::warn!("Couldn't read where the modpacks go: {error:#}");
             });
-            Ok((host.launcher().list(), places.ok()))
+            // What is in the Flatpak can't reach them.
+            let profilers = match while_playing::is_flatpak() {
+                true => Vec::new(),
+                false => host.launcher().profilers().unwrap_or_default(),
+            };
+            Ok((host.launcher().list(), places.ok(), profilers))
         });
         self.reading.start(cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
-                let (list, places) = match result {
-                    Ok((list, places)) => (list, places),
-                    Err(error) => (Err(error), None),
+                let (list, places, profilers) = match result {
+                    Ok(read) => read,
+                    Err(error) => (Err(error), None, Vec::new()),
                 };
+                this.profilers = profilers;
                 if let Some(mut places) = places {
                     for pack in this.placed.keys() {
                         if let Some(used) = this.places.remove(pack) {
@@ -332,6 +440,8 @@ impl Instances {
                 this.arrange(cx);
                 if this.reading.landed() {
                     this.start_read(cx);
+                } else {
+                    this.remember_games(cx);
                 }
             });
         }));
@@ -345,13 +455,10 @@ impl Instances {
 
     /// What the user knows the instance by: the modpack it is played for, or
     /// its own name.
-    fn name_of(&self, id: &str) -> Option<String> {
+    pub fn name_of(&self, id: &str) -> Option<String> {
         let info = self.get(id)?;
-        let pack = info.modpack.as_deref().filter(|pack| {
-            let plays = self.played_with(pack);
-            plays.is_some_and(|plays| plays.instance.id() == id)
-        });
-        Some(pack.unwrap_or(&info.instance.name).to_string())
+        let name = self.plays(id).unwrap_or(&info.instance.name);
+        Some(name.to_string())
     }
 
     /// Follows what the host told of an instance, and says what the user should
@@ -425,6 +532,12 @@ impl Instances {
         }
     }
 
+    /// Whether a change of the instance itself is under way.
+    pub fn is_editing(&self, id: &str, cx: &App) -> bool {
+        let edits = |op: &Op| matches!(op, Op::Edit { id: edited, .. } if edited == id);
+        self.waiting.iter().any(edits) || InFlight::<Op>::is_any(cx, edits)
+    }
+
     fn start_waiting(&mut self, cx: &mut Context<Self>) {
         if self.waiting.is_empty() {
             return;
@@ -446,6 +559,11 @@ impl Instances {
         self.found = infos;
         self.read = Loadable::Ready(());
         self.arrange(cx);
+    }
+
+    #[cfg(feature = "screenshot")]
+    pub fn preview_profilers(&mut self, profilers: &[Profiler]) {
+        self.profilers = profilers.to_vec();
     }
 }
 

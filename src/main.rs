@@ -3,6 +3,7 @@
 
 mod app;
 mod args;
+mod arrangement;
 mod assets;
 mod autostart;
 mod backend;
@@ -26,6 +27,8 @@ mod loadable;
 #[cfg(feature = "launcher")]
 mod local_images;
 mod local_packs;
+#[cfg(feature = "launcher")]
+mod log_window;
 mod minecraft_versions;
 mod mod_catalog;
 mod motion;

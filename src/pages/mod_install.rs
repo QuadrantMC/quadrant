@@ -362,6 +362,7 @@ impl ModInstallView {
             },
             extras: self.extra_wishes(cx),
             one_of_many: false,
+            is_quick: false,
         })
     }
 

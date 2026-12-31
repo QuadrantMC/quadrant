@@ -375,7 +375,7 @@ mod tests {
         };
         assert_eq!(made.options, expected);
 
-        let copy = folders.instances.duplicate(made.id(), "b").unwrap();
+        let copy = folders.instances.duplicate(made.id(), "b", true).unwrap();
         assert_eq!(copy.prism_instance(), None);
     }
 
@@ -574,7 +574,7 @@ mod tests {
 
             let game = PrismGame::read(&folders.prism().join("a"), &mc_folder).unwrap();
             let made = folders.instances.import(&game, &mut |_| Ok(())).unwrap();
-            let copy = folders.instances.duplicate(made.id(), "c").unwrap();
+            let copy = folders.instances.duplicate(made.id(), "c", true).unwrap();
             for id in [made.id(), copy.id()] {
                 let game_dir = folders.instances.game_dir(id).unwrap();
                 assert_eq!(game_dir.applied_pack(&mc_folder).as_deref(), Some("Alpha"));

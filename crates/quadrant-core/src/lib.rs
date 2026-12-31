@@ -29,6 +29,7 @@
 //! - [`settings`]: every setting's key, type, default and place in settings sync
 //! - [`ports`]: host-provided interfaces such as settings, secrets, and events
 //! - [`links`]: what the links Quadrant answers ask for
+//! - [`entries`]: the order, the groups and the icons in the list of modpacks
 //!
 //! What is on disk, and what is on the web:
 //!
@@ -133,6 +134,7 @@ pub mod cache;
 pub mod config;
 pub mod content;
 pub mod download;
+pub mod entries;
 pub mod error;
 pub mod events;
 pub mod export_parts;

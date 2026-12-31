@@ -403,7 +403,7 @@ impl InstalledContentPage {
             if !file.is_of_modpack {
                 add(
                     "change-version",
-                    "packChangeVersion",
+                    "changeVersion",
                     MdIcon::Update,
                     held,
                     Box::new(change),
@@ -417,7 +417,7 @@ impl InstalledContentPage {
                 };
                 add(
                     "whats-new",
-                    "packWhatsNew",
+                    "whatsNew",
                     MdIcon::Description,
                     false,
                     Box::new(read),
@@ -463,7 +463,7 @@ impl InstalledContentPage {
         };
         add(
             "show-file",
-            "packShowFile",
+            "showFile",
             MdIcon::Folder,
             false,
             Box::new(show),

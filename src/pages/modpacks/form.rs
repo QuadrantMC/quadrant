@@ -1,10 +1,10 @@
-//! The dialogs that create and edit a modpack.
+//! The dialogs that create a modpack and change its version.
 
-use std::{rc::Rc, sync::Arc};
+use std::sync::Arc;
 
 use gpui::{
     App, AppContext as _, Entity, FontWeight, IntoElement, ParentElement as _, SharedString,
-    Styled as _, Window, div, prelude::FluentBuilder as _,
+    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _,
 };
 use gpui_component::{
     IndexPath, WindowExt as _,
@@ -114,8 +114,29 @@ pub fn create(window: &mut Window, cx: &mut App) {
     open_form(None, window, cx);
 }
 
+/// Asks for another version and loader. What it is called is asked with its icon.
 pub fn edit(modpack: Arc<LocalModpack>, window: &mut Window, cx: &mut App) {
     open_form(Some(modpack), window, cx);
+}
+
+/// A field for the name of a modpack, which has none of what a folder's can't
+/// have as long as the subscription is kept.
+pub(super) fn folder_name(
+    name: impl Into<SharedString>,
+    window: &mut Window,
+    cx: &mut App,
+) -> (Entity<InputState>, Subscription) {
+    let input = cx.new(|cx| InputState::new(window, cx).default_value(name));
+    let sanitizes = window.subscribe(&input, cx, |input, event: &InputEvent, window, cx| {
+        if matches!(event, InputEvent::Change) {
+            let raw = input.read(cx).value();
+            let clean = strip_refused_characters(&raw);
+            if clean != raw.as_str() {
+                input.update(cx, |state, cx| state.set_value(clean, window, cx));
+            }
+        }
+    });
+    (input, sanitizes)
 }
 
 /// The version field for a new modpack, or with the version `editing` has.
@@ -172,21 +193,7 @@ fn open_form(editing: Option<Arc<LocalModpack>>, window: &mut Window, cx: &mut A
         })
         .map(|row| IndexPath::default().row(row));
     let name = editing.as_ref().map(|modpack| modpack.name.clone());
-    let name_input =
-        cx.new(|cx| InputState::new(window, cx).default_value(name.unwrap_or_default()));
-    // Strip characters invalid in folder names as the user types.
-    let sanitize_sub =
-        Rc::new(
-            window.subscribe(&name_input, cx, |input, event: &InputEvent, window, cx| {
-                if matches!(event, InputEvent::Change) {
-                    let raw = input.read(cx).value();
-                    let clean = strip_refused_characters(&raw);
-                    if clean != raw.as_str() {
-                        input.update(cx, |state, cx| state.set_value(clean, window, cx));
-                    }
-                }
-            }),
-        );
+    let (name_input, sanitizes) = folder_name(name.unwrap_or_default(), window, cx);
     let form = ModpackForm {
         name: name_input,
         version,
@@ -200,12 +207,12 @@ fn open_form(editing: Option<Arc<LocalModpack>>, window: &mut Window, cx: &mut A
     let (title, confirm) = if is_create {
         (t("newModpack"), t("createInstanceConfirm"))
     } else {
-        (t("editModpack"), t("editModpack"))
+        (t("versionAndLoader"), t("save"))
     };
     let body = {
         let form = form.clone();
         move |_: &mut Window, cx: &mut App| {
-            let _keep_sanitize = &sanitize_sub;
+            let _ = &sanitizes;
             let version_field = match &form.version {
                 VersionField::Pick(select) => {
                     pill(Select::new(select).appearance(false)).into_any_element()
@@ -216,10 +223,10 @@ fn open_form(editing: Option<Arc<LocalModpack>>, window: &mut Window, cx: &mut A
             };
             v_flex()
                 .gap_4()
-                .child(field(
-                    t("name"),
-                    pill(Input::new(&form.name).appearance(false)),
-                ))
+                .when(is_create, |this| {
+                    let name = pill(Input::new(&form.name).appearance(false));
+                    this.child(field(t("name"), name))
+                })
                 .child(
                     div()
                         .grid()
@@ -270,9 +277,27 @@ fn open_form(editing: Option<Arc<LocalModpack>>, window: &mut Window, cx: &mut A
                 let _ = handle.update(cx, |_, window, cx| window.close_dialog_by_id(dialog, cx));
             }
         };
-        InFlight::start_then(op, saved, cx);
+        start(op, saved, cx);
     };
     Ask::new(title, confirm).open_form(body, ready, save, window, cx);
+}
+
+/// Starts what the form asks for.
+pub(super) fn start(
+    op: Op,
+    then: impl FnOnce(&Result<Outcome, SharedString>, &mut App) + 'static,
+    cx: &mut App,
+) {
+    // Another version can suit another instance better.
+    #[cfg(feature = "launcher")]
+    if let Op::Update { from, .. } = &op {
+        let from = from.clone();
+        let start = |cx: &mut App| {
+            InFlight::start_then(op, then, cx);
+        };
+        return crate::instances::Instances::settle_modpack(&from, start, cx);
+    }
+    InFlight::start_then(op, then, cx);
 }
 
 pub(super) fn field(label: SharedString, control: impl IntoElement) -> impl IntoElement {

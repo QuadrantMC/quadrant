@@ -10,9 +10,16 @@ use gpui::{
 use gpui_component::{h_flex, v_flex};
 use quadrant_host::launcher::{InstanceInfo, InstanceState};
 
-use super::{CrashId, Crashes, fix::Fix, op::Op, open_log, words};
+use super::{
+    CrashId, Crashes,
+    fix::Fix,
+    op::Op,
+    open_log,
+    words::{self, Detail},
+};
 use crate::{
     assets::MdIcon,
+    fonts,
     i18n::{t, t_with},
     instances::{self, Instances, play},
     launcher,
@@ -27,9 +34,8 @@ type Press = Rc<dyn Fn(&mut Window, &mut App)>;
 /// What a note stands on, which decides where else it leads.
 #[derive(Clone)]
 pub enum Place {
-    /// The instance in a list. It leads to the log.
-    // Until the cards of the Play list have it.
-    #[cfg_attr(not(any(test, feature = "screenshot")), expect(dead_code))]
+    /// The card of the instance in the list, which has its own Play button. It
+    /// leads to the log.
     List,
     /// The log itself. It leads to the report of the crash, if there is one and
     /// that isn't on show already.
@@ -78,11 +84,11 @@ impl CrashNote {
         };
         let details = details.into_iter().map(|line| {
             // What a mod or the game says can be of any length.
-            div()
-                .text_sm()
-                .text_color(theme::palette().text_muted)
-                .line_clamp(2)
-                .child(line)
+            let shown = div().text_color(theme::palette().text_muted).line_clamp(2);
+            match line {
+                Detail::Ours(line) => shown.text_sm().child(line),
+                Detail::Quoted(line) => fonts::in_log_font(shown.text_xs(), cx).child(line),
+            }
         });
         v_flex()
             .debug_selector(|| "crash-words".into())
@@ -97,8 +103,8 @@ impl CrashNote {
         let (name, tone, label, press): (_, _, _, Press) = match &self.place {
             Place::List => {
                 let id = self.id.instance.clone();
-                let open: Press = Rc::new(move |_, cx| open_log(&id, cx));
-                ("open-the-log", Tone::Primary, t("openTheLog"), open)
+                let open: Press = Rc::new(move |window, cx| open_log(&id, window, cx));
+                ("open-the-log", Tone::Control, t("openTheLog"), open)
             }
             Place::Log { open_report } => (
                 "open-report",
@@ -178,29 +184,34 @@ impl Render for CrashNote {
             let fixes = fixes.clone();
             fixes.map(|(nth, fix)| self.render_fix(nth, fix, info, cx))
         });
+        let fixes: Vec<_> = fixes.collect();
+        let play = match self.place {
+            Place::List => None,
+            Place::Log { .. } => info.as_ref().map(|info| self.render_play(info, cx)),
+        };
         let buttons = h_flex()
             .flex_wrap()
             .gap_2()
             .min_h(rems(2.25))
             .children(self.render_first(cx))
             .children(fixes)
-            .children(info.as_ref().map(|info| self.render_play(info, cx)));
-        let words = self.render_words(cx);
+            .children(play);
         let note = v_flex()
             .debug_selector(|| "crash-note".into())
             .w_full()
-            .gap_3();
-        let bg = theme::palette().surface;
-        let note = match self.place {
+            .gap_3()
+            .p_4()
+            .child(self.render_words(cx))
+            .child(buttons);
+        match self.place {
             // The entry around it is a card already.
-            Place::List => note.child(words.px_4().py_3().rounded(theme::radius_tile()).bg(bg)),
+            Place::List => note
+                .rounded(theme::radius_tile())
+                .bg(theme::palette().surface),
             Place::Log { .. } => note
-                .p_4()
                 .rounded(theme::radius_card())
                 .map(theme::card)
-                .bg(bg)
-                .child(words),
-        };
-        note.child(buttons)
+                .bg(theme::palette().surface),
+        }
     }
 }
