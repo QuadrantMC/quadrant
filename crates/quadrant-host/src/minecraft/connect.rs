@@ -154,12 +154,13 @@ impl Minecraft {
             code,
             state: start.state,
         };
-        let working = self.work.lock().await;
+        // To the end: what waits for it can disconnect the account, and has to
+        // be done after this then.
+        let _working = self.work.lock().await;
         let (session, connection) = match sealing {
             None => self.store_open(sign_in, known).await,
             Some(sealing) => self.store_locked(sign_in, sealing, known).await,
         }?;
-        drop(working);
         self.keep_skin(&session).await;
         Ok(connection)
     }

@@ -320,13 +320,28 @@ async fn with_as_many_accounts_as_there_can_be_nothing_is_lost() {
 /// Connects the account again without a password and does `work` to it while
 /// that finishes.
 async fn meanwhile<T>(setup: &Setup, id: ConnectionId, work: impl Future<Output = T>) -> T {
+    meanwhile_in_order(setup, id, work).await.0
+}
+
+/// [`meanwhile`], and whether the account was connected before `work` was done.
+async fn meanwhile_in_order<T>(
+    setup: &Setup,
+    id: ConnectionId,
+    work: impl Future<Output = T>,
+) -> (T, bool) {
     let (reached, finishing) = tokio::sync::oneshot::channel();
     setup.fake.cloud().before_profile = Some(Box::new(|_| reached.send(()).unwrap()));
+    let is_connected = std::cell::Cell::new(false);
+    let connect = async {
+        let connected = reconnect(setup.minecraft(), id, None).await;
+        is_connected.set(true);
+        connected
+    };
     let work = async {
         finishing.await.unwrap();
-        work.await
+        (work.await, is_connected.get())
     };
-    let (connected, done) = tokio::join!(reconnect(setup.minecraft(), id, None), work);
+    let (connected, done) = tokio::join!(connect, work);
     assert_ne!(connected.unwrap().id, id);
     done
 }
@@ -336,9 +351,11 @@ async fn an_account_disconnected_while_it_is_connected_again_is_gone() {
     let (setup, notch, _) = Setup::with_two().await;
     setup.fake.cloud().player = Some(NOTCH);
     let minecraft = setup.minecraft();
-    meanwhile(&setup, notch, minecraft.disconnect(notch))
-        .await
-        .unwrap();
+    let disconnect = minecraft.disconnect(notch);
+    let (done, after_connecting) = meanwhile_in_order(&setup, notch, disconnect).await;
+    done.unwrap();
+    // The user is told of both, and this is how it ended.
+    assert!(after_connecting);
     assert_eq!(setup.names(), ["jeb_"]);
 }
 
