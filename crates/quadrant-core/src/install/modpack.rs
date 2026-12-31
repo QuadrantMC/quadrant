@@ -25,8 +25,10 @@ use std::path::{Path, PathBuf};
 mod folders;
 mod import;
 mod same_file;
+mod unfinished;
 
 pub use import::{ImportedPack, PackImport, fetch_pack, free_pack_name, import_modpack};
+pub use unfinished::delete_unfinished_modpacks;
 
 use folders::{FileSwap, NewPackFolder, StagingDir, move_files_in};
 use same_file::keep_one_per_file;

@@ -10,23 +10,21 @@ use std::{
 mod files;
 
 use super::{
-    AnnouncedInstall, download_missing_files,
-    folders::{FileSwap, NewPackFolder, StagingDir},
-    same_file::keep_one_per_file,
+    AnnouncedInstall, download_missing_files, same_file::keep_one_per_file, unfinished::Unfinished,
 };
 use crate::{
     Result,
     download::{get_file, safe_download_file_name},
     error::ErrorCode,
     events::{HostEvent, ModProgress, ModStage, Progress},
-    fs::{hash_file, is_portable_file_name},
+    fs::{hash_file, is_portable_file_name, write_file_atomically},
     give_up::GiveUp,
     identify::FileKind,
     install::{ProjectRef, count_installed},
     missing_files,
     models::{InstalledMod, InstalledModpack, ModSource, NO_VERSION},
     on_off,
-    pack_dir::{PackDir, clean_name, validate_new_modpack_name},
+    pack_dir::{MANIFEST, PackDir, clean_name, validate_new_modpack_name},
     pack_file::{
         PackFile,
         contents::{Contents, PackMod, resolve},
@@ -140,7 +138,12 @@ pub async fn import_modpack(
     log::info!("Making the modpack \"{name}\" of {}", file.path.display());
     let pack = PackDir::at(mc_folder, &name);
     let folder = pack.path();
-    let mut new_folder = NewPackFolder::create(&folder)?.ok_or(ErrorCode::ModpackExists)?;
+    let is_taken = || folder.symlink_metadata().is_ok();
+    if is_taken() {
+        return Err(ErrorCode::ModpackExists.into());
+    }
+    let unfinished = Unfinished::create(mc_folder)?;
+    let files = unfinished.folder().to_path_buf();
     let mut announced = AnnouncedInstall {
         modpack: name.clone(),
         event_sink: events,
@@ -167,13 +170,8 @@ pub async fn import_modpack(
     };
     let mut names = keep_one_per_file(&mut config.mods, enabled.first().copied())?;
 
-    let staging = folder.join(".quadrant-import");
-    std::fs::create_dir(&staging)?;
-    let staging = StagingDir(staging);
-    let files = staging.0.join("files");
-    std::fs::create_dir(&files)?;
     let give_up = GiveUp::default();
-    // After the folders, so that it is dropped before they are deleted.
+    // After the folder, so that it is dropped before that is deleted.
     let _gives_up = give_up.when_dropped();
 
     let mut left_out = {
@@ -241,17 +239,16 @@ pub async fn import_modpack(
     missing_files::write(&files, &kept)?;
 
     let lock = pack.lock()?;
-    let entries = std::fs::read_dir(&files)?.collect::<std::io::Result<Vec<_>>>()?;
-    let mut swap = FileSwap::new(&folder, &staging)?;
-    for entry in entries {
-        swap.place(&entry.path(), &entry.file_name())?;
+    write_file_atomically(files.join(MANIFEST), pack.manifest_text(config)?)?;
+    // Asked again, as the downloads can take long. A new name would replace an
+    // empty folder.
+    if is_taken() {
+        return Err(ErrorCode::ModpackExists.into());
     }
-    pack.write_manifest(&lock, config)?;
-    swap.finished = true;
-    new_folder.installed = true;
+    std::fs::rename(&files, &folder)?;
     announced.finished = true;
-    drop(swap);
-    drop(staging);
+    drop(lock);
+    drop(unfinished);
 
     events.publish(HostEvent::ModpackDownloadProgress {
         modpack: name.clone(),
