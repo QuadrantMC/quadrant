@@ -157,14 +157,17 @@ impl LocationPicker {
 
     /// The location the user picked, or `None` for the automatic placement.
     pub fn selected(&self, cx: &App) -> Option<String> {
-        if self.locations.len() < 2 {
-            return None;
-        }
-        self.select.read(cx).selected_value().cloned().flatten()
+        self.choice(cx).flatten()
+    }
+
+    /// [`Self::selected`], while there is something to choose from.
+    pub fn choice(&self, cx: &App) -> Option<Option<String>> {
+        let choice = || self.select.read(cx).selected_value().cloned().flatten();
+        (self.locations.len() > 1).then(choice)
     }
 
     /// Picks as the user does.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "launcher"))]
     pub fn pick(&self, id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         self.select.update(cx, |select, cx| {
             select.set_selected_value(&id, window, cx);

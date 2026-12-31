@@ -58,6 +58,8 @@ fn known_versions(modpacks: &[Arc<LocalModpack>], saved: &InstallChoices) -> Vec
 }
 
 impl ModInstallView {
+    /// Reads what the pickers offer. On a page whose pickers are filled, only
+    /// the locations follow it.
     pub(super) fn load_choices(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mod_type = self.item.mod_type;
         let task =
@@ -65,7 +67,7 @@ impl ModInstallView {
                 cx,
                 move |host| async move { Ok(Choices::read(&host, mod_type)) },
             );
-        cx.spawn_in(window, async move |this, cx| {
+        self.reading = cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 match result {
@@ -75,23 +77,27 @@ impl ModInstallView {
                 this.offer(window, cx);
                 cx.notify();
             });
-        })
-        .detach();
+        });
     }
 
     /// Fills the pickers once everything they offer is read. After that only
-    /// the modpacks to pick from follow a change, not what is picked.
+    /// the modpacks and the locations to pick from follow a change, not what is
+    /// picked.
     pub(super) fn offer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let is_filled = matches!(self.pickers, Loadable::Ready(()));
         let packs = self.packs.read(cx);
         let modpacks: Vec<_> = match packs.packs() {
             Loadable::Ready(_) => packs.listed().cloned().collect(),
-            Loadable::Failed(error) if self.choices.is_some() => {
+            Loadable::Failed(error) if self.choices.is_some() && !is_filled => {
                 self.pickers = Loadable::Failed(error.clone());
                 return;
             }
             Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => return,
         };
-        if matches!(self.pickers, Loadable::Ready(())) {
+        if is_filled {
+            if let Some(choices) = self.choices.take() {
+                self.fill_locations(choices.locations, &modpacks, window, cx);
+            }
             return self.offer_modpacks(&modpacks, window, cx);
         }
         let versions = match self.versions.read(cx).list() {
@@ -212,8 +218,9 @@ impl ModInstallView {
         }
     }
 
-    /// Offers the content locations a pack can go to. Following the target
-    /// modpack is a choice only when the opener named one that exists.
+    /// Offers the content locations a pack can go to, and keeps the picked one
+    /// while it is among them. Following the target modpack is a choice only
+    /// when the opener named one that exists.
     fn fill_locations(
         &self,
         locations: Vec<ContentLocation>,
@@ -225,11 +232,15 @@ impl ModInstallView {
             .explicit_target
             .as_deref()
             .filter(|name| modpacks.iter().any(|modpack| &modpack.name == name));
-        let selected = initial_location(
-            &locations,
-            target.is_some(),
-            self.opener_location.as_deref(),
-        );
+        let picked = self.install_to.read(cx).choice(cx);
+        let picked = picked.filter(|picked| match picked {
+            Some(id) => locations.iter().any(|location| &location.id == id),
+            None => target.is_some(),
+        });
+        let selected = picked.unwrap_or_else(|| {
+            let opener = self.opener_location.as_deref();
+            initial_location(&locations, target.is_some(), opener)
+        });
         let automatic =
             target.map(|name| t_with("installedContentInstallAutomatic", &[("modpack", name)]));
         self.install_to.update(cx, |picker, cx| {
@@ -513,9 +524,9 @@ pub(super) mod tests {
             ..opened(item)
         };
         let (view, mut cx) = test_app::open(dir.path(), cx, |window, cx| {
+            test_app::make_survival(&Backend::global(cx).host());
             ModInstallView::new(from_search, window, cx)
         });
-        test_app::make_survival(&mut cx);
         test_app::wait_for(&mut cx, "the install page's pickers", |cx| {
             view.read_with(cx, |view, _| view.offers())
         });
@@ -544,9 +555,9 @@ pub(super) mod tests {
         // What was picked stays while it is there.
         pick("minecraft", &mut cx);
         view.update_in(&mut cx, |view, window, cx| view.load_choices(window, cx));
-        cx.run_until_parked();
-        std::thread::sleep(std::time::Duration::from_millis(200));
-        cx.run_until_parked();
+        test_app::wait_for(&mut cx, "the locations", |cx| {
+            view.read_with(cx, |view, _| view.reading.is_ready())
+        });
         assert_eq!(goes_to(&mut cx).as_deref(), Some("minecraft"));
         account.delete();
     }

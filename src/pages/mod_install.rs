@@ -14,7 +14,7 @@ use std::sync::Arc;
 use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, ScrollHandle, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, div, prelude::FluentBuilder as _, rems,
+    Subscription, Task, Window, div, prelude::FluentBuilder as _, rems,
 };
 use gpui_component::{
     h_flex,
@@ -98,6 +98,7 @@ pub struct ModInstallView {
     /// What the pickers offer, once read, while the modpacks or the versions
     /// aren't yet.
     choices: Option<Choices>,
+    reading: Task<()>,
     /// Whether the pickers are filled, or why they can't be.
     pickers: Loadable<()>,
     details: Loadable<Details>,
@@ -174,6 +175,9 @@ impl ModInstallView {
                 cx.notify();
             }),
         ];
+        // Its instances are among the locations.
+        #[cfg(feature = "launcher")]
+        crate::launcher::observe_in(window, cx, Self::load_choices);
         let mut view = Self {
             item: what.item,
             twin: what.twin,
@@ -187,6 +191,7 @@ impl ModInstallView {
             packs,
             versions,
             choices: None,
+            reading: Task::ready(()),
             pickers: Loadable::Loading,
             details: Loadable::Loading,
             version,
