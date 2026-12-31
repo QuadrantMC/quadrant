@@ -275,12 +275,12 @@ fn answers() -> [(String, Option<ServerStatus>); 2] {
     ]
 }
 
-/// The ⋯ of the first world, which is 1 rem and the paddings from the right.
+/// The ⋯ of the first world, inside the 20 pixels of shadow around the window.
 fn first_menu(window: &mut Window, _: &mut App) -> Point<Pixels> {
     let rem = window.rem_size();
     point(
-        window.viewport_size().width - rems(4.) * rem,
-        rems(19.8) * rem,
+        window.viewport_size().width - px(20.) - rems(4.) * rem,
+        px(20.) + rems(19.) * rem,
     )
 }
 
@@ -339,7 +339,7 @@ async fn worlds_in(
     stage.draw()?;
     camera.take(stage, &picture("-menu")).await?;
     // Outside of it, which closes it.
-    stage.press(point(px(4.), px(4.)), 1)?;
+    stage.press(point(px(40.), px(40.)), 1)?;
     stage.draw()?;
     stage.wheel(-2000.)?;
     camera.take(stage, &picture("-servers")).await?;
