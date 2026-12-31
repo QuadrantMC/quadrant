@@ -41,7 +41,7 @@ pub async fn pages(stage: &Stage, camera: &Camera) -> Result<()> {
     stage.show(Route::Modpacks)?;
     camera.take(stage, "launcher-only/after.png").await?;
     on_host(stage, |host| async move {
-        host.launcher().delete(&made).await?;
+        host.launcher().erase(&made).await?;
         Ok(())
     })
     .await?;
