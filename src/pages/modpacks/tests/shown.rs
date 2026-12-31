@@ -83,6 +83,17 @@ fn go(arrow: &'static str, place: &'static str, cx: &mut VisualTestContext) {
     click(cx, place);
 }
 
+/// Presses the main button that says where the modpack is applied. The folders
+/// can say so before what applied it is over, and until then it takes no press.
+#[track_caller]
+fn press_applied(cx: &mut VisualTestContext) {
+    wait_for(cx, "the end of it", |cx| {
+        let applies = cx.update(|_, cx| InFlight::<prism::Op>::is_any(cx, |_| true));
+        !applies && running(cx).is_empty()
+    });
+    press("applied-0", cx);
+}
+
 /// Makes a Minecraft without mods.
 fn make(name: &str, cx: &mut VisualTestContext) {
     let host = cx.update(|_, cx| Backend::global(cx).host());
@@ -114,7 +125,7 @@ fn the_main_button_goes_where_the_modpack_went_last(cx: &mut TestAppContext) {
     assert!(is_shown("on-top", &mut cx), "it was used last");
     assert!(dir.path().join("mc/mods").exists());
 
-    press("applied-0", &mut cx);
+    press_applied(&mut cx);
     assert!(told(&mut cx).contains("Minecraft Launcher"));
     assert!(running(&mut cx).is_empty() && !asks(&mut cx));
     assert!(is_shown("applied-0", &mut cx), "it stays applied");
@@ -128,7 +139,7 @@ fn the_main_button_goes_where_the_modpack_went_last(cx: &mut TestAppContext) {
     let linked = dir.path().join("prism/instances/survival/minecraft/mods");
     wait_for(&mut cx, "the link", |_| linked.is_symlink());
     wait_shown(&mut cx, "applied-0");
-    click(&mut cx, "applied-0");
+    press_applied(&mut cx);
     assert!(told(&mut cx).contains("Prism Launcher (survival)"));
 
     let (_, mut cx) = again(dir.path(), &mut cx);
