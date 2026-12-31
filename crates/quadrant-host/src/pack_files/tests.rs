@@ -155,3 +155,30 @@ async fn resource_packs_go_to_the_games_of_the_modpack_and_other_files_nowhere()
     assert!(added[1].result.is_err());
     assert!(folders.mc_folder.join("resourcepacks/Look.zip").is_file());
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_export_has_nothing_of_a_game_that_does_not_play_the_modpack() {
+    let folders = Folders::new();
+    folders.write_pack(&[]);
+    // Its export asks nobody for the version of a loader.
+    let manifest = folders.pack_file("modConfigV2.json");
+    let vanilla = fs::read_to_string(&manifest).unwrap();
+    fs::write(&manifest, vanilla.replace("Fabric", "Unknown")).unwrap();
+    let game = &folders.mc_folder;
+    fs::create_dir_all(game.join("config")).unwrap();
+    fs::write(game.join("config/other.toml"), "token = 1").unwrap();
+    for features in [&["launcher"][..], &[]] {
+        let host = folders.host_with(features);
+        let other = host.create_modpack("other".into(), "1.21.1".into(), ModLoader::Fabric);
+        let _ = other.await;
+        let settings = async || {
+            let plan = host.plan_export(PACK, ExportFormat::Modrinth).await;
+            plan.unwrap().settings
+        };
+        host.frontend_apply_modpack("other".into()).unwrap();
+        assert_eq!(settings().await, 0);
+        host.frontend_apply_modpack(PACK.into()).unwrap();
+        assert_eq!(settings().await, 1);
+    }
+}

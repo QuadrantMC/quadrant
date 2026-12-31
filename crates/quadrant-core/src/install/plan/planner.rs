@@ -244,7 +244,7 @@ impl<'a> Planner<'a> {
                 }
             }
             self.has(project);
-        } else if self.needs.is_brought(&project.slug) {
+        } else if self.is_brought(&project) {
             self.has(project);
         } else if let Some(known) = wanted.iter_mut().find(|it| is_same(&it.details, &project)) {
             note(&mut known.needed_by);
@@ -257,6 +257,18 @@ impl<'a> Planner<'a> {
         }
     }
 
+    /// Whether a jar brings it that is there after the install, so none that a
+    /// planned file takes the place of.
+    fn is_brought(&self, project: &Project) -> bool {
+        let is_replaced = |entry: &&InstalledMod| {
+            let mut planned = self.plan.files.iter().map(|file| &file.details);
+            planned.any(|it| entry.is_mod(&it.id, &it.source, &it.slug))
+        };
+        let replaced = self.mods.iter().filter(is_replaced);
+        let replaced: Vec<_> = replaced.map(PackItem::of).collect();
+        self.needs.is_brought(&project.slug, &replaced)
+    }
+
     fn has(&mut self, project: Project) {
         if !self.plan.present.iter().any(|it| is_same(it, &project)) {
             self.plan.present.push(project);
@@ -265,7 +277,7 @@ impl<'a> Planner<'a> {
 
     fn offer(&mut self, project: Project) {
         let is_known = project.installed_in(&self.mods).is_some()
-            || self.needs.is_brought(&project.slug)
+            || self.is_brought(&project)
             || self.plan.optional.iter().any(|it| is_same(it, &project));
         if !is_known && project.distributable {
             self.plan.optional.push(project);

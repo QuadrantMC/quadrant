@@ -214,6 +214,12 @@ async fn import(
         Some(name) => valid_name(&name)?,
         None => host.free_pack_name(&pack.name)?,
     };
+    if pack.unlisted > 0 {
+        ctx.out.note(format!(
+            "This modpack brings {} along that no website is named for.",
+            files(pack.unlisted)
+        ));
+    }
     let sites = pack.other_sites();
     if !sites.is_empty() {
         ctx.out.note(format!(

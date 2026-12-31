@@ -404,7 +404,7 @@
   "errorLogMissing": "This log or crash report no longer exists.",
   "errorLogShareRefused": "mclo.gs didn't accept this. Try again later.",
   "errorDeletedMissing": "This is no longer in Recently deleted.",
-  "errorDeletedFromMissing": "The game this was in is gone. Put that back first.",
+  "errorDeletedFromMissing": "The game or world this was in is gone. Put that back first.",
   "errorWorldMissing": "This world no longer exists.",
   "errorWorldUnreadable": "This world can't be read.",
   "errorWorldInUse": "This world is open in a game. Close it there first.",

@@ -404,7 +404,7 @@
   "errorLogMissing": "Bu günlük ya da çökme raporu artık yok.",
   "errorLogShareRefused": "mclo.gs isteği kabul etmedi. Daha sonra tekrar deneyin.",
   "errorDeletedMissing": "Bu artık son silinenlerde yok.",
-  "errorDeletedFromMissing": "Bunun içinde bulunduğu oyun artık yok. Önce onu geri alın.",
+  "errorDeletedFromMissing": "Bunun içinde bulunduğu oyun ya da dünya artık yok. Önce onu geri alın.",
   "errorWorldMissing": "Bu dünya artık mevcut değil.",
   "errorWorldUnreadable": "Bu dünya okunamıyor.",
   "errorWorldInUse": "Bu dünya bir oyunda açık. Önce orada kapatın.",

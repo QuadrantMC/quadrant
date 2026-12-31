@@ -10,9 +10,10 @@ use super::*;
 use crate::{
     fs::{Hashes, sha512_hex},
     identify::MODRINTH_INDEX,
+    modpacks::export::export_modpack_to,
     test_support::{
-        CollectingEvents, MemorySettings, ProviderServer, read_manifest, seed_pack, set_cache_dir,
-        setup_mc_folder, zip_of,
+        CollectingEvents, MemorySettings, ProviderServer, hashed, online_mod, read_manifest,
+        seed_pack, set_cache_dir, setup_mc_folder, zip_of,
     },
 };
 
@@ -222,4 +223,49 @@ async fn an_export_of_quadrant_comes_back_with_what_is_what_it_says() {
     let listed = read_manifest(&mc_folder, "Mine").mods;
     let listed: Vec<_> = listed.iter().map(|it| it.name.as_str()).collect();
     assert_eq!(listed, ["Gone"], "the file isn't the one of that project");
+}
+
+#[tokio::test]
+async fn a_mod_that_was_off_in_an_export_comes_back_off_without_a_download() {
+    let (dir, mc_folder) = setup_mc_folder();
+    let _server = modrinth(json!({})).await;
+    // Nothing answers there.
+    let entry = |name: &str| {
+        let url = format!("http://127.0.0.1:9/{name}.jar");
+        hashed(online_mod(name, url), name.as_bytes())
+    };
+    seed_pack(
+        &mc_folder,
+        vec![entry("on"), entry("off")],
+        &[("on.jar", "on"), ("off.jar.disabled", "off")],
+    );
+    let file = dir.path().join("alpha.zip");
+    let events = CollectingEvents::default();
+    export_modpack_to(
+        &mc_folder,
+        "alpha",
+        &file,
+        true,
+        &GiveUp::default(),
+        &events,
+    )
+    .unwrap();
+
+    import_modpack(
+        &mc_folder,
+        import_of(&file, "Again"),
+        None,
+        &MemorySettings::default(),
+        &events,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(
+        names(&mc_folder.join("modpacks/Again")),
+        ["modConfigV2.json", "off.jar.disabled", "on.jar"]
+    );
+    let listed = read_manifest(&mc_folder, "Again").mods;
+    let listed: Vec<_> = listed.iter().map(|it| it.id.as_str()).collect();
+    assert_eq!(listed, ["on", "off"]);
 }
