@@ -2,7 +2,7 @@
 
 use gpui::{
     Context, Div, InteractiveElement as _, ParentElement as _, StatefulInteractiveElement as _,
-    Styled as _, div,
+    Styled as _,
 };
 use gpui_component::v_flex;
 use quadrant_core::{
@@ -71,9 +71,7 @@ impl OptionsForm {
                 ZinkProblem::NoVulkan => "zinkNoVulkan",
                 ZinkProblem::NoMesa => "zinkNoMesa",
             });
-            div()
-                .debug_selector(|| "zink-problem".into())
-                .child(widgets::warning_note(text))
+            widgets::note(text).debug_selector(|| "zink-problem".into())
         });
         v_flex()
             .gap_4()

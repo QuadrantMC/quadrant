@@ -494,7 +494,7 @@ impl SettingsPage {
             .broken
             .iter()
             .map(|broken| {
-                widgets::warning_note(t_with(
+                widgets::note(t_with(
                     "brokenColorTheme",
                     &[("file", &broken.file), ("error", &broken.error)],
                 ))

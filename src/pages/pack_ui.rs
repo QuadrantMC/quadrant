@@ -14,7 +14,7 @@ use crate::{
     assets::MdIcon,
     i18n::{t, t_count, t_with},
     theme::{self, Tone},
-    widgets::{self, Button},
+    widgets::{self, Button, Inside},
 };
 
 /// The button back to the list was pressed.
@@ -184,13 +184,19 @@ pub fn changeable(modpack: &LocalModpack) -> bool {
 }
 
 /// Why a pack whose `modConfigV2.json` doesn't parse can't be changed or
-/// synced, as a warning box.
-pub fn unreadable_notice(modpack: &LocalModpack) -> Option<impl IntoElement + use<>> {
+/// synced.
+pub fn unreadable_notice(modpack: &LocalModpack) -> Option<Div> {
     let error = modpack.manifest_error.as_deref()?;
-    Some(widgets::warning_box(t_with(
+    Some(widgets::note(t_with(
         "modpackUnreadable",
         &[("error", error)],
     )))
+}
+
+/// `notes` across the bottom of a [`header_bar`].
+pub fn header_notes(notes: impl IntoIterator<Item = Div>) -> Option<Div> {
+    let strip = widgets::strip_below(notes, Inside::all(1.25), theme::radius_card())?;
+    Some(strip.mt_5())
 }
 
 #[cfg(test)]

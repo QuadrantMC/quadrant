@@ -5,7 +5,7 @@
 use std::{collections::HashSet, rc::Rc};
 
 use gpui::{
-    AnyElement, Context, Entity, EventEmitter, FontWeight, InteractiveElement as _, IntoElement,
+    AnyElement, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, Styled as _, Task, Window, div,
     prelude::FluentBuilder as _,
 };
@@ -26,7 +26,7 @@ use crate::{
     pages::{
         mod_cards::{ModCards, PackView},
         mod_ui::{ModCard, Offer},
-        pack_ui::{Back, Badge, about, back_button, cloud_date, facts, header_bar},
+        pack_ui::{Back, Badge, about, back_button, cloud_date, facts, header_bar, header_notes},
     },
     report::{PackOrigin, REPORT_EMAIL, report_link},
     snackbar::{self, SnackbarKind},
@@ -165,14 +165,10 @@ impl PackView for SharedPack {
         .when(tally.pending > 0, |this| {
             this.child(loading_status(tally.found, tally.asked))
         })
-        .when(!self.review.is_empty(), |this| {
-            this.child(
-                div()
-                    .mt_4()
-                    .font_weight(FontWeight::NORMAL)
-                    .child(review::warnings("shared-review", &self.review)),
-            )
-        });
+        .children(header_notes(review::warnings(
+            "shared-review",
+            &self.review,
+        )));
         let below = v_flex()
             .w_full()
             .children(self.sync_panel.clone())

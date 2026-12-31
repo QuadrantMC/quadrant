@@ -207,7 +207,7 @@ impl Render for LogView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let is_empty = !matches!(&self.lines, Loadable::Ready(lines) if !lines.is_empty());
         let content = match &self.lines {
-            Loadable::Failed(error) => ui::problem(error.clone()).p_4().into_any_element(),
+            Loadable::Failed(error) => widgets::failed_state(error).into_any_element(),
             _ if is_empty => ui::hint(t("logEmpty")).p_4().into_any_element(),
             _ => list(
                 self.list.clone(),

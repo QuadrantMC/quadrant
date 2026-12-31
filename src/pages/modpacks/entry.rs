@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _,
+    AnyElement, App, AppContext as _, Context, Div, Entity, EventEmitter, InteractiveElement as _,
     IntoElement, ParentElement as _, Rems, Render, SharedString, StatefulInteractiveElement as _,
     Styled as _, Window, div, prelude::FluentBuilder as _, rems,
 };
@@ -31,7 +31,7 @@ use crate::{
     pages::{
         instances::{GamePage, LogView, Worlds},
         modpack_view::{self, ModpackView},
-        pack_ui::{Back, back_button, header_bar, unreadable_notice},
+        pack_ui::{Back, back_button, header_bar, header_notes, unreadable_notice},
         search::controls::option_chip,
     },
     theme::Tone,
@@ -352,7 +352,12 @@ impl EntryPage {
         })
     }
 
-    fn render_header(&self, head: Head, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn render_header(
+        &self,
+        head: Head,
+        notes: Vec<Div>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let back = back_button("backToList", cx);
         let is_busy = head.activity.is_some();
         // It comes in as the game does something.
@@ -367,11 +372,12 @@ impl EntryPage {
                 is_busy,
                 motion::PART,
             ))
+            .children(header_notes(notes))
     }
 
     /// What is wrong with the modpack, or with the mods that the game would
     /// have.
-    fn render_notes(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn render_notes(&self, cx: &mut Context<Self>) -> Vec<Div> {
         let instances = Instances::global(cx);
         let instances = instances.read(cx);
         let info = self.plays.as_ref().and_then(|id| instances.get(id));
@@ -386,11 +392,7 @@ impl EntryPage {
         };
         let info = info.cloned();
         let mods = info.and_then(|info| render_mods_note(&info, cx));
-        let broken = broken.map(|note| {
-            let note = div().child(note);
-            note.debug_selector(|| "pack-unreadable".into())
-                .into_any_element()
-        });
+        let broken = broken.map(|note| note.debug_selector(|| "pack-unreadable".into()));
         broken.into_iter().chain(mods).collect()
     }
 
@@ -428,9 +430,6 @@ impl Render for EntryPage {
             return div().into_any_element();
         };
         let notes = self.render_notes(cx);
-        let notes = notes
-            .into_iter()
-            .map(|note| div().ml_2().mr_4().mb_4().child(note));
         let body = div().flex_1().min_h(MIN_BODY).children(self.body(self.tab));
         let body = match self.changed_tab {
             true => {
@@ -447,8 +446,7 @@ impl Render for EntryPage {
                     .flex_none()
                     .px_4()
                     .pt_4()
-                    .child(self.render_header(head, cx))
-                    .children(notes)
+                    .child(self.render_header(head, notes, cx))
                     .child(self.render_tabs(cx)),
             )
             .child(body)
@@ -457,7 +455,7 @@ impl Render for EntryPage {
 }
 
 /// What is wrong with the instance's mods, and how to mend it.
-fn render_mods_note(info: &InstanceInfo, cx: &mut Context<EntryPage>) -> Option<AnyElement> {
+fn render_mods_note(info: &InstanceInfo, cx: &mut Context<EntryPage>) -> Option<Div> {
     let (name, text, button, label, op) = match mismatch::note(info) {
         Some(text) => {
             let op = mismatch::take_game(info);
@@ -495,12 +493,7 @@ fn render_mods_note(info: &InstanceInfo, cx: &mut Context<EntryPage>) -> Option<
             };
             mismatch::ask_about(&info, then, window, cx);
         });
-    let note = v_flex()
-        .debug_selector(move || name.into())
-        .gap_3()
-        .child(widgets::warning_box(text))
-        .child(h_flex().child(button));
-    Some(note.into_any_element())
+    Some(widgets::note_with(text, Some(button)).debug_selector(move || name.into()))
 }
 
 impl ModpacksPage {

@@ -12,11 +12,13 @@ use std::{cell::Cell, rc::Rc};
 
 use gpui::{
     App, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Rems,
-    SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, px, rems,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{
     WindowExt as _,
     dialog::{DialogFooter, DialogId},
+    v_flex,
 };
 
 use crate::{
@@ -36,6 +38,7 @@ pub enum Ready {
     Working,
 }
 
+type Notes = Box<dyn Fn(&App) -> Vec<Div>>;
 type OnCancel = Box<dyn FnOnce(&mut Window, &mut App)>;
 
 /// A dialog to open: what it asks and what its confirm button says.
@@ -44,6 +47,7 @@ pub struct Ask {
     confirm: SharedString,
     destructive: bool,
     of_launcher: bool,
+    notes: Notes,
     /// Taken by the first answer: until the next frame a second press still
     /// reaches the closed dialog, and must not close the one that followed.
     on_cancel: Rc<Cell<Option<OnCancel>>>,
@@ -57,6 +61,7 @@ impl Ask {
             confirm: confirm.into(),
             destructive: false,
             of_launcher: false,
+            notes: Box::new(|_| Vec::new()),
             on_cancel: Rc::new(Cell::new(Some(Box::new(|_, _| {})))),
         }
     }
@@ -81,6 +86,14 @@ impl Ask {
     pub fn of_launcher(self) -> Self {
         Self {
             of_launcher: true,
+            ..self
+        }
+    }
+
+    /// What to know before answering, on a strip with the buttons.
+    pub fn notes(self, notes: impl Fn(&App) -> Vec<Div> + 'static) -> Self {
+        Self {
+            notes: Box::new(notes),
             ..self
         }
     }
@@ -188,13 +201,41 @@ impl Ask {
                         on_cancel(window, cx);
                     }
                 });
+            let buttons = DialogFooter::new()
+                .flex_wrap()
+                .child(cancel_button)
+                .child(confirm_button);
+            // A long list of files must not push the buttons out of a small window.
+            let room = window.viewport_size().height * 0.4;
+            let notes = widgets::strip((self.notes)(cx)).map(|notes| {
+                let notes = div()
+                    .id("dialog-notes")
+                    .debug_selector(|| "dialog-notes".into())
+                    .max_h(room)
+                    .overflow_y_scroll()
+                    .child(notes.py_0().bg(gpui::transparent_black()));
+                v_flex()
+                    .mx(rems(-PADDING))
+                    .mb(rems(-PADDING))
+                    .px(rems(PADDING))
+                    .pt_3p5()
+                    .pb_4()
+                    .gap_4()
+                    .rounded_b(theme::radius(CORNERS))
+                    .bg(theme::strip())
+                    .child(notes)
+            });
+            let footer = match notes {
+                Some(notes) => notes.child(buttons).into_any_element(),
+                None => buttons.into_any_element(),
+            };
             dialog
                 .centered()
                 .close_button(false)
                 .bg(p.surface)
                 .border_color(mix(p.surface, p.text, 0.16))
-                .rounded(theme::radius(1.25))
-                .p_5()
+                .rounded(theme::radius(CORNERS))
+                .p(rems(PADDING))
                 .w(width(wide, window))
                 .title(
                     widgets::heading(self.title.clone())
@@ -212,12 +253,7 @@ impl Ask {
                         on_cancel(window, cx);
                     }
                 })
-                .footer(
-                    DialogFooter::new()
-                        .flex_wrap()
-                        .child(cancel_button)
-                        .child(confirm_button),
-                )
+                .footer(footer)
         });
         id.set(Some(opened));
     }
@@ -228,6 +264,11 @@ pub fn text(message: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) 
     let message = message.into();
     move |_, _| div().min_w_0().child(message.clone())
 }
+
+/// Around what a dialog holds, in rems.
+const PADDING: f32 = 1.25;
+/// How round it is, in rems.
+const CORNERS: f32 = 1.25;
 
 /// How wide a question is.
 const QUESTION: Rems = rems(27.);

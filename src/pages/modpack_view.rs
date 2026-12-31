@@ -39,8 +39,8 @@ use crate::{
         mod_ui::{CardPress, CardStatus, ModCard, Offer, waiting},
         mod_uploads::UnknownModUploads,
         pack_ui::{
-            Back, Badge, about, back_button, changeable, facts, header_bar, sync_dates,
-            unreadable_notice,
+            Back, Badge, about, back_button, changeable, facts, header_bar, header_notes,
+            sync_dates, unreadable_notice,
         },
     },
     session::Session,
@@ -102,7 +102,7 @@ impl<T> Lookup<T> {
         let loading = matches!(self.found, Loadable::Idle | Loadable::Loading);
         let content = match &self.found {
             Loadable::Ready(answer) => found(answer),
-            Loadable::Failed(error) => waiting(error.clone().into_any_element()),
+            Loadable::Failed(error) => waiting(widgets::failed_state(error).into_any_element()),
             Loadable::Idle | Loadable::Loading => {
                 waiting(widgets::circular_progress("progress").into_any_element())
             }
@@ -634,28 +634,25 @@ impl PackView for ModpackView {
             .filter(|_| matches!(self.mode, Mode::Mods { .. }))
             .and_then(|elsewhere| elsewhere.sync_panel.clone());
         let actions = self.actions(cx);
-        let (bar, notice) = match &self.head {
+        let bar = match &self.head {
             #[cfg(feature = "launcher")]
             Head::Tab(_) => {
                 let bar = h_flex().ml_2().mr_4().flex_wrap().gap_2();
                 let bar = bar.when(!actions.is_empty(), |bar| bar.mb_4());
-                (bar.children(actions), None)
+                bar.children(actions)
             }
-            _ => {
-                let bar = header_bar(
-                    elsewhere
-                        .is_some()
-                        .then(|| back_button("backToModpacks", cx)),
-                    details(&self.modpack, elsewhere, mods),
-                    actions,
-                )
-                .debug_selector(|| "pack-header".into());
-                (bar, unreadable_notice(&self.modpack))
-            }
+            _ => header_bar(
+                elsewhere
+                    .is_some()
+                    .then(|| back_button("backToModpacks", cx)),
+                details(&self.modpack, elsewhere, mods),
+                actions,
+            )
+            .debug_selector(|| "pack-header".into())
+            .children(header_notes(unreadable_notice(&self.modpack))),
         };
         let below = v_flex()
             .w_full()
-            .children(notice.map(|notice| div().ml_2().mr_4().mb_5().child(notice)))
             .children(sync_panel)
             .when(self.searchable(), |this| {
                 this.child(self.cards.search_bar(counts, cx))

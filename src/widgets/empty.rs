@@ -1,6 +1,9 @@
 //! What stands where there is nothing to list.
 
-use gpui::{Div, FontWeight, ParentElement as _, SharedString, Styled as _, div, px, rems};
+use gpui::{
+    Div, FontWeight, ParentElement as _, SharedString, Styled as _, div,
+    prelude::FluentBuilder as _, px, rems,
+};
 use gpui_component::{Icon, v_flex};
 
 use crate::{assets::MdIcon, theme};
@@ -28,11 +31,13 @@ pub fn empty_state(icon: MdIcon, title: SharedString, hint: SharedString) -> Div
                 .text_color(theme::palette().text_muted)
                 .child(title),
         )
-        .child(
-            div()
-                .mt_1p5()
-                .max_w(rems(22.5))
-                .text_size(px(13.5))
-                .child(hint),
-        )
+        .when(!hint.is_empty(), |this| {
+            this.child(
+                div()
+                    .mt_1p5()
+                    .max_w(rems(22.5))
+                    .text_size(px(13.5))
+                    .child(hint),
+            )
+        })
 }

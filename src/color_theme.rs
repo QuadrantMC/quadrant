@@ -204,6 +204,9 @@ pub fn parse(
     let mut palette = base.palette;
     let mut given = Vec::new();
     for (key, value) in colors {
+        if theme::RETIRED.iter().any(|name| camel_case(name) == key) {
+            continue;
+        }
         let field = Palette::FIELDS
             .iter()
             .copied()
@@ -1037,11 +1040,6 @@ mod tests {
                 ("caution", p.on_accent, p.caution),
                 ("chip", p.chip_remove_text, p.chip_remove),
                 ("warning", p.warning_text, on(p.card, p.warning_fill)),
-                (
-                    "failure",
-                    p.warning_box_text,
-                    on(p.page, p.warning_box_fill),
-                ),
                 (
                     "curseforge",
                     p.curseforge_pill_text,

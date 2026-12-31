@@ -418,12 +418,7 @@ impl InstalledContentPage {
                 .into_any_element(),
             // A failed load leaves the page usable; refresh is the retry.
             (Row::Status, Loadable::Failed(error)) => {
-                let error = h_flex()
-                    .p_8()
-                    .justify_center()
-                    .text_color(theme::palette().text_muted)
-                    .child(error.clone());
-                self.place(error, New::All)
+                self.place(widgets::failed_state(error), New::All)
             }
             (Row::Status, _) => h_flex()
                 .p_8()

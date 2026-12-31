@@ -203,10 +203,9 @@ palette! {
     chip_remove_text: hex(0xfecaca),
     /// slate-950: a hovered mod card.
     card_hover: hex(0x020617),
-    /// amber-300 on amber-900/25 with an amber-700/20 border: notes that warn.
+    /// amber-300: the icon of a note that something is wrong.
     warning_text: hex(0xfcd34d),
     warning_fill: hexa(0x78350f40),
-    warning_border: hexa(0xb4530933),
     /// amber-600: a snackbar that warns, as a held-back sync update.
     caution: hex(0xd97706),
     /// sky-700 and sky-600: the Search button.
@@ -226,11 +225,6 @@ palette! {
     /// emerald-500 at 15% and emerald-400: the Synced badge.
     synced_badge_fill: hexa(0x10b98126),
     synced_badge_text: hex(0x34d399),
-    /// red-950 at 60%, red-400 at 40% and red-100: a failure the page keeps
-    /// showing.
-    warning_box_fill: hexa(0x450a0a99),
-    warning_box_border: hexa(0xf8717166),
-    warning_box_text: hex(0xfee2e2),
     /// orange-500 at 20% and orange-400: the CurseForge pill on a mod card.
     curseforge_pill_fill: hexa(0xf9731633),
     curseforge_pill_text: hex(0xfb923c),
@@ -249,6 +243,15 @@ palette! {
     /// slate-400
     rail_settings: hex(0x94a3b8),
 }
+
+/// Colors that nothing is drawn in anymore. A theme file made while they were
+/// in use may still set them.
+pub const RETIRED: &[&str] = &[
+    "warning_border",
+    "warning_box_fill",
+    "warning_box_border",
+    "warning_box_text",
+];
 
 /// The colors a theme file may leave out: the color, the one it takes the
 /// value of when the file sets that, and for a label its fill, since a label
@@ -628,6 +631,13 @@ pub fn card<E: Styled>(element: E) -> E {
         lines.push(inner_line(p.card_border, 1., (0., 0.)));
     }
     element.bg(p.card).shadow(lines)
+}
+
+/// The band across the edge of a box that says what is wrong with it: a step
+/// from the box's own color, whichever that is.
+pub fn strip() -> Rgba {
+    let control = palette().control;
+    control.alpha(control.a * 0.5)
 }
 
 /// Fills a text field or a picker and draws the theme's line inside it.

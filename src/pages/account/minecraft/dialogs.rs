@@ -167,7 +167,7 @@ impl NewPassword {
                     &self.repeated,
                 )
                 .when_some(self.read(cx).err().flatten(), |this, wrong| {
-                    this.child(problem(wrong))
+                    this.child(widgets::note(wrong))
                 }),
             )
     }
@@ -196,10 +196,6 @@ fn hint(text: SharedString) -> Div {
         .text_sm()
         .text_color(theme::palette().text_muted)
         .child(text)
-}
-
-fn problem(text: SharedString) -> Div {
-    hint(text).text_color(theme::palette().text_danger)
 }
 
 /// A switch for `on` beside its label.
@@ -274,12 +270,8 @@ pub fn connect(
                 })
                 .when(!protects && reason.had_password(), |this| {
                     this.child(
-                        div()
-                            .debug_selector(|| "minecraft-password-dropped".into())
-                            .child(widgets::caution(
-                                widgets::Caution::Note,
-                                t("minecraftPasswordDropped"),
-                            )),
+                        widgets::note(t("minecraftPasswordDropped"))
+                            .debug_selector(|| "minecraft-password-dropped".into()),
                     )
                 })
         }
@@ -386,7 +378,7 @@ fn with_password(
                 .child(text.clone())
                 .child(
                     field(label, "minecraft-current-password", &current)
-                        .when_some(wrong, |this, wrong| this.child(problem(wrong))),
+                        .when_some(wrong, |this, wrong| this.child(widgets::note(wrong))),
                 )
                 .children(
                     new.as_ref()

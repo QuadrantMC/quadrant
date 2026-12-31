@@ -18,8 +18,8 @@ use crate::{
     i18n::t,
     instances::{Change, Group, Instances, Op, mismatch},
     ops::InFlight,
-    theme::Tone,
-    widgets,
+    theme::{self, Tone},
+    widgets::{self, Inside},
 };
 
 /// The options that few people change, which are folded.
@@ -104,7 +104,8 @@ impl GamePage {
         }
     }
 
-    fn render_version(&self, instance: &Instance, cx: &mut Context<Self>) -> AnyElement {
+    fn render_version(&self, info: &InstanceInfo, cx: &mut Context<Self>) -> AnyElement {
+        let instance = &info.instance;
         let form = self.game.read(cx);
         let chosen = form.chosen();
         let now = Game::of(instance);
@@ -126,10 +127,18 @@ impl GamePage {
                 });
             h_flex().child(save)
         });
+        let notes = [
+            older.then(mismatch::older_warning),
+            is_running(info).then(|| widgets::note(t("changesNextStart"))),
+        ];
         ui::section(t("tabVersion"))
             .child(self.game.clone())
-            .children(older.then(mismatch::older_warning))
             .children(save)
+            .children(widgets::strip_below(
+                notes.into_iter().flatten(),
+                Inside::all(1.25),
+                theme::radius_card(),
+            ))
             .into_any_element()
     }
 
@@ -168,9 +177,7 @@ impl Render for GamePage {
             // Until the list is read, or the page has noticed that it is gone.
             return div().into_any_element();
         };
-        let note = is_running(&info)
-            .then(|| widgets::warning_note(t("changesNextStart")).into_any_element());
-        let version = self.render_version(&info.instance, cx);
+        let version = self.render_version(&info, cx);
         let java = self.render_options(&[Group::Java, Group::Memory], window, cx);
         let (title, hint) = (t("tabLaunchOptions"), t("launchOptionsHint"));
         let fold = ui::fold("launch-options", title, hint, self.is_open)
@@ -181,7 +188,7 @@ impl Render for GamePage {
             false => Vec::new(),
         };
         let graphics = self.render_options(&[Group::Graphics], window, cx);
-        let cards = note.into_iter().chain([version]).chain(java);
+        let cards = [version].into_iter().chain(java);
         let cards = cards.chain([fold]).chain(launch).chain(graphics);
         let cards = cards.chain([render_play_time(&info.instance)]);
         ui::cards("game-settings", cards).into_any_element()

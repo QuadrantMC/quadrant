@@ -138,12 +138,7 @@ impl Render for UploadsSection {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = theme::palette();
         let body = match &self.uploads {
-            Loadable::Failed(error) => div()
-                .mt_2()
-                .text_center()
-                .font_weight(FontWeight::NORMAL)
-                .child(error.clone())
-                .into_any_element(),
+            Loadable::Failed(error) => widgets::failed_state(error).py_4().into_any_element(),
             Loadable::Idle | Loadable::Loading => h_flex()
                 .mt_2()
                 .justify_center()

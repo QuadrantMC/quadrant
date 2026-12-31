@@ -2,7 +2,7 @@
 
 use gpui::{
     App, AppContext as _, Entity, InteractiveElement as _, ParentElement as _, SharedString,
-    Styled as _, Window, div, prelude::FluentBuilder as _,
+    Styled as _, Window,
 };
 use gpui_component::{WindowExt as _, dialog::DialogId, input::InputState, v_flex};
 use quadrant_core::launcher::instance::Instance;
@@ -159,20 +159,20 @@ impl Deleted {
             v_flex()
                 .gap_3()
                 .child(self.text.clone())
-                .when(!worlds.is_empty(), |this| {
-                    this.child(div().debug_selector(|| "lost-worlds".into()).child(
-                        widgets::caution(widgets::Caution::Loss, lost_worlds(&worlds)),
-                    ))
-                })
-                .children(shared.clone().map(|shared| {
-                    div()
-                        .debug_selector(|| "lost-for-others".into())
-                        .child(widgets::caution(widgets::Caution::Loss, shared))
-                }))
                 .children(stays.clone().map(ui::hint))
+        };
+        let notes = move |_: &App| {
+            let lost = (!worlds.is_empty()).then(|| {
+                widgets::note(lost_worlds(&worlds)).debug_selector(|| "lost-worlds".into())
+            });
+            let shared = shared
+                .clone()
+                .map(|shared| widgets::note(shared).debug_selector(|| "lost-for-others".into()));
+            lost.into_iter().chain(shared).collect()
         };
         Ask::destructive(self.title, self.confirm)
             .of_launcher()
+            .notes(notes)
             .open(
                 body,
                 move |_, cx| {

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use gpui::{
     App, AppContext as _, Entity, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    PathPromptOptions, SharedString, Styled as _, Window, div, prelude::FluentBuilder as _,
+    PathPromptOptions, SharedString, Styled as _, Window, prelude::FluentBuilder as _,
 };
 use gpui_component::{
     WindowExt as _,
@@ -31,7 +31,7 @@ use crate::{
         pack_ui::{facts, muted},
     },
     snackbar::{self, SnackbarKind},
-    theme, widgets,
+    widgets,
 };
 
 /// Has the user choose the file.
@@ -130,27 +130,21 @@ pub fn ask(packed: Packed, window: &mut Window, cx: &mut App) {
                         .child(muted(facts.clone()))
                         .when_some(wrong, |this, wrong| {
                             this.child(
-                                div()
-                                    .debug_selector(|| "import-name-wrong".into())
-                                    .text_sm()
-                                    .text_color(theme::palette().text_danger)
-                                    .child(t(wrong)),
+                                widgets::note(t(wrong))
+                                    .debug_selector(|| "import-name-wrong".into()),
                             )
                         }),
                 )
-                .when(unlisted > 0, |this| {
-                    let text = t_count("importFileUnlisted", unlisted, &[]);
-                    this.child(
-                        div()
-                            .debug_selector(|| "import-unlisted".into())
-                            .child(widgets::caution(widgets::Caution::Note, text)),
-                    )
-                })
-                .when(!review.is_empty(), |this| {
-                    this.child(review::warnings("import-review", &review))
-                })
-                .child(t("importFileWarning"))
+                .child(muted(t("importFileWarning")))
         }
+    };
+    let notes = move |_: &App| {
+        let unlisted = (unlisted > 0).then(|| {
+            widgets::note(t_count("importFileUnlisted", unlisted, &[]))
+                .debug_selector(|| "import-unlisted".into())
+        });
+        let review = review::warnings("import-review", &review);
+        unlisted.into_iter().chain(review).collect()
     };
     let ready = {
         let (name, packs) = (name.clone(), packs.clone());
@@ -186,5 +180,6 @@ pub fn ask(packed: Packed, window: &mut Window, cx: &mut App) {
     };
     Ask::new(title, t("prismImportStart"))
         .of_launcher()
+        .notes(notes)
         .open_form(body, ready, import, window, cx);
 }

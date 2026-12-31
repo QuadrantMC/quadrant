@@ -160,9 +160,9 @@ impl Render for CurrentModpackPage {
                 let any = packs.listed().next().is_some();
                 page.child(self.render_none_applied(any, cx))
             }
-            (None, Loadable::Failed(error)) => {
-                page.child(in_place_of_mods(error.clone().into_any_element()))
-            }
+            (None, Loadable::Failed(error)) => page.child(in_place_of_mods(
+                widgets::failed_state(error).into_any_element(),
+            )),
             (None, Loadable::Idle | Loadable::Loading) => page.child(in_place_of_mods(
                 widgets::circular_progress("progress").into_any_element(),
             )),

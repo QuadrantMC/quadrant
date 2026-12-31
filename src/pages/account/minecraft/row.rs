@@ -21,7 +21,7 @@ use crate::{
     pages::modpacks::menu::{button as menu_button, danger_entry, entry},
     prefs::Prefs,
     theme::{self, Tone},
-    widgets::{self, Button},
+    widgets::{self, Button, Inside},
 };
 
 /// What an account needs before it can be used, if anything.
@@ -198,6 +198,14 @@ impl MinecraftSection {
                 },
             ))
         });
+        let warning = self.warning(connection);
+        let mut remedy = self.remedy_button(index, shown, asks_every_time, cx);
+        // Beside what it mends, if that is said.
+        let mends = warning.is_some().then(|| remedy.take()).flatten();
+        let warning = warning.map(|warning| {
+            widgets::note_with(warning, mends)
+                .debug_selector(move || format!("minecraft-problem-{index}"))
+        });
         card()
             .debug_selector(move || format!("minecraft-account-{index}"))
             .child(
@@ -211,7 +219,7 @@ impl MinecraftSection {
                     .child(
                         h_flex()
                             .gap_2()
-                            .children(self.remedy_button(index, shown, asks_every_time, cx))
+                            .children(remedy)
                             .children(skins)
                             .child(self.menu(index, shown, asks_every_time, cx)),
                     ),
@@ -225,11 +233,11 @@ impl MinecraftSection {
                         .child(t("minecraftLocked")),
                 )
             })
-            .children(self.warning(connection).map(|warning| {
-                div()
-                    .debug_selector(move || format!("minecraft-problem-{index}"))
-                    .child(widgets::warning_box(warning))
-            }))
+            .children(widgets::strip_below(
+                warning,
+                Inside::all(0.75),
+                theme::radius_card(),
+            ))
     }
 
     /// The button for what the account needs.

@@ -31,7 +31,7 @@ use crate::{
     pages::{installed_content::format_size, is_installing},
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
-    widgets,
+    widgets::{self, Inside},
 };
 
 /// What a jar's row offers.
@@ -712,20 +712,23 @@ impl UnknownModUploads {
         let action = row_action(file, limits);
         let buttons = self.render_buttons(index, file, &action, cx);
         let text = |color, text: SharedString| div().text_sm().text_color(color).child(text);
-        let warning = |text: SharedString| {
-            h_flex()
-                .gap_2()
-                .items_center()
-                .text_sm()
-                .text_color(p.warning_text)
-                .child(Icon::new(MdIcon::Warning).size_5().flex_shrink_0())
-                .child(
-                    div()
-                        .debug_selector(|| format!("file-warning-{index}"))
-                        .flex_1()
-                        .min_w_0()
-                        .child(text),
-                )
+        let published =
+            matches!(action, RowAction::Published(_)) && !matches!(state, FileState::Added(_));
+        let published = published.then(|| {
+            widgets::note(describe_published(file))
+                .debug_selector(|| format!("file-warning-{index}"))
+        });
+        let went_wrong = match state {
+            FileState::NeedsAgreement(_) => Some(t("uploadAwaitingAgreement")),
+            // A refreshed listing can name the same reason as the file's blocker, which the
+            // row already shows.
+            FileState::Blocked(why) if !matches!(action, RowAction::Blocked(_)) => {
+                Some(describe_not_added(why))
+            }
+            FileState::Failed(message) => Some(message.clone()),
+            FileState::Idle | FileState::Working | FileState::Added(_) | FileState::Blocked(_) => {
+                None
+            }
         };
         v_flex()
             .debug_selector(|| format!("file-{index}"))
@@ -775,27 +778,16 @@ impl UnknownModUploads {
                 (_, RowAction::Blocked(blocker)) => {
                     this.child(text(p.text_muted, describe_blocker(blocker)))
                 }
-                (_, RowAction::Published(_)) => this.child(warning(describe_published(file))),
                 (_, RowAction::UseExisting) => {
                     this.child(text(p.text_muted, t("uploadOverLimitTooLarge")))
                 }
-                (_, RowAction::Upload) => this,
+                (_, RowAction::Upload | RowAction::Published(_)) => this,
             })
-            .map(|this| match state {
-                FileState::NeedsAgreement(_) => {
-                    this.child(text(p.warning_text, t("uploadAwaitingAgreement")))
-                }
-                // A refreshed listing can name the same reason as the file's blocker, which the
-                // row already shows.
-                FileState::Blocked(why) if !matches!(action, RowAction::Blocked(_)) => {
-                    this.child(text(p.text_danger, describe_not_added(why)))
-                }
-                FileState::Failed(message) => this.child(text(p.text_danger, message.clone())),
-                FileState::Idle
-                | FileState::Working
-                | FileState::Added(_)
-                | FileState::Blocked(_) => this,
-            })
+            .children(widgets::strip_below(
+                published.into_iter().chain(went_wrong.map(widgets::note)),
+                Inside::all(0.75),
+                theme::radius(1.5),
+            ))
             .into_any_element()
     }
 }
@@ -806,12 +798,10 @@ impl Render for UnknownModUploads {
         let listing = match &self.listing {
             Loadable::Ready(listing) => listing,
             Loadable::Failed(error) => {
-                return v_flex()
+                return widgets::failed_state(error)
                     .my_2()
-                    .p_4()
                     .rounded(theme::radius_card())
                     .bg(p.surface)
-                    .child(error.clone())
                     .into_any_element();
             }
             Loadable::Idle | Loadable::Loading => {
@@ -840,6 +830,9 @@ impl Render for UnknownModUploads {
             ),
             None => t_with("uploadAll", &[("amount", &plain.to_string())]),
         };
+        let refresh_failed = self.refresh_failed.clone();
+        let check_failed = listing.unknown.provider_check_failed;
+        let check_failed = check_failed.then(|| t("uploadProviderCheckFailed"));
         let mut files = Vec::with_capacity(listing.unknown.files.len());
         for (index, file) in listing.unknown.files.iter().enumerate() {
             files.push(self.render_file(index, file, limits, cx));
@@ -865,9 +858,6 @@ impl Render for UnknownModUploads {
                         t("uploadAdultNotAllowed")
                     ))),
             )
-            .when_some(self.refresh_failed.clone(), |this, message| {
-                this.child(div().text_sm().text_color(p.text_danger).child(message))
-            })
             .child(
                 h_flex()
                     .flex_wrap()
@@ -893,26 +883,18 @@ impl Render for UnknownModUploads {
                         .on_click(cx.listener(|this, _, window, cx| this.upload_all(window, cx))),
                     ),
             )
-            .when(listing.unknown.provider_check_failed, |this| {
-                this.child(
-                    h_flex()
-                        .gap_2()
-                        .items_center()
-                        .text_sm()
-                        .text_color(p.warning_text)
-                        .child(Icon::new(MdIcon::Warning).size_5().flex_shrink_0())
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(t("uploadProviderCheckFailed")),
-                        ),
-                )
-            })
             .when(listing.unknown.files.is_empty(), |this| {
                 this.child(div().text_center().child(t("uploadNoUnknownMods")))
             })
             .child(v_flex().gap_2().children(files))
+            .children(widgets::strip_below(
+                refresh_failed
+                    .into_iter()
+                    .chain(check_failed)
+                    .map(widgets::note),
+                Inside::all(1.),
+                theme::radius_card(),
+            ))
             .into_any_element()
     }
 }

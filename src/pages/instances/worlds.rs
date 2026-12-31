@@ -88,7 +88,7 @@ impl Worlds {
     fn render_worlds(&self) -> Option<AnyElement> {
         let list = match &self.worlds {
             Loadable::Idle | Loadable::Loading => return None,
-            Loadable::Failed(error) => ui::problem(error.clone()),
+            Loadable::Failed(error) => widgets::failed_state(error).py_4(),
             Loadable::Ready(worlds) if worlds.is_empty() => {
                 ui::hint(t("noWorldsYet")).debug_selector(|| "no-worlds".into())
             }

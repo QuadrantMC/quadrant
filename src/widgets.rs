@@ -17,6 +17,7 @@ mod badge;
 mod button;
 mod empty;
 mod heading;
+mod notice;
 mod panel;
 mod picker;
 mod progress;
@@ -30,7 +31,8 @@ pub use button::{
 };
 pub use empty::empty_state;
 pub use heading::heading;
-pub use panel::{Caution, caution, fold_arrow, panel, warning_box, warning_note};
+pub use notice::{Inside, failed_state, note, note_with, strip, strip_below};
+pub use panel::{fold_arrow, panel};
 pub use picker::{Choice, Picker};
 pub use progress::{circular_progress, progress_bar, spinner};
 #[cfg(feature = "launcher")]

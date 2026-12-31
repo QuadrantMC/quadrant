@@ -68,8 +68,9 @@ pub fn hint(text: impl Into<SharedString>) -> Div {
         .child(text.into())
 }
 
+/// A note no wider than a [`hint`].
 pub fn problem(text: impl Into<SharedString>) -> Div {
-    hint(text).text_color(theme::palette().text_danger)
+    widgets::note(text).max_w(rems(40.))
 }
 
 /// `control` under its bold label.

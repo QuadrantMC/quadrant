@@ -4,7 +4,7 @@
 
 use gpui::accesskit::Role;
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
+    AnyElement, App, AppContext as _, Context, Div, Entity, FontWeight, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
     Styled as _, Window, div, prelude::FluentBuilder as _, rems,
 };
@@ -257,8 +257,11 @@ impl Render for SyncPanel {
         v_flex()
             .map(pack_ui::over_the_mods)
             .child(header)
-            .children(unreadable_cloud(&pack).map(|notice| div().px_4().pb_4().child(notice)))
             .child(arriving(div().children(body), "body", self.open, PART))
+            .children(
+                widgets::strip(unreadable_cloud(&pack))
+                    .map(|strip| strip.px_4().rounded_b(theme::radius_card())),
+            )
     }
 }
 
@@ -277,13 +280,9 @@ fn names(members: &[ModpackOwner], met: &[String], streamer_mode: bool) -> Vec<S
 
 /// Why a cloud pack can't be installed or shared, when its mod list can't be
 /// read.
-pub fn unreadable_cloud(pack: &CloudPack) -> Option<impl IntoElement + use<>> {
+pub fn unreadable_cloud(pack: &CloudPack) -> Option<Div> {
     let error = pack.manifest.as_ref().err()?.clone();
-    Some(
-        div()
-            .debug_selector(|| "cloud-unreadable".into())
-            .child(widgets::warning_box(error)),
-    )
+    Some(widgets::note(error).debug_selector(|| "cloud-unreadable".into()))
 }
 
 /// Asks before the copy in Quadrant Sync is deleted.

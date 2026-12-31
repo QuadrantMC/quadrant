@@ -38,7 +38,7 @@ use crate::{
     ops::{InFlight, op_button, start},
     pages::pack_ui::{self, Badge, changeable, facts, local_facts, muted, unreadable_notice},
     theme::{self, Colors, Tone},
-    widgets::{self, Button, Glow},
+    widgets::{self, Button, Glow, Inside},
 };
 
 /// What a press on the list opens: a pack's mods, or a tab of an entry's page.
@@ -226,7 +226,6 @@ impl Cards {
                 parts.lines,
             ))
             .children(self.download(modpack, cx))
-            .children(notices(modpack, cloud))
             .children(parts.activity.map(|line| div().pt_3().child(line)))
             .child(
                 large_buttons()
@@ -239,7 +238,8 @@ impl Cards {
                     .child(share)
                     .children(stop)
                     .child(self.local_menu(at, modpack, cloud, cx)),
-            );
+            )
+            .children(large_notes(notices(modpack, cloud)));
         let open = modpack.clone();
         let card = opens(card.id("large-card"), &modpack.name, cx, move || {
             OpenMods::Local(open.clone())
@@ -306,7 +306,7 @@ impl Cards {
             })
             .children(self.download(modpack, cx))
             .children(parts.activity)
-            .children(notices(modpack, cloud))
+            .children(row_notes(notices(modpack, cloud)))
             .into_any_element()
     }
 
@@ -494,7 +494,7 @@ impl Cards {
         let open = manifest.cloned().map(|modpack| (modpack, record.link()));
         let about = about(&record.name, Some(badge), facts);
         let row = pack_row(place, id("cloud", &record.modpack_id), about, buttons)
-            .children(unreadable_cloud(pack));
+            .children(row_notes(unreadable_cloud(pack)));
         match open {
             Some((modpack, link)) => opens(row, &record.name, cx, move || {
                 OpenMods::Cloud(modpack.clone(), link.clone())
@@ -512,8 +512,13 @@ pub(super) fn large_card() -> Div {
     v_flex()
         .p_5()
         .gap_1()
-        .rounded((theme::radius_card().to_pixels(theme::rem()) - OUTLINE).max(px(0.)))
+        .rounded(large_corners())
         .map(theme::card)
+}
+
+/// Those of the line around it, less its width.
+fn large_corners() -> Pixels {
+    (theme::radius_card().to_pixels(theme::rem()) - OUTLINE).max(px(0.))
 }
 
 /// The buttons of a large card.
@@ -660,9 +665,22 @@ pub(super) fn about(name: &str, badge: Option<Div>, facts: String) -> Div {
 
 /// Why `modpack` can't be changed, or its copy in Quadrant Sync can't be
 /// installed.
-fn notices(modpack: &LocalModpack, cloud: Option<&CloudPack>) -> Vec<AnyElement> {
-    let local = unreadable_notice(modpack).map(IntoElement::into_any_element);
+fn notices(modpack: &LocalModpack, cloud: Option<&CloudPack>) -> impl Iterator<Item = Div> {
     let cloud = cloud.and_then(unreadable_cloud);
-    let cloud = cloud.map(IntoElement::into_any_element);
-    local.into_iter().chain(cloud).collect()
+    unreadable_notice(modpack).into_iter().chain(cloud)
+}
+
+/// `notes` across the bottom of a [`row`].
+pub(super) fn row_notes(notes: impl IntoIterator<Item = Div>) -> Option<Div> {
+    let inside = Inside {
+        left: 1.25,
+        right: 0.75,
+        bottom: 0.75,
+    };
+    Some(widgets::strip_below(notes, inside, theme::radius_card())?.mt_1())
+}
+
+/// `notes` across the bottom of a [`large_card`].
+fn large_notes(notes: impl IntoIterator<Item = Div>) -> Option<Div> {
+    Some(widgets::strip_below(notes, Inside::all(1.25), large_corners())?.mt_4())
 }
