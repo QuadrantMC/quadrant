@@ -25,6 +25,7 @@ use crate::{
     assets::MdIcon,
     backend::Backend,
     i18n::{describe, t, t_with},
+    installs::clash_text,
     loadable::Loadable,
     pages::mod_ui,
     prefs::Prefs,
@@ -118,11 +119,7 @@ impl Plan {
                 .any(|listed| listed.release_type != ReleaseType::Release),
             rows: along.chain(present).chain(deeper).chain(missing).collect(),
             optional: plan.optional.iter().cloned().map(Arc::new).collect(),
-            clashes: plan
-                .clashes
-                .iter()
-                .map(|clash| t_with("modClash", &[("name", &clash.name), ("with", &clash.with)]))
-                .collect(),
+            clashes: plan.clashes.iter().map(clash_text).collect(),
         }
     }
 }
