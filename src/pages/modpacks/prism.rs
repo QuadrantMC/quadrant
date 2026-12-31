@@ -13,6 +13,8 @@ use gpui::{
     Window, div, prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{Icon, h_flex, popover::Popover};
+#[cfg(feature = "launcher")]
+use quadrant_core::launcher::destinations::Destination;
 use quadrant_core::{
     models::LocalModpack,
     prism::{PrismInstance, PrismSyncPlan},
@@ -20,6 +22,8 @@ use quadrant_core::{
 use quadrant_host::QuadrantHost;
 
 use super::list::Shown;
+#[cfg(feature = "launcher")]
+use crate::instances::Players;
 use crate::{
     assets::MdIcon,
     backend::Backend,
@@ -153,6 +157,11 @@ pub struct PrismMenus {
     plans: HashMap<String, Loadable<Vec<PrismSyncPlan>>>,
     /// The entry whose menu is open.
     open: Option<Shown>,
+    /// Where the game of that entry can go straight into.
+    #[cfg(feature = "launcher")]
+    destinations: Vec<Destination>,
+    #[cfg(feature = "launcher")]
+    opening: Task<()>,
     ops: Entity<InFlight<Op>>,
     listing: Task<()>,
     /// Plan requests in flight; a reload drops them with the plans.
@@ -172,10 +181,17 @@ impl PrismMenus {
             this.refresh(cx)
         })
         .detach();
+        // They are there by the time a menu opens.
+        #[cfg(feature = "launcher")]
+        Players::global(cx);
         let mut menus = Self {
             instances: Loadable::Idle,
             plans: HashMap::new(),
             open: None,
+            #[cfg(feature = "launcher")]
+            destinations: Vec::new(),
+            #[cfg(feature = "launcher")]
+            opening: Task::ready(()),
             ops,
             listing: Task::ready(()),
             planning: Vec::new(),
@@ -252,8 +268,51 @@ impl PrismMenus {
         }));
     }
 
-    /// Opens the menu of this entry, or closes the open one with `None`.
+    #[cfg(feature = "launcher")]
+    pub(super) fn destinations(&self) -> &[Destination] {
+        &self.destinations
+    }
+
+    /// Opens the menu of this entry, or closes the open one with `None`. The
+    /// launcher's has everything in it before it opens, since nothing may move
+    /// under the pointer.
     pub fn set_open(&mut self, entry: Option<Shown>, cx: &mut Context<Self>) {
+        #[cfg(feature = "launcher")]
+        {
+            self.opening = Task::ready(());
+            if let Some(entry) = &entry
+                && let Some(reading) = super::starts::destinations(entry, cx)
+            {
+                let entry = entry.clone();
+                self.opening = cx.spawn(async move |this, cx| {
+                    let destinations = reading.await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.destinations = destinations;
+                        this.open(Some(entry), cx);
+                    });
+                });
+                return;
+            }
+            self.destinations.clear();
+        }
+        self.open(entry, cx);
+    }
+
+    /// Opens the arrow's menu of this entry as if its game could go to
+    /// `destinations`.
+    #[cfg(all(feature = "launcher", feature = "screenshot"))]
+    pub fn preview(
+        &mut self,
+        entry: Shown,
+        destinations: Vec<Destination>,
+        cx: &mut Context<Self>,
+    ) {
+        self.opening = Task::ready(());
+        self.destinations = destinations;
+        self.open(Some(entry), cx);
+    }
+
+    fn open(&mut self, entry: Option<Shown>, cx: &mut Context<Self>) {
         if let Some(Shown::Local(modpack)) = &entry
             && !self.plans.contains_key(modpack)
         {
@@ -292,7 +351,7 @@ impl PrismMenus {
         }
         let content = {
             let (this, name, applied) = (this.clone(), modpack.name.clone(), modpack.is_applied);
-            move |cx: &mut App| render_items(&this, &name, applied, cx)
+            move |_: &Window, cx: &mut App| render_items(&this, &name, applied, cx)
         };
         let shown = Shown::Local(modpack.name.clone());
         Some(Self::popover(this, shown, button, anchor, content, cx))
@@ -304,7 +363,7 @@ impl PrismMenus {
         entry: Shown,
         button: Button,
         anchor: Anchor,
-        content: impl Fn(&mut App) -> E + 'static,
+        content: impl Fn(&Window, &mut App) -> E + 'static,
         cx: &App,
     ) -> AnyElement {
         let menus = this.read(cx);
@@ -326,7 +385,9 @@ impl PrismMenus {
             .open(open)
             .on_open_change(on_open_change)
             .trigger(button)
-            .content(move |_: &mut _, _: &mut Window, cx: &mut Context<_>| content(cx));
+            .content(move |_: &mut _, window: &mut Window, cx: &mut Context<_>| {
+                content(window, cx)
+            });
         menu_panel(popover).into_any_element()
     }
 }

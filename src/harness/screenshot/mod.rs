@@ -36,6 +36,8 @@ mod samples;
 mod settings;
 #[cfg(feature = "launcher")]
 mod sign_in;
+#[cfg(feature = "launcher")]
+mod start;
 mod store;
 mod title_bar;
 
@@ -98,6 +100,9 @@ enum Scene {
     /// The Play page and what it opens, with games made for it.
     #[cfg(feature = "launcher")]
     Play,
+    /// The menu of the arrow beside Play.
+    #[cfg(feature = "launcher")]
+    Start,
     /// The lines of a log, searched and selected.
     #[cfg(feature = "launcher")]
     Log,
@@ -157,6 +162,8 @@ impl Scene {
         #[cfg(feature = "launcher")]
         Scene::Play,
         #[cfg(feature = "launcher")]
+        Scene::Start,
+        #[cfg(feature = "launcher")]
         Scene::Log,
         #[cfg(feature = "launcher")]
         Scene::LogTab,
@@ -200,6 +207,8 @@ impl Scene {
             #[cfg(feature = "launcher")]
             Scene::Play => "play",
             #[cfg(feature = "launcher")]
+            Scene::Start => "start",
+            #[cfg(feature = "launcher")]
             Scene::Log => "log",
             #[cfg(feature = "launcher")]
             Scene::LogTab => "log-tab",
@@ -227,6 +236,7 @@ impl Scene {
         return matches!(
             self,
             Scene::Play
+                | Scene::Start
                 | Scene::Log
                 | Scene::LogTab
                 | Scene::Worlds
@@ -277,6 +287,8 @@ impl Scene {
             Scene::Account => account::page(stage, camera).await,
             #[cfg(feature = "launcher")]
             Scene::Play => play::page(stage, camera).await,
+            #[cfg(feature = "launcher")]
+            Scene::Start => start::menus(stage, camera).await,
             #[cfg(feature = "launcher")]
             Scene::Log => log_text::log(stage, camera).await,
             #[cfg(feature = "launcher")]

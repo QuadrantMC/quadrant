@@ -161,6 +161,7 @@ impl<'a> Planner<'a> {
                     progress_id: chosen.project.id.clone(),
                     chosen,
                     is_off: false,
+                    is_new: true,
                 }),
                 Err(error) if is_temporary(&error) => {
                     let mods = wanted.needed_by;

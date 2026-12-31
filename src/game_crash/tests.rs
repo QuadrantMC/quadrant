@@ -165,7 +165,8 @@ fn a_named_mod_is_turned_off_with_what_needs_it_and_on_again(cx: &mut TestAppCon
     assert_eq!(app.labels(), ["Turn off Iris Shaders"]);
     assert!(app.cx.debug_bounds("open-the-log").is_some());
 
-    click(&mut app.cx, "fix-0");
+    // The first button opens the log.
+    test_app::press_keys("tab tab enter", &mut app.cx);
     app.wait("the question", |app| {
         app.cx.debug_bounds("turned-off-too").is_some()
     });

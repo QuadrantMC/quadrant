@@ -3,16 +3,20 @@
 use std::path::{Path, PathBuf};
 
 use gpui::{TestAppContext, VisualTestContext, px, size};
-use quadrant_core::launcher::{
-    instance::NewInstance,
-    options::InstanceOptions,
-    places::{self, Place},
+use quadrant_core::{
+    events::LauncherAccess,
+    launcher::{
+        instance::NewInstance,
+        options::InstanceOptions,
+        places::{self, Place},
+    },
 };
 
 use super::*;
 use crate::{
     app::QuadrantApp,
     instances::Instances,
+    launcher,
     test_app::{at_rest, open_showing, wait_for},
 };
 
@@ -133,6 +137,30 @@ fn the_main_button_goes_where_the_modpack_went_last(cx: &mut TestAppContext) {
     std::fs::remove_dir_all(dir.path().join("prism/instances/survival")).unwrap();
     let (_, mut cx) = again(dir.path(), &mut cx);
     wait_shown(&mut cx, "play-pack-0");
+}
+
+#[gpui::test]
+fn without_a_quadrant_id_a_modpack_is_applied_and_minecraft_asks_for_one(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, mut cx) = open(dir.path(), cx);
+    make("Plain", &mut cx);
+    assert!(is_shown("play-pack-0", &mut cx) && is_shown("play-pack-2", &mut cx));
+    cx.update(|_, cx| launcher::show(LauncherAccess::NeedsQuadrantId, cx));
+    wait_shown(&mut cx, "apply-0");
+    assert!(is_shown("start-pack-2", &mut cx) && !is_shown("where-2", &mut cx));
+
+    go("where-0", "place-quadrant", &mut cx);
+    wait_for(&mut cx, "the question", asks);
+    press("cancel", &mut cx);
+    wait_for(&mut cx, "it to close", |cx| !asks(cx));
+    press("apply-0", &mut cx);
+    wait_shown(&mut cx, "applied-0");
+    let host = cx.update(|_, cx| Backend::global(cx).host());
+    assert_eq!(host.launcher().list().unwrap().instances.len(), 1);
+
+    cx.update(|_, cx| launcher::show(LauncherAccess::Shown, cx));
+    wait_shown(&mut cx, "play-pack-0");
+    assert!(is_shown("play-pack-2", &mut cx));
 }
 
 #[gpui::test]
