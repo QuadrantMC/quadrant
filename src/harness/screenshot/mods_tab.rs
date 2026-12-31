@@ -40,74 +40,83 @@ const EMPTY: &str = "Nothing yet";
 const BROKEN: &str = "From the future";
 const LARGE: &str = "Everything at once";
 
-/// The project's id, its Fabric id, the id of the file, the file, its version
-/// and what it needs.
-const MODS: [(&str, &str, &str, &str, &str, &[&str]); 8] = [
-    (
-        "P7dR8mSH",
-        "fabric-api",
-        "gQS3JbZO",
-        "fabric-api-0.103.0%2B1.21.1.jar",
-        "0.103.0+1.21.1",
-        &[],
-    ),
-    (
-        "AANobbMI",
-        "sodium",
-        "89KWO2YP",
-        "sodium-fabric-0.8.14%2Bmc1.21.1.jar",
-        "0.8.14+mc1.21.1",
-        &[],
-    ),
-    (
-        "YL57xq9U",
-        "iris",
-        "zsoi0dso",
-        "iris-fabric-1.8.8%2Bmc1.21.1.jar",
-        "1.8.8+mc1.21.1",
-        &["sodium"],
-    ),
-    (
-        "gvQqBUqZ",
-        "lithium",
-        "E5eJVp4O",
-        "lithium-fabric-0.15.1%2Bmc1.21.1.jar",
-        "0.15.1+mc1.21.1",
-        &[],
-    ),
-    (
-        "mOgUt4GM",
-        "modmenu",
-        "6lgOkclV",
-        "modmenu-11.0.5.jar",
-        "11.0.5",
-        &["fabric-api"],
-    ),
-    (
-        "NNAgCjsB",
-        "entityculling",
-        "MYrVvddp",
-        "entityculling-fabric-1.12.0-mc1.21.1.jar",
-        "1.12.0",
-        &["fabric-api"],
-    ),
-    (
-        "uXXizFIs",
-        "ferritecore",
-        "wmIZ4wP4",
-        "ferritecore-7.0.0-fabric.jar",
-        "7.0.0",
-        &[],
-    ),
+/// A mod of the pictures.
+struct Sample {
+    project: &'static str,
+    /// What its jar calls it.
+    id: &'static str,
+    file_id: &'static str,
+    file: &'static str,
+    version: &'static str,
+    needs: &'static [&'static str],
+}
+
+const MODS: [Sample; 8] = [
+    Sample {
+        project: "P7dR8mSH",
+        id: "fabric-api",
+        file_id: "gQS3JbZO",
+        file: "fabric-api-0.103.0%2B1.21.1.jar",
+        version: "0.103.0+1.21.1",
+        needs: &[],
+    },
+    Sample {
+        project: "AANobbMI",
+        id: "sodium",
+        file_id: "89KWO2YP",
+        file: "sodium-fabric-0.8.14%2Bmc1.21.1.jar",
+        version: "0.8.14+mc1.21.1",
+        needs: &[],
+    },
+    Sample {
+        project: "YL57xq9U",
+        id: "iris",
+        file_id: "zsoi0dso",
+        file: "iris-fabric-1.8.8%2Bmc1.21.1.jar",
+        version: "1.8.8+mc1.21.1",
+        needs: &["sodium"],
+    },
+    Sample {
+        project: "gvQqBUqZ",
+        id: "lithium",
+        file_id: "E5eJVp4O",
+        file: "lithium-fabric-0.15.1%2Bmc1.21.1.jar",
+        version: "0.15.1+mc1.21.1",
+        needs: &[],
+    },
+    Sample {
+        project: "mOgUt4GM",
+        id: "modmenu",
+        file_id: "6lgOkclV",
+        file: "modmenu-11.0.5.jar",
+        version: "11.0.5",
+        needs: &["fabric-api"],
+    },
+    Sample {
+        project: "NNAgCjsB",
+        id: "entityculling",
+        file_id: "MYrVvddp",
+        file: "entityculling-fabric-1.12.0-mc1.21.1.jar",
+        version: "1.12.0",
+        needs: &["fabric-api"],
+    },
+    Sample {
+        project: "uXXizFIs",
+        id: "ferritecore",
+        file_id: "wmIZ4wP4",
+        file: "ferritecore-7.0.0-fabric.jar",
+        version: "7.0.0",
+        needs: &[],
+    },
     // What is newer is a beta.
-    (
-        "9eGKb6K1",
-        "voicechat",
-        "VS5X7jZd",
-        "voicechat-fabric-1.21.1-2.6.22.jar",
-        "1.21.1-2.6.22",
-        &["fabric-api"],
-    ),
+    Sample {
+        project: "9eGKb6K1",
+        id: "voicechat",
+        file_id: "VS5X7jZd",
+        file: "voicechat-fabric-1.21.1-2.6.22.jar",
+        version: "1.21.1-2.6.22",
+        needs: &["fabric-api"],
+    },
 ];
 
 fn listed(id: &str) -> PackItem {
@@ -205,7 +214,15 @@ async fn make(host: QuadrantHost) -> Result<()> {
             .await?;
     }
     let folder = packs.join(PACK);
-    for (project, id, file_id, file, version, needs) in MODS {
+    for sample in MODS {
+        let Sample {
+            project,
+            id,
+            file_id,
+            file,
+            version,
+            needs,
+        } = sample;
         let url = format!("https://cdn.modrinth.com/data/{project}/versions/{file_id}/{file}");
         std::fs::write(
             folder.join(file.replace("%2B", "+")),
