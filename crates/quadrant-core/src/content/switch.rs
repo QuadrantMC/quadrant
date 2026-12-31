@@ -16,7 +16,7 @@ use crate::{
 /// What an unzipped pack of data or resources has to have.
 pub(crate) const PACK_FILE: &str = "pack.mcmeta";
 
-fn marker(kind: ContentKind) -> &'static str {
+pub(super) fn marker(kind: ContentKind) -> &'static str {
     match kind {
         ContentKind::ResourcePack => PACK_FILE,
         ContentKind::ShaderPack => "shaders",
