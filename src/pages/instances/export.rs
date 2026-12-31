@@ -7,7 +7,11 @@ use gpui::{
     InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled as _, Task, Window, accesskit::Toggled, div, rems,
 };
-use gpui_component::{WindowExt as _, h_flex, scroll::ScrollableElement as _, v_flex};
+use gpui_component::{
+    WindowExt as _, h_flex,
+    scroll::{Scrollbar, ScrollbarMode},
+    v_flex,
+};
 use quadrant_core::{
     error::ErrorCode,
     fs::file_name_for,
@@ -195,6 +199,12 @@ impl ExportForm {
             .overflow_y_scroll()
             .pr_3()
             .children(rows);
+        // It stays, because a list that ends between two rows looks like all of it.
+        let bar = Scrollbar::vertical(&self.scroll)
+            .id("export-scrollbar")
+            .mode(ScrollbarMode::Always)
+            .viewport_from_layout();
+        let bar = div().absolute().inset_0().child(bar);
         let lost = choices.loses.iter().map(|lost| {
             let text = match lost {
                 LostSetting::GameArguments => t("exportLosesArguments"),
@@ -205,12 +215,7 @@ impl ExportForm {
         });
         v_flex()
             .children(every.map(|every| div().pr_3().child(every)))
-            .child(
-                div()
-                    .relative()
-                    .child(rows)
-                    .vertical_scrollbar(&self.scroll),
-            )
+            .child(div().relative().child(rows).child(bar))
             .children(lost)
             .into_any_element()
     }
