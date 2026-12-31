@@ -85,6 +85,11 @@ pub fn is_trusted(url: &Url) -> bool {
         && url.host_str().is_some_and(|host| HOSTS.contains(&host))
 }
 
+/// Whether [`img`] asks for the image at `url`.
+pub fn can_load(url: &str) -> bool {
+    address(url).is_some()
+}
+
 /// The address an image at `url` loads from, if it is on a provider CDN.
 fn address(url: &str) -> Option<SharedUri> {
     let url = Url::parse(url.trim()).ok().filter(is_trusted)?;

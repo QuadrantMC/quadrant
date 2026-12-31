@@ -366,3 +366,53 @@ fn only_what_is_seen_of_many_is_laid_out(cx: &mut TestAppContext) {
     at_rest(&mut cx);
     assert!(is_shown("group:Two", &mut cx) && is_shown("pack-200", &mut cx));
 }
+
+/// The icons of its mods are there to choose, and are what it has by itself.
+#[gpui::test]
+fn a_modpack_can_have_the_icons_of_its_mods(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, mut cx) = open(dir.path(), &PACKS[..1], cx);
+    pick("more-0", "menu-look", &mut cx);
+    assert!(is_shown("icon-name", &mut cx) && !is_shown("icon-mods", &mut cx));
+    press("cancel", &mut cx);
+    wait_for(&mut cx, "the dialog to close", |cx| !asks(cx));
+
+    let manifest = dir.path().join("mc/modpacks/Create/modConfigV2.json");
+    let mut written: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
+    let mods = (0..4).map(|number| {
+        serde_json::json!({
+            "id": format!("mod-{number}"),
+            "source": "ModSource.modRinth",
+            "downloadUrl": format!("https://cdn.modrinth.com/data/{number}/mod-{number}.jar"),
+            "modIconUrl": format!("https://cdn.modrinth.com/data/{number}/icon.png"),
+        })
+    });
+    written["mods"] = mods.collect();
+    std::fs::write(&manifest, written.to_string()).unwrap();
+    cx.update(|_, cx| LocalPacks::changed(cx));
+    wait_for(&mut cx, "its mods", |cx| {
+        cx.update(|_, cx| {
+            let packs = LocalPacks::global(cx);
+            let packs = packs.read(cx);
+            packs
+                .named("Create")
+                .is_some_and(|pack| pack.mods.len() == 4)
+        })
+    });
+    pick("more-0", "menu-look", &mut cx);
+    assert!(is_shown("icon-mods", &mut cx));
+    press("icon-name", &mut cx);
+    press("confirm", &mut cx);
+    let chosen = |cx: &mut VisualTestContext| {
+        let key = EntryKey::pack("Create");
+        saved(cx, |values| Icons::read(values).of(&key).chosen.clone())
+    };
+    wait_for(&mut cx, "the drawn icon", |cx| {
+        chosen(cx) == Some(Icon::Name)
+    });
+    pick("more-0", "menu-look", &mut cx);
+    press("icon-mods", &mut cx);
+    press("confirm", &mut cx);
+    wait_for(&mut cx, "its own icon", |cx| chosen(cx).is_none());
+}

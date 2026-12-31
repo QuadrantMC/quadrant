@@ -55,7 +55,7 @@ use crate::{
     minecraft_versions::MinecraftVersions,
     motion::{CARD, CardId, Coming, PART},
     ops::InFlight,
-    pages::{mod_grid::HintedList, modpack_view::Elsewhere},
+    pages::{entry_icon, mod_grid::HintedList, modpack_view::Elsewhere},
     prefs::Prefs,
     theme::{self, Tone},
     widgets::{self, Joins},
@@ -233,6 +233,7 @@ impl ModpackList {
         let arrangement = Arrangement::global(cx);
         cx.observe(&arrangement, |this, _, cx| this.relist(cx))
             .detach();
+        entry_icon::follow(cx);
         let cloud = cx.new(CloudList::new);
         cx.observe(&cloud, |this, _, cx| this.relist(cx)).detach();
         #[cfg(feature = "launcher")]

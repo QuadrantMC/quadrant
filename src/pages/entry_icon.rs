@@ -1,22 +1,50 @@
 //! The picture of a modpack or a Minecraft in the list and on its page.
+//!
+//! The user can choose one. Without that it is the first that there is of the
+//! picture from the modpack's website, the icons of its mods, the picture of the
+//! world that was played last, and a drawn one that goes with the name.
 
-use std::{
-    collections::HashMap,
-    sync::{Arc, LazyLock, Mutex},
-};
+mod drawn;
+
+#[cfg(feature = "launcher")]
+use std::path::PathBuf;
+use std::sync::Arc;
 
 use gpui::{
-    App, Div, Img, IntoElement, ObjectFit, ParentElement as _, Rems, RenderImage, Styled as _,
-    StyledImage as _, div, hsla, img, prelude::FluentBuilder as _, rems,
+    App, Context, Div, Img, IntoElement, ObjectFit, ParentElement as _, Rems, RenderOnce,
+    SharedString, Styled as _, StyledImage as _, Window, div, img, prelude::FluentBuilder as _,
+    relative, rems, white,
 };
-use quadrant_core::entries::{
-    EntryKey,
-    icons::{EntryIcon, Icon},
-    pictures,
+#[cfg(feature = "launcher")]
+use gpui::{AppContext as _, Entity, Global};
+#[cfg(feature = "launcher")]
+use quadrant_core::events::{HostEvent, InstanceChange, InstanceEvent};
+use quadrant_core::{
+    entries::{
+        EntryKey,
+        icons::{EntryIcon, Icon},
+        pictures,
+    },
+    models::InstalledMod,
+    providers::Project,
 };
-use smallvec::smallvec;
 
-use crate::{arrangement::Arrangement, remote_images, theme};
+use self::drawn::Drawn;
+pub use self::drawn::TO_CHOOSE;
+use crate::{
+    arrangement::Arrangement,
+    local_packs::LocalPacks,
+    mod_catalog::ModCatalog,
+    motion::{self, FADE},
+    remote_images, theme,
+};
+#[cfg(feature = "launcher")]
+use crate::{
+    events::HostEvents,
+    instances::{Instances, entries::Entry},
+    launcher,
+    local_images::{Filling, LocalImages, Source},
+};
 
 /// How large an icon is.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -42,56 +70,190 @@ impl Size {
     }
 }
 
-/// The colors a drawn icon has: the hue of its ground, and how far each block is
-/// from the one before, in degrees.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-struct Look {
-    hue: u32,
-    step: u32,
+/// How many mods are in the icon made of them.
+const MODS: usize = 4;
+/// How many of the most downloaded mods are looked at for that.
+const LOOKED_AT: usize = 12;
+
+/// The pictures that an entry has by itself.
+#[derive(Clone, Default)]
+pub struct Own {
+    /// The addresses of the icons of its mods. None if there are too few.
+    mods: Option<[SharedString; MODS]>,
+    #[cfg(feature = "launcher")]
+    world: Option<PathBuf>,
 }
 
-/// Those that can be chosen in place of the one that goes with the name.
-const LOOKS: [Look; 5] = [
-    Look { hue: 150, step: 14 },
-    Look { hue: 28, step: 19 },
-    Look { hue: 320, step: 24 },
-    Look { hue: 265, step: 29 },
-    Look { hue: 90, step: 34 },
-];
+impl Own {
+    pub fn of(key: &EntryKey, cx: &mut App) -> Self {
+        let packs = LocalPacks::global(cx);
+        let pack = match key {
+            EntryKey::Pack(name) => packs.read(cx).named(name).cloned(),
+            EntryKey::Own(_) => None,
+        };
+        let own = pack.map_or_else(Self::default, |pack| Self::of_mods(&pack.mods, cx));
+        #[cfg(feature = "launcher")]
+        let own = Self {
+            world: last_world(key, cx),
+            ..own
+        };
+        own
+    }
 
-/// How many there are to choose from.
-pub const LOOKS_TO_CHOOSE: u8 = LOOKS.len() as u8;
-
-impl Look {
-    /// The one that goes with `name`. Only so many are made that each is worth
-    /// keeping.
-    fn of_name(name: &str) -> Self {
-        const HUES: u32 = 24;
-        let sum = name
-            .trim()
-            .chars()
-            .fold(0u32, |sum, char| (sum * 31 + char as u32) % 65_521);
+    /// Of a modpack with these mods, the most downloaded first.
+    pub fn of_mods(mods: &[InstalledMod], cx: &mut App) -> Self {
+        if mods.len() < MODS {
+            return Self::default();
+        }
+        let mut first: Vec<_> = mods.iter().collect();
+        first.sort_by_key(|of| std::cmp::Reverse(of.download_count));
+        first.truncate(LOOKED_AT);
+        let first: Vec<_> = first.into_iter().map(|of| Arc::new(of.into())).collect();
+        let catalog = ModCatalog::global(cx);
+        catalog.update(cx, |catalog, cx| {
+            let most = first.iter().take(MODS).map(Arc::as_ref);
+            catalog.want(most.filter(|of: &&Project| of.mod_icon_url.is_empty()), cx);
+        });
+        let catalog = catalog.read(cx);
+        let mut icons: Vec<SharedString> = Vec::new();
+        for of in &first {
+            let icon = match of.mod_icon_url.as_str() {
+                "" => &catalog.record(of).mod_icon_url,
+                icon => icon,
+            };
+            let is_new = icons.iter().all(|known| known != icon);
+            if is_new && icons.len() < MODS && remote_images::can_load(icon) {
+                icons.push(icon.to_string().into());
+            }
+        }
         Self {
-            hue: sum % HUES * (360 / HUES),
-            step: 9,
+            mods: icons.try_into().ok(),
+            #[cfg(feature = "launcher")]
+            world: None,
         }
     }
+
+    fn has(&self, icon: &Icon) -> bool {
+        match icon {
+            Icon::Mods => self.mods.is_some(),
+            #[cfg(feature = "launcher")]
+            Icon::World => self.world.is_some(),
+            #[cfg(not(feature = "launcher"))]
+            Icon::World => false,
+            Icon::Name | Icon::Look(_) | Icon::Picture(_) => true,
+        }
+    }
+
+    /// Those that there are, the one that is shown first before the others.
+    pub fn icons(&self) -> impl Iterator<Item = Icon> {
+        let icons = [Icon::Mods, Icon::World, Icon::Name].into_iter();
+        icons.filter(|icon| self.has(icon))
+    }
+}
+
+/// The picture of the world played last with the entry `key`.
+#[cfg(feature = "launcher")]
+fn last_world(key: &EntryKey, cx: &mut App) -> Option<PathBuf> {
+    if !launcher::is_shown(cx) {
+        return None;
+    }
+    let instances = Instances::global(cx);
+    let instances = instances.read(cx);
+    let id = match key {
+        EntryKey::Own(id) => Some(id.clone()),
+        EntryKey::Pack(name) => match instances.entry_for(name) {
+            Entry::Pack(entry) => entry.plays,
+            Entry::Own(id) => Some(id),
+        },
+    };
+    instances.get(&id?)?.world_picture.clone()
+}
+
+/// The pictures of worlds that icons show.
+#[cfg(feature = "launcher")]
+fn worlds(cx: &mut App) -> Entity<LocalImages> {
+    struct Worlds(Entity<LocalImages>);
+    impl Global for Worlds {}
+
+    if let Some(worlds) = cx.try_global::<Worlds>() {
+        return worlds.0.clone();
+    }
+    // There is one of each entry, so none has to go. The game's own are 64
+    // pixels.
+    let worlds = cx.new(|cx| LocalImages::new(128, usize::MAX, cx));
+    let events = HostEvents::global(cx);
+    let refreshed = worlds.downgrade();
+    cx.subscribe(&events, move |_, event: &HostEvent, cx| {
+        // The game makes a new picture of a world it leaves.
+        if let HostEvent::Instance(InstanceEvent {
+            change: InstanceChange::Ended(_),
+            ..
+        }) = event
+        {
+            let _ = refreshed.update(cx, |worlds, cx| worlds.refresh(cx));
+        }
+    })
+    .detach();
+    cx.set_global(Worlds(worlds.clone()));
+    worlds
 }
 
 /// The icon of the entry `key`, which is called `name`.
 pub fn entry_icon(key: &EntryKey, name: &str, size: Size, cx: &mut App) -> Div {
     let arrangement = Arrangement::global(cx);
     let icon = arrangement.read(cx).icon(key).clone();
-    icon_of(&icon, name, size, cx)
+    // The providers aren't asked about the mods of one that shows no mods.
+    let own = match (&icon.chosen, &icon.website) {
+        (Some(Icon::Mods | Icon::World), _) | (None, None) => Own::of(key, cx),
+        _ => Own::default(),
+    };
+    icon_of(&icon, name, &own, size, cx)
 }
 
-/// `icon` as it looks on something called `name`.
-pub fn icon_of(icon: &EntryIcon, name: &str, size: Size, cx: &mut App) -> Div {
-    let look = match &icon.chosen {
-        Some(Icon::Look(number)) => LOOKS[usize::from(*number) % LOOKS.len()],
-        _ => Look::of_name(name),
+/// `icon` as it looks on something called `name` that has `own`.
+pub fn icon_of(icon: &EntryIcon, name: &str, own: &Own, size: Size, cx: &mut App) -> Div {
+    let whole = div().relative().flex_none().size(size.length());
+    let drawn = Drawn::of_name(name);
+    let chosen = icon.chosen.as_ref().filter(|icon| own.has(icon)).cloned();
+    let shown = match (chosen, &icon.website) {
+        (Some(chosen), _) => chosen,
+        (None, Some(address)) => {
+            return whole.child(remote_images::img(address, over(drawn, size)));
+        }
+        (None, None) => {
+            let best = own.icons().next().unwrap_or(Icon::Name);
+            if !matches!(best, Icon::World) {
+                return whole.child(OfMods {
+                    mods: own.mods.clone(),
+                    drawn,
+                    size,
+                });
+            }
+            best
+        }
     };
-    let draw = move |picture: Option<Img>, share: f32| {
+    match shown {
+        Icon::Picture(kept) => {
+            let folder = Arrangement::global(cx).read(cx).pictures().clone();
+            match pictures::path(&folder, &kept) {
+                Some(path) => whole.child(remote_images::file(path, over(drawn, size))),
+                None => whole.child(over(drawn, size)(None, 0.)),
+            }
+        }
+        Icon::Mods => whole.child(OfMods {
+            mods: own.mods.clone(),
+            drawn,
+            size,
+        }),
+        Icon::World => of_world(whole.child(over(drawn, size)(None, 0.)), own, size, cx),
+        Icon::Name => whole.child(over(drawn, size)(None, 0.)),
+        Icon::Look(number) => whole.child(over(Drawn::chosen(number), size)(None, 0.)),
+    }
+}
+
+/// Draws a picture that comes in over `drawn`.
+fn over(drawn: Drawn, size: Size) -> impl FnOnce(Option<Img>, f32) -> Div + 'static {
+    move |picture, share| {
         let fit = move |picture: Img| {
             picture
                 .absolute()
@@ -106,19 +268,86 @@ pub fn icon_of(icon: &EntryIcon, name: &str, size: Size, cx: &mut App) -> Div {
             .size_full()
             // A picture may be see-through, so what stands in for it goes.
             .when(share < 1., |this| {
-                this.child(fit(img(drawn(look))).opacity(1. - share))
+                this.child(fit(img(drawn.picture())).opacity(1. - share))
             })
             .children(picture.map(|picture| fit(picture).opacity(share)))
+    }
+}
+
+/// The picture of the last world over `whole`, which stands in for it.
+#[cfg(feature = "launcher")]
+fn of_world(whole: Div, own: &Own, size: Size, cx: &mut App) -> Div {
+    let Some(file) = own.world.clone() else {
+        return whole;
     };
-    let whole = div().flex_none().size(size.length());
-    let folder = Arrangement::global(cx).read(cx).pictures().clone();
-    match (&icon.chosen, &icon.website) {
-        (Some(Icon::Picture(name)), _) => match pictures::path(&folder, name) {
-            Some(path) => whole.child(remote_images::file(path, draw)),
-            None => whole.child(draw(None, 0.)),
-        },
-        (None, Some(address)) => whole.child(remote_images::img(address, draw)),
-        _ => whole.child(draw(None, 0.)),
+    let id = SharedString::from(format!("world-icon-{}", file.display()));
+    let image = worlds(cx).update(cx, |worlds, cx| worlds.get(&Source::File(file), cx));
+    whole.child(Filling {
+        id,
+        image,
+        corners: size.corners().into(),
+        fit: ObjectFit::Cover,
+    })
+}
+
+#[cfg(not(feature = "launcher"))]
+fn of_world(whole: Div, _: &Own, _: Size, _: &mut App) -> Div {
+    whole
+}
+
+/// The icons of some mods, two by two, which come in over the drawn icon once
+/// they are known.
+#[derive(IntoElement)]
+struct OfMods {
+    mods: Option<[SharedString; MODS]>,
+    drawn: Drawn,
+    size: Size,
+}
+
+impl RenderOnce for OfMods {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        /// How far the icons are from the edge and from each other, as shares of
+        /// the whole.
+        const EDGE: f32 = 0.12;
+        const GAP: f32 = 0.07;
+        const SIDE: f32 = (1. - 2. * EDGE - GAP) / 2.;
+
+        let Self { mods, drawn, size } = self;
+        let share = motion::arrived("icon-of-mods", mods.is_some(), FADE, window, cx);
+        let whole = over(drawn, size)(None, share);
+        let Some(mods) = mods else { return whole };
+        let icons = (0..).zip(mods).map(|(number, address)| {
+            let place = |along: u8| relative(EDGE + f32::from(along) * (SIDE + GAP));
+            let corners = theme::radius(match size {
+                Size::Row => 0.25,
+                Size::Large => 0.375,
+            });
+            let draw = move |icon: Option<Img>, share: f32| {
+                let fit = move |icon: Img| icon.absolute().size_full().rounded(corners);
+                div()
+                    .size_full()
+                    .rounded(corners)
+                    .bg(white().opacity(0.14 * (1. - share)))
+                    .children(icon.map(|icon| fit(icon).opacity(share)))
+            };
+            div()
+                .absolute()
+                .left(place(number % 2))
+                .top(place(number / 2))
+                .size(relative(SIDE))
+                .child(remote_images::img(&address, draw))
+        });
+        whole.child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .rounded(size.corners())
+                .bg(drawn.ground())
+                .opacity(share)
+                .children(icons),
+        )
     }
 }
 
@@ -137,77 +366,67 @@ pub fn beside(icon: impl IntoElement, about: Div, size: Size) -> Div {
         .child(about.flex_1().min_w_0())
 }
 
-/// Blocks on a ground of eight by eight: where each is and how large.
-const BLOCKS: [[u32; 4]; 6] = [
-    [1, 1, 2, 2],
-    [4, 0, 3, 2],
-    [0, 4, 3, 3],
-    [4, 3, 2, 3],
-    [6, 5, 2, 2],
-    [3, 6, 2, 2],
-];
-
-/// How many pixels a side of a block has at least, so that its edges stay sharp
-/// on the large card of a screen with small pixels.
-const DOT: u32 = 16;
-
-fn drawn(look: Look) -> Arc<RenderImage> {
-    static DRAWN: LazyLock<Mutex<HashMap<Look, Arc<RenderImage>>>> = LazyLock::new(Mutex::default);
-    let mut drawn = DRAWN
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    drawn.entry(look).or_insert_with(|| draw(look)).clone()
-}
-
-fn draw(look: Look) -> Arc<RenderImage> {
-    let color = |hue: u32, saturation: u32, lightness: u32| {
-        let part = |percent: u32| percent as f32 / 100.;
-        let color = hsla(
-            (hue % 360) as f32 / 360.,
-            part(saturation),
-            part(lightness),
-            1.,
-        );
-        let color = gpui::Rgba::from(color);
-        let byte = |part: f32| (part * 255.).round() as u8;
-        // The order in which gpui has them.
-        image::Rgba([byte(color.b), byte(color.g), byte(color.r), 255])
-    };
-    let mut picture = image::RgbaImage::from_pixel(8 * DOT, 8 * DOT, color(look.hue, 45, 30));
-    for (number, [left, top, width, height]) in (0..).zip(BLOCKS) {
-        let block = color(
-            look.hue + number * look.step,
-            45 + number * 4,
-            36 + number * 6,
-        );
-        for y in top * DOT..(top + height) * DOT {
-            for x in left * DOT..(left + width) * DOT {
-                picture.put_pixel(x, y, block);
-            }
-        }
+/// Has `cx` drawn again when an icon it shows may be another.
+pub fn follow<T: 'static>(cx: &mut Context<T>) {
+    let catalog = ModCatalog::global(cx);
+    cx.observe(&catalog, |_, _, cx| cx.notify()).detach();
+    #[cfg(feature = "launcher")]
+    {
+        let worlds = worlds(cx);
+        cx.observe(&worlds, |_, _, cx| cx.notify()).detach();
     }
-    Arc::new(RenderImage::new(smallvec![image::Frame::new(picture)]))
 }
 
 #[cfg(test)]
 mod tests {
+    use quadrant_core::models::ModSource;
+
     use super::*;
 
-    #[test]
-    fn a_name_always_has_the_same_colors_and_most_names_have_others() {
-        assert_eq!(Look::of_name("Alpha Pack"), Look::of_name(" Alpha Pack "));
-        let names = (0..200).map(|number| Look::of_name(&format!("Pack {number}")));
-        let looks: std::collections::HashSet<_> = names.collect();
-        assert_eq!(looks.len(), 24);
+    fn sample(number: i64, icon: &str) -> InstalledMod {
+        let mut of: InstalledMod = serde_json::from_value(serde_json::json!({
+            "id": format!("mod-{number}"),
+            "source": ModSource::Modrinth,
+            "downloadUrl": "",
+            "sha1": "",
+        }))
+        .unwrap();
+        of.download_count = number;
+        of.mod_icon_url = icon.to_string();
+        of
     }
 
+    fn at(name: &str) -> String {
+        format!("https://cdn.modrinth.com/data/{name}/icon.png")
+    }
+
+    #[gpui::test]
+    fn four_of_the_most_downloaded_mods_make_the_icon(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            let mut mods: Vec<_> = (0..6).map(|n| sample(n, &at(&n.to_string()))).collect();
+            // The same picture again, and one that Quadrant doesn't load.
+            mods.push(sample(9, &at("5")));
+            mods.push(sample(8, "https://example.com/icon.png"));
+            let own = Own::of_mods(&mods, cx);
+            let icons = own.mods.clone().unwrap().map(|icon| icon.to_string());
+            assert_eq!(icons, ["5", "4", "3", "2"].map(at));
+            let names: Vec<_> = own.icons().collect();
+            assert_eq!(names, [Icon::Mods, Icon::Name]);
+
+            let own = Own::of_mods(&mods[..3], cx);
+            assert_eq!(own.icons().collect::<Vec<_>>(), [Icon::Name]);
+        });
+    }
+
+    #[cfg(feature = "launcher")]
     #[test]
-    fn a_drawn_icon_has_its_blocks_on_its_ground() {
-        let picture = drawn(LOOKS[0]);
-        assert_eq!(picture.size(0).width.0, 128);
-        let bytes = picture.as_bytes(0).unwrap();
-        let at = |x: usize, y: usize| &bytes[(y * 128 + x) * 4..][..4];
-        assert_eq!(at(0, 0), at(127, 127), "the ground");
-        assert_ne!(at(0, 0), at(16, 16), "a block");
+    fn a_world_comes_before_the_drawn_icon_and_after_the_mods() {
+        let mut own = Own {
+            world: Some("icon.png".into()),
+            ..Own::default()
+        };
+        assert_eq!(own.icons().collect::<Vec<_>>(), [Icon::World, Icon::Name]);
+        own.mods = Some(Default::default());
+        assert_eq!(own.icons().next(), Some(Icon::Mods));
     }
 }

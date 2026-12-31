@@ -14,7 +14,11 @@ use crate::settings::{ENTRY_ICONS, Values};
 pub enum Icon {
     /// The one drawn from the name, over the picture from a website.
     Name,
-    /// One of those drawn in other colors, by its number.
+    /// The pictures of its mods.
+    Mods,
+    /// The picture of the world that was played last.
+    World,
+    /// One of the drawn ones, by its number.
     Look(u8),
     /// A picture of the user's own, by the name that
     /// [`pictures`](super::pictures) keeps it under.
@@ -25,6 +29,8 @@ impl From<Icon> for String {
     fn from(icon: Icon) -> Self {
         match icon {
             Icon::Name => "name".to_string(),
+            Icon::Mods => "mods".to_string(),
+            Icon::World => "world".to_string(),
             Icon::Look(number) => format!("look:{number}"),
             Icon::Picture(name) => format!("picture:{name}"),
         }
@@ -37,6 +43,8 @@ impl TryFrom<String> for Icon {
     fn try_from(stored: String) -> Result<Self, String> {
         let icon = match stored.split_once(':') {
             None if stored == "name" => Some(Self::Name),
+            None if stored == "mods" => Some(Self::Mods),
+            None if stored == "world" => Some(Self::World),
             Some(("look", number)) => number.parse().ok().map(Self::Look),
             Some(("picture", name)) if is_picture_name(name) => {
                 Some(Self::Picture(name.to_string()))
@@ -48,7 +56,7 @@ impl TryFrom<String> for Icon {
 }
 
 /// What is known of an entry's icon. While nothing is chosen it is the picture
-/// from the website, or else one drawn from the name.
+/// from the website, or else the best that the entry has by itself.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EntryIcon {
     #[serde(
@@ -143,6 +151,8 @@ mod tests {
         icons.choose(&key, Some(Icon::Picture(picture.clone())));
         icons.choose(&EntryKey::own("b"), Some(Icon::Look(2)));
         icons.choose(&EntryKey::own("c"), Some(Icon::Name));
+        icons.choose(&EntryKey::own("d"), Some(Icon::World));
+        icons.choose(&EntryKey::pack("E"), Some(Icon::Mods));
         icons.write(&mut values);
         assert_eq!(
             values["entryIcons"],
@@ -153,6 +163,8 @@ mod tests {
                 },
                 "own:b": {"chosen": "look:2"},
                 "own:c": {"chosen": "name"},
+                "own:d": {"chosen": "world"},
+                "pack:E": {"chosen": "mods"},
             })
         );
         let mut read = Icons::read(&values);

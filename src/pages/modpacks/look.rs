@@ -34,7 +34,7 @@ use crate::{
     ops::InFlight,
     pages::{
         dialog_choice,
-        entry_icon::{LOOKS_TO_CHOOSE, Size, icon_of},
+        entry_icon::{self, Own, Size, TO_CHOOSE, icon_of},
         pack_ui::text_input,
     },
     theme::{self, Colors, Tone},
@@ -117,6 +117,7 @@ impl LookForm {
         };
         // The icon that goes with the name follows it.
         cx.observe(&name, |_, _, cx| cx.notify()).detach();
+        entry_icon::follow(cx);
         let picture = match &icon.chosen {
             Some(Icon::Picture(picture)) => Some(picture.clone()),
             _ => None,
@@ -140,16 +141,22 @@ impl LookForm {
 
     /// What there is to choose from, with what the tests call each and a screen
     /// reader says.
-    fn choices(&self) -> Vec<(Option<Icon>, String, SharedString)> {
+    fn choices(&self, own: &Own) -> Vec<(Option<Icon>, String, SharedString)> {
         let mut choices = Vec::new();
-        let by_name = ("icon-name".to_string(), t("iconFromName"));
         if self.icon.website.is_some() {
             choices.push((None, "icon-website".to_string(), t("iconFromWebsite")));
-            choices.push((Some(Icon::Name), by_name.0, by_name.1));
-        } else {
-            choices.push((None, by_name.0, by_name.1));
         }
-        for number in 0..LOOKS_TO_CHOOSE {
+        for icon in own.icons() {
+            let (name, label) = match icon {
+                Icon::Mods => ("icon-mods", t("iconFromMods")),
+                Icon::World => ("icon-world", t("iconFromWorld")),
+                _ => ("icon-name", t("iconFromName")),
+            };
+            // The first is what it has while nothing is chosen.
+            let icon = (!choices.is_empty()).then_some(icon);
+            choices.push((icon, name.to_string(), label));
+        }
+        for number in 0..TO_CHOOSE {
             let shown = (number + 1).to_string();
             choices.push((
                 Some(Icon::Look(number)),
@@ -164,28 +171,33 @@ impl LookForm {
         choices
     }
 
-    /// Without a picture from a website the one from the name is there either way.
-    fn is_chosen(&self, choice: &Option<Icon>) -> bool {
-        let plain = |icon: &Option<Icon>| match icon {
-            Some(Icon::Name) if self.icon.website.is_none() => None,
-            icon => icon.clone(),
-        };
-        plain(&self.icon.chosen) == plain(choice)
+    /// The one that is shown while `icon` is chosen, which is the first of
+    /// `choices` for none and for one that is gone.
+    fn shown<'a>(
+        icon: &Option<Icon>,
+        choices: &'a [(Option<Icon>, String, SharedString)],
+    ) -> Option<&'a Option<Icon>> {
+        let mut icons = choices.iter().map(|(choice, ..)| choice);
+        let chosen = icons
+            .clone()
+            .find(|choice| icon.is_some() && *choice == icon);
+        chosen.or_else(|| icons.next())
     }
 
     fn render_choice(
         &self,
         (choice, name, label): (Option<Icon>, String, SharedString),
+        is_chosen: bool,
+        own: &Own,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = theme::palette();
-        let is_chosen = self.is_chosen(&choice);
         let typed = self.name.read(cx).value();
         let shown = EntryIcon {
             chosen: choice.clone(),
             website: self.icon.website.clone(),
         };
-        let icon = icon_of(&shown, &typed, Size::Row, cx);
+        let icon = icon_of(&shown, &typed, own, Size::Row, cx);
         let line = if is_chosen {
             p.positive
         } else {
@@ -339,10 +351,14 @@ impl Render for LookForm {
         let wrong = wrong.map(|why| widgets::note(why).debug_selector(|| "wrong-name".into()));
         let failed = self.failed.clone();
         let failed = failed.map(|why| widgets::note(why).debug_selector(|| "wrong-picture".into()));
-        let choices = self.choices().into_iter();
-        let choices: Vec<_> = choices
-            .map(|choice| self.render_choice(choice, cx))
-            .collect();
+        let own = Own::of(&self.of.key(), cx);
+        let choices = self.choices(&own);
+        let shown = Self::shown(&self.icon.chosen, &choices).cloned();
+        let choices = choices.into_iter().map(|choice| {
+            let is_chosen = shown.as_ref() == Some(&choice.0);
+            self.render_choice(choice, is_chosen, &own, cx)
+        });
+        let choices: Vec<_> = choices.collect();
         let pick = widgets::wide_button(
             "choose-picture",
             Tone::Control,

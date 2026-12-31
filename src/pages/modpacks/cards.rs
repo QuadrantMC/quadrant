@@ -38,7 +38,7 @@ use crate::{
     motion::{self, CardId},
     ops::{InFlight, op_button, start},
     pages::{
-        entry_icon::{Size, beside, entry_icon, icon_of},
+        entry_icon::{Own, Size, beside, entry_icon, icon_of},
         pack_ui::{self, Badge, changeable, facts, local_facts, muted, unreadable_notice},
     },
     theme::{self, Colors, Tone},
@@ -514,8 +514,10 @@ impl Cards {
             .child(self.cloud_menu(place, pack, cx));
         let open = manifest.cloned().map(|modpack| (modpack, record.link()));
         let about = about(&record.name, Some(badge), facts);
-        // It has none of its own before it is on this computer.
-        let icon = icon_of(&EntryIcon::default(), &record.name, Size::Row, cx);
+        // Nothing is chosen for it before it is on this computer.
+        let own = manifest.map(|modpack| Own::of_mods(&modpack.mods, cx));
+        let own = own.unwrap_or_default();
+        let icon = icon_of(&EntryIcon::default(), &record.name, &own, Size::Row, cx);
         let about = beside(icon, about, Size::Row);
         let row = pack_row(place, id("cloud", &record.modpack_id), about, buttons)
             .children(row_notes(unreadable_cloud(pack)));

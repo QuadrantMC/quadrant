@@ -117,6 +117,8 @@ pub struct InstanceInfo {
     pub made_for: Option<PackGame>,
     /// Without a modpack, where its mods come from if they aren't its own.
     pub stray_mods: Option<StrayMods>,
+    /// The picture of the world that was played last.
+    pub world_picture: Option<PathBuf>,
     pub state: InstanceState,
 }
 
@@ -260,6 +262,7 @@ impl Launcher {
         Ok(InstanceInfo {
             made_for: game.filter(|game| !game.runs_in(&instance)),
             stray_mods: game_dir.stray_mods(&mc_folder),
+            world_picture: quadrant_core::launcher::worlds::last_picture(game_dir.root()),
             modpack,
             instance,
             state,
