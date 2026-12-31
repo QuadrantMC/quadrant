@@ -10,7 +10,7 @@ use gpui::{
     IntoElement, ParentElement as _, Render, Rgba, SharedString, Styled as _, Window, div,
     prelude::FluentBuilder as _, rems,
 };
-use gpui_component::{Icon, h_flex};
+use gpui_component::{Icon, h_flex, v_flex};
 
 use crate::{
     assets::MdIcon,
@@ -322,7 +322,7 @@ impl Shown {
             .left_8()
             .max_w(max_width)
             .child(
-                h_flex()
+                v_flex()
                     .gap_3()
                     .child(
                         h_flex()
@@ -409,7 +409,8 @@ pub fn present(cx: &mut App, snack: Snack) {
     put_up(cx, snack, Vec::new());
 }
 
-fn put_up(cx: &mut App, snack: Snack, actions: Vec<Action>) {
+/// [`present`] with buttons. Give it time enough to press one.
+pub fn put_up(cx: &mut App, snack: Snack, actions: Vec<Action>) {
     let Snack {
         kind,
         message,

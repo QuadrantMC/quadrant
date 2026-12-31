@@ -86,18 +86,23 @@ impl Ask {
         }
     }
 
-    /// Shows `body`, which asks nothing, over a Close button.
+    /// Over something to look at, which asks nothing: with only a button that
+    /// closes it.
+    pub fn reading(title: impl Into<SharedString>) -> Self {
+        Self {
+            kind: Kind::Reading,
+            ..Self::new(title, t("close"))
+        }
+    }
+
+    /// Shows `body` in a dialog for [`Self::reading`].
     pub fn show<B: IntoElement>(
         title: impl Into<SharedString>,
         body: impl Fn(&mut Window, &mut App) -> B + 'static,
         window: &mut Window,
         cx: &mut App,
     ) {
-        let ask = Self {
-            kind: Kind::Reading,
-            ..Self::new(title, t("close"))
-        };
-        ask.open(body, |_, _| {}, window, cx)
+        Self::reading(title).open(body, |_, _| {}, window, cx)
     }
 
     /// With a confirm button that says how much it would do.

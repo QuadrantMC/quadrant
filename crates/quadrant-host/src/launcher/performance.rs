@@ -15,7 +15,7 @@ use quadrant_core::{
     launcher::{
         command::GameCommand,
         java,
-        recording::{Recorded, Recording, recordings},
+        recording::{self, Recorded, Recording, recordings},
     },
     models::LogLevel,
     ports::SettingsStore as _,
@@ -87,6 +87,11 @@ impl Launcher {
     /// The recordings of the instance's starts, the newest first.
     pub fn recordings(&self, id: &str) -> Result<Vec<Recorded>> {
         Ok(recordings(&self.inner.instances.run_folder(id)?))
+    }
+
+    /// Deletes one of [`Self::recordings`] for good.
+    pub fn delete_recording(&self, id: &str, recording: &Path) -> Result<()> {
+        recording::delete_recording(&self.inner.instances.run_folder(id)?, recording)
     }
 
     /// The programs that the user has said where to find.

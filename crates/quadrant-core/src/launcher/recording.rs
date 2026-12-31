@@ -120,6 +120,19 @@ pub fn recordings(run_folder: &Path) -> Vec<Recorded> {
     found
 }
 
+/// Deletes a recording of those in an instance's folder `run`. One that is
+/// gone already is no failure.
+pub fn delete_recording(run_folder: &Path, recording: &Path) -> Result<()> {
+    let is_one = recording.extension().is_some_and(|kind| kind == "jfr");
+    if !is_one || recording.parent() != Some(&run_folder.join(FOLDER)) {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
+    match std::fs::remove_file(recording) {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(error.into()),
+        _ => Ok(()),
+    }
+}
+
 /// The 442 of `1.8.0_442`.
 fn update_of(version: &str) -> u32 {
     let update = version.split_once('_').map_or("", |(_, update)| update);

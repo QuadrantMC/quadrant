@@ -19,6 +19,8 @@ mod files;
 mod hit_test;
 mod installed_content;
 #[cfg(feature = "launcher")]
+mod log_tab;
+#[cfg(feature = "launcher")]
 mod log_text;
 #[cfg(feature = "launcher")]
 mod minecraft;
@@ -97,6 +99,9 @@ enum Scene {
     /// The lines of a log, searched and selected.
     #[cfg(feature = "launcher")]
     Log,
+    /// The Log tab, its dialogs, and a crash wherever it is told of.
+    #[cfg(feature = "launcher")]
+    LogTab,
     /// What asks the signed-out for a Quadrant ID, once everybody has the
     /// launcher.
     #[cfg(feature = "launcher")]
@@ -144,6 +149,8 @@ impl Scene {
         #[cfg(feature = "launcher")]
         Scene::Log,
         #[cfg(feature = "launcher")]
+        Scene::LogTab,
+        #[cfg(feature = "launcher")]
         Scene::SignIn,
         Scene::Cloud,
         Scene::Motion,
@@ -180,6 +187,8 @@ impl Scene {
             #[cfg(feature = "launcher")]
             Scene::Log => "log",
             #[cfg(feature = "launcher")]
+            Scene::LogTab => "log-tab",
+            #[cfg(feature = "launcher")]
             Scene::SignIn => "sign-in",
             Scene::Cloud => "cloud",
             Scene::Motion => "motion",
@@ -195,7 +204,10 @@ impl Scene {
 
     fn needs_launcher(self) -> bool {
         #[cfg(feature = "launcher")]
-        return matches!(self, Scene::Play | Scene::Log | Scene::SignIn);
+        return matches!(
+            self,
+            Scene::Play | Scene::Log | Scene::LogTab | Scene::SignIn
+        );
         #[cfg(not(feature = "launcher"))]
         false
     }
@@ -242,6 +254,8 @@ impl Scene {
             Scene::Play => play::page(stage, camera).await,
             #[cfg(feature = "launcher")]
             Scene::Log => log_text::log(stage, camera).await,
+            #[cfg(feature = "launcher")]
+            Scene::LogTab => log_tab::tab(stage, camera).await,
             #[cfg(feature = "launcher")]
             Scene::SignIn => sign_in::to_play(stage, camera).await,
             Scene::Cloud => account::cloud(stage, camera).await,

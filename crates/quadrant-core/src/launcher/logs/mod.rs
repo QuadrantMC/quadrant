@@ -10,7 +10,10 @@ mod read;
 mod search;
 mod tokens;
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use chrono::{DateTime, Days, Local, NaiveDate, NaiveTime, Utc};
 use serde::Serialize;
@@ -54,9 +57,15 @@ pub struct Run {
     pub ended: DateTime<Utc>,
     /// On the disk, where most are packed.
     pub size: u64,
+    /// The name of the report of the crash that it ended with.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub report: Option<String>,
     #[serde(skip)]
     pub path: PathBuf,
 }
+
+/// How long after a log's last line its crash can be written down.
+const SOON: Duration = Duration::from_secs(120);
 
 /// The most files that are listed, the newest of them.
 const MAX_RUNS: usize = 500;
@@ -83,6 +92,10 @@ pub fn runs(game_folder: &Path) -> Vec<Run> {
     }
     // The time of a packed log is when it was packed: at the next start.
     runs.sort_by(|a, b| (b.ended, &b.name).cmp(&(a.ended, &a.name)));
+    let reports: Vec<_> = runs.iter().filter(|run| run.is_report()).cloned().collect();
+    for run in &mut runs {
+        run.find_report(&reports);
+    }
     runs
 }
 
@@ -96,7 +109,7 @@ pub fn find(game_folder: &Path, name: &str) -> Result<Run> {
 pub fn newest_report(game_folder: &Path, since: DateTime<Utc>) -> Option<Run> {
     files(game_folder)
         .into_iter()
-        .filter(|run| matches!(run.kind, RunKind::CrashReport | RunKind::JavaCrash))
+        .filter(Run::is_report)
         .filter(|run| run.ended >= since)
         .max_by_key(|run| run.ended)
 }
@@ -136,6 +149,7 @@ fn files(game_folder: &Path) -> Vec<Run> {
                 begun: None,
                 ended: file.modified().ok()?.into(),
                 size: file.len(),
+                report: None,
                 path: entry.path(),
             })
         }));
@@ -146,6 +160,23 @@ fn files(game_folder: &Path) -> Vec<Run> {
 impl Run {
     pub fn is_report(&self) -> bool {
         matches!(self.kind, RunKind::CrashReport | RunKind::JavaCrash)
+    }
+
+    /// Keeps which of `reports`, all there are, is of the crash it ended with.
+    pub fn find_report(&mut self, reports: &[Self]) {
+        if self.is_report() {
+            return;
+        }
+        // Not every log says when it began.
+        let since = self.begun.unwrap_or(self.ended - SOON);
+        // Quadrant started no other game after the last one.
+        let is_last = self.kind == RunKind::Last;
+        let own = reports.iter().filter(|report| {
+            let time = report.ended;
+            report.is_report() && time >= since && (is_last || time <= self.ended + SOON)
+        });
+        let own = own.max_by_key(|report| report.ended);
+        self.report = own.map(|report| report.name.clone());
     }
 
     /// Takes the times out of the log, whose lines have no date.

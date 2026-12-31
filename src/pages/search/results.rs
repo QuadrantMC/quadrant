@@ -167,6 +167,19 @@ impl SearchResults {
         }
     }
 
+    #[cfg(all(test, feature = "launcher"))]
+    pub fn searched(&self) -> String {
+        self.submitted.clone()
+    }
+
+    /// Searches for `text`, once the filters are there to do it with.
+    #[cfg(feature = "launcher")]
+    pub fn look_for(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.query
+            .update(cx, |query, cx| query.set_value(text, window, cx));
+        self.search(cx);
+    }
+
     /// Brings the cards on screen in again, as each time the page is shown.
     pub fn replay_entrance(&mut self) {
         let screen = self.scroll.bounds();

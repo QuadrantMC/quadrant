@@ -88,6 +88,13 @@ impl LogText {
         self.reset(cx);
     }
 
+    /// Shows this log, which no game adds to, from its start.
+    pub fn show_start(&mut self, lines: Vec<LogLine>, cx: &mut Context<Self>) {
+        self.show(lines, cx);
+        self.list.set_follow_mode(FollowMode::Normal);
+        self.list.scroll_to(ListOffset::default());
+    }
+
     /// Adds what a game has printed since. Of more than 5,000 lines the oldest
     /// go, unless the log had more to begin with.
     pub fn add(&mut self, lines: &[LogLine], cx: &mut Context<Self>) {

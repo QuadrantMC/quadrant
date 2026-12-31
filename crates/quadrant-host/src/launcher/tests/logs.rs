@@ -86,6 +86,8 @@ async fn the_last_game_older_ones_and_reports_are_there_to_read() {
     // The game's own log is that of the last game, which is listed already.
     assert_eq!(runs[0].kind, RunKind::Last);
     assert_eq!(names(&runs), [LAST_RUN, "crash-1.txt", "2020-01-02-1.log"]);
+    assert_eq!(runs[0].report.as_deref(), Some("crash-1.txt"));
+    assert_eq!(runs[2].report, None);
     let started = games.launcher.get("a").unwrap().instance.last_played;
     let waited = started.unwrap() - runs[0].begun.unwrap();
     assert!((0..60).contains(&waited.num_seconds()), "{waited}");

@@ -17,9 +17,7 @@ mod badge;
 mod button;
 mod empty;
 mod heading;
-// The Log tab of an instance is not on it yet; the harness shows a part of it.
 #[cfg(feature = "launcher")]
-#[allow(dead_code)]
 mod log_text;
 mod notice;
 mod panel;
@@ -36,7 +34,6 @@ pub use button::{
 pub use empty::empty_state;
 pub use heading::heading;
 #[cfg(feature = "launcher")]
-#[cfg_attr(not(feature = "screenshot"), allow(unused_imports))]
 pub use log_text::LogText;
 pub use notice::{
     Inside, Joins, failed_state, note, note_of_names, note_with, strip, strip_above, strip_below,

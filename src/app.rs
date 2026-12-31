@@ -14,6 +14,8 @@ use gpui::{
     size,
 };
 use gpui_component::{Root, WindowExt as _, h_flex, v_flex};
+#[cfg(feature = "launcher")]
+use quadrant_core::links::ModLink;
 use quadrant_core::{links::Link, settings};
 use quadrant_host::{QuadrantHost, single_instance::Message};
 
@@ -27,7 +29,7 @@ use crate::{
     motion::{self, PAGE},
     notifications::panel::NotificationsPanel,
     pages::{
-        ChooseModpack, Page, Target,
+        ChooseModpack, Page, SearchPage, Target,
         add_files::{self, AddFiles},
         search::logic::ContentType,
     },
@@ -110,16 +112,8 @@ pub fn in_window(window: &Window, cx: &App) -> Option<Entity<QuadrantApp>> {
 
 /// Opens Search for mods that go into `modpack`.
 pub fn add_mods(modpack: String, window: &mut Window, cx: &mut App) {
-    window.defer(cx, move |window, cx| {
-        let Some(app) = in_window(window, cx) else {
-            return;
-        };
-        app.update(cx, |app, cx| {
-            app.navigate(Route::Search, window, cx);
-            if let Page::Search(page) = app.page(Route::Search, window, cx) {
-                page.update(cx, |page, cx| page.search_mods_for(modpack, window, cx));
-            }
-        });
+    on_search(window, cx, |page, window, cx| {
+        page.search_mods_for(modpack, window, cx);
     });
 }
 
@@ -133,19 +127,10 @@ pub fn go_to(route: Route, window: &mut Window, cx: &mut App) {
     });
 }
 
-/// Opens Search for content of this kind, once what is under way with the window
-/// is done.
+/// Opens Search for content of this kind.
 pub fn search_for(content: ContentType, window: &mut Window, cx: &mut App) {
-    window.defer(cx, move |window, cx| {
-        let Some(app) = in_window(window, cx) else {
-            return;
-        };
-        app.update(cx, |app, cx| {
-            app.navigate(Route::Search, window, cx);
-            if let Page::Search(page) = app.page(Route::Search, window, cx) {
-                page.update(cx, |page, cx| page.select_content(content, window, cx));
-            }
-        });
+    on_search(window, cx, move |page, window, cx| {
+        page.select_content(content, window, cx);
     });
 }
 
@@ -184,6 +169,42 @@ fn in_every_window(
                 }
             });
         }
+    });
+}
+
+/// Searches for the mod `name`, to install it into the modpack `pack`.
+#[cfg(feature = "launcher")]
+pub fn find_mod(name: String, pack: String, window: &mut Window, cx: &mut App) {
+    on_search(window, cx, |page, window, cx| {
+        page.find_for(pack, name, window, cx);
+    });
+}
+
+/// Opens the install page of the mod `link` names, for the modpack `pack`.
+#[cfg(feature = "launcher")]
+pub fn open_mod(link: ModLink, pack: String, window: &mut Window, cx: &mut App) {
+    on_search(window, cx, |page, window, cx| {
+        page.open_link_for(pack, link, window, cx);
+    });
+}
+
+/// Opens the Search page, once what is under way with the window is done, and
+/// does `then` with it.
+fn on_search(
+    window: &mut Window,
+    cx: &mut App,
+    then: impl FnOnce(&mut SearchPage, &mut Window, &mut Context<SearchPage>) + 'static,
+) {
+    window.defer(cx, |window, cx| {
+        let Some(app) = in_window(window, cx) else {
+            return;
+        };
+        app.update(cx, |app, cx| {
+            app.navigate(Route::Search, window, cx);
+            if let Page::Search(page) = app.page(Route::Search, window, cx) {
+                page.update(cx, |page, cx| then(page, window, cx));
+            }
+        });
     });
 }
 
