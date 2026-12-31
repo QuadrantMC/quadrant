@@ -4,7 +4,7 @@
 //! A picture is read whole before it counts as one, and is written anew from
 //! its pixels, so nothing else that was in a file gets to Minecraft with it.
 
-use std::io::Cursor;
+use std::{borrow::Cow, io::Cursor};
 
 use png::{BitDepth, ColorType, Decoder, Encoder, Limits, Transformations};
 use serde::{Deserialize, Serialize};
@@ -127,6 +127,51 @@ impl Picture {
         (y..y + height).flat_map(move |y| (x..x + width).map(move |x| self.pixel(x, y)))
     }
 
+    fn set(&mut self, x: u32, y: u32, color: [u8; 4]) {
+        let at = ((y * self.width + x) * 4) as usize;
+        self.pixels[at..][..4].copy_from_slice(&color);
+    }
+
+    fn clear(&mut self, (x, y, width, height): Area) {
+        for y in y..y + height {
+            for x in x..x + width {
+                self.set(x, y, [0; 4]);
+            }
+        }
+    }
+
+    /// Makes the other arm or leg of the one at `from`. An arm or a leg is a
+    /// box whose sides are four pixels wide. The two that end it stand above the
+    /// second and the third of the four around it, and the outer side of one
+    /// limb is the inner side of the other.
+    fn copy_limb(&mut self, from: (u32, u32), to: (u32, u32)) {
+        const SIDES: [(u32, u32, u32, u32); 6] = [
+            (4, 4, 0, 4),
+            (8, 8, 0, 4),
+            (0, 8, 4, 12),
+            (4, 4, 4, 12),
+            (8, 0, 4, 12),
+            (12, 12, 4, 12),
+        ];
+        for (left, to_left, top, height) in SIDES {
+            for y in top..top + height {
+                for x in 0..4 {
+                    let color = self.pixel(from.0 + left + x, from.1 + y);
+                    self.set(to.0 + to_left + 3 - x, to.1 + y, color);
+                }
+            }
+        }
+    }
+
+    fn draw_head(&mut self, skin: &Picture, at: (u32, u32), side: Side) {
+        let left = match side {
+            Side::Front => 8,
+            Side::Back => 24,
+        };
+        self.draw(skin, (left, 8, HEAD, HEAD), at, Drawn::Skin);
+        self.draw(skin, (left + 32, 8, HEAD, HEAD), at, Drawn::Over);
+    }
+
     /// Draws the `area` of `from` at `x` and `y`. The skin itself hides what is
     /// behind it even where it says otherwise, as in the game, and what is worn
     /// over it doesn't.
@@ -134,15 +179,13 @@ impl Picture {
         let (left, top, width, height) = area;
         for row in 0..height {
             for column in 0..width {
-                let source = if how.mirrored {
-                    width - 1 - column
-                } else {
-                    column
-                };
-                let [red, green, blue, alpha] = from.pixel(left + source, top + row);
+                let [red, green, blue, alpha] = from.pixel(left + column, top + row);
                 let at = (((y + row) * self.width + x + column) * 4) as usize;
                 let below = &mut self.pixels[at..][..4];
-                let alpha = if how.over { u32::from(alpha) } else { 255 };
+                let alpha = match how {
+                    Drawn::Skin => 255,
+                    Drawn::Over => u32::from(alpha),
+                };
                 for (below, above) in below.iter_mut().zip([red, green, blue, 255]) {
                     let mixed = u32::from(above) * alpha + u32::from(*below) * (255 - alpha);
                     *below = (mixed / 255) as u8;
@@ -156,9 +199,10 @@ impl Picture {
 type Area = (u32, u32, u32, u32);
 
 #[derive(Clone, Copy)]
-struct Drawn {
-    over: bool,
-    mirrored: bool,
+enum Drawn {
+    Skin,
+    /// Worn over it.
+    Over,
 }
 
 /// From where a player is looked at.
@@ -205,33 +249,39 @@ impl SkinImage {
         }
     }
 
+    /// The skin as one of today, which the game turns an old one into before it
+    /// draws it. The left arm and leg of an old one are the right ones, each of
+    /// their sides mirrored.
+    fn whole(&self) -> Cow<'_, Picture> {
+        let old = &self.0;
+        if old.height == HEIGHT {
+            return Cow::Borrowed(old);
+        }
+        let mut whole = Picture::blank(WIDTH, HEIGHT);
+        whole.pixels[..old.pixels.len()].copy_from_slice(&old.pixels);
+        for (from, to) in [((0, 16), (16, 48)), ((40, 16), (32, 48))] {
+            whole.copy_limb(from, to);
+        }
+        // Old skins filled what is over the head without meaning it, so it only
+        // counts if some of their right half is clear.
+        if old.area((32, 0, 32, 32)).all(|[.., alpha]| alpha >= 128) {
+            whole.clear((32, 0, 32, 16));
+        }
+        Cow::Owned(whole)
+    }
+
     /// The face with what is worn over it.
     pub fn head(&self) -> Picture {
         let mut head = Picture::blank(HEAD, HEAD);
-        self.draw_head(&mut head, (0, 0), Side::Front);
+        head.draw_head(&self.whole(), (0, 0), Side::Front);
         head
-    }
-
-    fn draw_head(&self, on: &mut Picture, at: (u32, u32), side: Side) {
-        let left = match side {
-            Side::Front => 8,
-            Side::Back => 24,
-        };
-        on.draw(&self.0, (left, 8, HEAD, HEAD), at, SKIN);
-        // Old skins filled what is over the head without meaning it, and the
-        // game leaves it out unless some of it is clear.
-        let mut hat = self.0.area((32, 0, 32, 16));
-        if self.0.height == HEIGHT || hat.any(|[.., alpha]| alpha < 128) {
-            on.draw(&self.0, (left + 32, 8, HEAD, HEAD), at, OVER);
-        }
     }
 
     /// The whole player, [`FIGURE`] pixels, with the cape when seen from behind.
     pub fn figure(&self, model: SkinModel, side: Side, cape: Option<&CapeImage>) -> Picture {
         let mut figure = Picture::blank(FIGURE.0, FIGURE.1);
-        let skin = &self.0;
-        let is_whole = skin.height == HEIGHT;
-        self.draw_head(&mut figure, (4, 0), side);
+        let skin = &*self.whole();
+        figure.draw_head(skin, (4, 0), side);
 
         let arm = match model {
             SkinModel::Classic => 4,
@@ -246,42 +296,32 @@ impl SkinImage {
             Side::Front => (4 - arm, 4, 12, 8),
             Side::Back => (12, 8, 4 - arm, 4),
         };
-        let mut draw = |area: Area, at, how| figure.draw(skin, area, at, how);
-        // Each area with how far below it is what is worn over it.
-        draw((body, 20, 8, 12), (4, 8), SKIN);
-        draw((right_arm, 20, arm, 12), (right_arm_at, 8), SKIN);
-        draw((right_leg, 20, 4, 12), (right_leg_at, 20), SKIN);
-        if is_whole {
-            draw((left_arm, 52, arm, 12), (left_arm_at, 8), SKIN);
-            draw((left_leg, 52, 4, 12), (left_leg_at, 20), SKIN);
-            draw((body, 36, 8, 12), (4, 8), OVER);
-            draw((right_arm, 36, arm, 12), (right_arm_at, 8), OVER);
-            draw((right_leg, 36, 4, 12), (right_leg_at, 20), OVER);
-            draw((left_arm + 16, 52, arm, 12), (left_arm_at, 8), OVER);
-            draw((left_leg - 16, 52, 4, 12), (left_leg_at, 20), OVER);
-        } else {
-            let mirrored = Drawn {
-                mirrored: true,
-                ..SKIN
-            };
-            draw((right_arm, 20, arm, 12), (left_arm_at, 8), mirrored);
-            draw((right_leg, 20, 4, 12), (left_leg_at, 20), mirrored);
+        // Each part with where the skin has what is worn over it.
+        for (area, worn, at) in [
+            ((body, 20, 8, 12), (body, 36), (4, 8)),
+            ((right_arm, 20, arm, 12), (right_arm, 36), (right_arm_at, 8)),
+            ((right_leg, 20, 4, 12), (right_leg, 36), (right_leg_at, 20)),
+            (
+                (left_arm, 52, arm, 12),
+                (left_arm + 16, 52),
+                (left_arm_at, 8),
+            ),
+            (
+                (left_leg, 52, 4, 12),
+                (left_leg - 16, 52),
+                (left_leg_at, 20),
+            ),
+        ] {
+            let (_, _, width, height) = area;
+            figure.draw(skin, area, at, Drawn::Skin);
+            figure.draw(skin, (worn.0, worn.1, width, height), at, Drawn::Over);
         }
         if let (Side::Back, Some(CapeImage(cape))) = (side, cape) {
-            figure.draw(cape, (1, 1, 10, 16), (3, 8), OVER);
+            figure.draw(cape, (1, 1, 10, 16), (3, 8), Drawn::Over);
         }
         figure
     }
 }
-
-const SKIN: Drawn = Drawn {
-    over: false,
-    mirrored: false,
-};
-const OVER: Drawn = Drawn {
-    over: true,
-    mirrored: false,
-};
 
 /// The picture of a cape.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -302,8 +342,7 @@ pub(super) mod tests {
         let mut picture = Picture::blank(width, height);
         for y in 0..height {
             for x in 0..width {
-                let at = ((y * width + x) * 4) as usize;
-                picture.pixels[at..][..4].copy_from_slice(&color(x, y));
+                picture.set(x, y, color(x, y));
             }
         }
         picture.to_png().unwrap()
@@ -458,6 +497,86 @@ pub(super) mod tests {
         let old = plain(32);
         assert_eq!(at(&old, Classic, Front, 12, 8), (47, 20));
         assert_eq!(at(&old, Classic, Front, 11, 20), (4, 20));
+    }
+
+    /// Fails unless `part` of the figure is, pixel for pixel, the area of the
+    /// skin that starts at `left` and `top`.
+    #[track_caller]
+    fn shows(figure: &Picture, part: Area, (left, top): (u8, u8)) {
+        let (_, _, width, _) = part;
+        let expected = |at: usize| {
+            let (x, y) = (at as u32 % width, at as u32 / width);
+            by_place(u32::from(left) + x, u32::from(top) + y)
+        };
+        for (at, pixel) in figure.area(part).enumerate() {
+            assert_eq!(pixel, expected(at), "{part:?}, pixel {at}");
+        }
+    }
+
+    #[test]
+    fn everything_worn_over_the_skin_is_taken_from_its_place() {
+        use {Side::*, SkinModel::*};
+        let skin = SkinImage::read(&png(64, 64, by_place)).unwrap();
+        // The hat, the jacket, both sleeves and both trouser legs.
+        let front = skin.figure(Classic, Front, None);
+        shows(&front, (4, 0, 8, 8), (40, 8));
+        shows(&front, (4, 8, 8, 12), (20, 36));
+        shows(&front, (0, 8, 4, 12), (44, 36));
+        shows(&front, (12, 8, 4, 12), (52, 52));
+        shows(&front, (4, 20, 4, 12), (4, 36));
+        shows(&front, (8, 20, 4, 12), (4, 52));
+        let back = skin.figure(Classic, Back, None);
+        shows(&back, (4, 0, 8, 8), (56, 8));
+        shows(&back, (4, 8, 8, 12), (32, 36));
+        shows(&back, (12, 8, 4, 12), (52, 36));
+        shows(&back, (0, 8, 4, 12), (60, 52));
+        shows(&back, (8, 20, 4, 12), (12, 36));
+        shows(&back, (4, 20, 4, 12), (12, 52));
+    }
+
+    /// The columns of the skin that a row of the figure shows.
+    fn columns(figure: &Picture, x: u32, y: u32, width: u32) -> Vec<u8> {
+        figure.area((x, y, width, 1)).map(|[x, ..]| x).collect()
+    }
+
+    #[test]
+    fn an_old_skin_has_the_left_limbs_that_the_game_makes() {
+        use {Side::*, SkinModel::*};
+        let old = SkinImage::read(&png(64, 32, by_place)).unwrap();
+        for (model, side, x, y, expected) in [
+            (Classic, Front, 12, 8, [47, 46, 45, 44].as_slice()),
+            (Classic, Front, 8, 20, &[7, 6, 5, 4]),
+            (Classic, Back, 0, 8, &[55, 54, 53, 52]),
+            (Classic, Back, 4, 20, &[15, 14, 13, 12]),
+            // The game mirrors four pixels and then draws three, of which one
+            // is of the arm's inner side from behind.
+            (Slim, Front, 12, 8, &[47, 46, 45]),
+            (Slim, Back, 1, 8, &[40, 55, 54]),
+        ] {
+            let figure = old.figure(model, side, None);
+            let shown = columns(&figure, x, y, expected.len() as u32);
+            assert_eq!(shown, expected, "{model:?} {side:?} {x} {y}");
+            assert_eq!(figure.pixel(x, y)[1], 20);
+        }
+        assert_eq!(old.0.height, 32, "it stays what it was");
+    }
+
+    #[test]
+    fn an_old_skin_wears_its_hat_when_any_of_its_right_half_is_clear() {
+        let hat = |is_clear: fn(u32, u32) -> bool| {
+            let file = png(64, 32, |x, y| match is_clear(x, y) {
+                true => [0; 4],
+                false => by_place(x, y),
+            });
+            let skin = SkinImage::read(&file).unwrap();
+            let seen = |side| skin.figure(SkinModel::Classic, side, None).pixel(4, 0)[0];
+            assert_eq!(skin.head().pixel(0, 0)[0], seen(Side::Front));
+            [seen(Side::Front), seen(Side::Back)]
+        };
+        // The corner that no part of a player uses.
+        assert_eq!(hat(|x, y| x >= 56 && y >= 16), [40, 56]);
+        assert_eq!(hat(|x, _| x < 32), [0, 0], "the head itself is clear");
+        assert_eq!(hat(|_, _| false), [8, 24]);
     }
 
     #[test]
