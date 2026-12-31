@@ -143,13 +143,11 @@ impl OptionsForm {
                 .accessibility_label(label.clone())
                 .bg(p.primary)
                 .text_color(p.text_soft);
-            v_flex().gap_2().child(
-                gpui::div()
-                    .debug_selector(move || name.into())
-                    .px_2()
-                    .py_1()
-                    .child(slider),
-            )
+            gpui::div()
+                .debug_selector(move || name.into())
+                .px_2()
+                .py_1()
+                .child(slider)
         };
         let can_reset = self.subject == Subject::Settings && self.own.max_memory.is_some();
         let reset = can_reset.then(|| {
