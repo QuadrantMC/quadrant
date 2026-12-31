@@ -9,7 +9,6 @@ use tempfile::{TempDir, tempdir};
 use super::*;
 use crate::{
     models::ModType,
-    modpacks::apply_modpack,
     pack_dir::lock_packs,
     test_support::{content, seed_pack_named},
 };
@@ -19,7 +18,7 @@ thread_local! {
 }
 
 /// Ends the thread's work like a crash when a test wants it to end here.
-pub(super) fn step() {
+pub(in crate::game_dir) fn step() {
     if let Some(left) = STEPS_LEFT.get() {
         assert!(left > 0, "cut short");
         STEPS_LEFT.set(Some(left - 1));
@@ -27,39 +26,44 @@ pub(super) fn step() {
 }
 
 /// Whether `work` was cut short after this many steps.
-fn is_cut_short(steps: usize, work: impl FnOnce()) -> bool {
+pub(in crate::game_dir) fn is_cut_short(steps: usize, work: impl FnOnce()) -> bool {
     STEPS_LEFT.set(Some(steps));
     let done = catch_unwind(AssertUnwindSafe(work));
     STEPS_LEFT.set(None);
     done.is_err()
 }
 
-struct Game {
+pub(in crate::game_dir) struct Game {
     dir: TempDir,
 }
 
 impl Game {
-    fn new() -> Self {
+    pub(in crate::game_dir) fn new() -> Self {
         let dir = tempdir().unwrap();
         fs::create_dir_all(dir.path().join("modpacks")).unwrap();
         Self { dir }
     }
 
-    fn root(&self) -> &Path {
+    pub(in crate::game_dir) fn root(&self) -> &Path {
         self.dir.path()
     }
 
-    fn game_dir(&self) -> GameDir {
+    pub(in crate::game_dir) fn game_dir(&self) -> GameDir {
         GameDir::minecraft(self.root())
     }
 
     /// A modpack that lists `files`, with what is in them.
-    fn pack(&self, name: &str, listed: Vec<InstalledMod>, files: &[(&str, &str)]) {
+    pub(in crate::game_dir) fn pack(
+        &self,
+        name: &str,
+        listed: Vec<InstalledMod>,
+        files: &[(&str, &str)],
+    ) {
         let _ = fs::remove_dir_all(self.root().join("modpacks").join(name));
         seed_pack_named(self.root(), name, listed, files);
     }
 
-    fn write(&self, path: &str, contents: &str) {
+    pub(in crate::game_dir) fn write(&self, path: &str, contents: &str) {
         let path = self.root().join(path);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         // Another file, not other contents of a file that may have two names.
@@ -67,16 +71,17 @@ impl Game {
         fs::write(path, contents).unwrap();
     }
 
-    fn apply(&self, pack: &str) {
-        apply_modpack(self.root(), pack).unwrap();
+    pub(in crate::game_dir) fn apply(&self, pack: &str) {
+        let pack = PackDir::at(self.root(), pack);
+        self.game_dir().link(&pack.lock().unwrap(), &pack).unwrap();
     }
 
-    fn unapply(&self) {
+    pub(in crate::game_dir) fn unapply(&self) {
         let lock = lock_packs(self.root()).unwrap();
         self.game_dir().unlink(&lock).unwrap();
     }
 
-    fn refresh(&self) {
+    pub(in crate::game_dir) fn refresh(&self) {
         self.game_dir().refresh_content(self.root()).unwrap();
     }
 
@@ -104,7 +109,7 @@ impl Game {
 }
 
 /// The entry of a project, whose file is called `file` now.
-fn entry(mod_type: ModType, id: &str, file: &str) -> InstalledMod {
+pub(in crate::game_dir) fn entry(mod_type: ModType, id: &str, file: &str) -> InstalledMod {
     InstalledMod {
         id: id.to_string(),
         ..content(mod_type, file)

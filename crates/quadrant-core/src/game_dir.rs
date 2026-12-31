@@ -11,8 +11,13 @@ use crate::{
 };
 use std::path::{Path, PathBuf};
 
+#[cfg(feature = "launcher")]
+mod choose_new;
 pub(crate) mod chosen;
 pub(crate) mod placed;
+
+#[cfg(feature = "launcher")]
+pub use choose_new::GameVersion;
 
 /// Name prefix of the folder a real `mods` directory is set aside under.
 const MODS_BACKUP_PREFIX: &str = "mods-backup-";

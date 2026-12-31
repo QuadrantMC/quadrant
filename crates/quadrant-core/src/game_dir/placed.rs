@@ -10,12 +10,15 @@
 //! back. So whatever was interrupted, the next run knows all that is
 //! Quadrant's and ends where the first one would have.
 
+mod record;
+
 use std::{
     io::{Error, ErrorKind},
     path::{Path, PathBuf},
 };
 
-use serde::{Deserialize, Serialize};
+pub(crate) use record::FILE;
+pub(super) use record::{Origin, Placed, Record};
 
 use super::{
     GameDir,
@@ -25,52 +28,15 @@ use crate::{
     Result,
     fs::{
         folders::{partial_beside, remove_partial},
-        hash_file, remembered_sha512, write_file_atomically,
+        hash_file, remembered_sha512,
     },
-    models::{ContentKind, FileInPack, InstalledMod, ModSource},
-    on_off::{DiskFile, entry_file, find_file, off_name},
+    models::{ContentKind, FileInPack, InstalledMod},
+    on_off::{entry_file, find_file, off_name},
     pack_dir::{
         PackDir, PacksLock,
         files::{content_files, move_into_folders},
     },
 };
-
-/// The record. It is about this folder alone, so no export has it and none that
-/// an archive brings is taken.
-pub(crate) const FILE: &str = ".quadrantContent.json";
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub(super) struct Record {
-    /// What Quadrant put there, or was about to.
-    pub(super) placed: Vec<Placed>,
-    /// What was chosen in the game when it was new, so that it isn't again after
-    /// the player has chosen otherwise.
-    pub(super) chosen_once: Vec<Origin>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct Placed {
-    /// A [`FileInPack`] as text.
-    file: String,
-    sha512: String,
-    pub(super) origin: Origin,
-}
-
-/// What a file is of, whatever version it is.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub(super) enum Origin {
-    Project {
-        source: ModSource,
-        id: String,
-    },
-    /// One that the modpack doesn't list, by its name.
-    File {
-        file: String,
-    },
-}
 
 /// A file of the modpack that belongs into the game's folder.
 struct Wanted {
@@ -87,66 +53,6 @@ impl Wanted {
             sha512: self.sha512.clone(),
             origin: self.origin.clone(),
         }
-    }
-}
-
-impl Placed {
-    pub(super) fn file(&self) -> Option<FileInPack> {
-        FileInPack::read(&self.file).filter(|file| file.kind.is_some())
-    }
-
-    /// The file, on or off, unless it is gone or has become the player's.
-    /// `sha512_of` hashes it.
-    pub(super) fn find(
-        &self,
-        root: &Path,
-        sha512_of: impl Fn(&Path) -> std::io::Result<String>,
-    ) -> Option<DiskFile> {
-        let file = self.file()?;
-        let there = find_file(&file.folder_in(root), &file.name)?;
-        let is_a_file = there.path.symlink_metadata().is_ok_and(|it| it.is_file());
-        let is_ours = is_a_file && sha512_of(&there.path).is_ok_and(|it| it == self.sha512);
-        is_ours.then_some(there)
-    }
-}
-
-impl Record {
-    /// Without a record that can be read nothing is known to be Quadrant's, and
-    /// then nothing is taken back.
-    pub(super) fn read(root: &Path) -> Self {
-        let raw = match std::fs::read(root.join(FILE)) {
-            Ok(raw) => raw,
-            Err(error) if error.kind() == ErrorKind::NotFound => return Self::default(),
-            Err(error) => {
-                log::warn!(
-                    "Can't read what is a modpack's in {}: {error}",
-                    root.display()
-                );
-                return Self::default();
-            }
-        };
-        serde_json::from_slice(&raw).unwrap_or_else(|error| {
-            log::warn!(
-                "Can't tell what is a modpack's in {}: {error}",
-                root.display()
-            );
-            Self::default()
-        })
-    }
-
-    /// No record says the same as one with nothing in it.
-    pub(super) fn write(&self, root: &Path) -> Result<()> {
-        step();
-        if *self == Self::default() {
-            return match std::fs::remove_file(root.join(FILE)) {
-                Err(error) if error.kind() != ErrorKind::NotFound => Err(error.into()),
-                _ => Ok(()),
-            };
-        }
-        Ok(write_file_atomically(
-            root.join(FILE),
-            serde_json::to_vec_pretty(self)?,
-        )?)
     }
 }
 
@@ -198,6 +104,16 @@ fn mods_of(pack: &PackDir) -> Vec<InstalledMod> {
 }
 
 impl GameDir {
+    /// Whether [`Self::refresh_content`] could have something to do.
+    pub fn has_content_to_refresh(&self, mc_folder: &Path) -> bool {
+        let of_pack = |pack: String| {
+            let pack = PackDir::at(mc_folder, &pack);
+            content_files(&pack.path(), &mods_of(&pack)).is_ok_and(|files| !files.is_empty())
+        };
+        !Record::read(&self.root).placed.is_empty()
+            || self.applied_pack(mc_folder).is_some_and(of_pack)
+    }
+
     /// Has the game's folders hold the resource packs and shaders of the modpack
     /// that is applied here, and none of another one. What is right already is
     /// left alone. Only while no game that could be asked about runs here.
@@ -438,10 +354,10 @@ fn put(file: &Wanted, root: &Path, is_off: bool, replaces: bool) -> std::io::Res
 
 /// Where a test cuts the work short.
 #[cfg(not(test))]
-fn step() {}
+pub(super) fn step() {}
 
 #[cfg(test)]
-use tests::step;
+pub(super) use tests::step;
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

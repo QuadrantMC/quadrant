@@ -7,8 +7,8 @@ use std::{io::ErrorKind, path::Path};
 use crate::{Result, fs::write_file_atomically, models::ContentKind};
 
 /// The settings of the two mods that play shaders, which took over one key.
-const IRIS: &str = "config/iris.properties";
-const OCULUS: &str = "config/oculus.properties";
+pub(super) const IRIS: &str = "config/iris.properties";
+pub(super) const OCULUS: &str = "config/oculus.properties";
 
 /// Has the game in `root` use the pack `new` wherever it used `old`. Both are
 /// files among its packs of this kind.
@@ -67,19 +67,19 @@ pub(super) fn is_chosen(root: &Path, kind: ContentKind, name: &str) -> Result<bo
     }
 }
 
-const RESOURCE_PACKS: &[u8] = b"resourcePacks";
+pub(super) const RESOURCE_PACKS: &[u8] = b"resourcePacks";
 /// Those of them that are for another version of the game, which it doesn't use
 /// without them being here too.
-const INCOMPATIBLE: &[u8] = b"incompatibleResourcePacks";
+pub(super) const INCOMPATIBLE: &[u8] = b"incompatibleResourcePacks";
 
 /// What the settings of Iris or Oculus say.
-struct Shaders {
-    is_on: bool,
-    chosen: Option<String>,
+pub(super) struct Shaders {
+    pub(super) is_on: bool,
+    pub(super) chosen: Option<String>,
 }
 
 impl Shaders {
-    fn read(file: &Path) -> Result<Self> {
+    pub(super) fn read(file: &Path) -> Result<Self> {
         let raw = read(file)?.unwrap_or_default();
         let value = |key: &[u8]| {
             let mut lines = raw.split(|byte| *byte == b'\n').rev();
@@ -124,7 +124,7 @@ fn edit(path: &Path, change: impl Fn(&[u8]) -> Option<Vec<u8>>) -> Result<()> {
     Ok(())
 }
 
-fn read(path: &Path) -> Result<Option<Vec<u8>>> {
+pub(super) fn read(path: &Path) -> Result<Option<Vec<u8>>> {
     match std::fs::read(path) {
         Ok(raw) => Ok(Some(raw)),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
@@ -147,7 +147,7 @@ fn file_name(pack: &str) -> &str {
     pack.strip_prefix("file/").unwrap_or(pack)
 }
 
-fn split(line: &[u8], separator: u8) -> Option<(&[u8], &[u8])> {
+pub(super) fn split(line: &[u8], separator: u8) -> Option<(&[u8], &[u8])> {
     let at = line.iter().position(|byte| *byte == separator)?;
     Some((&line[..at], &line[at + 1..]))
 }
@@ -169,7 +169,7 @@ fn rename_in_list(packs: &[u8], old: &str, new: &str) -> Option<Vec<u8>> {
 }
 
 /// A value as Java's `Properties` writes it.
-fn escape(value: &str) -> String {
+pub(super) fn escape(value: &str) -> String {
     let mut escaped = String::new();
     for unit in value.encode_utf16() {
         match char::from_u32(unit.into()) {
