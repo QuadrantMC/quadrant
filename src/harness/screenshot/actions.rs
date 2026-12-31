@@ -29,6 +29,8 @@ pub const CORNER: Point<Pixels> = point(px(1.), px(1.));
 /// One method per page: opens it and runs `f` on it.
 macro_rules! pages {
     ($($method:ident: $variant:ident($page:ty)),* $(,)?) => {$(
+        // Some are only for what the launcher adds.
+        #[cfg_attr(not(feature = "launcher"), allow(dead_code))]
         pub fn $method<R>(
             &self,
             f: impl FnOnce(&mut $page, &mut Window, &mut Context<$page>) -> R,
