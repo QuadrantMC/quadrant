@@ -17,7 +17,9 @@
 //! password itself is never kept.
 //!
 //! A frontend shows [`Minecraft::status`] and reads it again after each change
-//! it asked for, whether that worked or not.
+//! it asked for, whether that worked or not. Connecting an account again gives
+//! it another connection. Whatever takes the id of one finds that one by the
+//! old id too, so a page or a dialog can keep the id it was opened with.
 
 mod connect;
 mod kept;
@@ -45,7 +47,7 @@ use crate::{
     keyring::{Account, KeyringSecretStore},
 };
 
-pub use connect::{ConnectError, Connected, Lock};
+pub use connect::{ConnectError, Lock};
 use kept::{AccountKey, Kept};
 pub use player::{NoPlayer, PlayAs, Player};
 pub use wardrobe::{Outfit, Wardrobe};
@@ -159,6 +161,31 @@ impl Minecraft {
             .ok_or(MinecraftError::NotConnected)
     }
 
+    /// Does `work` to the connection `id`. If that is gone, but another one took
+    /// its player over, then to that one.
+    ///
+    /// The API deletes the older of two connections of a player, and only one
+    /// that it knew the player of. So one that it never named is just gone,
+    /// whoever else is connected.
+    async fn at<T, F: Future<Output = Result<T>>>(
+        &self,
+        id: ConnectionId,
+        work: impl Fn(ConnectionId) -> F,
+    ) -> Result<T> {
+        let gone = match work(id).await {
+            Err(gone @ MinecraftError::NotConnected) => gone,
+            done => return done,
+        };
+        let Some(player) = self.kept.named(id) else {
+            return Err(gone);
+        };
+        let mut connections = self.connections().await?.connections.into_iter();
+        match connections.find(|connection| connection.uuid == Some(player)) {
+            Some(newer) => work(newer.id).await,
+            None => Err(gone),
+        }
+    }
+
     /// Whether the API offers no Minecraft accounts, asked with a token that
     /// may not use them. Its status refuses such a token before saying so, and
     /// signing in again would get the user nothing.
@@ -215,10 +242,12 @@ impl Minecraft {
         if connection.is_of(profile) {
             return Ok(None);
         }
-        self.account
+        let named = self
+            .account
             .store_minecraft_profile(connection.id, profile, connection.revision)
-            .await
-            .map(Some)
+            .await?;
+        self.kept.name(connection.id, profile.uuid);
+        Ok(Some(named))
     }
 
     /// A Minecraft session of the connection that is good for a while: the last
@@ -227,18 +256,27 @@ impl Minecraft {
     /// Fails with [`MinecraftError::PasswordRequired`] when only
     /// [`Self::unlock`] can get one.
     pub async fn session(&self, id: ConnectionId) -> Result<MinecraftSession> {
+        Ok(self.session_at(id).await?.1)
+    }
+
+    /// The session, and the id of the connection that it is of now.
+    async fn session_at(&self, id: ConnectionId) -> Result<(ConnectionId, MinecraftSession)> {
+        self.at(id, |id| self.session_now(id)).await
+    }
+
+    async fn session_now(&self, id: ConnectionId) -> Result<(ConnectionId, MinecraftSession)> {
         if let Some(session) = self.current_session(id)? {
-            return Ok(session);
+            return Ok((id, session));
         }
         let _working = self.work.lock().await;
         match self.current_session(id)? {
-            Some(session) => Ok(session),
+            Some(session) => Ok((id, session)),
             None => {
                 let sign_in = self.kept.sign_in();
                 let renewed = self.renew(id).await;
                 let (session, connection) = self.heed(sign_in, id, renewed)?;
                 self.introduce(&session.profile, connection).await;
-                Ok(session)
+                Ok((id, session))
             }
         }
     }
@@ -250,6 +288,10 @@ impl Minecraft {
     /// Fails with [`MinecraftError::PasswordRequired`] when only
     /// [`Self::unlock`] can find out, which [`Self::status`] then says too.
     pub async fn check(&self, id: ConnectionId) -> Result<()> {
+        self.at(id, |id| self.check_now(id)).await
+    }
+
+    async fn check_now(&self, id: ConnectionId) -> Result<()> {
         let working = self.work.lock().await;
         let sign_in = self.kept.sign_in();
         let (session, connection) = match self.renew(id).await {
@@ -274,6 +316,11 @@ impl Minecraft {
     /// Gets a new session with the password, which this computer then doesn't
     /// ask for again unless [`Self::asks_every_time`].
     pub async fn unlock(&self, id: ConnectionId, password: Password) -> Result<MinecraftSession> {
+        self.at(id, |id| self.unlock_now(id, password.clone()))
+            .await
+    }
+
+    async fn unlock_now(&self, id: ConnectionId, password: Password) -> Result<MinecraftSession> {
         let _working = self.work.lock().await;
         let sign_in = self.kept.sign_in();
         let renewed = self.renew_with(id, password).await;
@@ -404,6 +451,10 @@ impl Minecraft {
     /// Deletes the saved sign-in from the API, for every computer. Another
     /// connection becomes the default one if this was it.
     pub async fn disconnect(&self, id: ConnectionId) -> Result<()> {
+        self.at(id, |id| self.disconnect_now(id)).await
+    }
+
+    async fn disconnect_now(&self, id: ConnectionId) -> Result<()> {
         let _working = self.work.lock().await;
         let sign_in = self.kept.sign_in();
         let disconnected = self.account.disconnect_minecraft(id).await;
@@ -419,7 +470,8 @@ impl Minecraft {
     /// Has the connection play where no other one is chosen, on every computer.
     pub async fn make_default(&self, id: ConnectionId) -> Result<()> {
         let changes = self.kept.changes();
-        let status = self.account.make_minecraft_default(id).await?;
+        let make = |id| self.account.make_minecraft_default(id);
+        let status = self.at(id, make).await?;
         self.kept.follow(changes, &status.connections);
         Ok(())
     }

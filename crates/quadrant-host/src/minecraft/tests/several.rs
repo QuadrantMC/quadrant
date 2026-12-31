@@ -8,7 +8,7 @@ use crate::testing::uuid;
 
 impl Setup {
     /// Connects Notch and then jeb_.
-    async fn with_two() -> (Self, ConnectionId, ConnectionId) {
+    pub(super) async fn with_two() -> (Self, ConnectionId, ConnectionId) {
         let setup = Self::new();
         let notch = connect(setup.minecraft(), None).await.unwrap();
         setup.fake.cloud().player = Some(JEB);
@@ -16,13 +16,13 @@ impl Setup {
         (setup, notch.id, jeb.id)
     }
 
-    fn names(&self) -> Vec<String> {
+    pub(super) fn names(&self) -> Vec<String> {
         let rows = self.fake.cloud().rows.clone();
         rows.into_iter().map(|row| row.profile.unwrap().1).collect()
     }
 }
 
-fn as_player(player: (&str, &str)) -> PlayAs {
+pub(super) fn as_player(player: (&str, &str)) -> PlayAs {
     PlayAs {
         account: Some(player.0.parse().unwrap()),
         offline: false,
@@ -35,7 +35,7 @@ const OFFLINE: PlayAs = PlayAs {
 };
 
 /// Who plays, and whether with a session.
-async fn plays(minecraft: &Minecraft, who: PlayAs) -> (String, bool) {
+pub(super) async fn plays(minecraft: &Minecraft, who: PlayAs) -> (String, bool) {
     match minecraft.player(who).await.unwrap() {
         Player::Online(session) => (session.profile.name, true),
         Player::Offline(profile) => (profile.name, false),
@@ -135,49 +135,9 @@ async fn connecting_an_account_twice_leaves_one_and_nothing_of_the_older() {
     };
     assert!(is_kept(again.id) && is_kept(jeb));
     assert!(!is_kept(notch));
-    let gone = minecraft.session(notch).await;
-    assert!(matches!(gone, Err(MinecraftError::NotConnected)));
-}
-
-#[tokio::test]
-async fn with_a_password_only_the_same_account_is_connected_again() {
-    let setup = Setup::new();
-    let minecraft = setup.minecraft();
-    let notch = connect(minecraft, Some(password("p"))).await.unwrap();
-    setup.fake.cloud().player = Some(JEB);
-    let refused = reconnect(minecraft, notch.id, Some(password("new"))).await;
-    assert!(matches!(
-        refused,
-        Err(ConnectError::Minecraft(MinecraftError::OtherAccount))
-    ));
-    assert_eq!(setup.fake.row().revision, notch.revision);
-
-    setup.end_sessions_at_once();
-    let restarted = setup.fixture.folders.host();
-    let session = restarted.minecraft().session(notch.id).await.unwrap();
+    // Its id is as good as the new one.
+    let session = minecraft.session(notch).await.unwrap();
     assert_eq!(session.profile.name, "Notch");
-}
-
-#[tokio::test]
-async fn without_a_password_another_account_takes_the_place_and_that_is_told() {
-    let setup = Setup::new();
-    let minecraft = setup.minecraft();
-    let id = connect(minecraft, None).await.unwrap().id;
-    let again = async || connect_with(minecraft, Some(id), None, "code=code").await;
-    assert_eq!(again().await.unwrap().instead_of, None, "the same one");
-
-    setup.fake.cloud().player = Some(JEB);
-    let connected = again().await.unwrap();
-    assert_eq!(connected.connection.name.as_deref(), Some("jeb_"));
-    assert_eq!(connected.instead_of.as_deref(), Some("Notch"));
-
-    setup.fake.cloud().player = None;
-    let lost = again().await;
-    assert!(
-        matches!(&lost, Err(ConnectError::Lost(name)) if name == "jeb_"),
-        "{lost:?}"
-    );
-    assert!(setup.fake.cloud().rows.is_empty());
 }
 
 #[tokio::test]
@@ -222,11 +182,6 @@ async fn there_is_a_limit_to_accounts() {
         refused,
         Err(ConnectError::Minecraft(MinecraftError::TooManyAccounts))
     ));
-    // One that is there can still be connected again.
-    setup.fake.cloud().player = Some(NOTCH);
-    reconnect(setup.minecraft(), setup.id(), None)
-        .await
-        .unwrap();
 }
 
 #[tokio::test]
