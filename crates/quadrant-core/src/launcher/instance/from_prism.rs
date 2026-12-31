@@ -9,13 +9,17 @@ use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
 
-use super::{Instance, InstanceLoader, Instances, LoaderVersion, MAX_NAME, NewInstance};
+use super::{
+    Instance, InstanceLoader, Instances, LoaderVersion, MAX_NAME, NewInstance, folders::Leftover,
+};
 use crate::{
     Result,
+    archive::unpack_prism_instance,
     error::ErrorCode,
     export_parts::is_about_the_past,
     fs::tree::{Links, Tree},
     game_dir::GameDir,
+    give_up::GiveUp,
     launcher::options::InstanceOptions,
     models::GameWindow,
     prism::{self, components::Parts, config::ini_value},
@@ -184,6 +188,13 @@ fn has_files(folder: &Path) -> bool {
     std::fs::read_dir(folder).is_ok_and(|mut files| files.next().is_some())
 }
 
+/// An instance of Prism Launcher that was in an archive. Its files are there for
+/// as long as this is kept.
+pub struct UnpackedGame {
+    pub game: PrismGame,
+    _folder: Leftover,
+}
+
 impl Instance {
     /// The folder's name of the Prism Launcher instance it is a copy of.
     pub fn prism_instance(&self) -> Option<&str> {
@@ -192,6 +203,22 @@ impl Instance {
 }
 
 impl Instances {
+    /// Unpacks the instance that somebody exported from Prism Launcher to
+    /// `archive`. This can take a while.
+    pub fn unpack_prism(
+        &self,
+        archive: &Path,
+        mc_folder: &Path,
+        give_up: &GiveUp,
+    ) -> Result<UnpackedGame> {
+        let folder = self.lock()?.hidden_folder()?;
+        let unpacked = unpack_prism_instance(archive, &folder.folder, give_up)?;
+        Ok(UnpackedGame {
+            game: PrismGame::read(&unpacked, mc_folder)?.from_elsewhere(),
+            _folder: folder,
+        })
+    }
+
     /// Makes an instance that is a copy of `game`, which stays as it is.
     /// `copied` hears of the size of each file that was copied, and gives the
     /// import up by failing. This can take a while.

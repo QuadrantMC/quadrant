@@ -232,9 +232,20 @@ async fn an_export_has_what_was_asked_for() {
     let line = format!("export isles -o {}", folder.display());
     assert!(text(&ctx, &line).await.contains("Isles.zip"));
     assert!(folder.join("Isles.zip").is_file());
-
     let error = failure(&ctx, &export("--yes --with shaders")).await;
     assert!(error.contains("commands, saves/A"), "{error}");
+
+    let made = json(
+        &ctx,
+        &format!("import {}", folder.join("Isles.zip").display()),
+    )
+    .await;
+    assert_eq!(
+        (&made["name"], &made["minecraftVersion"]),
+        (&json!("Isles"), &json!("1.21.1"))
+    );
+    let game = ctx.host.launcher().game_folder("Isles-2").unwrap();
+    assert!(game.join("saves/B/level.dat").is_file());
 }
 
 #[tokio::test]

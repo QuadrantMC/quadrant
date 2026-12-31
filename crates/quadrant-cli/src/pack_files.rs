@@ -575,6 +575,9 @@ fn report(file: &FoundFile) -> FileReport {
     says.extend(misfit.clone());
     says.push(match (&file.known, file.kind) {
         _ if file.kind.is_modpack() => "`quadrantmc modpack import` takes it".to_string(),
+        (_, FileKind::PrismInstance) if cfg!(feature = "launcher") => {
+            "`quadrantmc instance import` takes it".to_string()
+        }
         _ if !file.can_be_added() => "can't be added to a modpack".to_string(),
         (Some(entry), _) => format!("published on {}", args::source_name(&entry.source)),
         (None, _) => "only on this computer".to_string(),

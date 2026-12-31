@@ -89,9 +89,28 @@ impl Launcher {
         tokio::task::spawn_blocking(import).await?
     }
 
-    /// Copies the instance of Prism Launcher in `folder`, which can be anywhere,
-    /// such as an archive that was unpacked. Tells how far it is as
-    /// [`Self::import_prism`] does.
+    /// Makes an instance of the one that somebody exported from Prism Launcher to
+    /// `archive`. Tells how far it is as [`Self::import_prism`] does, once it is
+    /// unpacked.
+    pub async fn import_prism_archive(
+        &self,
+        archive: PathBuf,
+        give_up: GiveUp,
+    ) -> Result<Instance> {
+        let copying = self.copying(&give_up);
+        let launcher = self.clone();
+        let import = move || {
+            let _copying = copying;
+            let mc_folder = launcher.inner.config.minecraft_folder()?;
+            let instances = &launcher.inner.instances;
+            let unpacked = instances.unpack_prism(&archive, &mc_folder, &give_up)?;
+            launcher.import_measured(&unpacked.game, &give_up)
+        };
+        tokio::task::spawn_blocking(import).await?
+    }
+
+    /// Copies the instance of Prism Launcher in `folder`, which can be anywhere.
+    /// Tells how far it is as [`Self::import_prism`] does.
     pub async fn import_prism_folder(&self, folder: PathBuf, give_up: GiveUp) -> Result<Instance> {
         let copying = self.copying(&give_up);
         let launcher = self.clone();
@@ -100,10 +119,14 @@ impl Launcher {
             let folder = folder.canonicalize()?;
             let mc_folder = launcher.inner.config.minecraft_folder()?;
             let game = PrismGame::read(&folder, &mc_folder)?.from_elsewhere();
-            let bytes = game.size(&mut |_| give_up.check())?;
-            launcher.import_game(&game, 0, bytes, &give_up)
+            launcher.import_measured(&game, &give_up)
         };
         tokio::task::spawn_blocking(import).await?
+    }
+
+    fn import_measured(&self, game: &PrismGame, give_up: &GiveUp) -> Result<Instance> {
+        let bytes = game.size(&mut |_| give_up.check())?;
+        self.import_game(game, 0, bytes, give_up)
     }
 
     /// Copies those of `found` that could be read, which are named for the ones

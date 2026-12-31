@@ -228,7 +228,8 @@ pub(crate) fn relative(path: &str) -> Result<Option<PathBuf>> {
 /// Unpacks a Prism instance somebody zipped into the empty folder `to`, and
 /// returns the folder in there that has its `instance.cfg`: Prism puts it at
 /// the root, and other tools the instance's folder around it.
-pub fn unpack_prism_instance(zip: &Path, to: &Path, give_up: &GiveUp) -> Result<PathBuf> {
+#[cfg(feature = "launcher")]
+pub(crate) fn unpack_prism_instance(zip: &Path, to: &Path, give_up: &GiveUp) -> Result<PathBuf> {
     const FILE: &str = "instance.cfg";
     let mut archive = Archive::open(zip)?;
     let within = archive
@@ -340,6 +341,7 @@ mod tests {
         assert!(archive.unpack(dir.path(), place, &give_up).is_err());
     }
 
+    #[cfg(feature = "launcher")]
     #[test]
     fn a_zipped_prism_instance_is_found_one_folder_down_too() {
         for within in ["", "Survival/"] {

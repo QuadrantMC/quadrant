@@ -191,6 +191,15 @@ fn progress_line(event: &HostEvent) -> Option<(String, bool)> {
         }
         HostEvent::ExportProgress(progress) => ("Exporting".to_string(), progress),
         #[cfg(feature = "launcher")]
+        HostEvent::PrismImport(import) => {
+            let progress = import.progress();
+            let label = format!("Copying {}", plain(&import.name));
+            return Some((
+                format!("{label}: {}%", progress.percent()),
+                progress.is_done(),
+            ));
+        }
+        #[cfg(feature = "launcher")]
         HostEvent::Instance(event) => return install_line(&event.change),
         _ => return None,
     };

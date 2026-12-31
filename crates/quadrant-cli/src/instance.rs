@@ -25,7 +25,7 @@ use quadrant_core::{
     models::ModLoader,
     settings,
 };
-use quadrant_host::launcher::{AppStart, Launcher, Place, Profiler, Stop};
+use quadrant_host::launcher::{AppStart, GiveUp, Launcher, Place, Profiler, Stop};
 use serde_json::json;
 
 use crate::{
@@ -56,6 +56,9 @@ pub enum InstanceCommand {
     },
     /// Export an instance as a zip archive that Prism Launcher imports.
     Export(export::ExportArgs),
+    /// Make an instance of one that was exported from Prism Launcher, or of the
+    /// folder of one.
+    Import { path: PathBuf },
     /// List the Minecraft versions that can be played.
     Versions {
         /// Snapshots and the old alphas and betas too.
@@ -209,6 +212,7 @@ pub async fn run(command: InstanceCommand, ctx: &Ctx) -> Result<Report> {
             })
         }
         InstanceCommand::Export(args) => export::run(args, ctx).await,
+        InstanceCommand::Import { path } => import(&path, ctx).await,
         InstanceCommand::Versions { all } => versions(launcher, all).await,
         InstanceCommand::Loaders { minecraft, loader } => {
             list_loaders(ctx, &minecraft, loader).await
@@ -257,6 +261,37 @@ pub async fn run(command: InstanceCommand, ctx: &Ctx) -> Result<Report> {
         InstanceCommand::ShareLog(args) => logs::share(args, ctx).await,
         InstanceCommand::SharedLogs => logs::shared(launcher),
         InstanceCommand::UnshareLog { log } => logs::unshare(&log, launcher).await,
+    }
+}
+
+async fn import(path: &Path, ctx: &Ctx) -> Result<Report> {
+    let launcher = ctx.host.launcher();
+    let path = std::path::absolute(path)?;
+    let give_up = GiveUp::default();
+    let made = {
+        let _progress = ctx.out.track_progress(&ctx.host);
+        if path.is_dir() {
+            let import = launcher.import_prism_folder(path, give_up.clone());
+            until_given_up(import, &give_up).await?
+        } else {
+            let import = launcher.import_prism_archive(path, give_up.clone());
+            until_given_up(import, &give_up).await?
+        }
+    };
+    shown(launcher, made.id())
+}
+
+/// What comes of `work`, which Ctrl+C gives up. It deletes what it has written
+/// so far.
+async fn until_given_up<T>(work: impl Future<Output = Result<T>>, give_up: &GiveUp) -> Result<T> {
+    tokio::pin!(work);
+    tokio::select! {
+        done = &mut work => done,
+        _ = tokio::signal::ctrl_c() => {
+            give_up.now();
+            // It can have been too late for that.
+            work.await.or_else(|_| bail!("Cancelled."))
+        }
     }
 }
 
