@@ -40,6 +40,7 @@ fn half_a_copy_of_a_pack_is_in_no_export() {
     let game = game(&[
         "resourcepacks/pack/pack.mcmeta",
         "resourcepacks/.quadrant-1.part/pack.mcmeta",
+        "resourcepacks/.pack.zip.12.0.tmp",
         "shaderpacks/.quadrant-2.part/shaders/a.fsh",
     ]);
     assert_eq!(parts(game.path()), [(ExportPart::ResourcePacks, 5)]);

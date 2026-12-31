@@ -77,6 +77,16 @@ pub(crate) fn write_atomically(
     result
 }
 
+/// Whether [`write_atomically`] made this name, for what isn't whole yet.
+pub(crate) fn is_half_written(name: &str) -> bool {
+    let name = name
+        .strip_prefix('.')
+        .and_then(|it| it.strip_suffix(".tmp"));
+    let mut parts = name.unwrap_or_default().rsplitn(3, '.');
+    let mut is_number = || parts.next().is_some_and(|part| part.parse::<u64>().is_ok());
+    is_number() && is_number() && parts.next().is_some()
+}
+
 /// The lowercase hex digests a file is checked against: CurseForge publishes
 /// the SHA-1, a modpack entry records the SHA-512, and Modrinth has both.
 pub(crate) struct Hashes {

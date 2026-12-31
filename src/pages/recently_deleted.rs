@@ -105,6 +105,8 @@ impl ops::Op for Op {
                         // An instance comes back under its id.
                         Ok(_) if is_instance => done.names.push(item.name),
                         Ok(back) => {
+                            // An instance that waits gets it as the modpack is played,
+                            // which is how it is played here.
                             done.names.push(back.name);
                             for (game, error) in back.without {
                                 if done.without.is_empty() {

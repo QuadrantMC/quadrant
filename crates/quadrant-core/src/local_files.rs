@@ -13,7 +13,10 @@ use crate::{
     content::copy_dir_into,
     download::{download_file_name, safe_download_file_name},
     error::ErrorCode,
-    fs::{hash_file, is_portable_file_name, is_refused_in_names},
+    fs::{
+        folders::{partial_beside, remove_abandoned},
+        hash_file, is_portable_file_name, is_refused_in_names,
+    },
     game_dir::{ContentKind, GameDir},
     identify::{FileKind, identify, jar_info::JarInfo},
     install::put_in_pack,
@@ -435,7 +438,8 @@ fn put_folder(from: &Path, to: &Path) -> Result<String> {
     let name = names
         .find(|name| find_file(to, name).is_none())
         .ok_or(ErrorCode::InvalidRequest)?;
-    let partial = to.join(format!(".{}", uuid::Uuid::new_v4().simple()));
+    remove_abandoned(to);
+    let partial = partial_beside(&to.join(&name))?;
     let copied =
         copy_dir_into(from, &partial).and_then(|()| Ok(std::fs::rename(&partial, to.join(&name))?));
     if copied.is_err() {

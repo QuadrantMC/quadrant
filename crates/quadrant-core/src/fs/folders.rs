@@ -8,6 +8,8 @@ use std::{
     time::Duration,
 };
 
+use super::is_half_written;
+
 #[cfg(target_os = "windows")]
 pub(crate) fn create_link(target: &Path, link: &Path) -> Result<()> {
     std::os::windows::fs::symlink_dir(target, link)
@@ -125,21 +127,22 @@ pub(crate) fn is_partial(name: &str) -> bool {
 /// Deletes what [`partial_beside`] named in `folder` and was cut short. Only for
 /// whoever keeps everybody else from working there.
 pub(crate) fn remove_partial(folder: &Path) {
-    remove_partial_if(folder, |_| true);
+    remove_named(folder, is_partial, |_| true);
 }
 
-/// [`remove_partial`] where others can work too: only what is too old for
-/// anybody to be at it still.
+/// [`remove_partial`] where others can work too, for files that were cut short as
+/// well: only what is too old for anybody to be at it still.
 pub(crate) fn remove_abandoned(folder: &Path) {
-    remove_partial_if(folder, |entry| {
+    let is_unfinished = |name: &str| is_partial(name) || is_half_written(name);
+    remove_named(folder, is_unfinished, |entry| {
         let changed = entry.metadata().and_then(|metadata| metadata.modified());
         changed.is_ok_and(|it| it.elapsed().is_ok_and(|age| age > ABANDONED))
     });
 }
 
-fn remove_partial_if(folder: &Path, goes: impl Fn(&DirEntry) -> bool) {
+fn remove_named(folder: &Path, is_named: impl Fn(&str) -> bool, goes: impl Fn(&DirEntry) -> bool) {
     for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
-        if is_partial(&entry.file_name().to_string_lossy())
+        if is_named(&entry.file_name().to_string_lossy())
             && goes(&entry)
             && let Err(error) = remove_any(&entry.path())
         {

@@ -670,14 +670,21 @@ mod tests {
             std::fs::create_dir_all(folder).unwrap();
         }
         let days_ago = SystemTime::now() - Duration::from_secs(2 * 24 * 60 * 60);
-        let folder = std::fs::File::open(&old).unwrap();
-        folder.set_modified(days_ago).unwrap();
+        let zip = to_dir.join(".pack.zip.12.0.tmp");
+        let own = to_dir.join(".mine.tmp");
+        for file in [&zip, &own] {
+            std::fs::write(file, "half").unwrap();
+        }
+        for path in [&old, &zip, &own] {
+            let file = std::fs::File::open(path).unwrap();
+            file.set_modified(days_ago).unwrap();
+        }
 
         copy(&from_dir, &to_dir, &["pack.zip".to_string()]).unwrap();
 
-        assert!(!old.exists());
-        // Another Quadrant may be at this one.
-        assert!(new.exists());
+        assert!(!old.exists() && !zip.exists());
+        // Another Quadrant may be at the new one, and one isn't Quadrant's.
+        assert!(new.exists() && own.exists());
     }
 
     #[cfg(unix)]
