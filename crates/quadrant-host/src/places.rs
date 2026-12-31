@@ -5,7 +5,7 @@
 use quadrant_core::{Result, error::ErrorCode, ports::SettingsStore as _, settings};
 
 #[cfg(feature = "launcher")]
-use {crate::launcher::Launcher, quadrant_core::events::LauncherAccess};
+use crate::launcher::Launcher;
 
 use crate::config_store::ConfigStore;
 
@@ -66,12 +66,10 @@ impl Places {
         Ok(())
     }
 
-    /// Whether the setting is on and has an effect. While Quadrant can't start
-    /// a game, the others are the only way to play a modpack.
+    /// See [`Launcher::is_only`].
     pub(crate) fn is_launcher_only(&self) -> Result<bool> {
         #[cfg(feature = "launcher")]
-        return Ok(self.launcher.access() == LauncherAccess::Shown
-            && self.config.get(&settings::LAUNCHER_ONLY)?);
+        return self.launcher.decide_only();
         #[cfg(not(feature = "launcher"))]
         Ok(false)
     }
@@ -82,7 +80,11 @@ mod tests {
     use std::fs;
 
     use quadrant_core::{
-        content::ContentLocationKind, give_up::GiveUp, models::ModType, prism::PrismInstance,
+        content::ContentLocationKind,
+        events::{HostEvent, LauncherAccess},
+        give_up::GiveUp,
+        models::ModType,
+        prism::PrismInstance,
     };
     use serde_json::json;
 
@@ -209,6 +211,28 @@ mod tests {
         assert!(is_applied().await);
         assert!(runs_it(&host.get_prism_instances().unwrap()));
         assert_eq!(kinds(&host), [Minecraft, Instance, Prism]);
+    }
+
+    #[test]
+    fn a_change_is_told_whoever_made_it() {
+        let folders = Folders::new();
+        let host = folders.host();
+        let mut events = host.subscribe_events();
+        let mut told = || {
+            let told = std::iter::from_fn(|| events.try_recv().ok());
+            told.filter_map(|event| match event {
+                HostEvent::LauncherOnly(on) => Some(on),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+        };
+        only_quadrant(&host, true);
+        only_quadrant(&host, true);
+        assert_eq!((told(), host.launcher().is_only()), (vec![true], true));
+        // Another process, whose change shows once this one looks.
+        only_quadrant(&folders.host(), false);
+        host.other_launchers().unwrap();
+        assert_eq!((told(), host.launcher().is_only()), (vec![false], false));
     }
 
     /// Its links are kept right, as they are while Prism is switched off.

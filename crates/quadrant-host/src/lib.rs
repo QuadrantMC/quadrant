@@ -360,7 +360,9 @@ impl QuadrantHost {
     /// that edits a synced setting, settings sync takes the copy here as the
     /// newest.
     pub fn change_settings(&self, change: impl FnOnce(&mut Values)) -> Result<()> {
-        self.inner.config_store.change(change)
+        self.inner.config_store.change(change)?;
+        // It tells who follows it.
+        self.inner.places.is_launcher_only().map(drop)
     }
 
     pub fn get_config_value(&self, key: &str) -> Result<Option<Value>> {
