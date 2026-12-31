@@ -28,13 +28,13 @@ use gpui::{
 };
 use gpui_component::{h_flex, v_flex};
 use quadrant_core::{
-    account::minecraft::{Connection, ConnectionId, MinecraftError, Protection},
+    account::minecraft::{ConnectionId, MinecraftError, Protection},
     error::is_signed_out,
     events::HostEvent,
 };
 use quadrant_host::{
     QuadrantHost,
-    minecraft::{ConnectError, ConnectedAccount, Lock},
+    minecraft::{ConnectError, Connected, ConnectedAccount, Lock},
 };
 use tokio::sync::oneshot;
 use url::Url;
@@ -47,6 +47,7 @@ use crate::{
     loadable::Loadable,
     motion,
     ops::{Ended, InFlight},
+    prefs::Prefs,
     sign_in,
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
@@ -345,16 +346,32 @@ impl MinecraftSection {
         }
     }
 
-    fn connected(&mut self, result: Result<Connection, ConnectError>, cx: &mut Context<Self>) {
-        let again = self
+    fn connected(&mut self, result: Result<Connected, ConnectError>, cx: &mut Context<Self>) {
+        let mut again = self
             .connecting
             .take()
             .and_then(|connecting| connecting.again);
         let problem = match result {
-            Ok(connection) => {
-                self.problems.remove(&connection.id);
-                snackbar::show(cx, SnackbarKind::Success, t("minecraftConnected"));
+            Ok(connected) => {
+                self.problems.remove(&connected.connection.id);
+                match connected.instead_of {
+                    None => snackbar::show(cx, SnackbarKind::Success, t("minecraftConnected")),
+                    Some(before) => {
+                        let now = Prefs::hide(&connected.player.name, cx);
+                        let before = Prefs::hide(&before, cx);
+                        let names = [("name", now.as_ref()), ("before", before.as_ref())];
+                        let text = t_with("minecraftNowAnother", &names);
+                        snackbar::show(cx, SnackbarKind::Warning, text);
+                    }
+                }
                 None
+            }
+            Err(ConnectError::Lost(name)) => {
+                // Its row goes, and what is said in there with it.
+                again = None;
+                let name = Prefs::hide(&name, cx);
+                let text = t_with("errorMinecraftLost", &[("name", &name)]);
+                Some(Problem::new(text, None))
             }
             Err(ConnectError::NoAnswer(reason)) => {
                 sign_in::describe(reason.into()).map(|text| Problem::new(text, None))

@@ -16,7 +16,7 @@ use super::{
 };
 use crate::{
     assets::MdIcon,
-    i18n::{t, t_with},
+    i18n::t,
     ops::{self, InFlight, op_button, opener},
     pages::modpacks::menu::{button as menu_button, danger_entry, entry},
     prefs::Prefs,
@@ -143,8 +143,8 @@ impl MinecraftSection {
             "minecraftDisconnect",
             cx,
         );
-        let ask = move |_: &mut Self, op, window: &mut Window, cx: &mut Context<Self>| {
-            dialogs::disconnect(op, &whose, window, cx)
+        let ask = move |_: &mut Self, _, window: &mut Window, cx: &mut Context<Self>| {
+            dialogs::disconnect(&whose, window, cx)
         };
         card().child(
             h_flex()
@@ -179,7 +179,7 @@ impl MinecraftSection {
         let default = {
             let is_default = connection.is_default;
             let selector = format!("minecraft-default-{index}");
-            let label = t_with("minecraftMakeDefault", &[("name", &title(connection, cx))]);
+            let label = Whose::of(connection, cx).text("minecraftMakeDefault");
             widgets::radio(SharedString::from(selector.clone()), is_default, label)
                 .debug_selector(move || selector)
                 .when(!is_default, |this| {
@@ -250,7 +250,7 @@ impl MinecraftSection {
         Some(match self.needs(shown) {
             Needs::Nothing => return None,
             Needs::Reconnect => {
-                let reason = Reason::again(connection);
+                let reason = Reason::again(connection, cx);
                 button(
                     "connect-again",
                     index,
@@ -260,7 +260,7 @@ impl MinecraftSection {
                 )
                 .map(widgets::disabled_when(self.connecting.is_some()))
                 .on_click(cx.listener(move |_, _, window, cx| {
-                    dialogs::connect(reason, asks_every_time, window, cx)
+                    dialogs::connect(reason.clone(), asks_every_time, window, cx)
                 }))
             }
             Needs::Password => {
@@ -306,11 +306,13 @@ impl MinecraftSection {
             cx,
         )
         .debug_selector(move || selector);
+        let again = Reason::again(&connection, cx);
         let section = cx.weak_entity();
         button.dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-            let connect = |name, label, icon, reason| {
+            let connect = |name, label, icon, reason: Reason| {
                 let section = section.clone();
                 let press = move |window: &mut Window, cx: &mut App| {
+                    let reason = reason.clone();
                     let _ = section.update(cx, |_, cx| {
                         dialogs::connect(reason, asks_every_time, window, cx)
                     });
@@ -353,20 +355,20 @@ impl MinecraftSection {
                     "minecraft-menu-add-password",
                     "minecraftAddPassword",
                     MdIcon::Add,
-                    Reason::AddPassword(id),
+                    Reason::AddPassword(whose.clone()),
                 ))
             })
             .item(connect(
                 "minecraft-menu-connect-again",
                 "minecraftConnectAgain",
                 MdIcon::Refresh,
-                Reason::again(&connection),
+                again.clone(),
             ))
             .separator()
             .item(danger_entry(
                 "minecraft-menu-disconnect",
                 "minecraftDisconnect",
-                move |window, cx| dialogs::disconnect(Op::Disconnect(id), &gone, window, cx),
+                move |window, cx| dialogs::disconnect(&gone, window, cx),
             ))
         })
     }

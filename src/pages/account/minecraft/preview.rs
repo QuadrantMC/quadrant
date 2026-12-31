@@ -110,7 +110,7 @@ impl MinecraftSection {
 
     /// The dialog that connects, with the fields of a password.
     pub fn preview_connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let reason = Reason::again(&connection(1, Protection::Password));
+        let reason = Reason::again(&connection(1, Protection::Password), cx);
         dialogs::connect(reason, false, window, cx);
     }
 

@@ -398,7 +398,7 @@ impl SkinsPage {
     fn unlock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let whose = Whose {
             id: self.id,
-            name: Prefs::hide(&self.name, cx),
+            name: Some(Prefs::hide(&self.name, cx)),
         };
         let page = cx.weak_entity();
         let then = move |_: &mut Window, cx: &mut App| {

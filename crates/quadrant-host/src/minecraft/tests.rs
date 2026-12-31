@@ -62,7 +62,7 @@ async fn connect_with(
     again: Option<ConnectionId>,
     password: Option<Password>,
     answer: &str,
-) -> Result<Connection, ConnectError> {
+) -> Result<Connected, ConnectError> {
     let listener = Loopback::on(0, Name::Localhost).await.unwrap();
     let port = listener.port();
     let (opened, open) = tokio::sync::oneshot::channel();
@@ -101,7 +101,8 @@ async fn connect(
     minecraft: &Minecraft,
     password: Option<Password>,
 ) -> Result<Connection, ConnectError> {
-    connect_with(minecraft, None, password, "code=code").await
+    let connected = connect_with(minecraft, None, password, "code=code").await;
+    connected.map(|connected| connected.connection)
 }
 
 async fn reconnect(
@@ -109,7 +110,8 @@ async fn reconnect(
     id: ConnectionId,
     password: Option<Password>,
 ) -> Result<Connection, ConnectError> {
-    connect_with(minecraft, Some(id), password, "code=code").await
+    let connected = connect_with(minecraft, Some(id), password, "code=code").await;
+    connected.map(|connected| connected.connection)
 }
 
 fn code(error: &MinecraftError) -> Option<ErrorCode> {
@@ -212,11 +214,14 @@ async fn an_account_without_minecraft_never_costs_the_next_sign_in_its_connectio
 
 #[tokio::test]
 async fn an_account_xbox_wants_something_of_stays_connected() {
-    let setup = Setup::new();
     for lock in [None, Some(password("p"))] {
+        let setup = Setup::new();
+        let protection = match lock {
+            Some(_) => Protection::Password,
+            None => Protection::Server,
+        };
         setup.fake.cloud().xbox_error = Some(2_148_916_233);
-        let again = setup.fake.cloud().rows.first().map(|row| row.id);
-        let outcome = connect_with(setup.minecraft(), again, lock, "code=code").await;
+        let outcome = connect(setup.minecraft(), lock).await;
         assert!(
             matches!(
                 outcome,
@@ -226,8 +231,30 @@ async fn an_account_xbox_wants_something_of_stays_connected() {
         );
         setup.fake.cloud().xbox_error = None;
         setup.minecraft().session(setup.id()).await.unwrap();
+        assert_eq!(setup.fake.row().protection, protection);
     }
-    assert_eq!(setup.fake.row().protection, Protection::Password);
+}
+
+#[tokio::test]
+async fn a_known_account_isnt_replaced_by_one_that_nobody_could_look_at() {
+    let setup = Setup::new();
+    let minecraft = setup.minecraft();
+    let notch = connect(minecraft, None).await.unwrap();
+    // Another Microsoft account, or Xbox can't say whose.
+    setup.fake.cloud().player = Some(JEB);
+    setup.fake.cloud().xbox_error = Some(2_148_916_233);
+    let refused = reconnect(minecraft, notch.id, Some(password("p"))).await;
+    assert!(
+        matches!(
+            refused,
+            Err(ConnectError::Minecraft(MinecraftError::NoXboxAccount))
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(setup.fake.row().revision, notch.revision);
+    setup.fake.cloud().xbox_error = None;
+    let session = minecraft.session(notch.id).await.unwrap();
+    assert_eq!(session.profile.name, "Notch");
 }
 
 #[tokio::test]
@@ -694,29 +721,6 @@ async fn a_refusal_or_the_end_of_the_connection_ends_offline_play() {
 }
 
 #[tokio::test]
-async fn disconnecting_ends_it_on_every_computer() {
-    let setup = Setup::new();
-    let minecraft = setup.minecraft();
-    connect(minecraft, Some(password("p"))).await.unwrap();
-    let (_folders, other) = other_computer();
-    other
-        .minecraft()
-        .unlock(setup.id(), password("p"))
-        .await
-        .unwrap();
-
-    let id = setup.id();
-    other.minecraft().disconnect(id).await.unwrap();
-
-    assert!(minecraft.status().await.unwrap().accounts.is_empty());
-    for minecraft in [minecraft, other.minecraft()] {
-        let gone = minecraft.session(id).await;
-        assert!(matches!(gone, Err(MinecraftError::NotConnected)));
-    }
-    let again = minecraft.disconnect(id).await;
-    assert!(matches!(again, Err(MinecraftError::NotConnected)));
-}
-#[tokio::test]
 async fn a_refusal_ends_offline_play_wherever_it_is_found() {
     let setup = Setup::new();
     let minecraft = setup.minecraft();
@@ -760,3 +764,26 @@ async fn a_refusal_that_another_computer_got_ends_offline_play_too() {
     assert!(setup.minecraft().offline_players().is_empty());
 }
 
+#[tokio::test]
+async fn disconnecting_ends_it_on_every_computer() {
+    let setup = Setup::new();
+    let minecraft = setup.minecraft();
+    connect(minecraft, Some(password("p"))).await.unwrap();
+    let (_folders, other) = other_computer();
+    other
+        .minecraft()
+        .unlock(setup.id(), password("p"))
+        .await
+        .unwrap();
+
+    let id = setup.id();
+    other.minecraft().disconnect(id).await.unwrap();
+
+    assert!(minecraft.status().await.unwrap().accounts.is_empty());
+    for minecraft in [minecraft, other.minecraft()] {
+        let gone = minecraft.session(id).await;
+        assert!(matches!(gone, Err(MinecraftError::NotConnected)));
+    }
+    let again = minecraft.disconnect(id).await;
+    assert!(matches!(again, Err(MinecraftError::NotConnected)));
+}

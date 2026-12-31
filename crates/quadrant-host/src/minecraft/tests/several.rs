@@ -159,6 +159,28 @@ async fn with_a_password_only_the_same_account_is_connected_again() {
 }
 
 #[tokio::test]
+async fn without_a_password_another_account_takes_the_place_and_that_is_told() {
+    let setup = Setup::new();
+    let minecraft = setup.minecraft();
+    let id = connect(minecraft, None).await.unwrap().id;
+    let again = async || connect_with(minecraft, Some(id), None, "code=code").await;
+    assert_eq!(again().await.unwrap().instead_of, None, "the same one");
+
+    setup.fake.cloud().player = Some(JEB);
+    let connected = again().await.unwrap();
+    assert_eq!(connected.connection.name.as_deref(), Some("jeb_"));
+    assert_eq!(connected.instead_of.as_deref(), Some("Notch"));
+
+    setup.fake.cloud().player = None;
+    let lost = again().await;
+    assert!(
+        matches!(&lost, Err(ConnectError::Lost(name)) if name == "jeb_"),
+        "{lost:?}"
+    );
+    assert!(setup.fake.cloud().rows.is_empty());
+}
+
+#[tokio::test]
 async fn each_password_opens_its_own_account() {
     let setup = Setup::new();
     let minecraft = setup.minecraft();
@@ -283,21 +305,6 @@ async fn an_old_proof_is_renewed_where_there_is_a_network() {
 }
 
 #[tokio::test]
-async fn without_a_network_the_last_default_plays() {
-    let (setup, _, jeb) = Setup::with_two().await;
-    let folders = &setup.fixture.folders;
-    let last = |host: &QuadrantHost| host.minecraft().offline_players()[0].name.clone();
-    assert_eq!(last(&setup.fixture.host), "Notch");
-    setup.minecraft().make_default(jeb).await.unwrap();
-    setup.fake.cloud().api_down = true;
-    let host = folders.host();
-    assert_eq!(last(&host), "jeb_");
-    let expected = |name: &str| (name.to_string(), false);
-    let minecraft = host.minecraft();
-    assert_eq!(plays(minecraft, PlayAs::default()).await, expected("jeb_"));
-    assert_eq!(plays(minecraft, as_player(NOTCH)).await, expected("Notch"));
-}
-#[tokio::test]
 async fn a_refusal_without_a_name_isnt_a_missing_network() {
     let setup = Setup::new();
     connect(setup.minecraft(), None).await.unwrap();
@@ -313,3 +320,18 @@ async fn a_refusal_without_a_name_isnt_a_missing_network() {
     assert!(folders.host().minecraft().player(OFFLINE).await.is_ok());
 }
 
+#[tokio::test]
+async fn without_a_network_the_last_default_plays() {
+    let (setup, _, jeb) = Setup::with_two().await;
+    let folders = &setup.fixture.folders;
+    let last = |host: &QuadrantHost| host.minecraft().offline_players()[0].name.clone();
+    assert_eq!(last(&setup.fixture.host), "Notch");
+    setup.minecraft().make_default(jeb).await.unwrap();
+    setup.fake.cloud().api_down = true;
+    let host = folders.host();
+    assert_eq!(last(&host), "jeb_");
+    let expected = |name: &str| (name.to_string(), false);
+    let minecraft = host.minecraft();
+    assert_eq!(plays(minecraft, PlayAs::default()).await, expected("jeb_"));
+    assert_eq!(plays(minecraft, as_player(NOTCH)).await, expected("Notch"));
+}
