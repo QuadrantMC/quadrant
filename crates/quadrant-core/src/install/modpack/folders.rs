@@ -2,8 +2,14 @@
 //! finish.
 
 use std::{
+    collections::HashSet,
     ffi::{OsStr, OsString},
     path::{Path, PathBuf},
+};
+
+use crate::{
+    models::InstalledMod,
+    on_off::{entry_file, find_file, off_name},
 };
 
 /// A pack folder an install made, removed again unless the install finishes:
@@ -51,6 +57,7 @@ pub(super) struct FileSwap {
     taken_out: PathBuf,
     removed: Vec<OsString>,
     placed: Vec<OsString>,
+    renamed: Vec<(PathBuf, PathBuf)>,
     pub(super) finished: bool,
 }
 
@@ -63,6 +70,7 @@ impl FileSwap {
             taken_out,
             removed: Vec::new(),
             placed: Vec::new(),
+            renamed: Vec::new(),
             finished: false,
         })
     }
@@ -84,12 +92,25 @@ impl FileSwap {
         self.placed.push(name.to_os_string());
         Ok(())
     }
+
+    /// Gives a file of the pack a name nothing there has.
+    pub(super) fn rename(&mut self, from: &Path, name: &OsStr) -> std::io::Result<()> {
+        let to = self.pack.join(name);
+        std::fs::rename(from, &to)?;
+        self.renamed.push((from.to_path_buf(), to));
+        Ok(())
+    }
 }
 
 impl Drop for FileSwap {
     fn drop(&mut self) {
         if self.finished {
             return;
+        }
+        for (from, to) in &self.renamed {
+            if let Err(error) = std::fs::rename(to, from) {
+                log::warn!("Couldn't rename {} back: {error}", to.display());
+            }
         }
         for name in &self.placed {
             let _ = std::fs::remove_file(self.pack.join(name));
@@ -100,6 +121,53 @@ impl Drop for FileSwap {
             }
         }
     }
+}
+
+/// Puts the files of `mods`, called `names`, where they belong: those in
+/// `staging` into the pack's `folder`, and the ones already there under the
+/// name for on or off. The files of `old_mods` that none of them names go. In
+/// the pack's own copy (`keeps_off`), what is off stays off.
+pub(super) fn move_files_in(
+    files: &mut FileSwap,
+    staging: &Path,
+    folder: &Path,
+    old_mods: &[InstalledMod],
+    mods: &[InstalledMod],
+    names: &[String],
+    keeps_off: bool,
+) -> std::io::Result<()> {
+    // Looked up before anything moves. Entries from an older URL policy still
+    // name their jar.
+    let old: Vec<_> = old_mods
+        .iter()
+        .filter_map(|old| Some((old, entry_file(folder, old)?)))
+        .collect();
+    let mut targets = HashSet::new();
+    for (mod_, name) in mods.iter().zip(names) {
+        let is_off = keeps_off
+            && old
+                .iter()
+                .any(|(old, file)| !file.is_on && old.is_same_mod(mod_))
+            && !folder.join(name).exists();
+        let target = if is_off { off_name(name) } else { name.clone() };
+        let downloaded = staging.join(name);
+        if downloaded.exists() {
+            files.place(&downloaded, target.as_ref())?;
+        } else if let Some(file) = find_file(folder, name)
+            && file.is_on == is_off
+        {
+            files.rename(&file.path, target.as_ref())?;
+        }
+        targets.insert(target.to_lowercase());
+    }
+    for (_, file) in &old {
+        if let Some(name) = file.path.file_name()
+            && !targets.contains(&name.to_string_lossy().to_lowercase())
+        {
+            files.remove(name)?;
+        }
+    }
+    Ok(())
 }
 
 /// The `.quadrant-install-*` folder a pack install downloads into. It is

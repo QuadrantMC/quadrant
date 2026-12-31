@@ -2,10 +2,9 @@
 
 use crate::{
     Result,
-    download::{download_file_name, get_file, safe_download_file_name},
+    download::{get_file, safe_download_file_name},
     error::ErrorCode,
     events::{HostEvent, ModProgress, ModStage, Progress},
-    fs::{Hasher, copy_hashing, write_atomically},
     game_dir::{ContentKind, GameDir},
     models::{InstalledMod, ModLoader, ModSource, ModType, UniversalModFile},
     modpacks::enrich::enrich_installed_mod,
@@ -13,14 +12,16 @@ use crate::{
     ports::{EventSink, SettingsStore},
     providers::{Project, Provider},
     settings::{self, Setting},
-    twins::enabled_providers,
 };
-use std::path::Path;
+use std::path::PathBuf;
 
+mod choose;
 pub mod modpack;
-mod newest;
+mod place;
+pub mod plan;
 
-use newest::Wanted;
+use choose::{Chosen, choose};
+use place::{put_in_game_dir, put_in_pack};
 
 /// A project on the provider that has it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,7 +35,7 @@ pub struct ProjectRef {
 #[derive(Debug, Clone, PartialEq)]
 pub enum FileChoice {
     /// The newest for this version and, unless it is a resource or shader
-    /// pack, this loader.
+    /// pack, this loader, by [`pick`](crate::providers::pick).
     Newest {
         minecraft: String,
         loader: ModLoader,
@@ -76,6 +77,8 @@ impl InstallTarget {
 /// [`HostEvent::ModProgress`] tells how far it is, under the id of `project`
 /// even if the file comes from the other provider. A file the user asked for
 /// counts as usage once it is installed, and an update doesn't.
+///
+/// Nothing it needs comes with it. [`plan`] is for that.
 pub async fn install(
     project: &ProjectRef,
     file: FileChoice,
@@ -84,154 +87,104 @@ pub async fn install(
     events: &impl EventSink,
 ) -> Result<()> {
     log::info!("Installing {project:?} into {target:?}");
-    match &target {
+    let (mod_type, pack) = match &target {
         InstallTarget::Pack(pack) => {
             pack.manifest_or_empty()?;
+            (ModType::Mod, Some(pack))
         }
         InstallTarget::GameDirs { dirs, .. } if dirs.is_empty() => {
             return Err(ErrorCode::InvalidRequest.into());
         }
-        InstallTarget::GameDirs { .. } => {}
-    }
-
-    let is_update = matches!(file, FileChoice::Resolved(_));
-    let (ProjectRef { provider, id }, file) = match file {
-        FileChoice::Newest {
-            minecraft,
-            loader,
-            record,
-        } => {
-            let wanted = Wanted {
-                minecraft,
-                loader,
-                mod_type: match target {
-                    InstallTarget::Pack(_) => ModType::Mod,
-                    InstallTarget::GameDirs { kind, .. } => kind.mod_type(),
-                },
-            };
-            match record {
-                Some(record) => {
-                    let enabled = enabled_providers(&settings.entries()?);
-                    wanted.of_either(project, &record, &enabled).await?
-                }
-                None => (project.clone(), wanted.of(project).await?),
-            }
-        }
-        FileChoice::Exact(file_id) => {
-            let file = project.provider.file(&project.id, &file_id).await?;
-            (project.clone(), file)
-        }
-        FileChoice::Resolved(file) => (project.clone(), file),
+        InstallTarget::GameDirs { kind, .. } => (kind.mod_type(), None),
     };
-    if file.is_barred() {
-        return Err(ErrorCode::ThirdPartyDownloadDisabled.into());
+    let chosen = choose(project, file, mod_type, pack, settings).await?;
+    let progress = ProgressOf {
+        mod_id: project.id.clone(),
+        modpack: target.modpack().map(str::to_string),
+        events,
+    };
+    let download = Download::start(&chosen, &progress).await?;
+    match target {
+        InstallTarget::Pack(pack) => download.put_in_pack(pack, &progress).await?,
+        InstallTarget::GameDirs { kind, dirs } => {
+            progress.report(ModStage::Install, Progress::new(0.5));
+            let put = move || {
+                dirs.iter().try_for_each(|dir| {
+                    put_in_game_dir(dir, kind, &download.file, &download.file_name)
+                })
+            };
+            tokio::task::spawn_blocking(put).await??;
+            progress.report(ModStage::Install, Progress::DONE);
+        }
     }
-    log::info!("Its file is {} of {id} at {provider:?}", file.file_name);
-    let source = ModSource::from(provider);
-    let file_name = safe_download_file_name(&file.download_url, &source)?;
-    let entry = InstalledMod::minimal(id.clone(), source, file.download_url.clone());
 
-    let modpack = target.modpack().map(str::to_string);
-    let report = |stage, progress| {
-        events.publish(HostEvent::ModProgress(ModProgress {
-            mod_id: project.id.clone(),
-            modpack: modpack.clone(),
+    if !chosen.is_update {
+        count_installed(settings, &[chosen.project.provider]);
+    }
+    Ok(())
+}
+
+/// Says how far the install of one mod is.
+struct ProgressOf<'a, E: EventSink> {
+    mod_id: String,
+    modpack: Option<String>,
+    events: &'a E,
+}
+
+impl<E: EventSink> ProgressOf<'_, E> {
+    fn report(&self, stage: ModStage, progress: Progress) {
+        self.events.publish(HostEvent::ModProgress(ModProgress {
+            mod_id: self.mod_id.clone(),
+            modpack: self.modpack.clone(),
             stage,
             progress,
-        }))
-    };
-    let download = get_file(file, |progress| report(ModStage::Download, progress)).await?;
-    report(ModStage::Install, Progress::new(0.5));
-    match target {
-        InstallTarget::Pack(pack) => {
-            let entry = enrich_installed_mod(entry.clone())
-                .await
-                .unwrap_or_else(|error| {
-                    log::warn!("Failed to look up the details of {id}: {error}");
-                    entry
-                });
-            let put = move || put_in_pack(&pack, &download, &file_name, entry);
-            tokio::task::spawn_blocking(put).await??;
-        }
-        InstallTarget::GameDirs { kind, dirs } => {
-            let put = move || {
-                dirs.iter()
-                    .try_for_each(|dir| put_in_game_dir(dir, kind, &download, &file_name))
-            };
-            tokio::task::spawn_blocking(put).await??;
-        }
+        }));
     }
-    report(ModStage::Install, Progress::DONE);
-
-    if !is_update {
-        count_installed(settings, &[provider]);
-    }
-    Ok(())
 }
 
-/// Puts a mod's file into a pack instead of the files the mod had there, and
-/// records it with the SHA-512 of the bytes written. Another entry that names
-/// the same file goes too: its file is gone, and a pack that lists one twice
-/// can't be installed.
-fn put_in_pack(
-    pack: &PackDir,
-    file: &Path,
-    file_name: &str,
-    mut installed: InstalledMod,
-) -> Result<()> {
-    pack.edit_or_create(|manifest| {
-        let target = pack.path().join(file_name);
-        installed.sha512 = Some(copy_into_place(file, &target)?);
-        // Compare resolved paths: on a case-insensitive filesystem `Sodium.jar`
-        // and `sodium.jar` are the jar that was just written.
-        let target = std::fs::canonicalize(target)?;
-        let is_target = |existing: &InstalledMod| {
-            download_file_name(&existing.download_url)
-                .and_then(|name| std::fs::canonicalize(pack.path().join(name)).ok())
-                .is_some_and(|file| file == target)
-        };
-        let (replaced, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut manifest.mods)
-            .into_iter()
-            .partition(|existing| existing.is_same_mod(&installed) || is_target(existing));
-        // Old jars go before the manifest is committed: if one is locked (the
-        // game is running), its entry survives and a retry still finds the jar.
-        for old_name in replaced
-            .iter()
-            .filter_map(|existing| download_file_name(&existing.download_url))
-        {
-            if let Ok(old_file) = std::fs::canonicalize(pack.path().join(old_name))
-                && old_file != target
-                && old_file.is_file()
-            {
-                std::fs::remove_file(old_file)?;
-            }
+/// A file that was downloaded and isn't in place yet.
+struct Download {
+    file: PathBuf,
+    file_name: String,
+    entry: InstalledMod,
+}
+
+impl Download {
+    async fn start(chosen: &Chosen, progress: &ProgressOf<'_, impl EventSink>) -> Result<Self> {
+        let (ProjectRef { provider, id }, file) = (&chosen.project, &chosen.file);
+        if file.is_barred() {
+            return Err(ErrorCode::ThirdPartyDownloadDisabled.into());
         }
-        manifest.mods = kept;
-        manifest.mods.push(installed);
+        log::info!("The file is {} of {id} at {provider:?}", file.file_name);
+        let source = ModSource::from(*provider);
+        let file_name = safe_download_file_name(&file.download_url, &source)?;
+        let entry = InstalledMod::minimal(id.clone(), source, file.download_url.clone());
+        let report = |done| progress.report(ModStage::Download, done);
+        Ok(Self {
+            file: get_file(file.clone(), report).await?,
+            file_name,
+            entry,
+        })
+    }
+
+    async fn put_in_pack(
+        self,
+        pack: PackDir,
+        progress: &ProgressOf<'_, impl EventSink>,
+    ) -> Result<()> {
+        progress.report(ModStage::Install, Progress::new(0.5));
+        let id = self.entry.id.clone();
+        let entry = enrich_installed_mod(self.entry.clone())
+            .await
+            .unwrap_or_else(|error| {
+                log::warn!("Failed to look up the details of {id}: {error}");
+                self.entry
+            });
+        let put = move || put_in_pack(&pack, &self.file, &self.file_name, entry);
+        tokio::task::spawn_blocking(put).await??;
+        progress.report(ModStage::Install, Progress::DONE);
         Ok(())
-    })
-}
-
-fn put_in_game_dir(dir: &GameDir, kind: ContentKind, file: &Path, file_name: &str) -> Result<()> {
-    let folder = dir.content_folder(kind);
-    std::fs::create_dir_all(&folder)?;
-    copy_into_place(file, &folder.join(file_name))?;
-    Ok(())
-}
-
-/// Copies `file` over `target` in one step and returns its SHA-512.
-fn copy_into_place(file: &Path, target: &Path) -> Result<String> {
-    // Writing through a link would replace whatever file it points at.
-    if target.is_symlink() {
-        return Err(anyhow::Error::from(ErrorCode::FileAccess));
     }
-    let mut source_file = std::fs::File::open(file)?;
-    let mut sha512 = String::new();
-    write_atomically(target, |target| {
-        sha512 = copy_hashing::<Hasher>(&mut source_file, target)?.sha512;
-        Ok(())
-    })?;
-    Ok(sha512)
 }
 
 /// Adds installed files, named by where each came from, to the usage report.
@@ -263,12 +216,14 @@ mod tests {
     use super::*;
     use crate::{
         cache::file_hash,
+        download::download_file_name,
         fs::sha512_hex,
         models::InstalledModpack,
+        modpacks::items::{PackItem, RulesChange, set_rules},
         test_support::{CollectingEvents, MemorySettings, ProviderServer, set_cache_dir},
     };
     use serde_json::{Value, json};
-    use std::path::PathBuf;
+    use std::path::Path;
 
     #[test]
     fn a_mods_file_goes_into_the_pack_and_its_entry_into_the_manifest() {
@@ -357,6 +312,44 @@ mod tests {
         let path = crate::models::modpack_path(mc_folder, modpack).join(file_name);
         std::fs::write(&path, "old bytes").unwrap();
         path
+    }
+
+    #[test]
+    fn a_new_file_of_a_mod_that_is_off_stays_off_and_keeps_its_rules() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = mod_entry("sodium", ModSource::Modrinth, "sodium", "sodium-old.jar");
+        seed_modpack(dir.path(), "alpha", vec![old.clone()]);
+        let pack = PackDir::open(dir.path(), "alpha").unwrap();
+        let lock = RulesChange {
+            locked: Some(true),
+            ..RulesChange::default()
+        };
+        set_rules(&pack, &[PackItem::of(&old)], lock).unwrap();
+        installed_jar(dir.path(), "alpha", "sodium-old.jar.disabled");
+
+        // The same mod from the other provider, under its own id.
+        let new = mod_entry("394468", ModSource::CurseForge, "sodium", "sodium-new.jar");
+        let updated = install_into_alpha(dir.path(), new);
+
+        let mut names: Vec<_> = std::fs::read_dir(pack.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.contains("sodium"))
+            .collect();
+        names.sort();
+        assert_eq!(names, ["sodium-new.jar.disabled"]);
+        assert_eq!(updated.mods.len(), 1);
+        assert!(pack.rules_of(&updated.mods[0]).locked);
+
+        // The same file again, and then one that was never there.
+        install_into_alpha(dir.path(), updated.mods[0].clone());
+        install_into_alpha(
+            dir.path(),
+            mod_entry("iris", ModSource::Modrinth, "iris", "iris.jar"),
+        );
+        assert!(pack.path().join("sodium-new.jar.disabled").is_file());
+        assert!(!pack.path().join("sodium-new.jar").exists());
+        assert!(pack.path().join("iris.jar").is_file());
     }
 
     fn mod_entry(id: &str, source: ModSource, slug: &str, file_name: &str) -> InstalledMod {
@@ -627,6 +620,7 @@ mod tests {
     /// A Modrinth version of Sodium whose file is `name`, with these bytes.
     fn sodium_version(server: &httpmock::MockServer, name: &str, bytes: &[u8]) -> Value {
         json!({
+            "id": name,
             "project_id": "AANobbMI",
             "date_published": "2026-01-01T00:00:00Z",
             "files": [{
