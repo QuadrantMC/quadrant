@@ -26,6 +26,7 @@ use gpui_component::{
     v_flex,
 };
 use quadrant_core::{
+    content::ContentLocation,
     install::FileChoice,
     models::{LocalModpack, ModLoader, ModType},
     providers::{FileQuery, Project},
@@ -47,7 +48,7 @@ use crate::{
     motion::{CardId, Entrance},
     ops::{Ended, InFlight},
     pages::{
-        install_location::{LocationPicker, is_pack},
+        install_location::{Place, is_pack},
         mod_grid,
     },
     prefs::Prefs,
@@ -66,7 +67,8 @@ pub struct OpenInstall {
     pub keeps_source: bool,
     /// The modpack to install into, unless another one is picked there.
     pub target: Option<String>,
-    /// The content location the opener picked for a pack.
+    /// The content location the opener picked for a pack, instead of the
+    /// target.
     pub location: Option<String>,
     /// The Minecraft version and loader the opener looked for. A modpack's page
     /// picks a version that is made for them.
@@ -92,6 +94,7 @@ pub enum InstallViewEvent {
 
 type PickVersion = SelectState<SearchableVec<Choice<String>>>;
 type PickLoader = SelectState<SearchableVec<Choice<ModLoader>>>;
+type PickPlace = SelectState<SearchableVec<Choice<Place>>>;
 
 pub struct ModInstallView {
     /// The mod at the provider it is installed from.
@@ -120,7 +123,12 @@ pub struct ModInstallView {
     modpack: Entity<PickVersion>,
     /// The location the opener picked, while it is still listed.
     opener_location: Option<String>,
-    install_to: Entity<LocationPicker>,
+    /// Where a resource pack or shader can go besides the modpacks.
+    locations: Vec<ContentLocation>,
+    /// Where a resource pack or shader goes.
+    install_to: Entity<PickPlace>,
+    /// What the user chose there, which stays while it is offered.
+    picked_place: Option<Place>,
     installs: Entity<Installs>,
     /// How far the last install into the picked modpack came, which stays up
     /// after it.
@@ -144,7 +152,8 @@ impl ModInstallView {
         let loader: Entity<PickLoader> =
             cx.new(|cx| SelectState::new(SearchableVec::new(Vec::new()), None, window, cx));
         let modpack: Entity<PickVersion> = cx.new(|cx| SelectState::new(empty(), None, window, cx));
-        let install_to = cx.new(|cx| LocationPicker::new(window, cx));
+        let install_to: Entity<PickPlace> =
+            cx.new(|cx| SelectState::new(SearchableVec::new(Vec::new()), None, window, cx));
         let packs = LocalPacks::global(cx);
         let versions = MinecraftVersions::refresh(cx);
         let installs = Installs::global(cx);
@@ -179,6 +188,7 @@ impl ModInstallView {
                 cx.notify();
             }),
             cx.subscribe_in(&modpack, window, Self::modpack_picked),
+            cx.subscribe_in(&install_to, window, Self::place_picked),
             cx.observe_in(&packs, window, |this, _, window, cx| {
                 this.offer(window, cx);
                 this.drop_installed_extras(cx);
@@ -214,7 +224,9 @@ impl ModInstallView {
             loader,
             modpack,
             opener_location: what.location,
+            locations: Vec::new(),
             install_to,
+            picked_place: None,
             installs,
             progress: Progress::default(),
             scroll: ScrollHandle::new(),
@@ -293,8 +305,14 @@ impl ModInstallView {
         self.download(cx).is_some()
     }
 
-    /// The name of the picked modpack.
+    /// The name of the modpack it goes into.
     fn picked<'a>(&self, cx: &'a App) -> Option<&'a str> {
+        if is_pack(self.item.mod_type) {
+            return match self.install_to.read(cx).selected_value()? {
+                Place::Modpack(name) => Some(name),
+                Place::Location(_) => None,
+            };
+        }
         self.modpack.read(cx).selected_value().map(String::as_str)
     }
 
@@ -337,14 +355,11 @@ impl ModInstallView {
             source: self.item.source.clone(),
             mod_type: self.item.mod_type,
             file,
-            // A pack's is the opener's target, which it follows when no
-            // location is picked.
             modpack,
-            content_location: self
-                .install_to
-                .read(cx)
-                .selected(cx)
-                .filter(|_| is_pack(self.item.mod_type)),
+            content_location: match self.install_to.read(cx).selected_value() {
+                Some(Place::Location(id)) => Some(id.clone()),
+                Some(Place::Modpack(_)) | None => None,
+            },
             extras: self.extra_wishes(cx),
             one_of_many: false,
         })

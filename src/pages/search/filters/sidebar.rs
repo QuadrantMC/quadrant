@@ -214,11 +214,13 @@ impl FiltersPanel {
             return None;
         }
         let no_modpacks = self.packs.read(cx).listed().next().is_none();
-        let target_hint = if filters.target.is_some() {
-            t("installIntoHint")
-        } else {
-            t("noTargetModpackHint")
-        };
+        let is_mods = filters.content == ContentType::Mods;
+        let target_hint = t(match (filters.target.is_some(), is_mods) {
+            (true, true) => "installIntoHint",
+            (true, false) => "installPacksIntoHint",
+            (false, true) => "noTargetModpackHint",
+            (false, false) => "noTargetPacksHint",
+        });
         let p = theme::palette();
         let (fill, label) = if filters.target.is_some() {
             (p.primary, p.on_primary)

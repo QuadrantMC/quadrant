@@ -11,7 +11,7 @@ use gpui::{
 use gpui_component::{WindowExt as _, h_flex, scroll::ScrollableElement as _, v_flex};
 use quadrant_core::{
     install::FileChoice,
-    models::{InstalledMod, LocalModpack, ModType},
+    models::{InstalledMod, LocalModpack},
     modpacks::items::PackItem,
     providers::{FileQuery, ProjectFile},
 };
@@ -28,7 +28,10 @@ use crate::{
     installs::{InstallRequest, ModOp},
     loadable::Loadable,
     ops::InFlight,
-    pages::mod_install::files::{file_row, misfit_note},
+    pages::{
+        content_words::kind_of,
+        mod_install::files::{file_row, misfit_note},
+    },
     snackbar::{self, SnackbarKind},
     theme::Tone,
     widgets,
@@ -105,7 +108,7 @@ impl Versions {
         Some(ModOp::Install(InstallRequest {
             id: self.entry.id.clone(),
             source: self.entry.source.clone(),
-            mod_type: ModType::Mod,
+            mod_type: self.entry.content_type(),
             file: FileChoice::Exact(self.picked.as_ref()?.id.clone()),
             modpack: Some(self.pack.name.clone()),
             content_location: None,
@@ -122,7 +125,9 @@ impl Versions {
             },
             false => FileQuery {
                 minecraft: Some(self.pack.version.clone()),
-                loader: Some(self.pack.mod_loader),
+                loader: kind_of(&self.entry)
+                    .is_none()
+                    .then_some(self.pack.mod_loader),
                 offset,
             },
         };

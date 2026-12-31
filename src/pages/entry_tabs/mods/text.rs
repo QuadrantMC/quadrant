@@ -48,8 +48,11 @@ pub fn reason(reason: &str) -> SharedString {
 /// the versions: "0.6.13" and "0.7.2". The names themselves where that says
 /// nothing.
 pub fn versions(old: &str, new: &str) -> (String, String) {
-    let split = |name: &str| -> Vec<String> {
-        let name = name.strip_suffix(".jar").unwrap_or(name);
+    let split = |whole: &str| -> Vec<String> {
+        let name = [".jar", ".zip"]
+            .into_iter()
+            .find_map(|it| whole.strip_suffix(it));
+        let name = name.unwrap_or(whole);
         let mut parts = vec![String::new()];
         for char in name.chars() {
             if matches!(char, '-' | '_' | '+' | ' ') {
@@ -134,6 +137,10 @@ mod tests {
         assert_eq!(
             of("iris-1.8.8.jar", "iris-1.9.0-beta.2.jar"),
             pair("1.8.8", "1.9.0-beta.2")
+        );
+        assert_eq!(
+            of("Faithful 32x - 1.21.zip", "Faithful 32x - 1.21.4.zip"),
+            pair("1.21", "1.21.4")
         );
         // Renamed, or the same name again.
         assert_eq!(of("old.jar", "new.jar"), pair("old.jar", "new.jar"));

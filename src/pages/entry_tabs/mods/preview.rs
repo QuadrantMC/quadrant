@@ -1,7 +1,10 @@
 //! Brings the tab into the states its pictures show.
 
 use gpui::{Context, SharedString, Window};
-use quadrant_core::{models::ModSource, modpacks::items::PackItem};
+use quadrant_core::{
+    models::{ModSource, ModType},
+    modpacks::items::PackItem,
+};
 
 use super::{
     ModsTab, changelog,
@@ -89,6 +92,7 @@ impl ModsTab {
             file_name: file.to_string(),
             name: SharedString::default(),
             source,
+            mod_type: ModType::Mod,
             id: String::new(),
             download_url: String::new(),
         };
@@ -117,6 +121,7 @@ impl ModsTab {
             }
             op = Some(PackOp {
                 modpack: self.name.clone(),
+                only_mods: self.only_mods(&items),
                 items,
                 change: Change::Update(wishes),
             });

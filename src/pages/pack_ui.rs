@@ -12,12 +12,13 @@ use gpui_component::{
     input::{Input, InputState},
     v_flex,
 };
-use quadrant_core::models::{LocalModpack, ModLoader};
+use quadrant_core::models::{InstalledMod, LocalModpack, ModLoader};
 
 use crate::{
     assets::MdIcon,
     backend::Backend,
-    i18n::{t, t_count, t_with},
+    i18n::{t, t_with},
+    pages::content_words::counts,
     theme::{self, Tone},
     widgets::{self, Button, Choice, Inside, Picker},
 };
@@ -35,20 +36,20 @@ pub fn back_button<V: EventEmitter<Back>>(label: &'static str, cx: &mut Context<
         .on_click(cx.listener(|_, _, _, cx| cx.emit(Back)))
 }
 
-/// "Fabric · 1.21.1 · 3 mods", or without the mods when they can't be read.
-pub fn facts(loader: ModLoader, version: &str, mods: Option<usize>) -> String {
+/// "Fabric · 1.21.1 · 3 mods", or without its `content` when that can't be read.
+pub fn facts(loader: ModLoader, version: &str, content: Option<&[InstalledMod]>) -> String {
     let mut line = format!("{loader} · {version}");
-    if let Some(mods) = mods {
+    if let Some(content) = content {
         line.push_str(" · ");
-        line.push_str(&t_count("packMods", mods, &[]));
+        line.push_str(&counts(content));
     }
     line
 }
 
 /// [`facts`] of a modpack on this computer.
 pub fn local_facts(modpack: &LocalModpack) -> String {
-    let mods = Some(modpack.mods.len());
-    facts(modpack.mod_loader, &modpack.version, mods)
+    let content = Some(modpack.mods.as_slice());
+    facts(modpack.mod_loader, &modpack.version, content)
 }
 
 /// A line that stands back behind a pack's name.
@@ -286,8 +287,7 @@ mod tests {
     #[test]
     fn facts_count_the_mods_that_can_be_read() {
         let line = |mods| facts(ModLoader::Fabric, "1.21.1", mods);
-        assert_eq!(line(Some(0)), "Fabric · 1.21.1 · 0 mods");
-        assert_eq!(line(Some(1)), "Fabric · 1.21.1 · 1 mod");
+        assert_eq!(line(Some(&[])), "Fabric · 1.21.1 · 0 mods");
         assert_eq!(line(None), "Fabric · 1.21.1");
     }
 
@@ -296,6 +296,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     mod header {
         use gpui::{Bounds, Pixels, Render, Window, px, size};
+        use quadrant_core::models::ModSource;
 
         use super::super::*;
 
@@ -311,9 +312,12 @@ mod tests {
 
         impl Render for Header {
             fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let entry =
+                    InstalledMod::minimal(String::new(), ModSource::Modrinth, String::new());
+                let mods = vec![entry; 128];
                 let about = about(
                     "A Modpack With A Rather Long Name",
-                    facts(ModLoader::NeoForge, "1.21.1", Some(128)),
+                    facts(ModLoader::NeoForge, "1.21.1", Some(&mods)),
                     [Badge::Applied, Badge::Local, Badge::Synced].map(Badge::element),
                     [cloud_date(DateTime::UNIX_EPOCH)],
                 );

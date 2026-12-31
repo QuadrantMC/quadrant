@@ -33,6 +33,8 @@ pub struct PackOp {
     pub modpack: String,
     pub items: Vec<PackItem>,
     pub change: Change,
+    /// Whether no resource pack or shader is among them.
+    pub only_mods: bool,
 }
 
 impl PackOp {
@@ -66,6 +68,7 @@ impl Op for PackOp {
             modpack,
             items,
             change,
+            ..
         } = self;
         match change {
             Change::Switch(on) => {
@@ -83,22 +86,23 @@ impl Op for PackOp {
     fn ended(&self, result: &Result<Option<InstallPlan>, SharedString>, cx: &mut App) {
         LocalPacks::changed(cx);
         let count = self.items.len();
+        let of = |mods, files| t_count(if self.only_mods { mods } else { files }, count, &[]);
         let said = match (result, &self.change) {
             (Err(error), _) => Some((SnackbarKind::Error, error.clone())),
-            (Ok(Some(plan)), _) => Some(updated(plan)),
+            (Ok(Some(plan)), _) => Some(updated(plan, self.only_mods)),
             // The row shows it.
             (Ok(None), Change::Switch(_)) if count == 1 => None,
             (Ok(None), Change::Switch(true)) => {
-                Some((SnackbarKind::Success, t_count("modsTurnedOn", count, &[])))
+                Some((SnackbarKind::Success, of("modsTurnedOn", "filesTurnedOn")))
             }
             (Ok(None), Change::Switch(false)) => {
-                Some((SnackbarKind::Success, t_count("modsTurnedOff", count, &[])))
+                Some((SnackbarKind::Success, of("modsTurnedOff", "filesTurnedOff")))
             }
             (Ok(None), Change::Delete) => Some((
                 SnackbarKind::Success,
                 match count {
-                    1 => t("modDeleted"),
-                    _ => t_count("modsDeleted", count, &[]),
+                    1 if self.only_mods => t("modDeleted"),
+                    _ => of("modsDeleted", "filesDeleted"),
                 },
             )),
             (Ok(None), Change::Rules(_) | Change::Update(_)) => None,
@@ -110,12 +114,17 @@ impl Op for PackOp {
 }
 
 /// How the updates of `plan` went.
-fn updated(plan: &InstallPlan) -> (SnackbarKind, SharedString) {
+fn updated(plan: &InstallPlan, only_mods: bool) -> (SnackbarKind, SharedString) {
     let failed = (!plan.failed.is_empty()).then(|| {
         let names = text::names(plan.failed.iter().map(|it| it.name.as_str()));
         let reason = text::reason(&plan.failed[0].reason);
         let values = [("names", names.as_str()), ("error", &reason)];
-        t_count("modsNotUpdated", plan.failed.len(), &values)
+        let key = if only_mods {
+            "modsNotUpdated"
+        } else {
+            "filesNotUpdated"
+        };
+        t_count(key, plan.failed.len(), &values)
     });
     if plan.files.is_empty() {
         return (
@@ -123,8 +132,13 @@ fn updated(plan: &InstallPlan) -> (SnackbarKind, SharedString) {
             failed.unwrap_or_else(|| t("noVersion")),
         );
     }
+    let key = if only_mods {
+        "modsUpdated"
+    } else {
+        "filesUpdated"
+    };
     let count = plan.files.len() - plan.came_along().count();
-    let (kind, done) = installs::installed(plan, t_count("modsUpdated", count, &[]));
+    let (kind, done) = installs::installed(plan, t_count(key, count, &[]));
     match failed {
         Some(failed) => {
             let done = format!("{}. {failed}", done.trim_end_matches('.'));

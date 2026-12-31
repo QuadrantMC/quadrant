@@ -14,6 +14,7 @@ use gpui::{
 };
 use gpui_component::{Icon, h_flex, popover::Popover};
 use quadrant_core::{
+    content::prism_location_id,
     models::LocalModpack,
     prism::{PrismInstance, PrismSyncPlan},
 };
@@ -26,6 +27,7 @@ use crate::{
     i18n::{t, t_with},
     loadable::Loadable,
     ops::{self, Ended, InFlight, Op as _},
+    pages::content_words,
     snackbar::{self, SnackbarKind},
     theme::{self, Colors},
     widgets::{self, Button, Glow},
@@ -90,6 +92,9 @@ impl ops::Op for Op {
     }
 
     fn ended(&self, result: &Result<(), SharedString>, cx: &mut App) {
+        if let (Op::Apply { modpack, instance }, Ok(())) = (self, result) {
+            content_words::tell_kept_out(modpack, prism_location_id(instance), cx);
+        }
         let (kind, text) = match (result, self) {
             (Ok(()), Op::Apply { .. }) => (SnackbarKind::Success, t("prismApplySuccess")),
             (Ok(()), Op::Detach { .. }) => (SnackbarKind::Success, t("prismDetachSuccess")),

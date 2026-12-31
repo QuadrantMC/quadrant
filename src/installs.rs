@@ -14,7 +14,7 @@ use quadrant_core::{
         FileChoice, ProjectRef,
         plan::{InstallPlan, Wish},
     },
-    models::{InstalledMod, LocalModpack, ModSource, ModType},
+    models::{ContentKind, InstalledMod, LocalModpack, ModSource, ModType},
     providers::Project,
 };
 use quadrant_host::QuadrantHost;
@@ -35,8 +35,8 @@ pub struct InstallRequest {
     pub source: ModSource,
     pub mod_type: ModType,
     pub file: FileChoice,
-    /// The modpack it goes into. A resource pack or shader goes to the Minecraft
-    /// folder without one.
+    /// The modpack it goes into. A resource pack or shader without one goes
+    /// to the Minecraft folder.
     pub modpack: Option<String>,
     /// A content location a pack goes to instead, from the "Install to"
     /// picker. Never set for a mod.
@@ -95,7 +95,7 @@ impl InstallRequest {
     }
 }
 
-/// A change to one mod.
+/// A change to one mod, resource pack or shader.
 #[derive(Clone, Debug)]
 pub enum ModOp {
     Install(InstallRequest),
@@ -104,6 +104,7 @@ pub enum ModOp {
         modpack: String,
         id: String,
         source: ModSource,
+        mod_type: ModType,
         download_url: String,
     },
 }
@@ -135,6 +136,21 @@ impl ModOp {
     /// one.
     pub fn downloads(&self, id: &str, modpack: Option<&str>) -> bool {
         matches!(self, Self::Install(_)) && self.changes(id, modpack)
+    }
+
+    /// The key of what to say once it is done.
+    fn done(&self) -> &'static str {
+        match self {
+            Self::Install(request) => match ContentKind::of(request.mod_type) {
+                None => "downloadSuccess",
+                Some(ContentKind::ResourcePack) => "resourcePackInstalled",
+                Some(ContentKind::ShaderPack) => "shaderInstalled",
+            },
+            Self::Register { mod_type, .. } => match ContentKind::of(*mod_type) {
+                None => "modIdentified",
+                Some(_) => "fileIdentified",
+            },
+        }
     }
 
     fn place(&self) -> Place {
@@ -185,10 +201,14 @@ impl Op for ModOp {
                 modpack,
                 id,
                 source,
+                mod_type,
                 download_url,
             } => {
-                host.register_mod(InstalledMod::minimal(id, source, download_url), modpack)
-                    .await?;
+                let entry = InstalledMod {
+                    mod_type: mod_type.into(),
+                    ..InstalledMod::minimal(id, source, download_url)
+                };
+                host.register_mod(entry, modpack).await?;
             }
         }
         Ok(None)
@@ -201,13 +221,10 @@ impl Op for ModOp {
         }
         let (kind, text) = match result {
             Ok(brought) => {
-                let done = match self {
-                    Self::Install(_) => "downloadSuccess",
-                    Self::Register { .. } => "modIdentified",
-                };
+                let done = t(self.done());
                 match brought {
-                    Some(plan) => installed(plan, t(done)),
-                    None => (SnackbarKind::Success, t(done)),
+                    Some(plan) => installed(plan, done),
+                    None => (SnackbarKind::Success, done),
                 }
             }
             Err(error) => (SnackbarKind::Error, error.clone()),
@@ -445,6 +462,7 @@ mod tests {
             modpack: modpack.into(),
             id: id.into(),
             source: ModSource::Online,
+            mod_type: ModType::Mod,
             download_url: String::new(),
         };
         let running = install("sodium", "Alpha");

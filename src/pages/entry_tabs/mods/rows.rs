@@ -1,6 +1,10 @@
-//! The list of mods: which rows there are and how one is drawn.
+//! The list of mods, resource packs and shaders: which rows there are and how
+//! one is drawn.
 
-use std::{cmp::Reverse, path::PathBuf};
+use std::{
+    cmp::Reverse,
+    path::{Path, PathBuf},
+};
 
 use gpui::{
     AnyElement, App, Context, Div, FontWeight, InteractiveElement as _, IntoElement,
@@ -12,7 +16,7 @@ use gpui::{
 };
 use gpui_component::{h_flex, v_flex};
 use quadrant_core::{
-    models::{InstalledMod, LocalModpack, ModState, PrereleaseChoice},
+    models::{ContentKind, FileInPack, InstalledMod, LocalModpack, ModState, PrereleaseChoice},
     modpacks::{items::PackItem, needs::PackNeeds},
 };
 
@@ -23,6 +27,7 @@ use crate::{
     mod_catalog::ModCatalog,
     motion,
     pages::{
+        content_words::{self, kind_of, place_of},
         mod_cards::Query,
         mod_ui::{ModCard, Offer, mod_icon, source_label},
         pack_ui,
@@ -32,12 +37,14 @@ use crate::{
     widgets::{self, Joins},
 };
 
-/// A mod of the modpack as its row shows it.
+/// A mod, a resource pack or a shader of the modpack as its row shows it.
 pub struct ModRow {
     pub item: PackItem,
+    /// `None` for a mod.
+    pub kind: Option<ContentKind>,
     /// What tells its parts from those of the other rows.
     pub key: SharedString,
-    /// None for a jar that nobody listed.
+    /// None for a file that nobody listed.
     pub listed: Option<Listed>,
     pub name: SharedString,
     pub state: State,
@@ -89,7 +96,8 @@ impl ModRow {
     }
 
     /// "0.6.13 · Modrinth", or nothing before the jar was read, so that no
-    /// part of it moves another.
+    /// part of it moves another. A pack that nobody listed says what it is,
+    /// since those are all under one heading.
     fn facts(&self) -> SharedString {
         let version = match &self.jar {
             None => return SharedString::default(),
@@ -100,7 +108,13 @@ impl ModRow {
             Some(listed) => source_label(&listed.entry.source),
             None => t("onlyHere"),
         };
-        let facts = [version.unwrap_or_default(), source];
+        let kind = self.kind.filter(|_| self.listed.is_none());
+        let kind = kind.map(content_words::kind_name);
+        let facts = [
+            kind.unwrap_or_default(),
+            version.unwrap_or_default(),
+            source,
+        ];
         let facts: Vec<_> = facts.iter().filter(|fact| !fact.is_empty()).collect();
         let facts: Vec<&str> = facts.into_iter().map(|fact| fact.as_ref()).collect();
         facts.join(" · ").into()
@@ -112,10 +126,14 @@ impl ModRow {
 pub enum Part {
     Frozen,
     Missing(usize),
+    /// What the game at this place of `kept_out` has of its own.
+    KeptOut(usize),
     Sync,
+    /// Over the listed ones of a kind, with how many the search finds.
+    Head(Option<ContentKind>, usize),
     /// The row at this place.
     Mod(usize),
-    /// Over the jars that nobody listed.
+    /// Over the files that nobody listed.
     UnlistedHead,
     Nothing,
     NoMatch,
@@ -131,8 +149,8 @@ pub fn has(pack: &LocalModpack, item: &PackItem) -> bool {
     }
 }
 
-/// The rows of `pack`: the mods it lists, the most downloaded first, as the
-/// modpack has it written down, and then the other jars by name.
+/// The rows of `pack`: what it lists by its kind, the most downloaded first, as
+/// the modpack has it written down, and then the other files by name.
 pub fn rows(pack: Option<&LocalModpack>, needs: Option<&PackNeeds>, cx: &mut App) -> Vec<ModRow> {
     let Some(pack) = pack else {
         return Vec::new();
@@ -141,18 +159,20 @@ pub fn rows(pack: Option<&LocalModpack>, needs: Option<&PackNeeds>, cx: &mut App
     let catalog = catalog.read(cx);
     let jar = |item: &PackItem| {
         let needs = needs?;
-        Some(match needs.jar_of(item) {
-            None => Jar::Missing,
-            Some(jar) => Jar::There {
-                version: jar
-                    .version
-                    .map(|version| text::short_version(version, &pack.version)),
-                path: jar.path.to_path_buf(),
-            },
-        })
+        let there = |version, path: &Path| Jar::There {
+            version,
+            path: path.to_path_buf(),
+        };
+        let of_mod = needs.jar_of(item).map(|jar| {
+            let version = jar.version;
+            let version = version.map(|version| text::short_version(version, &pack.version));
+            there(version, jar.path)
+        });
+        let of_pack = || Some(there(None, needs.pack_of(item)?));
+        Some(of_mod.or_else(of_pack).unwrap_or(Jar::Missing))
     };
     let mut entries: Vec<_> = pack.mods.iter().collect();
-    entries.sort_by_key(|entry| Reverse(entry.download_count));
+    entries.sort_by_key(|entry| (place_of(kind_of(entry)), Reverse(entry.download_count)));
     let listed = entries.into_iter().map(|entry| {
         let mut card = ModCard::installed(entry, Offer::Nothing);
         card.project = catalog.record(&card.project).clone();
@@ -169,6 +189,7 @@ pub fn rows(pack: Option<&LocalModpack>, needs: Option<&PackNeeds>, cx: &mut App
             .or_else(|| Some(needs?.jar_of(&item)?.name.to_string()))
             .unwrap_or_else(|| entry.id.clone());
         ModRow {
+            kind: kind_of(entry),
             key: format!("{:?}-{}", entry.source, entry.id).into(),
             name: name.into(),
             state: State {
@@ -184,11 +205,15 @@ pub fn rows(pack: Option<&LocalModpack>, needs: Option<&PackNeeds>, cx: &mut App
             }),
         }
     });
-    let unlisted = pack.unlisted.iter().map(|file| {
+    let mut files: Vec<_> = pack.unlisted.iter().collect();
+    files.sort_by_key(|file| place_of(ContentKind::of(file.mod_type)));
+    let unlisted = files.into_iter().map(|file| {
         let item = PackItem::File(file.name.clone());
+        let name = FileInPack::read(&file.name).map(|file| file.name);
         ModRow {
+            kind: ContentKind::of(file.mod_type),
             key: file.name.clone().into(),
-            name: file.name.clone().into(),
+            name: name.unwrap_or_else(|| file.name.clone()).into(),
             state: State {
                 is_off: file.is_off,
                 locked: false,
@@ -231,6 +256,7 @@ impl ModsTab {
         if self.missing > 0 {
             parts.push(Part::Missing(self.missing));
         }
+        parts.extend((0..self.kept_out.len()).map(Part::KeptOut));
         let found = self.found(cx);
         match (self.rows.is_empty(), found.is_empty()) {
             // The page says why there are none.
@@ -241,7 +267,15 @@ impl ModsTab {
                 // The unlisted ones are last.
                 let is_listed = |place: &usize| self.rows[*place].listed.is_some();
                 let listed = found.partition_point(is_listed);
-                parts.extend(found[..listed].iter().map(|&place| Part::Mod(place)));
+                let kind = |place: &usize| self.rows[*place].kind;
+                let has_heads = self
+                    .rows
+                    .iter()
+                    .any(|row| row.listed.is_some() && row.kind.is_some());
+                for of_kind in found[..listed].chunk_by(|a, b| kind(a) == kind(b)) {
+                    parts.extend(has_heads.then(|| Part::Head(kind(&of_kind[0]), of_kind.len())));
+                    parts.extend(of_kind.iter().map(|&place| Part::Mod(place)));
+                }
                 if listed < found.len() {
                     parts.push(Part::UnlistedHead);
                 }
@@ -261,14 +295,20 @@ impl ModsTab {
         let after = self.parts.get(ix + 1);
         let content = match part {
             Part::Mod(place) => self.render_mod(place, cx),
+            Part::Head(kind, count) => render_head(kind, count),
             Part::UnlistedHead => self.render_unlisted_head(cx),
             Part::Update(part) => {
                 let slice = self.render_update_part(part, cx);
                 let slice = in_panel(slice, before, &Part::Update(part), after);
                 return self.come(slice, New::Updates);
             }
-            Part::Frozen => widgets::note(t("modsWhilePlaying")),
+            Part::Frozen => widgets::note(t(self.while_playing())),
             Part::Missing(count) => self.render_missing(count, cx),
+            Part::KeptOut(place) => match self.kept_out.get(place) {
+                Some(kept) => widgets::note_of_names(content_words::kept_out(kept))
+                    .debug_selector(|| "kept-out".into()),
+                None => div(),
+            },
             Part::Sync => return above(div().children(self.sync_panel.clone())),
             Part::Nothing => {
                 let empty =
@@ -305,7 +345,14 @@ impl ModsTab {
             .gap_4()
             .text_color(theme::palette().text_soft)
             .font_weight(FontWeight::EXTRA_BOLD)
-            .child(t_with("noMatchingMods", &[("query", query.trim())]))
+            .child(t_with(
+                if self.has_packs() {
+                    "noMatchingFiles"
+                } else {
+                    "noMatchingMods"
+                },
+                &[("query", query.trim())],
+            ))
             .child(
                 widgets::pill_button("clear-search", Tone::Control, t("clearSearch"), None, cx)
                     .on_click(cx.listener(|this, _, window, cx| this.clear_search(window, cx))),
@@ -489,6 +536,24 @@ impl ModsTab {
     }
 }
 
+/// Over the `count` listed ones of `kind`.
+fn render_head(kind: Option<ContentKind>, count: usize) -> Div {
+    let p = theme::palette();
+    h_flex()
+        .debug_selector(move || match kind {
+            None => "head-mods".into(),
+            Some(kind) => format!("head-{}", kind.folder()),
+        })
+        .gap_2()
+        .pl_2()
+        .pt_2()
+        .pb_1()
+        .font_weight(FontWeight::EXTRA_BOLD)
+        .text_color(p.text_soft)
+        .child(content_words::heading(kind))
+        .child(div().text_color(p.text_muted).child(count.to_string()))
+}
+
 /// "No updates", with a lock.
 pub(super) fn locked_badge() -> Div {
     let p = theme::palette();
@@ -532,8 +597,8 @@ fn above(content: impl IntoElement) -> AnyElement {
 /// The panel `part` belongs to, by number.
 fn panel_of(part: &Part) -> Option<usize> {
     match part {
-        Part::Mod(_) | Part::UnlistedHead | Part::NoMatch => Some(0),
-        Part::Frozen | Part::Missing(_) => Some(0),
+        Part::Mod(_) | Part::Head(..) | Part::UnlistedHead | Part::NoMatch => Some(0),
+        Part::Frozen | Part::Missing(_) | Part::KeptOut(_) => Some(0),
         Part::Update(part) => part.panel(),
         Part::Sync | Part::Nothing => None,
     }
@@ -543,7 +608,10 @@ fn panel_of(part: &Part) -> Option<usize> {
 fn is_note(part: &Part) -> bool {
     matches!(
         part,
-        Part::Frozen | Part::Missing(_) | Part::Update(super::updates::Part::Unchecked)
+        Part::Frozen
+            | Part::Missing(_)
+            | Part::KeptOut(_)
+            | Part::Update(super::updates::Part::Unchecked)
     )
 }
 
