@@ -124,6 +124,8 @@ async fn looks(stage: &Stage, camera: &Camera) -> Result<()> {
             .take(stage, &format!("minecraft-dialog-{name}.png"))
             .await?;
         stage.close_dialogs().await?;
+        // As narrow, with the whole page.
+        stage.resize(size(px(800.), px(780.)))?;
         skins(stage, camera, &format!("-{name}")).await?;
     }
     stage.resize(WINDOW)?;

@@ -187,7 +187,6 @@ impl SkinsPage {
                     .child(more),
             )
             .child(arms)
-            .children(self.render_syncing(&skin, cx))
     }
 
     /// Puts on what is picked, or says why that can't be done now.
@@ -406,6 +405,8 @@ impl Render for SkinsPage {
             .figures
             .as_ref()
             .map(|figures| self.render_shown(figures, cx));
+        let syncing = self.figures.as_ref();
+        let syncing = syncing.and_then(|figures| self.render_syncing(&figures.skin, cx));
         let header = self.render_header(cx).into_any_element();
         let look = widgets::panel()
             .debug_selector(|| "skins-look".into())
@@ -416,7 +417,8 @@ impl Render for SkinsPage {
             .flex_col()
             .gap_4()
             .children(shown)
-            .child(self.render_change(cx));
+            .child(self.render_change(cx))
+            .children(syncing);
         let choice = widgets::panel()
             .debug_selector(|| "skins-choice".into())
             .flex_1()

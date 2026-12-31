@@ -3,8 +3,7 @@
 //! each time it is shown, and the library is there without waiting for that.
 
 use gpui::{
-    AnyElement, App, Context, Div, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    Styled as _, div, rems,
+    App, Context, Div, InteractiveElement as _, ParentElement as _, Styled as _, div, rems,
 };
 use gpui_component::h_flex;
 use quadrant_core::account::minecraft::skins::Skin;
@@ -118,7 +117,7 @@ impl SkinsPage {
     }
 
     /// What can be done about `skin`, once it is known whether anything can.
-    pub(super) fn render_syncing(&self, skin: &Skin, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_syncing(&self, skin: &Skin, cx: &mut Context<Self>) -> Option<Div> {
         let Cloud::Keeps { count, limit } = self.cloud else {
             return None;
         };
@@ -128,18 +127,19 @@ impl SkinsPage {
                 .debug_selector(move || id.into())
                 .tooltip(t(hint))
         };
+        let place = h_flex().w_full().justify_center();
         Some(if skin.is_synced {
             let (label, hint) = ("skinStopSyncing", "skinStopSyncingHint");
             let stop = button("skin-stop-syncing", label, hint, cx);
-            op_button(stop, Op::StopSyncing(file), ops::start, cx).into_any_element()
+            place.child(op_button(stop, Op::StopSyncing(file), ops::start, cx))
         } else if count >= limit {
             muted(t_count("errorSkinLimitReached", limit, &[]))
                 .debug_selector(|| "skin-sync-full".into())
+                .w_full()
                 .text_center()
-                .into_any_element()
         } else {
             let start = button("skin-sync", "skinSync", "skinSyncHint", cx);
-            op_button(start, Op::StartSyncing(file), ops::start, cx).into_any_element()
+            place.child(op_button(start, Op::StartSyncing(file), ops::start, cx))
         })
     }
 }
