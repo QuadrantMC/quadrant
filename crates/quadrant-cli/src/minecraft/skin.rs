@@ -135,12 +135,7 @@ pub async fn run(command: SkinCommand, ctx: &Ctx) -> Result<Report> {
         SkinCommand::Delete { skin, yes } => {
             let skin = find(skins, &skin)?;
             let name = skin.name();
-            let from = if skin.is_synced {
-                "this computer and your Quadrant ID"
-            } else {
-                "this computer"
-            };
-            confirm(&format!("Delete the skin {name} from {from}?"), yes)?;
+            confirm(&question(&skins.list()?, &skin), yes)?;
             if skins.delete(&skin.as_seen())?.is_synced {
                 sync_after_change(ctx).await;
             }
@@ -245,6 +240,17 @@ fn find(skins: &Skins, named: &str) -> Result<Skin> {
     found
         .cloned()
         .ok_or_else(|| anyhow!("no skin {named:?}; `quadrantmc minecraft skin list` shows them"))
+}
+
+/// The account keeps a synced skin while another file has the same picture.
+fn question(skins: &[Skin], skin: &Skin) -> String {
+    let is_last = skins.iter().filter(|each| each.id == skin.id).count() < 2;
+    let from = if skin.is_synced && is_last {
+        "this computer and your Quadrant ID"
+    } else {
+        "this computer"
+    };
+    format!("Delete the skin {} from {from}?", skin.name())
 }
 
 fn find_cape(wardrobe: &Wardrobe, named: &str) -> Result<String> {
@@ -427,6 +433,22 @@ mod tests {
             .join("skins.json");
         let index: Value = serde_json::from_slice(&std::fs::read(index).unwrap()).unwrap();
         assert_eq!(index["cloud"]["removed"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn the_question_names_the_account_only_when_it_loses_the_skin() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = with_a_synced_skin(dir.path());
+        let skins = ctx.host.minecraft().skins();
+        let asked = || {
+            let listed = skins.list().unwrap();
+            question(&listed, &listed[0])
+        };
+        let both = "Delete the skin Autumn from this computer and your Quadrant ID?";
+        assert_eq!(asked(), both);
+        let folder = skins.folder().unwrap();
+        std::fs::copy(folder.join("Autumn.png"), folder.join("Copy.png")).unwrap();
+        assert_eq!(asked(), "Delete the skin Autumn from this computer?");
     }
 
     #[test]
