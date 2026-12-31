@@ -31,6 +31,9 @@ use crate::{
 /// CurseForge's, where a mod that forbids downloads by other apps won't open.
 const SECOND_RESULT: Point<Pixels> = point(px(560.), px(555.));
 
+/// The same in the first card, where the site it comes from doesn't matter.
+const FIRST_RESULT: Point<Pixels> = point(px(560.), px(410.));
+
 /// The Apply button of the second modpack, in a window of the usual size.
 const APPLY: Point<Pixels> = point(px(947.), px(525.));
 
@@ -300,7 +303,9 @@ pub async fn see_through(stage: &Stage, camera: &Camera) -> Result<()> {
         };
         theme::set_look(look, cx.theme().mode, cx);
     })?;
-    let press = |stage: &Stage| stage.press(SECOND_RESULT, 2);
+    // The results come in anew, slowly too.
+    stage.timer(NETWORK_SETTLE).await;
+    let press = |stage: &Stage| stage.press(FIRST_RESULT, 2);
     let dependency = |stage: &Stage| {
         let opened = stage.search(|page, _, cx| page.open_first_dependency(cx))?;
         ensure!(opened, "the mod needs no other");
