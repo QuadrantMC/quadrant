@@ -76,6 +76,11 @@ impl Picture {
             return Err(refused());
         }
         let mut reader = decoder.read_info().map_err(|_| refused())?;
+        // `png` panics at a palette that ends in the middle of a color.
+        let palette = reader.info().palette.as_ref();
+        if palette.is_some_and(|colors| colors.len() % 3 != 0) {
+            return Err(refused());
+        }
         let mut bytes = vec![0; reader.output_buffer_size().ok_or_else(refused)?];
         let frame = reader.next_frame(&mut bytes).map_err(|_| refused())?;
         let mut picture = Self::blank(width, height);
@@ -332,6 +337,27 @@ pub(super) mod tests {
         let mut padded = file;
         padded.resize(MAX_FILE + 1, 0);
         assert!(is_refused(&padded));
+    }
+
+    #[test]
+    fn a_palette_that_ends_within_a_color_is_refused() {
+        let indexed = |palette: usize| {
+            let mut file = Vec::new();
+            let mut encoder = Encoder::new(&mut file, 64, 64);
+            encoder.set_color(ColorType::Indexed);
+            encoder.set_depth(BitDepth::Eight);
+            encoder.set_palette(vec![9; palette]);
+            encoder
+                .write_header()
+                .unwrap()
+                .write_image_data(&[0; 64 * 64])
+                .unwrap();
+            file
+        };
+        assert!(SkinImage::read(&indexed(48)).is_ok());
+        for palette in [47, 49] {
+            assert!(is_refused(&indexed(palette)), "{palette} bytes");
+        }
     }
 
     #[test]
