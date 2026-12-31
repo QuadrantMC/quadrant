@@ -22,6 +22,8 @@ struct Keeps {
     /// Every request but the ones that only read.
     changes: Vec<String>,
     is_down: bool,
+    /// Whether requests get no answer.
+    is_offline: bool,
     /// How long a change to a skin takes after it is made.
     delay: std::time::Duration,
 }
@@ -84,6 +86,11 @@ impl Keeps {
         let say = |status, said: Value| answer(status, "", said.to_string().into_bytes());
         if self.is_down {
             return say(503, Value::Null);
+        }
+        if self.is_offline {
+            // To where nobody listens.
+            let nowhere = HttpMockResponse::builder().status(307);
+            return nowhere.header("location", "http://127.0.0.1:1/").build();
         }
         let method = request.method_str().to_string();
         let id = request.uri().path()[SKINS.len()..]
@@ -437,19 +444,19 @@ fn a_change_during_a_sync_is_sent_after_it(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_sync_that_fails_says_so_and_can_be_tried_again(cx: &mut TestAppContext) {
     let account = Account::serve("down", 3);
+    account.add("Robot", png(64, 45));
+    let mut app = open_synced("down", cx);
     account.with(|keeps| keeps.is_down = true);
-    let mut app = open_offline("down", cx);
+    visit(&mut app);
     app.wait_shown("skins-sync-again");
     assert_eq!(app.told(), None, "nobody asked for it");
-    assert!(!app.shows("skins-synced") && !app.shows("skin-sync"));
     // The library works on.
     app.click("skin-0");
     app.wait_shown("skin-slim");
 
     account.with(|keeps| keeps.is_down = false);
     app.click("skins-sync-again");
-    app.wait_shown("skin-sync");
-    assert!(!app.shows("skins-sync-again"));
+    app.wait("the note to go", |app| !app.shows("skins-sync-again"));
 
     // What the user asked for is told, and only that.
     wait_idle(&mut app);
@@ -459,6 +466,40 @@ fn a_sync_that_fails_says_so_and_can_be_tried_again(cx: &mut TestAppContext) {
     wait_idle(&mut app);
     assert!(!app.shows("skins-sync-again"));
     assert!(app.shows("skin-sync") && !app.shows("skin-synced-0"));
+}
+
+#[gpui::test]
+fn without_a_network_only_who_syncs_a_skin_hears_of_it(cx: &mut TestAppContext) {
+    let account = Account::serve("no-network", 3);
+    let offline = |is_offline| account.with(|keeps| keeps.is_offline = is_offline);
+    offline(true);
+    let mut app = open_offline("no-network", cx);
+    wait_idle(&mut app);
+    assert_eq!(app.told(), None);
+    app.click("skin-0");
+    app.wait_shown("skin-slim");
+    for part in ["skins-sync-again", "skins-synced", "skin-sync"] {
+        assert!(!app.shows(part), "{part}");
+    }
+
+    offline(false);
+    visit(&mut app);
+    app.click("skin-sync");
+    app.wait_shown("skin-synced-0");
+    wait_idle(&mut app);
+    offline(true);
+    visit(&mut app);
+    app.wait_shown("skins-sync-again");
+    // One that was deleted here still has to go from the account.
+    ask_to_delete(&mut app);
+    app.click("confirm");
+    app.wait("it to go", |app| names(app).is_empty());
+    wait_idle(&mut app);
+    assert!(app.shows("skins-sync-again"));
+    offline(false);
+    app.click("skins-sync-again");
+    app.wait("the account's to go", |_| ids(&account).is_empty());
+    app.wait("the note to go", |app| !app.shows("skins-sync-again"));
 }
 
 #[gpui::test]

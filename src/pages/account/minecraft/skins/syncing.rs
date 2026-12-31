@@ -57,6 +57,8 @@ impl SkinsPage {
                 self.cloud = Cloud::Unavailable;
                 self.sync_failed = None;
             }
+            // Whoever syncs nothing has no use for hearing that it failed.
+            Err(NotSynced::NotMissed(_)) => self.sync_failed = None,
             // Others were synced elsewhere, and this gets them.
             Err(NotSynced::LimitReached(limit)) => {
                 let (count, limit) = (*limit, *limit);

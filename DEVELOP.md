@@ -207,7 +207,7 @@ The user can have some of the skins kept with their Quadrant ID, which brings th
 - An API from before synced skins answers 404 without `x-quadrant-error-code`. Then nothing about syncing shows (`SkinSyncError::Unavailable`).
 - The page syncs each time it is shown and after every change to a synced skin, also when it was left meanwhile. The library is there without waiting for that. A change that comes while a sync runs has it done once more afterwards, since that one may have read the library already.
 - A cloud on a skin marks it as synced, also before the server answers. How many are synced and the button for the skin that is looked at (`skins/syncing.rs`) come with the first answer. At the limit there is a sentence in the button's place. "Stop syncing" doesn't ask first, since no picture is lost.
-- A sync that nobody pressed a button for says above the skins why it failed, with "Try again", and shows no snackbar. A failed "Sync this skin" or "Stop syncing" is told in one.
+- A sync that nobody pressed a button for says above the skins why it failed, with "Try again", and shows no snackbar. Where the server just can't be reached, it says that only to somebody who syncs a skin on this computer. A failed "Sync this skin" or "Stop syncing" is told in one.
 - A sync can rename a skin while the user looks at it, and give the old name to another one. So everything that is done to a skin names its picture beside its file (`SkinRef`), and is done to the file that has the picture by then. The page finds the picked skin and the worn one in the same way, and what the question before deleting says follows a sync that ends under it.
 
 ## Launch at login

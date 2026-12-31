@@ -3,10 +3,13 @@
 use std::path::PathBuf;
 
 use gpui::{App, Global, SharedString};
-use quadrant_core::account::minecraft::{
-    ConnectionId, MinecraftError,
-    cloud_skins::SkinId,
-    skins::{SkinChange, SkinRef, SkinSyncError, Skins, SyncedSkins},
+use quadrant_core::{
+    account::minecraft::{
+        ConnectionId, MinecraftError,
+        cloud_skins::SkinId,
+        skins::{SkinChange, SkinRef, SkinSyncError, Skins, SyncedSkins},
+    },
+    error::is_unreachable,
 };
 use quadrant_host::{
     QuadrantHost,
@@ -71,6 +74,8 @@ pub enum NotSynced {
     /// The server is from before synced skins.
     Unavailable,
     LimitReached(usize),
+    /// The server can't be reached, and no skin of this computer is synced.
+    NotMissed(SharedString),
     Failed(SharedString),
 }
 
@@ -79,7 +84,7 @@ impl NotSynced {
         match self {
             Self::Unavailable => t("errorSkinSyncUnavailable"),
             Self::LimitReached(limit) => t_count("errorSkinLimitReached", *limit, &[]),
-            Self::Failed(why) => why.clone(),
+            Self::NotMissed(why) | Self::Failed(why) => why.clone(),
         }
     }
 }
@@ -189,7 +194,17 @@ impl ops::Op for Op {
                 };
                 return in_library(minecraft, delete).await;
             }
-            Self::Sync => return Ok(Ok(minecraft.sync_skins().await.into())),
+            Self::Sync => {
+                let synced = match minecraft.sync_skins().await {
+                    Err(SkinSyncError::Failed(error))
+                        if is_unreachable(&error) && !minecraft.skins().has_synced() =>
+                    {
+                        Did::Synced(Err(NotSynced::NotMissed(describe(error))))
+                    }
+                    synced => synced.into(),
+                };
+                return Ok(Ok(synced));
+            }
             Self::StartSyncing(skin) => {
                 return Ok(Ok(minecraft.start_syncing_skin(&skin).await.into()));
             }

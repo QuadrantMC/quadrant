@@ -93,6 +93,12 @@ impl Skins {
         Ok(sync.bring_in_line(there, limit).await?)
     }
 
+    /// Whether there is a skin that a sync would be missed for.
+    pub fn has_synced(&self) -> bool {
+        let index = self.index().unwrap_or_default();
+        !index.cloud.links.is_empty() || !index.cloud.removed.is_empty()
+    }
+
     /// Deletes from the account what was deleted here since the last sync,
     /// before a sign-out forgets that. Whoever else is signed in by now loses
     /// nothing.
