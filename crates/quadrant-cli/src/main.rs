@@ -22,6 +22,7 @@ mod modpack;
 mod mods;
 mod notifications;
 mod output;
+mod pack_files;
 mod pack_mods;
 mod prism;
 mod proxy;

@@ -253,6 +253,7 @@ impl ModInstallView {
                     keeps_source: false,
                     target: this.explicit_target.clone(),
                     location: this.opener_location.clone(),
+                    wanted: Default::default(),
                     from: OpenedFrom::Card(CardId::of(card.project.id.clone(), cx)),
                 }))
             }

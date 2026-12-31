@@ -14,6 +14,10 @@ mod files;
 
 pub(super) use files::{ModFile, changelog, file_id_in, release, releases};
 
+mod named;
+
+pub(super) use named::named_files;
+
 pub(super) const API: Api = Api {
     base: "https://api.curseforge.com",
     test_base: "QUADRANT_TEST_CURSEFORGE_API_BASE",

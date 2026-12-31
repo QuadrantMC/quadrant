@@ -16,7 +16,11 @@ use gpui::{
     prelude::FluentBuilder as _,
 };
 use gpui_component::{h_flex, v_flex};
-use quadrant_core::{links::ModLink, models::ModType, providers::Project};
+use quadrant_core::{
+    links::ModLink,
+    models::ModType,
+    providers::{FileQuery, Project},
+};
 
 use self::{
     filters::FiltersPanel,
@@ -110,6 +114,10 @@ impl SearchPage {
             },
             target: filters.filters().target.clone(),
             location: filters.install_location(cx),
+            wanted: match from {
+                OpenedFrom::Link { .. } => FileQuery::default(),
+                OpenedFrom::Card(_) => filters.filters().wanted_files(),
+            },
             from,
         };
         self.install_pages

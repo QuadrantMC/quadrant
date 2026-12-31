@@ -1,0 +1,224 @@
+use std::path::PathBuf;
+
+use httpmock::{
+    Method::{GET, POST},
+    MockServer,
+};
+use serde_json::{Value, json};
+
+use super::*;
+use crate::{
+    fs::{Hashes, sha512_hex},
+    identify::MODRINTH_INDEX,
+    test_support::{
+        CollectingEvents, MemorySettings, ProviderServer, read_manifest, seed_pack, set_cache_dir,
+        setup_mc_folder, zip_of,
+    },
+};
+
+#[cfg(feature = "curseforge")]
+mod curseforge;
+
+fn import_of(file: &Path, name: &str) -> PackImport {
+    PackImport {
+        pack: PackFile::read(file).unwrap(),
+        name: name.to_string(),
+        turn_on_optional: false,
+    }
+}
+
+/// The names in a folder, sorted.
+fn names(folder: &Path) -> Vec<String> {
+    let mut names: Vec<_> = std::fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+/// A Modrinth server without any project, which has the files at `/data/…`.
+async fn modrinth(known: Value) -> ProviderServer {
+    let server = ProviderServer::start().await;
+    server.mock(|when, then| {
+        when.method(POST).path("/v2/version_files");
+        then.status(200).json_body(known);
+    });
+    server
+}
+
+fn write_zip(dir: &Path, files: &[(&str, &[u8])]) -> PathBuf {
+    let path = dir.join("pack.zip");
+    std::fs::write(&path, zip_of(files)).unwrap();
+    path
+}
+
+/// A `.mrpack` of one mod, whose overrides have a folder of their own for the
+/// player's computer.
+fn modrinth_pack(dir: &Path, server: &MockServer, sha512: &str) -> PathBuf {
+    server.mock(|when, then| {
+        when.method(GET).path("/v2/projects");
+        then.status(200).json_body(json!([]));
+    });
+    let index = json!({
+        "formatVersion": 1, "game": "minecraft", "versionId": "1", "name": "Fast",
+        "files": [{
+            "path": "mods/nowhere.jar",
+            "hashes": {"sha1": Hashes::of(b"nowhere").sha1, "sha512": sha512},
+            "downloads": ["https://evil.example/nowhere.jar"], "fileSize": 7
+        }],
+        "dependencies": {"minecraft": "1.21.1", "fabric-loader": "0.16.0"}
+    });
+    write_zip(
+        dir,
+        &[
+            (MODRINTH_INDEX, index.to_string().as_bytes()),
+            ("overrides/config/a.toml", b"server"),
+            ("client-overrides/config/a.toml", b"client"),
+            ("overrides/mods/own.jar", b"own"),
+            ("server-overrides/server.properties", b"x"),
+        ],
+    )
+}
+
+#[tokio::test]
+async fn a_modrinth_pack_takes_the_overrides_of_the_player_last() {
+    let _cache = set_cache_dir();
+    let server = modrinth(json!({})).await;
+    let (dir, mc_folder) = setup_mc_folder();
+    let file = modrinth_pack(dir.path(), &server, "00");
+    let game = dir.path().join("game");
+    std::fs::create_dir(&game).unwrap();
+    let imported = import_modpack(
+        &mc_folder,
+        import_of(&file, "Fast"),
+        Some(&game),
+        &MemorySettings::default(),
+        &CollectingEvents::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        std::fs::read(game.join("config/a.toml")).unwrap(),
+        b"client"
+    );
+    assert_eq!(names(&game), ["config"]);
+    // Nobody vouches for the site, so the file is the player's to find.
+    assert_eq!(imported.missing[0].file_name, "nowhere.jar");
+    assert_eq!(imported.missing[0].page, None);
+    assert_eq!(missing_files::count(&mc_folder, "Fast").unwrap(), 1);
+}
+
+#[tokio::test]
+async fn an_import_never_touches_a_pack_that_is_there() {
+    let server = modrinth(json!({})).await;
+    let (dir, mc_folder) = setup_mc_folder();
+    seed_pack(&mc_folder, vec![], &[("own.jar", "mine")]);
+    let file = modrinth_pack(dir.path(), &server, "00");
+    let error = import_modpack(
+        &mc_folder,
+        import_of(&file, "alpha"),
+        None,
+        &MemorySettings::default(),
+        &CollectingEvents::default(),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(ErrorCode::classify(&error), Some(ErrorCode::ModpackExists));
+    let own = mc_folder.join("modpacks/alpha/own.jar");
+    assert_eq!(std::fs::read(own).unwrap(), b"mine");
+    assert_eq!(free_pack_name(&mc_folder, "ALPHA").unwrap(), "ALPHA 2");
+    assert_eq!(free_pack_name(&mc_folder, " a/b: ").unwrap(), "ab");
+    assert_eq!(free_pack_name(&mc_folder, "...").unwrap(), "Modpack");
+    assert_eq!(free_pack_name(&mc_folder, "NUL").unwrap(), "Modpack");
+}
+
+#[tokio::test]
+async fn an_archive_that_leaves_its_folder_is_refused_as_a_whole() {
+    let server = modrinth(json!({})).await;
+    let (dir, mc_folder) = setup_mc_folder();
+    server.mock(|when, then| {
+        when.method(GET).path("/v2/projects");
+        then.status(200).json_body(json!([]));
+    });
+    let index = json!({
+        "formatVersion": 1, "game": "minecraft", "versionId": "1", "name": "Evil",
+        "files": [], "dependencies": {"minecraft": "1.21.1"}
+    });
+    let file = write_zip(
+        dir.path(),
+        &[
+            (MODRINTH_INDEX, index.to_string().as_bytes()),
+            ("overrides/mods/own.jar", b"own"),
+            ("overrides/../../../../evil.txt", b"evil"),
+        ],
+    );
+    let game = dir.path().join("a/b/c/game");
+    std::fs::create_dir_all(&game).unwrap();
+    let error = import_modpack(
+        &mc_folder,
+        import_of(&file, "Evil"),
+        Some(&game),
+        &MemorySettings::default(),
+        &CollectingEvents::default(),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(ErrorCode::classify(&error), Some(ErrorCode::UnsafeArchive));
+    assert!(!mc_folder.join("modpacks/Evil").exists());
+}
+
+#[tokio::test]
+async fn an_export_of_quadrant_comes_back_with_what_is_what_it_says() {
+    let _cache = set_cache_dir();
+    let (dir, mc_folder) = setup_mc_folder();
+    // CurseForge doesn't answer, and none of the mods is from there.
+    let _server = modrinth(json!({})).await;
+    let gone = InstalledMod {
+        name: "Gone".to_string(),
+        sha512: Some(sha512_hex(b"link")),
+        ..InstalledMod::minimal(
+            "link".to_string(),
+            ModSource::Online,
+            "https://a.example/link.jar".to_string(),
+        )
+    };
+    let faked = InstalledMod {
+        name: "Faked".to_string(),
+        ..InstalledMod::minimal(
+            "ABCD".to_string(),
+            ModSource::Modrinth,
+            "https://cdn.modrinth.com/data/ABCD/versions/1/faked.jar".to_string(),
+        )
+    };
+    let manifest = json!({
+        "modConfigVersion": "2", "name": "Mine", "version": "1.21.1", "modLoader": "Fabric",
+        "mods": [gone, faked]
+    });
+    let file = write_zip(
+        dir.path(),
+        &[
+            ("modConfigV2.json", manifest.to_string().as_bytes()),
+            ("link.jar", b"link"),
+            ("faked.jar", b"not what Modrinth has"),
+            ("own.jar", b"own"),
+        ],
+    );
+    import_modpack(
+        &mc_folder,
+        import_of(&file, "Mine"),
+        None,
+        &MemorySettings::default(),
+        &CollectingEvents::default(),
+    )
+    .await
+    .unwrap();
+    let pack = mc_folder.join("modpacks/Mine");
+    assert_eq!(
+        names(&pack),
+        ["faked.jar", "link.jar", "modConfigV2.json", "own.jar"]
+    );
+    let listed = read_manifest(&mc_folder, "Mine").mods;
+    let listed: Vec<_> = listed.iter().map(|it| it.name.as_str()).collect();
+    assert_eq!(listed, ["Gone"], "the file isn't the one of that project");
+}

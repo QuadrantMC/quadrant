@@ -1,5 +1,7 @@
 //! What the mod providers know: projects, their files, and whose a jar is.
 
+use std::path::Path;
+
 use anyhow::anyhow;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -7,7 +9,9 @@ use serde::{Deserialize, Serialize};
 use crate::{
     Result,
     error::ErrorCode,
+    fs::Hashes,
     http,
+    jar::is_jar,
     models::{InstalledMod, ModLoader, ModSource, ModType},
 };
 
@@ -16,12 +20,15 @@ mod curseforge;
 pub(crate) mod curseforge_fingerprint;
 mod files;
 mod modrinth;
+mod pack_files;
 mod provider;
 mod related;
 mod release;
 
 pub use changelog::{Block, Changelog, changelog, changelogs_since};
-pub use files::{FilePage, FileQuery, ProjectFile, ReleaseType};
+pub use files::{FilePage, FileQuery, ProjectFile, ReleaseType, newest_release};
+pub use pack_files::FileRef;
+pub(crate) use pack_files::{NamedFile, Published, curseforge_files, on_curseforge, on_modrinth};
 pub use provider::Provider;
 pub use related::Related;
 pub use release::{
@@ -286,8 +293,9 @@ pub(crate) async fn identify_jars(
     found
 }
 
-/// A `.jar` in a pack folder that no manifest entry installs, with the hashes the
-/// providers identify files by.
+/// A file nobody has said the origin of, such as a `.jar` in a pack folder that
+/// no manifest entry installs, with the hashes the providers identify files by.
+#[derive(Clone)]
 pub(crate) struct UnknownJar {
     /// What it is called while it is on.
     pub file_name: String,
@@ -298,6 +306,30 @@ pub(crate) struct UnknownJar {
     pub sha1: String,
     pub sha512: String,
     pub fingerprint: u32,
+}
+
+/// The largest file that is read as a whole for its fingerprint.
+const MAX_IDENTIFIED: u64 = 2 * 1024 * 1024 * 1024;
+
+impl UnknownJar {
+    /// Reads and hashes the file at `path`, which `file_name` stands for in the
+    /// answers.
+    pub fn read(path: &Path, file_name: String) -> std::io::Result<Self> {
+        if std::fs::metadata(path)?.len() > MAX_IDENTIFIED {
+            return Err(std::io::ErrorKind::FileTooLarge.into());
+        }
+        let contents = std::fs::read(path)?;
+        let Hashes { sha1, sha512 } = Hashes::of(&contents);
+        Ok(Self {
+            size: contents.len() as u64,
+            is_jar: is_jar(path),
+            sha1,
+            sha512,
+            fingerprint: curseforge_fingerprint::compute_hash(&contents),
+            file_name,
+            is_on: true,
+        })
+    }
 }
 
 #[cfg(test)]

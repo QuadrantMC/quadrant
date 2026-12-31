@@ -9,6 +9,7 @@ mod from_prism;
 mod journal;
 mod moving;
 mod place;
+mod prepared;
 
 use std::{
     collections::BTreeSet,
@@ -35,6 +36,7 @@ pub use from_prism::PrismGame;
 pub use moving::{MovePlan, Moved, OnCopied, Usage};
 pub use place::Chosen;
 use place::free_id;
+pub use prepared::PreparedInstance;
 
 const FILE: &str = "instance.json";
 const RUN: &str = "run";

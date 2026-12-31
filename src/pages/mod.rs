@@ -8,7 +8,7 @@ mod installed_content;
 mod instances;
 mod mod_cards;
 mod mod_grid;
-mod mod_install;
+pub mod mod_install;
 mod mod_ui;
 mod mod_uploads;
 mod modpack_view;

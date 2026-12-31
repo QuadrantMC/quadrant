@@ -21,7 +21,7 @@ use crate::{
 #[derive(Clone, Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub(in super::super) struct ModFile {
-    id: u64,
+    pub id: u64,
     pub mod_id: u64,
     pub is_available: bool,
     file_name: String,

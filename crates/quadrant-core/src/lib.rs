@@ -19,6 +19,8 @@
 //! - [`proxy`]: the proxy that requests go out through
 //! - [`http`]: the HTTP clients and the address of the Quadrant API
 //! - [`cache`]: the downloads kept for the next install of the same file
+//! - [`on_off`]: files that are turned off, by their names
+//! - [`archive`]: zip archives that nobody vouches for, read, unpacked and written
 //!
 //! What the rest and its hosts talk to each other with:
 //!
@@ -31,11 +33,12 @@
 //! What is on disk, and what is on the web:
 //!
 //! - [`on_off`]: files that are turned off by their name, and where a file is now
+//! - [`identify`]: what a file is that somebody picked or dropped
 //! - [`pack_dir`]: one modpack's folder, manifest and sync metadata on disk
-//! - [`on_off`]: files that are turned off by their name, and where a file is now
 //! - [`recently_deleted`]: what was deleted, kept for 30 days to be put back
 //! - [`game_dir`]: a folder Minecraft runs from and the link that applies a modpack
 //! - [`prism`]: Prism Launcher instance discovery and modpack application
+//! - `placing`: putting a file somewhere without losing one that is there
 //! - [`providers`]: what Modrinth and CurseForge know about mods and jars
 //! - [`search`]: which providers a search asks and how their results are ordered
 //! - [`rss`]: Quadrant news feed fetching
@@ -45,9 +48,13 @@
 //! - [`twins`]: a mod that both providers have, and which one the user prefers
 //! - [`install_defaults`]: the modpack, game version and loader a mod is installed for
 //! - [`modpacks`]: listing, applying, editing and exporting the local modpacks
+//! - [`pack_file`]: modpacks as one file, from Modrinth, CurseForge or Quadrant
+//! - [`pack_export`]: a modpack as a file for Modrinth's and CurseForge's launchers
+//! - [`missing_files`]: what an imported modpack needs and only the player can get
 //! - [`install`]: installing a mod, a resource or shader pack, or a whole modpack
 //! - [`loose`]: whose a pack is that no manifest lists, and its newer files
 //! - [`content`]: installed resource packs and shader packs per game directory
+//! - [`local_files`]: adding files from this computer to a modpack or a game
 //! - [`unknown_mods`]: the jars in a modpack that its manifest doesn't name
 //! - [`account`]: account, sync, share, mod uploads, and settings-sync logic
 //! - `launcher`: with the feature of that name, instances and what they need to start
@@ -119,6 +126,7 @@
 )]
 
 pub mod account;
+pub mod archive;
 pub mod cache;
 pub mod config;
 pub mod content;
@@ -128,6 +136,7 @@ pub mod events;
 pub mod fs;
 pub mod game_dir;
 pub mod http;
+pub mod identify;
 pub mod install;
 pub mod install_defaults;
 mod jar;
@@ -135,11 +144,16 @@ pub mod language;
 #[cfg(feature = "launcher")]
 pub mod launcher;
 pub mod links;
+pub mod local_files;
 pub mod loose;
+pub mod missing_files;
 pub mod models;
 pub mod modpacks;
 pub mod on_off;
 pub mod pack_dir;
+pub mod pack_export;
+pub mod pack_file;
+mod placing;
 pub mod ports;
 pub mod prism;
 pub mod providers;

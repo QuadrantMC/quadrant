@@ -118,6 +118,10 @@ impl Version {
         })
     }
 
+    pub fn file_with(&self, sha1: &str) -> Option<&File> {
+        self.files.0.iter().find(|file| file.hashes.sha1 == sha1)
+    }
+
     /// Whether it is one of the project with this id or slug.
     async fn is_of(&self, id: &str) -> Result<bool> {
         Ok(self.project_id == id || self.project_id == project(id).await?.id)

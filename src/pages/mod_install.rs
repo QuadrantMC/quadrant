@@ -6,7 +6,10 @@ mod details;
 mod files;
 mod form;
 mod last_used;
+pub mod missing;
 mod needed;
+mod pack;
+mod pack_op;
 mod source;
 mod transition;
 
@@ -25,12 +28,15 @@ use gpui_component::{
 use quadrant_core::{
     install::FileChoice,
     models::{LocalModpack, ModLoader, ModType},
-    providers::Project,
+    providers::{FileQuery, Project},
 };
 
-pub use self::last_used::{LastUsed, remember};
 use self::{
     choices::Choices, details::Details, files::Files, needed::Needed, transition::Transition,
+};
+pub use self::{
+    last_used::{LastUsed, remember},
+    pack::PackInstallView,
 };
 use crate::{
     i18n::t,
@@ -62,6 +68,9 @@ pub struct OpenInstall {
     pub target: Option<String>,
     /// The content location the opener picked for a pack.
     pub location: Option<String>,
+    /// The Minecraft version and loader the opener looked for. A modpack's page
+    /// picks a version that is made for them.
+    pub wanted: FileQuery,
     pub from: OpenedFrom,
 }
 
@@ -427,6 +436,25 @@ pub mod tests {
     use super::*;
     use crate::pages::search::logic::tests::{modpack, result};
 
+    /// What `ask` gets from the host.
+    pub fn from_host<T: Send + 'static, F>(
+        cx: &mut gpui::VisualTestContext,
+        ask: impl FnOnce(quadrant_host::QuadrantHost) -> F,
+    ) -> T
+    where
+        F: Future<Output = anyhow::Result<T>> + Send + 'static,
+    {
+        let task = cx.update(|_, cx| crate::backend::Backend::global(cx).run(cx, ask));
+        let answer = std::rc::Rc::new(std::cell::RefCell::new(None));
+        cx.update(|_, cx| {
+            let answer = answer.clone();
+            cx.spawn(async move |_| *answer.borrow_mut() = Some(task.await))
+                .detach();
+        });
+        crate::test_app::wait_for(cx, "the host", |_| answer.borrow().is_some());
+        answer.take().unwrap().unwrap()
+    }
+
     /// `item`'s page opened by a link that names nothing else.
     pub fn opened(item: Project) -> OpenInstall {
         OpenInstall {
@@ -435,6 +463,7 @@ pub mod tests {
             keeps_source: true,
             target: None,
             location: None,
+            wanted: FileQuery::default(),
             from: OpenedFrom::Link { file_id: None },
         }
     }

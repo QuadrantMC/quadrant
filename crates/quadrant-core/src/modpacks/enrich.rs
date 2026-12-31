@@ -5,6 +5,7 @@ use crate::{
     Result,
     models::{InstalledMod, InstalledModpack},
     pack_dir::PackDir,
+    providers::Project,
 };
 use futures::StreamExt;
 
@@ -18,7 +19,12 @@ pub async fn enrich_installed_mod(mod_: InstalledMod) -> Result<InstalledMod> {
         return Ok(mod_);
     };
     let details = provider.project(&mod_.id).await?;
-    Ok(InstalledMod {
+    Ok(described(mod_, details))
+}
+
+/// The entry with what its project says.
+pub(crate) fn described(mod_: InstalledMod, details: Project) -> InstalledMod {
+    InstalledMod {
         id: details.id,
         name: details.name,
         download_count: details.download_count,
@@ -30,7 +36,7 @@ pub async fn enrich_installed_mod(mod_: InstalledMod) -> Result<InstalledMod> {
         license: details.license,
         mod_icon_url: details.mod_icon_url,
         ..mod_
-    })
+    }
 }
 
 /// How long an entry whose details could not be fetched is left alone, so an

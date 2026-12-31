@@ -63,6 +63,9 @@ enum Scene {
     Snackbars,
     /// Search, an install page and the update check of Current modpack.
     Mods,
+    /// Search for modpacks, the page of one, and the files only the player can
+    /// download.
+    Packs,
     /// The grids that follow the window's width.
     Widths,
     /// A card at work beside idle ones.
@@ -110,6 +113,7 @@ impl Scene {
         Scene::Modpacks,
         Scene::Snackbars,
         Scene::Mods,
+        Scene::Packs,
         Scene::Widths,
         Scene::Busy,
         Scene::Details,
@@ -141,6 +145,7 @@ impl Scene {
             Scene::Modpacks => "modpacks",
             Scene::Snackbars => "snackbars",
             Scene::Mods => "mods",
+            Scene::Packs => "packs",
             Scene::Widths => "widths",
             Scene::Busy => "busy",
             Scene::Details => "details",
@@ -199,6 +204,7 @@ impl Scene {
             Scene::Modpacks => modpacks::list(stage, camera).await,
             Scene::Snackbars => title_bar::snackbars(stage, camera).await,
             Scene::Mods => mods::pages(stage, camera).await,
+            Scene::Packs => mods::packs(stage, camera).await,
             Scene::Widths => mods::widths(stage, camera).await,
             Scene::Busy => mods::busy(stage, camera).await,
             Scene::Details => modpacks::details(stage, camera).await,

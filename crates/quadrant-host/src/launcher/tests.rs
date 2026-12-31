@@ -351,6 +351,22 @@ async fn a_failed_command_before_the_game_keeps_it_from_starting() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_modpack_is_left_alone_while_its_game_runs() {
+    let mut games = Games::new();
+    let applied = games.launcher.apply_modpack("a", PACK, false).await;
+    applied.unwrap();
+    games.launcher.require_stopped(PACK).unwrap();
+    games.does("wait");
+    games.demo().await.unwrap();
+    games.until_printed("ready").await;
+    let refused = games.launcher.require_stopped(PACK);
+    assert_eq!(code(refused), "errorInstanceRunning");
+    games.launcher.stop("a", Stop::Politely).await.unwrap();
+    games.end().await;
+    games.launcher.require_stopped(PACK).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_instance_does_one_thing_at_a_time_and_is_stopped() {
     let mut games = Games::new();
     games.does("wait");

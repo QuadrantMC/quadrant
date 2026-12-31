@@ -85,7 +85,8 @@ impl FileSwap {
         Ok(())
     }
 
-    /// Moves a file into the pack, in place of one with its name.
+    /// Moves a file or a folder into the pack, in place of a file with its
+    /// name.
     pub(super) fn place(&mut self, file: &Path, name: &OsStr) -> std::io::Result<()> {
         self.remove(name)?;
         std::fs::rename(file, self.pack.join(name))?;
@@ -113,7 +114,12 @@ impl Drop for FileSwap {
             }
         }
         for name in &self.placed {
-            let _ = std::fs::remove_file(self.pack.join(name));
+            let path = self.pack.join(name);
+            let _ = if path.is_dir() {
+                std::fs::remove_dir_all(path)
+            } else {
+                std::fs::remove_file(path)
+            };
         }
         for name in &self.removed {
             if let Err(error) = std::fs::rename(self.taken_out.join(name), self.pack.join(name)) {

@@ -21,6 +21,7 @@ mod data_packs;
 mod from_prism;
 mod gate;
 mod hooks;
+mod importing;
 mod logs;
 mod moving;
 mod others;

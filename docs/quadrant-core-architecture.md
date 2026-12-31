@@ -127,6 +127,8 @@ Installed apps, synced settings and modpacks on disk depend on these, so they st
 
 `quadrantSync.json` holds `last_synced` in seconds. It may also hold `modpack_id`, and `contents`, a digest of what the modpack held when it was synced. A file without `contents` reads as unchanged since.
 
+`modpacks/<name>/.quadrantMissing.json` is there while an imported modpack still needs files that only the player can download. It names them with their pages, sizes and hashes. Nothing is lost without it but the reminder.
+
 Live modpack sync comes through `/api/v3/account/notifications/get` and `/api/v3/account/notifications/ws`, with `modpack_sync=true`. `/account/info/get` is a profile endpoint and carries none of it.
 
 ## Recommended Future Shape

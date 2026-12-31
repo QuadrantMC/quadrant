@@ -343,7 +343,8 @@ fn copy_file_atomically(source: &Path, target: &Path) -> Result<()> {
     Ok(())
 }
 
-fn copy_dir_into(source: &Path, target: &Path) -> Result<()> {
+/// Copies what is in the folder `source` into `target`, over what is there.
+pub(crate) fn copy_dir_into(source: &Path, target: &Path) -> Result<()> {
     std::fs::create_dir_all(target)?;
     for entry in std::fs::read_dir(source)? {
         let entry = entry?;

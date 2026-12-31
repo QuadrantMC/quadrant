@@ -79,7 +79,7 @@ tokio = { version = "1.54.1", features = ["full"] }
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = [
     "handshake",
 ] }
-toml = "1.2.3"
+toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }
 unicode-normalization = "0.1.26"
 url = { version = "2.5.8", features = ["serde", "std"] }
 urlencoding = "2.1.3"

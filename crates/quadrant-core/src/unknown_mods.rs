@@ -5,14 +5,14 @@ use crate::{
     Result,
     download::download_file_name,
     error::ErrorCode,
-    fs::{Hashes, is_portable_file_name},
-    jar::{has_jar_extension, is_jar},
+    fs::is_portable_file_name,
+    jar::has_jar_extension,
     models::{InstalledMod, ModSource, modpack_path},
     modpacks::{
         get_modpack,
         jars::{PackJar, pack_jars, unlisted},
     },
-    providers::{IdentifiedMod, UnknownJar, curseforge_fingerprint::compute_hash, identify_jars},
+    providers::{IdentifiedMod, UnknownJar, identify_jars},
 };
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -27,23 +27,10 @@ pub(crate) async fn unknown_jars(mc_folder: &Path, modpack: &str) -> Result<Vec<
     tokio::task::spawn_blocking(move || {
         let mut jars = Vec::new();
         for PackJar { name, path, is_on } in unlisted(pack_jars(&modpack_folder)?, &listed.mods) {
-            let contents = match std::fs::read(&path) {
-                Ok(contents) => contents,
-                Err(error) => {
-                    log::warn!("Skipping unreadable file {name}: {error}");
-                    continue;
-                }
-            };
-            let Hashes { sha1, sha512 } = Hashes::of(&contents);
-            jars.push(UnknownJar {
-                size: contents.len() as u64,
-                is_jar: is_jar(&path),
-                sha1,
-                sha512,
-                fingerprint: compute_hash(&contents),
-                file_name: name,
-                is_on,
-            });
+            match UnknownJar::read(&path, name) {
+                Ok(jar) => jars.push(UnknownJar { is_on, ..jar }),
+                Err(error) => log::warn!("Skipping unreadable file {}: {error}", path.display()),
+            }
         }
         Ok(jars)
     })

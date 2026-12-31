@@ -37,6 +37,18 @@ pub struct ProjectFile {
     pub distributable: bool,
 }
 
+/// The newest of `files`, which come newest first, that isn't a beta or an
+/// alpha, or else the newest at all.
+pub fn newest_release<'a>(
+    files: impl Iterator<Item = &'a ProjectFile> + Clone,
+) -> Option<&'a ProjectFile> {
+    let mut releases = files.clone();
+    let mut files = files;
+    releases
+        .find(|file| file.release_type == ReleaseType::Release)
+        .or_else(|| files.next())
+}
+
 /// Which files to list.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FileQuery {
@@ -88,4 +100,35 @@ pub(super) fn known_loaders<'a>(names: impl IntoIterator<Item = &'a String>) -> 
         }
     }
     loaders
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file(id: &str, release_type: ReleaseType) -> ProjectFile {
+        ProjectFile {
+            id: id.to_string(),
+            name: id.to_string(),
+            file_name: format!("{id}.jar"),
+            minecraft_versions: Vec::new(),
+            loaders: Vec::new(),
+            release_type,
+            published: DateTime::default(),
+            download_count: 0,
+            size: 1,
+            distributable: true,
+        }
+    }
+
+    #[test]
+    fn a_beta_is_only_the_newest_release_when_there_is_no_release() {
+        let beta = file("beta", ReleaseType::Beta);
+        let newest = file("newest", ReleaseType::Release);
+        let older = file("older", ReleaseType::Release);
+        let files = [beta.clone(), newest, older];
+        assert_eq!(newest_release(files.iter()).unwrap().id, "newest");
+        assert_eq!(newest_release([beta].iter()).unwrap().id, "beta");
+        assert_eq!(newest_release([].iter()), None);
+    }
 }

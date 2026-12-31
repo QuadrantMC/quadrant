@@ -204,8 +204,8 @@ impl Provider {
         }
     }
 
-    /// Those of the projects that are there and that Quadrant can install, in
-    /// the order of `ids`.
+    /// Those of the projects that are there and that a modpack or a game can
+    /// have, in the order of `ids`.
     pub async fn projects(self, ids: &[String]) -> Result<Vec<Project>> {
         if ids.is_empty() {
             return Ok(Vec::new());
@@ -214,6 +214,7 @@ impl Provider {
             Self::CurseForge => curseforge::projects_with(ids).await?,
             Self::Modrinth => modrinth::projects(ids).await?,
         };
+        found.retain(|project| project.mod_type != ModType::Modpack);
         found.sort_by_key(|project| ids.iter().position(|id| *id == project.id));
         Ok(found)
     }

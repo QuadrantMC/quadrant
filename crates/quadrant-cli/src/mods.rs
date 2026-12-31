@@ -415,10 +415,13 @@ pub async fn install(ctx: &Ctx, request: InstallArgs) -> Result<Report> {
     let host = &ctx.host;
     let provider = request.source.provider()?;
     let mod_ = provider.project(&request.id).await?;
-    if matches!(
-        mod_.mod_type,
-        ModType::Unknown | ModType::Modpack | ModType::DataPack
-    ) {
+    if mod_.mod_type == ModType::Modpack {
+        bail!(
+            "{} is a modpack; `quadrantmc modpack install` installs it",
+            mod_.name
+        );
+    }
+    if matches!(mod_.mod_type, ModType::Unknown | ModType::DataPack) {
         bail!(
             "Quadrant can't install {} projects; only mods, resource packs and shader packs",
             mod_.mod_type.modrinth_name()

@@ -8,6 +8,7 @@ use crate::{
     events::{HostEvent, Progress},
     fs::hash_file,
     install::count_installed,
+    missing_files,
     models::{CloudLink, InstalledMod, InstalledModpack, ModSource, SyncInfo},
     modpacks::enrich::enrich_unnamed_mods,
     on_off::find_file,
@@ -22,7 +23,10 @@ use futures::StreamExt;
 use std::path::{Path, PathBuf};
 
 mod folders;
+mod import;
 mod same_file;
+
+pub use import::{ImportedPack, PackImport, fetch_pack, free_pack_name, import_modpack};
 
 use folders::{FileSwap, NewPackFolder, StagingDir, move_files_in};
 use same_file::keep_one_per_file;
@@ -276,6 +280,10 @@ async fn install_files(
     )?;
     if is_own_copy {
         pack.carry_rules(&lock, &old_mods, &mod_config.mods)?;
+    }
+    if source.is_none() {
+        // What another pack misses.
+        files.remove(missing_files::FILE.as_ref())?;
     }
 
     // The link goes just before the manifest it belongs to, and stays with one

@@ -17,7 +17,7 @@ use quadrant_core::{
     },
     models::{ModLoader, ModType},
     modpacks::items::PackItem,
-    providers::{Project, ProjectFile, ReleaseType},
+    providers::{FileQuery, Project, ProjectFile, ReleaseType},
 };
 
 use super::{InstallViewEvent, ModInstallView, OpenInstall, OpenedFrom};
@@ -400,6 +400,7 @@ impl ModInstallView {
             keeps_source: false,
             target: self.picked(cx).map(str::to_string),
             location: None,
+            wanted: FileQuery::default(),
             from: OpenedFrom::Link { file_id: None },
         }));
     }
