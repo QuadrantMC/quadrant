@@ -11,7 +11,7 @@ use crate::{
 
 /// A release's window that was last on the instances' page of its own, with a modpack, an
 /// instance from when the launcher was shown, and an empty Prism Launcher.
-fn release(cx: &mut TestAppContext) -> App<QuadrantApp> {
+pub fn release(cx: &mut TestAppContext) -> App<QuadrantApp> {
     let mut app = App::showing(&[], cx, |window, cx| {
         QuadrantApp::new(Route::from_name("instances").unwrap(), window, cx)
     });
@@ -28,11 +28,11 @@ fn release(cx: &mut TestAppContext) -> App<QuadrantApp> {
 }
 
 /// Signs in to an account with these features. The token is the test's own.
-fn sign_in(app: &mut App<QuadrantApp>, token: &str, features: &[&str]) -> Mock<'static> {
+pub fn sign_in(app: &mut App<QuadrantApp>, token: &str, features: &[&str]) -> Mock<'static> {
     test_app::sign_in(token, features, &mut app.cx)
 }
 
-fn go(app: &mut App<QuadrantApp>, route: Route) {
+pub fn go(app: &mut App<QuadrantApp>, route: Route) {
     let page = app.page.clone();
     page.update_in(&mut app.cx, |app, window, cx| {
         app.navigate(route, window, cx)
@@ -40,7 +40,7 @@ fn go(app: &mut App<QuadrantApp>, route: Route) {
     test_app::at_rest(&mut app.cx);
 }
 
-fn route(app: &App<QuadrantApp>) -> Route {
+pub fn route(app: &App<QuadrantApp>) -> Route {
     app.page.read_with(&app.cx, |app, _| app.route())
 }
 
@@ -50,7 +50,7 @@ fn first_page(app: &mut App<QuadrantApp>) -> SharedString {
 }
 
 #[track_caller]
-fn wait_until(shown: bool, app: &mut App<QuadrantApp>) {
+pub fn wait_until(shown: bool, app: &mut App<QuadrantApp>) {
     app.wait("the server's answer", |app| {
         app.cx.update(|_, cx| launcher::is_shown(cx)) == shown
     });

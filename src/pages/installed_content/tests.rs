@@ -290,6 +290,12 @@ fn files_are_added_to_the_games_that_are_picked(cx: &mut TestAppContext) {
     test.wait("what is said of the other", |test| {
         test.said().is_some_and(|text| text.contains("notes.txt"))
     });
+
+    let nowhere = vec![test.dir.path().join("New.zip")];
+    test.cx
+        .update(|window, cx| places::add(nowhere, &[], window, cx));
+    assert!(!test.asks(), "there is no game to pick");
+    assert_eq!(test.said(), Some(crate::i18n::t("errorNoGameYet")));
 }
 
 /// Has the stand-in know `project` with a file "1" that contains `old`, a newer

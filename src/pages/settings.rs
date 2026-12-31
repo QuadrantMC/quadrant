@@ -630,6 +630,7 @@ impl SettingsPage {
     ) -> impl IntoIterator<Item = AnyElement> + use<> {
         let on = settings.get(toggle);
         let switch = widgets::setting_switch(toggle.setting().key, on)
+            .debug_selector(move || toggle.setting().key.into())
             .on_click(cx.listener(move |this, _, _, cx| this.run(Op::Set(toggle, !on), cx)));
         let more = match toggle {
             Toggle::CollectData => Some(self.render_usage(cx).into_any_element()),
