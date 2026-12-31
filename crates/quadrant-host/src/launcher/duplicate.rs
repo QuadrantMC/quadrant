@@ -31,7 +31,8 @@ impl Launcher {
     /// one that `id` plays.
     pub(crate) async fn copy_for(&self, id: &str, pack: &str, with_worlds: bool) -> Result<()> {
         let copy = self.copy(id, instance_name(pack), with_worlds).await?;
-        self.give_or_erase(&copy, pack)
+        self.give_or_erase(&copy, pack)?;
+        self.bind_modpack(pack, Some(copy.id()))
     }
 
     /// Makes another instance called `name` that has the mods of the modpack
