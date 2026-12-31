@@ -564,10 +564,14 @@ mod tests {
             offer_offline(view, window, cx);
             pick(view, Place::Modpack("Alpha".into()), window, cx);
             assert!(matches!(view.needed.plan, Loadable::Loading), "asked for");
-            view.needed.asked += 1;
+        });
+        // The host has no such modpack, and says so whenever it likes.
+        test_app::wait_for(&mut cx, "the host's own plan", test_app::has_answers);
+        view.update(&mut cx, |view, cx| {
             view.needed.plan = plan();
             view.needed.extras = vec![mod_named("Zoom").into()];
             assert_eq!(view.request(cx).unwrap().extras.len(), 1);
+            cx.notify();
         });
         cx.run_until_parked();
         assert!(cx.debug_bounds("needed-Iris").is_some());
