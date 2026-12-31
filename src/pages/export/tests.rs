@@ -1,0 +1,333 @@
+//! The dialog as a user has it.
+
+use std::path::Path;
+
+use gpui::{TestAppContext, VisualTestContext, px, size};
+use quadrant_core::models::ModLoader;
+use serde_json::json;
+
+use super::{op::Outcome, *};
+use crate::{
+    ops::Op as _,
+    pages::mod_install::tests::from_host,
+    test_app::{self, click, stand_in, wait_for},
+};
+
+struct App {
+    dir: tempfile::TempDir,
+    cx: VisualTestContext,
+}
+
+/// The mods of the modpack, and what CurseForge finds them by.
+const ON: (&str, u32) = ("export-on", 1_550_557_244);
+const OFF: (&str, u32) = ("export-off", 2_873_626_054);
+const MAP: (&str, u32) = ("export-map", 4_127_163_404);
+const MAP_SHA1: &str = "dbcf0b01af3407d9faf67facc57795958dc89bd6";
+
+/// The sites' answers about the modpack: [`MAP`] is on CurseForge, whose author
+/// bars other apps from it, and nobody has the others.
+fn sites() -> Vec<httpmock::Mock<'static>> {
+    use httpmock::Method::POST;
+
+    let project = 771_420_126;
+    let map = json!({"id": 1, "file": {
+        "id": 20, "modId": project, "isAvailable": true, "fileName": "map.jar",
+        "hashes": [{"value": MAP_SHA1, "algo": 1}],
+        "fileDate": "2026-01-01T00:00:00Z", "fileLength": 10, "downloadUrl": null
+    }});
+    let server = stand_in();
+    vec![
+        server.mock(|when, then| {
+            when.method(POST)
+                .path("/v2/version_files")
+                .body_includes(MAP_SHA1);
+            then.status(200).json_body(json!({}));
+        }),
+        server.mock(|when, then| {
+            when.method(POST)
+                .path("/v1/fingerprints/432")
+                .body_includes(MAP.1.to_string());
+            then.status(200)
+                .json_body(json!({"data": {"exactMatches": [map]}}));
+        }),
+        server.mock(|when, then| {
+            when.method(POST)
+                .path("/v1/mods")
+                .body_includes(project.to_string());
+            then.status(200).json_body(json!({"data": [{
+                "id": project, "name": "Map", "slug": "map", "classId": 6,
+                "isAvailable": true, "status": 4
+            }]}));
+        }),
+    ]
+}
+
+impl App {
+    /// The modpack "Alpha", with a mod that is off among its three.
+    fn new(cx: &mut TestAppContext) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, cx) = test_app::open_showing(&["launcher"], dir.path(), cx, |_, _| gpui::Empty);
+        let mut app = Self { dir, cx };
+        app.cx.simulate_resize(size(px(1082.), px(900.)));
+        app.cx.update(|window, _| window.activate_window());
+        from_host(&mut app.cx, |host| async move {
+            // Nothing is asked for its loader.
+            host.create_modpack("Alpha".into(), "1.21.1".into(), ModLoader::Unknown)
+                .await
+        });
+        let pack = app.dir.path().join("mc/modpacks/Alpha");
+        for (file, (bytes, _)) in [("on.jar", ON), ("off.jar.disabled", OFF), ("map.jar", MAP)] {
+            std::fs::write(pack.join(file), bytes).unwrap();
+        }
+        app
+    }
+
+    /// The dialog over "Alpha".
+    fn open(cx: &mut TestAppContext) -> Self {
+        let mut app = Self::new(cx);
+        app.ask(|cx| Target::of_modpack("Alpha", cx));
+        app
+    }
+
+    fn ask(&mut self, target: impl FnOnce(&mut gpui::App) -> Target) {
+        self.cx.update(|window, cx| {
+            let target = target(cx);
+            open(target, window, cx);
+        });
+        self.cx.run_until_parked();
+    }
+
+    #[track_caller]
+    fn click(&mut self, part: &'static str) {
+        click(&mut self.cx, part);
+    }
+
+    fn shows(&mut self, part: &'static str) -> bool {
+        test_app::at_rest(&mut self.cx);
+        self.cx.debug_bounds(part).is_some()
+    }
+
+    fn told(&mut self) -> Option<SharedString> {
+        self.cx.update(|_, cx| snackbar::text(cx))
+    }
+
+    fn choose_place(&mut self) -> PathBuf {
+        let to = self.dir.path().join("out");
+        wait_for(&mut self.cx, "the question where to", |cx| {
+            cx.did_prompt_for_new_path()
+        });
+        let chosen = to.clone();
+        self.cx.simulate_new_path_selection(|_| Some(chosen));
+        self.cx.run_until_parked();
+        to
+    }
+
+    /// Exports to a new file and returns what is in it.
+    #[track_caller]
+    fn export(&mut self) -> Vec<String> {
+        self.click("confirm");
+        let to = self.choose_place();
+        assert!(!self.dialog_open());
+        wait_for(&mut self.cx, "the export", |cx| {
+            let is_running = cx.update(|_, cx| is_exporting(cx));
+            to.exists() && !is_running
+        });
+        names(&to)
+    }
+
+    fn dialog_open(&mut self) -> bool {
+        self.cx.run_until_parked();
+        self.cx.update(|window, cx| window.has_active_dialog(cx))
+    }
+
+    #[track_caller]
+    fn wait_shown(&mut self, part: &'static str) {
+        wait_for(&mut self.cx, part, |cx| cx.debug_bounds(part).is_some());
+    }
+}
+
+fn names(archive: &Path) -> Vec<String> {
+    let archive = zip::ZipArchive::new(std::fs::File::open(archive).unwrap()).unwrap();
+    let names = archive.file_names().map(|name| name.unwrap().to_string());
+    let mut names: Vec<_> = names.collect();
+    names.sort();
+    names
+}
+
+fn forget(sites: Vec<httpmock::Mock>) {
+    for mut mock in sites {
+        mock.delete();
+    }
+}
+
+#[gpui::test]
+fn what_is_off_or_barred_goes_in_when_asked(cx: &mut TestAppContext) {
+    let sites = sites();
+    let mut app = App::open(cx);
+    app.wait_shown("export-off");
+    let index = "modrinth.index.json";
+    assert_eq!(app.export(), [index, "overrides/mods/on.jar"]);
+
+    app.ask(|cx| Target::of_modpack("Alpha", cx));
+    app.wait_shown("export-off");
+    app.click("export-off");
+    app.click("put-in");
+    let all = [
+        index,
+        "overrides/mods/map.jar",
+        "overrides/mods/off.jar.disabled",
+        "overrides/mods/on.jar",
+    ];
+    assert_eq!(app.export(), all);
+    forget(sites);
+}
+
+#[gpui::test]
+fn a_site_that_does_not_answer_is_asked_again(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.wait_shown("export-again");
+    let sites = sites();
+    app.click("export-again");
+    app.wait_shown("export-blocked");
+    assert!(!app.shows("export-again"));
+    forget(sites);
+}
+
+#[gpui::test]
+fn quadrants_own_archive_leaves_out_what_is_off(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.click("format-Quadrant");
+    assert_eq!(app.export(), ["map.jar", "modConfigV2.json", "on.jar"]);
+}
+
+#[gpui::test]
+fn a_place_that_is_not_chosen_leaves_the_dialog(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.click("format-Quadrant");
+    app.click("confirm");
+    app.cx.simulate_new_path_selection(|_| None);
+    assert!(app.dialog_open());
+}
+
+#[gpui::test]
+fn the_dialog_cancels_the_export_that_runs(cx: &mut TestAppContext) {
+    let mut app = App::new(cx);
+    let what = What::Whole {
+        modpack: "Alpha".into(),
+        with_off: false,
+    };
+    let export = Export::new(what, app.dir.path().join("out"));
+    let running = export.clone();
+    app.cx.update(|_, cx| {
+        InFlight::<Export>::global(cx).update(cx, |ops, cx| ops.preview([running], cx));
+    });
+    app.ask(|cx| Target::of_modpack("Alpha", cx));
+    app.click("format-Quadrant");
+    app.click("confirm");
+    assert!(!app.cx.did_prompt_for_new_path(), "one at a time");
+    app.click("cancel-export");
+
+    let host = app.cx.update(|_, cx| Backend::global(cx).host());
+    let ended = futures::executor::block_on(export.perform(host));
+    assert_eq!(ended.unwrap(), Outcome::Cancelled);
+    assert!(!app.dir.path().join("out").exists());
+}
+
+#[cfg(feature = "launcher")]
+mod prism {
+    use quadrant_core::{
+        launcher::{instance::NewInstance, options::InstanceOptions},
+        models::JavaChoice,
+    };
+
+    use super::*;
+    use crate::instances::{Instances, Op};
+
+    /// The dialog over an instance without a modpack that has a world, a mod
+    /// and a screenshot.
+    fn open_survival(cx: &mut TestAppContext) -> App {
+        let mut app = App::new(cx);
+        let host = app.cx.update(|_, cx| Backend::global(cx).host());
+        host.set_config_value("prismLauncher", false.into())
+            .unwrap();
+        let survival = NewInstance {
+            name: "Survival".into(),
+            minecraft_version: "1.21.1".into(),
+            loader: None,
+            options: InstanceOptions {
+                max_memory: Some(4096),
+                java: Some(JavaChoice::Path {
+                    path: "/x/java".into(),
+                }),
+                game_args: Some("--demo".into()),
+                ..Default::default()
+            },
+        };
+        host.launcher().create(survival).unwrap();
+        let game = host.launcher().game_folder("Survival").unwrap();
+        for path in ["saves/Home/level.dat", "mods/mod.jar", "screenshots/1.png"] {
+            let path = game.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, vec![0; 1024]).unwrap();
+        }
+        app.ask(|cx| Target::of_instance("Survival", cx));
+        app.wait_shown("export-Settings");
+        app
+    }
+
+    #[gpui::test]
+    fn the_ticked_parts_are_exported(cx: &mut TestAppContext) {
+        let mut app = open_survival(cx);
+        assert!(!app.shows("format-Quadrant"), "it has no modpack");
+        assert!(app.shows("export-Commands"));
+        app.click("export-Mods");
+        let expected = [
+            ".minecraft/saves/Home/level.dat",
+            "instance.cfg",
+            "mmc-pack.json",
+        ];
+        assert_eq!(app.export(), expected);
+    }
+
+    #[gpui::test]
+    fn enter_confirms_as_in_every_dialog(cx: &mut TestAppContext) {
+        let mut app = open_survival(cx);
+        app.cx.simulate_keystrokes("enter");
+        app.cx.run_until_parked();
+        assert!(app.cx.did_prompt_for_new_path());
+    }
+
+    #[gpui::test]
+    fn an_export_that_cannot_start_any_more_says_so(cx: &mut TestAppContext) {
+        let mut app = open_survival(cx);
+        app.click("confirm");
+        let play = Op::Play {
+            id: "Survival".into(),
+            how: Default::default(),
+        };
+        app.cx.update(|_, cx| {
+            InFlight::<Op>::global(cx).update(cx, |ops, cx| ops.preview([play], cx));
+        });
+        app.choose_place();
+        assert_eq!(app.told(), Some(t("errorBusy")));
+        assert!(app.dialog_open(), "nothing that was chosen is lost");
+    }
+
+    #[gpui::test]
+    fn an_instance_with_a_modpack_has_every_format(cx: &mut TestAppContext) {
+        let mut app = App::new(cx);
+        let host = app.cx.update(|_, cx| Backend::global(cx).host());
+        host.set_config_value("prismLauncher", false.into())
+            .unwrap();
+        let made = host.launcher().new_for_modpack("Alpha").unwrap();
+        host.launcher()
+            .bind_modpack("Alpha", Some(made.id()))
+            .unwrap();
+        app.cx.update(|_, cx| Instances::changed(cx));
+        wait_for(&mut app.cx, "the instance", |cx| {
+            cx.update(|_, cx| Target::of_modpack("Alpha", cx).instance().is_some())
+        });
+        app.ask(|cx| Target::of_modpack("Alpha", cx));
+        assert!(app.shows("format-Modrinth") && app.shows("format-Prism Launcher"));
+    }
+}

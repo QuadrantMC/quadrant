@@ -3,6 +3,11 @@ use gpui::{AnyView, App, AppContext as _, Entity, SharedString, Window};
 mod account;
 pub mod add_files;
 mod current_modpack;
+#[cfg_attr(
+    not(any(test, feature = "screenshot")),
+    allow(dead_code, reason = "no page opens it yet")
+)]
+pub mod export;
 mod install_location;
 mod installed_content;
 #[cfg(feature = "launcher")]
