@@ -154,7 +154,7 @@ With it shown, the app asks Quadrant ID for the scope `minecraft:access`, and th
 1. Apply the API's SQL for `quadrant_minecraft_accounts` and for the rollouts by hand.
 2. Deploy the API with `MINECRAFT_TOKEN_KEYS`, and with `http://localhost:4000` to `4005` among the redirect URIs of its Entra app.
 3. Deploy the website, whose admin pages offer the scope and the rollouts only from then on.
-4. As an administrator, add `minecraft:access` to the allowed scopes of the Quadrant client. An account that gets the launcher before this step can't sign in to Quadrant ID again.
+4. As an administrator, add `minecraft:access` to the allowed scopes of the Quadrant client. An account that gets the launcher before this step stays signed in, but the sign-in that connecting Minecraft needs is refused.
 
 Whoever was signed in when they got it has a token without the scope, and so has everyone after their first sign-in, since Quadrant only learns from it that they have the launcher. Everything else works for them, and the Minecraft card asks them to sign in once more (`MinecraftError::SignInAgain`).
 
