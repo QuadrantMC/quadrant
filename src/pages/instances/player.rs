@@ -4,6 +4,7 @@
 use gpui::{
     App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render, Window,
 };
+use quadrant_core::account::minecraft::offline_name::is_of_name;
 use uuid::Uuid;
 
 use super::ui;
@@ -92,7 +93,11 @@ impl PlayerChoice {
             each.map(|(place, player)| Choice::new(players.name(place, cx), Some(player.uuid))),
         );
         if !choices.iter().any(|choice| choice.value == self.chosen) {
-            choices.push(Choice::new(t("otherAccount"), self.chosen));
+            let label = match self.chosen.is_some_and(is_of_name) {
+                true => "offlineNameLine",
+                false => "otherAccount",
+            };
+            choices.push(Choice::new(t(label), self.chosen));
         }
         choices
     }
@@ -108,7 +113,11 @@ impl Render for PlayerChoice {
         let picker = self.picker.field();
         let picker = ui::wide(picker.debug_selector(|| "player".into()));
         ui::section_with(t("minecraftAccount"), picker).children(is_gone.then(|| {
-            widgets::note(t("accountNotConnected")).debug_selector(|| "player-gone".into())
+            let gone = match self.chosen.is_some_and(is_of_name) {
+                true => "offlineNameGone",
+                false => "accountNotConnected",
+            };
+            widgets::note(t(gone)).debug_selector(|| "player-gone".into())
         }))
     }
 }

@@ -403,8 +403,10 @@ async fn made_up_names_are_told_apart_and_end_with_the_sign_in() {
     minecraft.remove_offline_name(name.uuid()).unwrap();
     assert!(minecraft.offline_names().unwrap().is_empty());
     assert!(is_hidden(), "older logs still have it");
-    let error = refused_as(minecraft.player(who).await);
-    assert!(matches!(error, MinecraftError::AccountGone), "{error:?}");
+    for offline in [false, true] {
+        let error = refused_as(minecraft.player(PlayAs { offline, ..who }).await);
+        assert!(matches!(error, MinecraftError::NameGone), "{error:?}");
+    }
 
     minecraft.add_offline_name(name).await.unwrap();
     // Another sign-in, by a build that knows nothing of the names.

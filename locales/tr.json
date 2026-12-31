@@ -933,6 +933,8 @@
   "offlineNameRemoveShort": "Kaldır",
   "offlineNameLine": "Çevrimdışı ad",
   "errorMinecraftNameTaken": "Hesaplarınızdan ya da çevrimdışı adlarınızdan biri zaten bu adı taşıyor.",
+  "offlineNameGone": "Bu çevrimdışı ad artık kullanılamıyor. Onun yerine kimin oynayacağını seçin.",
+  "errorMinecraftNameGone": "Bunun için seçilen çevrimdışı ad kaldırıldı. Hesap sayfasında yeniden ekleyin ya da varsayılan hesapla oynayın.",
   "errorMinecraftUnavailable": "Minecraft hesapları şu anda Quadrant'ın sunucusunda kullanılamıyor.",
   "errorMinecraftNotConnected": "Bu Minecraft hesabı artık bağlı değil. Bağlantısı başka bir bilgisayardan kesilmiş olabilir.",
   "errorMinecraftAccountGone": "Bunun için seçilen Minecraft hesabı artık bağlı değil. Yeniden bağlayın ya da varsayılan hesapla oynayın.",

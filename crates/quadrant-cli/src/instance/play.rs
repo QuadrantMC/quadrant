@@ -216,6 +216,9 @@ pub(super) fn in_words(error: PlayError, id: &str, chose_offline: bool) -> anyho
         MinecraftError::AccountGone => anyhow!(
             "the Minecraft account that was chosen isn't connected; name another with --account, or let the default one play with `quadrantmc instance set {id} --account default`"
         ),
+        MinecraftError::NameGone => anyhow!(
+            "the offline name that was chosen was removed; add it again with `quadrantmc minecraft offline-name add NAME`, or let the default account play with `quadrantmc instance set {id} --account default`"
+        ),
         MinecraftError::NeverOnline => anyhow!(
             "this account hasn't played on this computer yet; play once without --offline first"
         ),

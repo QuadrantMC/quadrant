@@ -42,6 +42,11 @@ impl OfflineName {
     }
 }
 
+/// Whether `player` is the id of some offline name, not of an account.
+pub fn is_of_name(player: Uuid) -> bool {
+    player.get_version_num() == 3
+}
+
 impl TryFrom<String> for OfflineName {
     type Error = &'static str;
 
@@ -85,5 +90,8 @@ mod tests {
         let name = OfflineName::new("Notch").unwrap();
         let expected = "b50ad385-829d-3141-a216-7e7d7539ba7f";
         assert_eq!(name.uuid().to_string(), expected);
+        assert!(is_of_name(name.uuid()));
+        let account = "069a79f4-44e9-4726-a5be-fca90e38aaf5";
+        assert!(!is_of_name(account.parse().unwrap()));
     }
 }

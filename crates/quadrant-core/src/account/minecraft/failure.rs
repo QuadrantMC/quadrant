@@ -19,6 +19,8 @@ pub enum MinecraftError {
     NotConnected,
     /// The Minecraft account that was chosen for this isn't connected.
     AccountGone,
+    /// The offline name that was chosen for this was removed.
+    NameGone,
     /// There are as many connected as a Quadrant ID can have.
     TooManyAccounts,
     /// The sign-in at Microsoft was to another Minecraft account than the one
@@ -70,6 +72,7 @@ impl fmt::Display for MinecraftError {
             Self::SignInAgain => "sign in to Quadrant ID again to use a Minecraft account",
             Self::NotConnected => "no Minecraft account is connected",
             Self::AccountGone => "the Minecraft account chosen for this isn't connected any more",
+            Self::NameGone => "the offline name chosen for this was removed",
             Self::TooManyAccounts => {
                 "no more Minecraft accounts can be connected; disconnect one first"
             }

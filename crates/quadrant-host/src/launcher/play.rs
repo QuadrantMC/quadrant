@@ -73,7 +73,7 @@ pub enum PlayError {
     /// There is no Minecraft session. With `PasswordRequired`,
     /// [`Minecraft::unlock`](crate::minecraft::Minecraft::unlock) gets one for
     /// the connection in it, and then playing works. With `NotConnected` only
-    /// the demo does, and with `AccountGone` the user has to say who plays.
+    /// the demo does, and with `AccountGone` or `NameGone` the user has to say who plays.
     Account(NoPlayer),
     /// [`Launcher::stop`] was called.
     Cancelled,

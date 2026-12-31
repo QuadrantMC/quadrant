@@ -1156,6 +1156,7 @@ fn every_failure_has_words_in_every_language() {
             MinecraftError::SignInAgain,
             MinecraftError::NotConnected,
             MinecraftError::AccountGone,
+            MinecraftError::NameGone,
             MinecraftError::TooManyAccounts,
             MinecraftError::OtherAccount,
             MinecraftError::PasswordRequired,

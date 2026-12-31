@@ -135,6 +135,7 @@ fn key(error: &MinecraftError) -> Option<&'static str> {
         MinecraftError::SignInAgain => "minecraftSignInAgainText",
         MinecraftError::NotConnected => "errorMinecraftNotConnected",
         MinecraftError::AccountGone => "errorMinecraftAccountGone",
+        MinecraftError::NameGone => "errorMinecraftNameGone",
         MinecraftError::TooManyAccounts => "errorMinecraftTooManyAccounts",
         MinecraftError::OtherAccount => "errorMinecraftOtherAccount",
         MinecraftError::PasswordRequired => "errorMinecraftPasswordRequired",
@@ -195,6 +196,7 @@ pub fn lasting(error: &MinecraftError) -> Option<(SharedString, Remedy)> {
         | MinecraftError::SignInAgain
         | MinecraftError::NotConnected
         | MinecraftError::AccountGone
+        | MinecraftError::NameGone
         | MinecraftError::TooManyAccounts
         | MinecraftError::OtherAccount
         | MinecraftError::PasswordRequired

@@ -213,3 +213,26 @@ fn an_entry_is_played_with_a_made_up_name(cx: &mut TestAppContext) {
     app.wait_shown("play-as-2");
     assert!(!app.shows("play-offline"), "they never play online");
 }
+
+#[gpui::test]
+fn a_removed_name_makes_way_for_the_default_account(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    let options = script(&app);
+    let id = app.make("Survival", options);
+    app.has_accounts("removed-name");
+    let gone = OfflineName::new("Herobrine").unwrap().uuid();
+    let change = Op::Edit {
+        id: id.clone(),
+        change: Change::Account(Some(gone)),
+    };
+    app.cx.update(|_, cx| Instances::change(change, cx));
+    app.wait("the player", |app| {
+        app.shown(&id).unwrap().account == Some(gone)
+    });
+    app.click("play-pack-0");
+    app.wait_shown("play-default");
+    app.click("play-default");
+    app.wait_shown("stop-pack-0");
+    assert_eq!(app.shown(&id).unwrap().account, None);
+    app.ends();
+}

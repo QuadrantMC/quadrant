@@ -4,7 +4,7 @@
 use quadrant_core::{
     account::minecraft::{
         Connection, ConnectionId, MinecraftError,
-        offline_name::OfflineName,
+        offline_name::{OfflineName, is_of_name},
         xbox::{MinecraftSession, Profile},
     },
     error::is_unreachable,
@@ -160,7 +160,8 @@ impl Minecraft {
     /// play either.
     ///
     /// A chosen account that isn't connected fails with
-    /// [`MinecraftError::AccountGone`]: no other ever plays in its place.
+    /// [`MinecraftError::AccountGone`], and an offline name that was removed with
+    /// [`MinecraftError::NameGone`]: no other ever plays in its place.
     pub async fn player(&self, who: PlayAs) -> Result<Player, NoPlayer> {
         // The keyring has nobody's players once nobody is signed in, but
         // another process may have seen to that a moment ago.
@@ -170,6 +171,9 @@ impl Minecraft {
             if let Some(profile) = made_up.find(|profile| profile.uuid == account) {
                 self.prove_ownership().await?;
                 return Ok(Player::Offline(profile));
+            }
+            if is_of_name(account) {
+                return Err(MinecraftError::NameGone.into());
             }
         }
         if who.offline {
