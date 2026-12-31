@@ -6,9 +6,7 @@ use crate::{
     Result,
     error::ErrorCode,
     fs::{folders::copy_folder, write_file_atomically},
-    pack_dir::{
-        IMPORTING, LEGACY_MANIFEST, MANIFEST, PackDir, SYNC_INFO, validate_new_modpack_name,
-    },
+    pack_dir::{COPYING, LEGACY_MANIFEST, MANIFEST, PackDir, SYNC_INFO, validate_new_modpack_name},
 };
 
 /// Makes the modpack `name` with the mods of `of`, those that are off and what
@@ -26,7 +24,7 @@ pub fn duplicate_modpack(mc_folder: &Path, of: &str, name: &str) -> Result<()> {
         return Err(ErrorCode::ModpackExists.into());
     }
     // There is only ever one, as the lock is held until it has its name.
-    let partial = PackDir::at(mc_folder, &format!("{IMPORTING}copy")).path();
+    let partial = PackDir::at(mc_folder, COPYING).path();
     remove(&partial)?;
     let copied = copy_folder(&pack.path(), &partial, &|path| {
         let own = [MANIFEST, LEGACY_MANIFEST, SYNC_INFO];

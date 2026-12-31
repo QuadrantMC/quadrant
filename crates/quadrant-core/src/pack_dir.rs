@@ -28,6 +28,8 @@ pub(crate) const SYNC_INFO: &str = "quadrantSync.json";
 /// What the folder of a pack that is being imported is called at first, which
 /// is no pack yet.
 pub(crate) const IMPORTING: &str = ".quadrant-import-";
+/// And that of one that is copied, of which there is only ever one.
+pub(crate) const COPYING: &str = ".quadrant-import-copy";
 
 /// Whether `name` is of a file that only Quadrant writes in a pack's folder, or
 /// of a hidden one, so none that an archive may bring.
