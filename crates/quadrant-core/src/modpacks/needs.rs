@@ -22,8 +22,10 @@ use crate::{
     pack_dir::PackDir,
 };
 
+mod fit;
 mod jar_mod;
 
+pub(crate) use fit::{Fit, Wanted};
 use jar_mod::{JarMod, Need, read_jar};
 
 /// A mod of the pack that has to do with another one.

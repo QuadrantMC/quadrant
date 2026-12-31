@@ -4,6 +4,7 @@ use std::io::{Read, Seek};
 
 use serde_json::Value;
 
+use super::ranges;
 use crate::{archive::Archive, models::ModLoader};
 
 /// The most that one of these files may have.
@@ -30,8 +31,9 @@ pub(crate) struct About {
     /// What it doesn't start without, the game and the loader too: one of these
     /// ids each.
     pub needs: Vec<Vec<String>>,
-    /// The Minecraft versions it asks for, any of which will do.
-    pub minecraft: Vec<Range>,
+    /// The versions it asks for of what it needs, the game too, by its id. Any
+    /// of the ranges will do.
+    pub versions: Vec<(String, Vec<Range>)>,
     /// Whether it only does something to what a player sees and hears.
     pub is_client_only: bool,
 }
@@ -41,7 +43,7 @@ pub(crate) struct About {
 pub(crate) struct Named {
     pub id: String,
     pub name: Option<String>,
-    /// `None` too where only the loader knows it.
+    /// `None` where neither its file nor the jar says it.
     pub version: Option<String>,
 }
 
@@ -50,6 +52,21 @@ pub(crate) struct Named {
 pub(crate) enum Range {
     Fabric(String),
     Maven(String),
+}
+
+impl Range {
+    /// Whether it allows `version`. `None` when either can't be read.
+    fn allows(&self, version: &str) -> Option<bool> {
+        match self {
+            Self::Fabric(predicate) => ranges::fabric_allows(predicate, version),
+            Self::Maven(range) => ranges::maven_allows(range, version),
+        }
+    }
+
+    /// Whether `ranges`, any of which would do, are sure not to allow `version`.
+    pub fn refuse(ranges: &[Self], version: &str) -> bool {
+        !ranges.is_empty() && ranges.iter().all(|it| it.allows(version) == Some(false))
+    }
 }
 
 impl Named {
@@ -72,6 +89,14 @@ impl About {
         Format::in_order_for(loader)
             .into_iter()
             .find_map(|format| format.read_in(archive))
+    }
+
+    /// The Minecraft versions it asks for.
+    pub fn minecraft(&self) -> &[Range] {
+        let mut versions = self.versions.iter();
+        versions
+            .find(|(id, _)| id == "minecraft")
+            .map_or(&[], |(_, ranges)| ranges)
     }
 }
 
@@ -102,7 +127,14 @@ impl Format {
 
     /// What the jar's file of this format says, if it has one that can be read.
     pub fn read_in(self, archive: &mut Archive<impl Read + Seek>) -> Option<About> {
-        self.read(&archive.read_up_to(self.file(), MAX_ABOUT).ok()??)
+        let mut about = self.read(&archive.read_up_to(self.file(), MAX_ABOUT).ok()??)?;
+        if matches!(self, Self::NeoForge | Self::Forge)
+            && let Some(own) = about.mods.first_mut()
+            && own.version.is_none()
+        {
+            own.version = jar_version(archive);
+        }
+        Some(about)
     }
 
     /// `None` for a file that names no mod.
@@ -123,6 +155,18 @@ impl Format {
         };
         (!about.mods.is_empty()).then_some(about)
     }
+}
+
+/// The version that a Forge mod means with `${file.jarVersion}`.
+fn jar_version(archive: &mut Archive<impl Read + Seek>) -> Option<String> {
+    let manifest = archive
+        .read_up_to("META-INF/MANIFEST.MF", MAX_ABOUT)
+        .ok()??;
+    let manifest = String::from_utf8_lossy(&manifest);
+    let version = manifest
+        .lines()
+        .find_map(|line| line.strip_prefix("Implementation-Version:"))?;
+    Some(version.trim().to_string())
 }
 
 /// Loaders accept line breaks inside texts, which JSON doesn't.
@@ -157,12 +201,14 @@ fn fabric(file: &Value) -> About {
         text_of(&file["name"]),
         text_of(&file["version"]),
     );
-    let needs = file["depends"].as_object().into_iter().flatten();
+    let needs = || file["depends"].as_object().into_iter().flatten();
     About {
         mods: own.into_iter().collect(),
         provides: list(&file["provides"]).iter().filter_map(text_of).collect(),
-        needs: needs.map(|(id, _)| vec![id.clone()]).collect(),
-        minecraft: ranges(&file["depends"]["minecraft"]),
+        needs: needs().map(|(id, _)| vec![id.clone()]).collect(),
+        versions: needs()
+            .map(|(id, wanted)| (id.clone(), ranges(wanted)))
+            .collect(),
         is_client_only: file["environment"] == "client",
     }
 }
@@ -192,12 +238,14 @@ fn quilt(file: &Value) -> About {
     );
     let depends = list(&loader["depends"]).iter();
     let needed = depends.filter(|need| need["optional"] != true);
-    let minecraft = needed.clone().find(|need| need["id"] == "minecraft");
+    let versions = needed
+        .clone()
+        .filter_map(|need| Some((id(need)?, ranges(&need["versions"]))));
     About {
         mods: own.into_iter().collect(),
         provides: list(&loader["provides"]).iter().filter_map(id).collect(),
+        versions: versions.collect(),
         needs: needed.map(any_of).collect(),
-        minecraft: minecraft.map_or_else(Vec::new, |it| ranges(&it["versions"])),
         is_client_only: file["minecraft"]["environment"] == "client",
     }
 }
@@ -224,9 +272,10 @@ fn forge(file: &toml::Table) -> About {
         .flat_map(|needs| tables(Some(needs)))
         .filter(is_needed)
         .collect();
-    let minecraft = needs
-        .iter()
-        .find(|need| is(need, "modId", "minecraft") == Some(true));
+    let versions = needs.iter().filter_map(|need| {
+        let range = field(need, "versionRange").map(Range::Maven);
+        Some((field(need, "modId")?, range.into_iter().collect()))
+    });
     let mods = tables(file.get("mods")).filter_map(|it| {
         Named::new(
             field(it, "modId"),
@@ -237,11 +286,7 @@ fn forge(file: &toml::Table) -> About {
     About {
         mods: mods.collect(),
         provides: Vec::new(),
-        minecraft: minecraft
-            .and_then(|need| field(need, "versionRange"))
-            .map(Range::Maven)
-            .into_iter()
-            .collect(),
+        versions: versions.collect(),
         needs: needs
             .iter()
             .filter_map(|need| Some(vec![field(need, "modId")?]))
@@ -322,7 +367,7 @@ mod tests {
         assert_eq!(about.provides, ["shaders"]);
         assert_eq!(needs(&about), ["minecraft", "sodium"]);
         let versions = ["1.21", "1.21.1"].map(|it| Range::Fabric(it.into()));
-        assert_eq!(about.minecraft, versions);
+        assert_eq!(about.minecraft(), versions);
         assert!(about.is_client_only);
         for nonsense in ["", "not json", "null", "[]", "{}", r#"{"id": 1}"#] {
             assert_eq!(Format::Fabric.read(nonsense.as_bytes()), None, "{nonsense}");
@@ -351,7 +396,7 @@ mod tests {
             needs(&about),
             ["minecraft", "plain", "a|b", "qsl|fabric-api"]
         );
-        assert_eq!(about.minecraft, [Range::Fabric(">=1.20".into())]);
+        assert_eq!(about.minecraft(), [Range::Fabric(">=1.20".into())]);
     }
 
     #[test]
@@ -394,7 +439,7 @@ side="SERVER"
             ]
         );
         assert_eq!(needs(&forge), ["minecraft", "Flywheel"]);
-        assert_eq!(forge.minecraft, [Range::Maven("[1.20.1]".into())]);
+        assert_eq!(forge.minecraft(), [Range::Maven("[1.20.1]".into())]);
 
         let neoforge = Format::NeoForge
             .read(

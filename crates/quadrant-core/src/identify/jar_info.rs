@@ -5,10 +5,7 @@ use std::path::Path;
 
 use crate::{
     archive::Archive,
-    jar::{
-        about::{About, Format, MAX_ABOUT, Range},
-        ranges,
-    },
+    jar::about::{About, Format, Range},
     models::ModLoader,
 };
 
@@ -36,7 +33,7 @@ impl JarInfo {
         for format in Format::ALL {
             if archive.has(format.file()) {
                 let about = format.read_in(&mut archive).unwrap_or_default();
-                info.add(format, about, &mut archive);
+                info.add(format, about);
             }
         }
         if archive.has(LITELOADER) {
@@ -69,15 +66,7 @@ impl JarInfo {
 
     /// Whether it says that it isn't for this Minecraft version.
     pub fn refuses_minecraft(&self, version: &str) -> bool {
-        let allows: Vec<_> = self
-            .minecraft
-            .iter()
-            .map(|range| match range {
-                Range::Fabric(predicate) => ranges::fabric_allows(predicate, version),
-                Range::Maven(range) => ranges::maven_allows(range, version),
-            })
-            .collect();
-        !allows.is_empty() && allows.iter().all(|allows| *allows == Some(false))
+        Range::refuse(&self.minecraft, version)
     }
 
     /// The versions it asks for, for people to read.
@@ -90,7 +79,7 @@ impl JarInfo {
         (!texts.is_empty()).then(|| texts.join(", "))
     }
 
-    fn add(&mut self, format: Format, about: About, archive: &mut Archive) {
+    fn add(&mut self, format: Format, about: About) {
         // NeoForge had Forge's file name until Minecraft 1.20.4.
         let is_neoforge = || about.needs.iter().flatten().any(|id| id == "neoforge");
         let loader = match format {
@@ -103,29 +92,15 @@ impl JarInfo {
         if !self.loaders.contains(&loader) {
             self.loaders.push(loader);
         }
-        if let Some(own) = about.mods.into_iter().next() {
-            self.name.get_or_insert_with(|| own.name().to_string());
-            let is_forges = matches!(format, Format::NeoForge | Format::Forge);
-            let of_jar = || is_forges.then(|| jar_version(archive)).flatten();
-            self.version = self.version.take().or(own.version).or_else(of_jar);
-        }
         // A jar for both has the same in Fabric's file.
         if format != Format::Quilt || self.minecraft.is_empty() {
-            self.minecraft.extend(about.minecraft);
+            self.minecraft.extend_from_slice(about.minecraft());
+        }
+        if let Some(own) = about.mods.into_iter().next() {
+            self.name.get_or_insert_with(|| own.name().to_string());
+            self.version = self.version.take().or(own.version);
         }
     }
-}
-
-/// The version that a Forge mod means with `${file.jarVersion}`.
-fn jar_version(archive: &mut Archive) -> Option<String> {
-    let manifest = archive
-        .read_up_to("META-INF/MANIFEST.MF", MAX_ABOUT)
-        .ok()??;
-    let manifest = String::from_utf8_lossy(&manifest);
-    let version = manifest
-        .lines()
-        .find_map(|line| line.strip_prefix("Implementation-Version:"))?;
-    Some(version.trim().to_string())
 }
 
 #[cfg(test)]

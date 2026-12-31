@@ -80,7 +80,8 @@ pub fn pick(releases: Vec<Release>, target: &FileTarget) -> Option<Release> {
     newest_of(candidates(releases, target))
 }
 
-fn candidates(mut releases: Vec<Release>, target: &FileTarget) -> Vec<Release> {
+/// Those of `releases` that [`pick`] chooses from.
+pub(crate) fn candidates(mut releases: Vec<Release>, target: &FileTarget) -> Vec<Release> {
     releases.retain(|release| release.fits(target));
     let types = releases.iter().map(|release| release.listed.release_type);
     if !target.prereleases && has_release(types) {

@@ -42,6 +42,8 @@ pub struct Explanation {
     /// What the mods that the causes have by their ids are called, of those
     /// that are in the mods folder.
     pub names: BTreeMap<String, String>,
+    /// Which jars there they are in.
+    pub files: BTreeMap<String, String>,
 }
 
 impl Explanation {
@@ -80,12 +82,17 @@ pub fn explain(report: Option<&[LogLine]>, log: &[LogLine], mods: &Path) -> Expl
     });
     suspects.truncate(MAX_SUSPECTS);
     let named = causes.iter().flat_map(|cause| cause.kind.mods());
-    let names = named.filter_map(|id| {
-        let name = jars.iter().find_map(|jar| jar.name_of(id))?;
-        Some((id.to_string(), name.to_string()))
-    });
+    let (mut names, mut files) = (BTreeMap::new(), BTreeMap::new());
+    for id in named {
+        let mut in_jars = jars.iter();
+        if let Some((jar, name)) = in_jars.find_map(|jar| Some((jar, jar.name_of(id)?))) {
+            names.insert(id.to_string(), name.to_string());
+            files.insert(id.to_string(), jar.file.clone());
+        }
+    }
     Explanation {
-        names: names.collect(),
+        names,
+        files,
         description: trace.description,
         exception: trace.exception,
         causes,

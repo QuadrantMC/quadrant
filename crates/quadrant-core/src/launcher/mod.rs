@@ -34,6 +34,7 @@ pub mod places;
 pub mod platform;
 mod png;
 pub mod recording;
+pub mod repair;
 pub mod rules;
 pub mod screenshots;
 pub mod servers;
