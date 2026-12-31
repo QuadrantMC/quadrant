@@ -34,7 +34,7 @@ use crate::{
     i18n::t,
     pages::{
         ModpacksPage,
-        minecraft::tests::{connection, notch, on, serve, serve_locked, serve_xbox},
+        minecraft::tests::{SEALED, TOKEN, connection, notch, on, serve, serve_locked, serve_xbox},
     },
     route::Route,
     snackbar,
@@ -633,7 +633,7 @@ while [ -e "$0" ]; do sleep 0.05; done
         for (has_it, status, body) in [(true, 200, tokens), (false, 409, json!(null))] {
             stand_in().mock(|when, then| {
                 when.method(POST)
-                    .path("/account/minecraft/token")
+                    .path(TOKEN)
                     .header("authorization", format!("Bearer {token}"))
                     .is_true(move |request| {
                         request.body_string().contains("\"refresh\"") == has_it
@@ -643,7 +643,7 @@ while [ -e "$0" ]; do sleep 0.05; done
                     .json_body(body);
             });
         }
-        serve(token, PUT, "/account/minecraft/sealed", 200, connected);
+        serve(token, PUT, SEALED, 200, connected);
         serve_xbox(token, notch());
         let host = app.host();
         test_support::sign_in(&host, token).unwrap();

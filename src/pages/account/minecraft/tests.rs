@@ -6,7 +6,7 @@ use httpmock::{
 use quadrant_core::account::{
     id::AccountInfo,
     minecraft::{
-        envelope::Envelope,
+        envelope::{Envelope, Owner},
         secret::{Password, Secret},
     },
 };
@@ -22,14 +22,21 @@ use crate::{
 };
 
 const API: &str = "/account/minecraft";
+/// The id that [`connection`] has, and what is under it.
+const ID: &str = "8b0f2c5e-6f0e-4a53-9d0a-0c5b9a1d7e42";
+pub const SEALED: &str = "/account/minecraft/8b0f2c5e-6f0e-4a53-9d0a-0c5b9a1d7e42/sealed";
+pub const TOKEN: &str = "/account/minecraft/8b0f2c5e-6f0e-4a53-9d0a-0c5b9a1d7e42/token";
+const PROFILE: &str = "/account/minecraft/8b0f2c5e-6f0e-4a53-9d0a-0c5b9a1d7e42/profile";
+/// Another connection's.
+const OTHER: &str = "1d1b8a34-52c5-4a35-8d39-0a7f1c7f9b10";
 
 /// The Account page of someone whose token is the test's own, over a server
 /// that answers for that token.
-struct App {
+pub struct App {
     _dir: tempfile::TempDir,
     token: &'static str,
-    page: Entity<AccountPage>,
-    cx: VisualTestContext,
+    pub page: Entity<AccountPage>,
+    pub cx: VisualTestContext,
 }
 
 fn info() -> AccountInfo {
@@ -46,12 +53,34 @@ fn info() -> AccountInfo {
     }
 }
 
+/// The status with this connection, or with none for null.
 pub fn on(connection: Value) -> Value {
-    json!({ "enabled": true, "connection": connection })
+    status(true, connection)
+}
+
+fn status(enabled: bool, connection: Value) -> Value {
+    let connections = if connection.is_null() {
+        Vec::new()
+    } else {
+        vec![connection]
+    };
+    json!({ "enabled": enabled, "connections": connections })
+}
+
+/// The status with [`connection`] and, after it, jeb_'s.
+fn two(first: Value) -> Value {
+    let second = json!({
+        "id": OTHER, "is_default": false, "protection": "server", "revision": 7,
+        "needs_reconnect": false, "uuid": "853c80ef-3c37-49fd-aa49-938b674adae6",
+        "name": "jeb_", "connected_at": 1_796_083_300,
+    });
+    json!({ "enabled": true, "connections": [first, second] })
 }
 
 pub fn connection(protection: &str, name: Option<&str>) -> Value {
     json!({
+        "id": ID,
+        "is_default": true,
         "protection": protection,
         "revision": 1,
         "needs_reconnect": false,
@@ -83,7 +112,7 @@ pub fn serve(
 
 impl App {
     /// Opens the page once `account` answers for the connection.
-    fn open(
+    pub fn open(
         token: &'static str,
         account: (u16, Value),
         cx: &mut TestAppContext,
@@ -122,7 +151,7 @@ impl App {
         app.wait("the account", |app| {
             app.page.read_with(&app.cx, |page, cx| {
                 let (_, section) = page.minecraft.as_ref().expect("someone is signed in");
-                !matches!(section.read(cx).account, Loadable::Loading)
+                !matches!(section.read(cx).accounts, Loadable::Loading)
             })
         });
         (app, status)
@@ -135,7 +164,7 @@ impl App {
     }
 
     #[track_caller]
-    fn wait(&mut self, what: &str, mut done: impl FnMut(&mut Self) -> bool) {
+    pub fn wait(&mut self, what: &str, mut done: impl FnMut(&mut Self) -> bool) {
         for _ in 0..400 {
             self.cx.run_until_parked();
             if done(self) {
@@ -147,17 +176,17 @@ impl App {
     }
 
     #[track_caller]
-    fn wait_shown(&mut self, part: &'static str) {
+    pub fn wait_shown(&mut self, part: &'static str) {
         self.wait(part, |app| app.shows(part));
     }
 
-    fn shows(&mut self, part: &'static str) -> bool {
+    pub fn shows(&mut self, part: &'static str) -> bool {
         self.cx.run_until_parked();
         self.cx.debug_bounds(part).is_some()
     }
 
     #[track_caller]
-    fn click(&mut self, part: &'static str) {
+    pub fn click(&mut self, part: &'static str) {
         self.cx.run_until_parked();
         let at = self.cx.debug_bounds(part).expect(part).center();
         self.cx.simulate_click(at, Default::default());
@@ -165,11 +194,32 @@ impl App {
     }
 
     #[track_caller]
-    fn write(&mut self, field: &'static str, text: &str) {
+    pub fn write(&mut self, field: &'static str, text: &str) {
         self.click(field);
         self.cx.simulate_keystrokes("ctrl-a backspace");
         self.cx.simulate_input(text);
         self.cx.run_until_parked();
+    }
+
+    /// Chooses `entry` in the menu of the first account.
+    #[track_caller]
+    fn choose(&mut self, entry: &'static str) {
+        self.click("minecraft-menu-0");
+        self.wait_shown(entry);
+        self.click(entry);
+    }
+
+    /// Whether that menu has `entry` now.
+    #[track_caller]
+    fn offers(&mut self, entry: &'static str) -> bool {
+        self.click("minecraft-menu-0");
+        self.wait_shown("minecraft-menu-disconnect");
+        let offered = self.shows(entry);
+        self.cx.simulate_keystrokes("escape");
+        self.wait("the menu to close", |app| {
+            !app.shows("minecraft-menu-disconnect")
+        });
+        offered
     }
 
     fn dialog_open(&mut self) -> bool {
@@ -178,7 +228,7 @@ impl App {
         self.cx.update(|window, cx| window.has_active_dialog(cx))
     }
 
-    fn told(&mut self) -> Option<SharedString> {
+    pub fn told(&mut self) -> Option<SharedString> {
         self.cx.update(|_, cx| snackbar::text(cx))
     }
 
@@ -187,6 +237,7 @@ impl App {
     fn serve_microsoft(&self, state: &'static str, minecraft: (u16, Value)) {
         let token = self.token;
         let start = json!({
+            "id": ID,
             "authorize_url": format!("https://login.microsoftonline.com/authorize?state={state}"),
             "state": state,
         });
@@ -262,15 +313,20 @@ pub fn notch() -> (u16, Value) {
 pub fn serve_locked(token: &str, password: &str) {
     let password = Password::new(password.into()).unwrap();
     let refresh_token = Secret::new("refresh".into());
-    let (envelope, _) = Envelope::seal(&refresh_token, &password, "user-1").unwrap();
+    let owner = Owner::new("user-1", ConnectionId(ID.parse().unwrap()));
+    let (envelope, _) = Envelope::seal(&refresh_token, &password, &owner).unwrap();
     let sealed = json!({ "envelope": envelope.to_json(), "revision": 1 });
-    serve(token, GET, "/account/minecraft/sealed", 200, sealed);
+    serve(token, GET, SEALED, 200, sealed);
+}
+
+/// Lets the first account be disconnected, which leaves `status`.
+fn serve_disconnect(token: &str, status: Value) -> Mock<'static> {
+    serve(token, DELETE, &format!("{API}/{ID}"), 200, status)
 }
 
 #[gpui::test]
 fn nothing_is_shown_while_the_server_has_the_feature_off(cx: &mut TestAppContext) {
-    let off = json!({ "enabled": false, "connection": null });
-    let (mut app, _) = App::open("off", (200, off), cx);
+    let (mut app, _) = App::open("off", (200, status(false, Value::Null)), cx);
     assert!(!app.shows("minecraft-section"));
 }
 
@@ -278,21 +334,23 @@ fn nothing_is_shown_while_the_server_has_the_feature_off(cx: &mut TestAppContext
 fn a_connection_can_be_removed_while_the_server_has_the_feature_off(cx: &mut TestAppContext) {
     let mut connected = connection("password", Some("Notch"));
     connected["needs_reconnect"] = true.into();
-    let off = |connection: Value| json!({ "enabled": false, "connection": connection });
-    let (mut app, status) = App::open("off-connected", (200, off(connected)), cx);
-    let gone = serve("off-connected", DELETE, API, 200, Value::Null);
-    app.wait_shown("minecraft-disconnect");
+    let off = |connection| status(false, connection);
+    let (mut app, served) = App::open("off-connected", (200, off(connected)), cx);
+    let gone = serve_disconnect("off-connected", off(Value::Null));
+    app.wait_shown("minecraft-disconnect-0");
     for part in [
-        "minecraft-problem",
-        "minecraft-unlock",
-        "minecraft-connect-again",
-        "minecraft-change-password",
+        "minecraft-problem-0",
+        "minecraft-unlock-0",
+        "minecraft-connect-again-0",
+        "minecraft-default-0",
+        "minecraft-menu-0",
+        "minecraft-connect",
         "minecraft-ask-every-time",
     ] {
         assert!(!app.shows(part), "{part} needs the server");
     }
-    app.click("minecraft-disconnect");
-    app.now_serve(status, off(Value::Null));
+    app.click("minecraft-disconnect-0");
+    app.now_serve(served, off(Value::Null));
     app.click("confirm");
     app.wait("the card to go", |app| !app.shows("minecraft-section"));
     gone.assert();
@@ -300,9 +358,10 @@ fn a_connection_can_be_removed_while_the_server_has_the_feature_off(cx: &mut Tes
 
 #[gpui::test]
 fn an_old_sign_in_isnt_renewed_for_a_feature_that_is_off(cx: &mut TestAppContext) {
+    let any = SEALED.replace(ID, "00000000-0000-0000-0000-000000000000");
     stand_in().mock(|when, then| {
         when.method(GET)
-            .path("/account/minecraft/sealed")
+            .path(any)
             .header("authorization", "Bearer old-off");
         then.status(404)
             .body("Minecraft accounts are not available");
@@ -384,7 +443,9 @@ fn a_moment_without_quadrant_id_doesnt_end_a_connection_under_way(cx: &mut TestA
 /// Connects again with a password and the switch for asking every time turned
 /// to its other side.
 fn connect_again_asking_otherwise(app: &mut App) {
-    app.click("minecraft-connect-again");
+    app.click("minecraft-menu-0");
+    app.wait_shown("minecraft-menu-connect-again");
+    app.click("minecraft-menu-connect-again");
     app.write("minecraft-new-password", "hunter22");
     app.write("minecraft-repeat-password", "hunter22");
     app.click("minecraft-connect-ask-every-time");
@@ -404,11 +465,11 @@ fn asking_every_time_changes_only_with_the_connection(cx: &mut TestAppContext) {
     let _ports = test_app::browser_ports();
     let connected = connection("password", Some("Notch"));
     let (mut app, _) = App::open("keeps-asking", (200, on(connected)), cx);
-    app.wait_shown("minecraft-connect-again");
+    app.wait_shown("minecraft-unlock-0");
     let start = "/account/minecraft/connect/start";
     let mut busy = serve("keeps-asking", POST, start, 429, Value::Null);
     connect_again_asking_otherwise(&mut app);
-    app.wait_shown("minecraft-problem");
+    app.wait_shown("minecraft-problem-0");
     assert!(!asks_every_time(&mut app), "nothing was connected");
     busy.delete();
 
@@ -420,8 +481,8 @@ fn asking_every_time_changes_only_with_the_connection(cx: &mut TestAppContext) {
         app.page.read_with(&app.cx, |page, cx| {
             let (_, section) = page.minecraft.as_ref().unwrap();
             matches!(
-                section.read(cx).account,
-                Loadable::Ready(Account::On {
+                section.read(cx).accounts,
+                Loadable::Ready(Accounts::On {
                     asks_every_time: true,
                     ..
                 })
@@ -431,7 +492,7 @@ fn asking_every_time_changes_only_with_the_connection(cx: &mut TestAppContext) {
     connect_again_asking_otherwise(&mut app);
     app.microsoft_opened();
     app.click("minecraft-cancel");
-    app.wait_shown("minecraft-connect-again");
+    app.wait_shown("minecraft-unlock-0");
     assert!(asks_every_time(&mut app));
 }
 
@@ -467,13 +528,7 @@ fn connecting_has_no_password_unless_asked_for(cx: &mut TestAppContext) {
         }));
     });
     let connected = connection("server", Some("Notch"));
-    serve(
-        "plain",
-        PUT,
-        "/account/minecraft/profile",
-        200,
-        connected.clone(),
-    );
+    serve("plain", PUT, PROFILE, 200, connected.clone());
     app.wait_shown("minecraft-connect");
     app.click("minecraft-connect");
     assert!(!app.shows("minecraft-new-password"));
@@ -481,10 +536,10 @@ fn connecting_has_no_password_unless_asked_for(cx: &mut TestAppContext) {
     app.microsoft_opened();
     app.now_serve(status, on(connected));
     app.answer("/?code=code&state=plain");
-    app.wait_shown("minecraft-disconnect");
+    app.wait_shown("minecraft-account-0");
     finish.assert();
     assert_eq!(app.told(), Some(t("minecraftConnected")));
-    assert!(app.shows("minecraft-add-password"));
+    assert!(app.offers("minecraft-menu-add-password"));
 }
 
 #[gpui::test]
@@ -502,13 +557,7 @@ fn a_short_password_is_noted_and_accepted(cx: &mut TestAppContext) {
         }));
     });
     let connected = connection("password", Some("Notch"));
-    let sealed = serve(
-        "locks",
-        PUT,
-        "/account/minecraft/sealed",
-        200,
-        connected.clone(),
-    );
+    let sealed = serve("locks", PUT, SEALED, 200, connected.clone());
     app.wait_shown("minecraft-connect");
     app.click("minecraft-connect");
     app.click("minecraft-protect");
@@ -526,7 +575,7 @@ fn a_short_password_is_noted_and_accepted(cx: &mut TestAppContext) {
     app.microsoft_opened();
     app.now_serve(status, on(connected));
     app.answer("/?code=code&state=locks");
-    app.wait_shown("minecraft-change-password");
+    app.wait_shown("minecraft-account-0");
     sealed.assert();
     assert!(asks_every_time(&mut app));
 }
@@ -537,11 +586,11 @@ fn a_new_computer_asks_for_the_password_until_it_is_right(cx: &mut TestAppContex
     let (mut app, _) = App::open("unlocks", (200, on(connected.clone())), cx);
     serve_locked("unlocks", "hunter22");
     let tokens = json!({ "access_token": "ms-unlocks", "expires_in": 3600, "refresh_token": "r" });
-    serve("unlocks", POST, "/account/minecraft/token", 200, tokens);
-    serve("unlocks", PUT, "/account/minecraft/sealed", 200, connected);
+    serve("unlocks", POST, TOKEN, 200, tokens);
+    serve("unlocks", PUT, SEALED, 200, connected);
     serve_xbox("unlocks", notch());
-    app.wait_shown("minecraft-unlock");
-    app.click("minecraft-unlock");
+    app.wait_shown("minecraft-unlock-0");
+    app.click("minecraft-unlock-0");
     app.write("minecraft-current-password", "hunter23");
     app.click("confirm");
     app.wait("the refusal", |app| {
@@ -551,9 +600,11 @@ fn a_new_computer_asks_for_the_password_until_it_is_right(cx: &mut TestAppContex
     app.write("minecraft-current-password", "hunter22");
     app.click("confirm");
     app.wait("the dialog to close", |app| !app.dialog_open());
-    app.wait("the unlocked account", |app| !app.shows("minecraft-unlock"));
+    app.wait("the unlocked account", |app| {
+        !app.shows("minecraft-unlock-0")
+    });
     assert_eq!(app.told(), Some(t("minecraftUnlocked")));
-    assert!(app.shows("minecraft-remove-password"));
+    assert!(app.offers("minecraft-menu-remove-password"));
 }
 
 #[gpui::test]
@@ -564,21 +615,22 @@ fn turning_the_password_off_takes_the_password(cx: &mut TestAppContext) {
     let open = connection("server", Some("Notch"));
     let unseal = stand_in().mock(|when, then| {
         when.method(POST)
-            .path("/account/minecraft/unseal")
+            .path(format!("{API}/{ID}/unseal"))
             .header("authorization", "Bearer opens")
             .json_body(json!({ "refresh_token": "refresh", "expected_revision": 1 }));
         then.status(200).json_body(open.clone());
     });
-    app.wait_shown("minecraft-remove-password");
-    app.click("minecraft-remove-password");
+    app.wait_shown("minecraft-account-0");
+    app.choose("minecraft-menu-remove-password");
     app.click("confirm");
     assert!(app.dialog_open(), "the password is missing");
     app.write("minecraft-current-password", "hunter22");
     app.now_serve(status, on(open));
     app.click("confirm");
-    app.wait_shown("minecraft-add-password");
+    app.wait("the dialog to close", |app| !app.dialog_open());
     unseal.assert();
-    assert!(!app.dialog_open());
+    app.wait("the new state", |app| !app.shows("minecraft-unlock-0"));
+    assert!(app.offers("minecraft-menu-add-password"));
 }
 
 #[gpui::test]
@@ -586,9 +638,9 @@ fn a_changed_password_is_typed_twice(cx: &mut TestAppContext) {
     let locked = connection("password", Some("Notch"));
     let (mut app, _) = App::open("changes", (200, on(locked.clone())), cx);
     serve_locked("changes", "hunter22");
-    let stored = serve("changes", PUT, "/account/minecraft/sealed", 200, locked);
-    app.wait_shown("minecraft-change-password");
-    app.click("minecraft-change-password");
+    let stored = serve("changes", PUT, SEALED, 200, locked);
+    app.wait_shown("minecraft-account-0");
+    app.choose("minecraft-menu-change-password");
     app.write("minecraft-current-password", "hunter22");
     app.write("minecraft-new-password", "correct horse");
     app.click("confirm");
@@ -608,9 +660,10 @@ fn a_sign_in_microsoft_ended_asks_to_connect_again(cx: &mut TestAppContext) {
     let mut ended = connection("server", Some("Notch"));
     ended["needs_reconnect"] = true.into();
     let (mut app, _) = App::open("ended", (200, on(ended)), cx);
-    app.wait_shown("minecraft-problem");
-    assert!(app.shows("minecraft-connect-again"));
-    assert!(!app.shows("minecraft-add-password"));
+    app.wait_shown("minecraft-problem-0");
+    assert!(app.shows("minecraft-connect-again-0"));
+    assert!(!app.shows("minecraft-skins-0"));
+    assert!(!app.offers("minecraft-menu-add-password"));
 }
 
 #[gpui::test]
@@ -620,21 +673,21 @@ fn a_locked_sign_in_microsoft_ended_asks_so_until_it_is_replaced(cx: &mut TestAp
     serve_locked("ended-locked", "hunter22");
     stand_in().mock(|when, then| {
         when.method(POST)
-            .path("/account/minecraft/token")
+            .path(TOKEN)
             .header("authorization", "Bearer ended-locked");
         then.status(409)
             .header("X-Quadrant-Error-Code", "minecraft_reconnect_needed")
             .body("Connect again");
     });
-    app.wait_shown("minecraft-unlock");
-    app.click("minecraft-unlock");
+    app.wait_shown("minecraft-unlock-0");
+    app.click("minecraft-unlock-0");
     app.write("minecraft-current-password", "hunter22");
     app.click("confirm");
-    app.wait_shown("minecraft-problem");
-    assert!(!app.shows("minecraft-unlock") && !app.dialog_open());
+    app.wait_shown("minecraft-problem-0");
+    assert!(!app.shows("minecraft-unlock-0") && !app.dialog_open());
 
     // Keeping the password is what connecting again starts from.
-    app.click("minecraft-connect-again");
+    app.click("minecraft-connect-again-0");
     assert!(app.shows("minecraft-new-password"));
     app.click("minecraft-protect");
     assert!(app.shows("minecraft-password-dropped"));
@@ -645,8 +698,8 @@ fn a_locked_sign_in_microsoft_ended_asks_so_until_it_is_replaced(cx: &mut TestAp
     newer["revision"] = 2.into();
     app.now_serve(status, on(newer));
     app.page.update(&mut app.cx, |page, cx| page.revalidate(cx));
-    app.wait("the new state", |app| !app.shows("minecraft-problem"));
-    assert!(app.shows("minecraft-change-password"));
+    app.wait("the new state", |app| !app.shows("minecraft-problem-0"));
+    assert!(app.offers("minecraft-menu-change-password"));
 }
 
 #[gpui::test]
@@ -654,7 +707,7 @@ fn an_account_xbox_turns_away_stays_connected_and_can_be_tried_again(cx: &mut Te
     let unnamed = connection("server", None);
     let (mut app, status) = App::open("no-java", (200, on(unnamed)), cx);
     let tokens = json!({ "access_token": "ms-no-java", "expires_in": 3600 });
-    serve("no-java", POST, "/account/minecraft/token", 200, tokens);
+    serve("no-java", POST, TOKEN, 200, tokens);
     let mut refusal = stand_in().mock(|when, then| {
         when.method(POST)
             .path("/user/authenticate")
@@ -662,25 +715,19 @@ fn an_account_xbox_turns_away_stays_connected_and_can_be_tried_again(cx: &mut Te
         then.status(401)
             .json_body(json!({ "XErr": 2_148_916_233_u64 }));
     });
-    app.wait_shown("minecraft-check");
-    app.click("minecraft-check");
-    app.wait_shown("minecraft-problem");
+    app.wait_shown("minecraft-check-0");
+    app.click("minecraft-check-0");
+    app.wait_shown("minecraft-problem-0");
     assert_eq!(app.told(), Some(t("errorMinecraftNoXboxAccount")));
 
     refusal.delete();
     serve_xbox("no-java", notch());
     let named = connection("server", Some("Notch"));
-    serve(
-        "no-java",
-        PUT,
-        "/account/minecraft/profile",
-        200,
-        named.clone(),
-    );
+    serve("no-java", PUT, PROFILE, 200, named.clone());
     app.now_serve(status, on(named));
-    app.click("minecraft-check");
+    app.click("minecraft-check-0");
     app.wait("the check", |app| app.told() == Some(t("minecraftChecked")));
-    app.wait("the new state", |app| !app.shows("minecraft-problem"));
+    app.wait("the new state", |app| !app.shows("minecraft-problem-0"));
 }
 
 #[gpui::test]
@@ -689,20 +736,21 @@ fn a_connected_account_can_be_checked_with_microsoft(cx: &mut TestAppContext) {
     let (mut app, status) = App::open("revoked", (200, on(connected.clone())), cx);
     stand_in().mock(|when, then| {
         when.method(POST)
-            .path("/account/minecraft/token")
+            .path(TOKEN)
             .header("authorization", "Bearer revoked");
         then.status(409)
             .header("X-Quadrant-Error-Code", "minecraft_reconnect_needed")
             .body("Connect again");
     });
-    app.wait_shown("minecraft-check");
-    assert!(!app.shows("minecraft-problem"));
+    app.wait_shown("minecraft-account-0");
+    assert!(!app.shows("minecraft-problem-0"));
     let mut ended = connected;
     ended["needs_reconnect"] = true.into();
     app.now_serve(status, on(ended));
-    app.click("minecraft-check");
-    app.wait_shown("minecraft-problem");
-    app.wait("the check to go", |app| !app.shows("minecraft-check"));
+    app.choose("minecraft-menu-check");
+    app.wait_shown("minecraft-problem-0");
+    app.wait_shown("minecraft-connect-again-0");
+    assert!(!app.offers("minecraft-menu-check"));
 }
 
 #[gpui::test]
@@ -711,17 +759,17 @@ fn a_check_takes_the_password_that_is_asked_for_every_time(cx: &mut TestAppConte
     let (mut app, _) = App::open("asks", (200, on(connected.clone())), cx);
     serve_locked("asks", "hunter22");
     let tokens = json!({ "access_token": "ms-asks", "expires_in": 3600, "refresh_token": "r" });
-    let renewed = serve("asks", POST, "/account/minecraft/token", 200, tokens);
-    serve("asks", PUT, "/account/minecraft/sealed", 200, connected);
+    let renewed = serve("asks", POST, TOKEN, 200, tokens);
+    serve("asks", PUT, SEALED, 200, connected);
     serve_xbox("asks", notch());
-    app.wait_shown("minecraft-unlock");
+    app.wait_shown("minecraft-unlock-0");
     app.click("minecraft-ask-every-time");
     app.wait("the switch", asks_every_time);
-    app.click("minecraft-unlock");
+    app.click("minecraft-unlock-0");
     app.write("minecraft-current-password", "hunter22");
     app.click("confirm");
-    app.wait_shown("minecraft-check");
-    app.click("minecraft-check");
+    app.wait_shown("minecraft-skins-0");
+    app.choose("minecraft-menu-check");
     app.write("minecraft-current-password", "hunter22");
     app.click("confirm");
     app.wait("the dialog to close", |app| !app.dialog_open());
@@ -732,17 +780,19 @@ fn a_check_takes_the_password_that_is_asked_for_every_time(cx: &mut TestAppConte
 fn disconnecting_asks_first(cx: &mut TestAppContext) {
     let connected = connection("server", Some("Notch"));
     let (mut app, status) = App::open("leaves", (200, on(connected)), cx);
-    let gone = serve("leaves", DELETE, API, 200, Value::Null);
-    app.wait_shown("minecraft-disconnect");
-    app.click("minecraft-disconnect");
+    let gone = serve_disconnect("leaves", on(Value::Null));
+    app.wait_shown("minecraft-account-0");
+    app.choose("minecraft-menu-disconnect");
     app.click("cancel");
     assert_eq!(gone.calls(), 0);
-    app.click("minecraft-disconnect");
+    app.choose("minecraft-menu-disconnect");
     app.now_serve(status, on(Value::Null));
     app.click("confirm");
-    app.wait_shown("minecraft-connect");
+    app.wait("the end", |app| {
+        app.told() == Some(t("minecraftDisconnected"))
+    });
+    app.wait("the account to go", |app| !app.shows("minecraft-account-0"));
     gone.assert();
-    assert_eq!(app.told(), Some(t("minecraftDisconnected")));
 }
 
 #[gpui::test]
@@ -787,6 +837,9 @@ fn every_failure_has_words_in_every_language() {
             MinecraftError::Unavailable,
             MinecraftError::SignInAgain,
             MinecraftError::NotConnected,
+            MinecraftError::AccountGone,
+            MinecraftError::TooManyAccounts,
+            MinecraftError::OtherAccount,
             MinecraftError::PasswordRequired,
             MinecraftError::WrongPassword,
             MinecraftError::ReconnectNeeded,
@@ -799,6 +852,8 @@ fn every_failure_has_words_in_every_language() {
             MinecraftError::ChildAccount,
             MinecraftError::NotApproved,
             MinecraftError::NoMinecraft,
+            MinecraftError::NeverOnline,
+            MinecraftError::TooManyChanges,
         ]
     };
     let said: Vec<_> = Locale::ALL
@@ -811,22 +866,116 @@ fn every_failure_has_words_in_every_language() {
     }
 }
 
+#[gpui::test]
+fn another_account_becomes_the_default_one(cx: &mut TestAppContext) {
+    let first = connection("server", Some("Notch"));
+    let (mut app, served) = App::open("defaults", (200, two(first)), cx);
+    app.wait_shown("minecraft-account-1");
+    let mut after = two(connection("server", Some("Notch")));
+    let connections = after["connections"].as_array_mut().unwrap();
+    connections.reverse();
+    connections[0]["is_default"] = true.into();
+    connections[1]["is_default"] = false.into();
+    let path = format!("{API}/{OTHER}/default");
+    let chosen = serve("defaults", PUT, &path, 200, after.clone());
+    app.click("minecraft-default-0");
+    assert_eq!(chosen.calls(), 0, "it is the default one");
+    app.now_serve(served, after);
+    app.click("minecraft-default-1");
+    app.wait("the new default", |app| {
+        app.page.read_with(&app.cx, |page, cx| {
+            let (_, section) = page.minecraft.as_ref().unwrap();
+            let Loadable::Ready(accounts) = &section.read(cx).accounts else {
+                return false;
+            };
+            accounts.all()[0].account.connection.name.as_deref() == Some("jeb_")
+        })
+    });
+    chosen.assert();
+}
+
+#[gpui::test]
+fn what_is_wrong_with_one_account_leaves_the_others(cx: &mut TestAppContext) {
+    let first = connection("server", Some("Notch"));
+    let (mut app, served) = App::open("one-ends", (200, two(first.clone())), cx);
+    stand_in().mock(|when, then| {
+        when.method(POST)
+            .path(TOKEN)
+            .header("authorization", "Bearer one-ends");
+        then.status(409)
+            .header("X-Quadrant-Error-Code", "minecraft_reconnect_needed")
+            .body("Connect again");
+    });
+    app.wait_shown("minecraft-account-1");
+    app.choose("minecraft-menu-check");
+    app.wait_shown("minecraft-problem-0");
+    assert!(!app.shows("minecraft-problem-1"));
+    assert!(app.shows("minecraft-skins-1") && !app.shows("minecraft-skins-0"));
+
+    // Disconnected here, it takes its problem with it.
+    let mut left = two(first);
+    let connections = left["connections"].as_array_mut().unwrap();
+    connections.remove(0);
+    connections[0]["is_default"] = true.into();
+    let gone = serve_disconnect("one-ends", left.clone());
+    app.choose("minecraft-menu-disconnect");
+    app.now_serve(served, left);
+    app.click("confirm");
+    app.wait("the account to go", |app| !app.shows("minecraft-account-1"));
+    gone.assert();
+    assert!(app.shows("minecraft-account-0") && !app.shows("minecraft-problem-0"));
+}
+
+#[gpui::test]
+fn connecting_again_names_the_account_and_another_one_doesnt(cx: &mut TestAppContext) {
+    let _ports = test_app::browser_ports();
+    let connected = connection("server", Some("Notch"));
+    let (mut app, _) = App::open("names", (200, on(connected)), cx);
+    let starts = |names_it: bool| {
+        stand_in().mock(|when, then| {
+            when.method(POST)
+                .path("/account/minecraft/connect/start")
+                .header("authorization", "Bearer names")
+                .is_true(move |request| request.body_string().contains(ID) == names_it);
+            then.status(409)
+                .header("X-Quadrant-Error-Code", "minecraft_too_many_accounts")
+                .body("Too many");
+        })
+    };
+    let (again, another) = (starts(true), starts(false));
+    app.wait_shown("minecraft-account-0");
+    app.choose("minecraft-menu-connect-again");
+    app.click("confirm");
+    app.wait_shown("minecraft-problem-0");
+    assert_eq!((again.calls(), another.calls()), (1, 0));
+    assert!(!app.shows("minecraft-problem"));
+
+    app.wait_shown("minecraft-connect");
+    app.click("minecraft-connect");
+    app.click("confirm");
+    app.wait_shown("minecraft-problem");
+    assert_eq!((again.calls(), another.calls()), (1, 1));
+    assert_eq!(app.told(), Some(t("errorMinecraftTooManyAccounts")));
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn the_section_fits_every_window() {
     test_app::at_every_size(|locale, page| {
         let mut cx = test_app::with_real_text();
         let locked = connection("password", Some("Notch"));
-        let (mut app, _) = App::open("fits", (200, on(locked)), &mut cx);
+        let (mut app, _) = App::open("fits", (200, two(locked)), &mut cx);
         app.cx.simulate_resize(gpui::size(page, gpui::px(700.)));
-        app.wait_shown("minecraft-unlock");
+        app.wait_shown("minecraft-unlock-0");
         let section = app.cx.debug_bounds("minecraft-section").unwrap();
         for part in [
-            "minecraft-unlock",
-            "minecraft-change-password",
-            "minecraft-remove-password",
-            "minecraft-connect-again",
-            "minecraft-disconnect",
+            "minecraft-connect",
+            "minecraft-default-0",
+            "minecraft-unlock-0",
+            "minecraft-menu-0",
+            "minecraft-skins-1",
+            "minecraft-menu-1",
+            "minecraft-ask-every-time",
         ] {
             let part = app.cx.debug_bounds(part).expect(part);
             assert!(
@@ -834,7 +983,7 @@ fn the_section_fits_every_window() {
                 "{locale:?} {page}: {part:?} leaves {section:?}"
             );
         }
-        app.click("minecraft-connect-again");
+        app.choose("minecraft-menu-connect-again");
         let confirm = app.cx.debug_bounds("confirm").unwrap();
         assert!(
             confirm.bottom() <= gpui::px(700.),

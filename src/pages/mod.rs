@@ -91,7 +91,7 @@ impl Page {
             Self::Instances(page) => page.read(cx).title(cx),
             Self::Modpacks(page) => page.read(cx).title(cx),
             Self::Search(page) => page.read(cx).title(cx),
-            Self::Account(page) => page.read(cx).title(),
+            Self::Account(page) => page.read(cx).title(cx),
             Self::CurrentModpack(_) | Self::InstalledContent(_) | Self::Settings(_) => None,
         }
     }

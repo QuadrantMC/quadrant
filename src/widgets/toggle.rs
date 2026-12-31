@@ -1,8 +1,12 @@
 //! What is either on or off.
 
 use gpui::{
-    Div, ElementId, InteractiveElement as _, ParentElement as _, Rems, Rgba, Stateful, Styled,
-    Transformation, div, prelude::FluentBuilder as _, px, rems, size,
+    Div, ElementId, InteractiveElement as _, ParentElement as _, Rems, Rgba, SharedString,
+    Stateful, StatefulInteractiveElement as _, Styled, Transformation,
+    accesskit::{Role, Toggled},
+    div,
+    prelude::FluentBuilder as _,
+    px, rems, size,
 };
 use gpui_component::Icon;
 
@@ -66,6 +70,41 @@ pub fn checkbox(id: impl Into<ElementId>, checked: bool) -> Stateful<Div> {
         .size_5()
         .cursor_pointer()
         .child(square)
+}
+
+/// One choice of several, a ring with a dot in it while it is `chosen`. A
+/// screen reader reads `label`, since what it chooses is beside it.
+pub fn radio(
+    id: impl Into<ElementId>,
+    chosen: bool,
+    label: impl Into<SharedString>,
+) -> Stateful<Div> {
+    let p = theme::palette();
+    let ring = div()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .border_2();
+    let ring = motion::gliding(ring, "chosen", f32::from(chosen), |ring, chosen| {
+        let dot = rems(0.625 * chosen.clamp(0., 1.));
+        ring.border_color(mix(p.text_muted, p.positive, chosen))
+            .child(div().size(dot).rounded_full().bg(p.positive))
+    });
+    div()
+        .id(id)
+        .role(Role::RadioButton)
+        .aria_label(label)
+        .aria_toggled(if chosen {
+            Toggled::True
+        } else {
+            Toggled::False
+        })
+        .flex_shrink_0()
+        .size_5()
+        .cursor_pointer()
+        .child(ring)
 }
 
 /// The tick of a checkbox that is `checked` so far, growing as it fades in.

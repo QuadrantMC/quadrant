@@ -1,5 +1,5 @@
-//! The card of the Minecraft account, with made-up ones. Someone is signed in
-//! and the account page is shown.
+//! The card of the Minecraft accounts and the page with one's skins, with
+//! made-up ones. Someone is signed in and the account page is shown.
 
 use anyhow::{Context as _, Result};
 use gpui::{Context, Window, px, size};
@@ -32,7 +32,6 @@ pub async fn card(stage: &Stage, camera: &Camera) -> Result<()> {
         (MinecraftPreview::NoXboxAccount, "no-xbox-account"),
         (MinecraftPreview::TurnedOff, "turned-off"),
         (MinecraftPreview::SignInAgain, "sign-in-again"),
-        (MinecraftPreview::Protected, "protected"),
         (MinecraftPreview::Locked, "locked"),
     ] {
         show(preview)?;
@@ -57,7 +56,17 @@ pub async fn card(stage: &Stage, camera: &Camera) -> Result<()> {
     })?;
     camera.take(stage, "minecraft-change-password.png").await?;
     stage.close_dialogs().await?;
-    looks(stage, camera).await
+    looks(stage, camera).await?;
+    skins(stage, camera, "").await
+}
+
+async fn skins(stage: &Stage, camera: &Camera, look: &str) -> Result<()> {
+    stage.account(|page, _, cx| page.preview_skins(cx))?;
+    camera
+        .take(stage, &format!("minecraft-skins{look}.png"))
+        .await?;
+    stage.account(|page, _, cx| page.back(cx))?;
+    Ok(())
 }
 
 /// The fullest card and its dialog in a light theme, in one with edges of its
@@ -95,6 +104,7 @@ async fn looks(stage: &Stage, camera: &Camera) -> Result<()> {
             .take(stage, &format!("minecraft-dialog-{name}.png"))
             .await?;
         stage.close_dialogs().await?;
+        skins(stage, camera, &format!("-{name}")).await?;
     }
     stage.resize(WINDOW)?;
     apply(stage, base)

@@ -1,5 +1,6 @@
 //! The Account page: Quadrant ID sign-in, the signed-in account and the
-//! Minecraft account connected to it.
+//! Minecraft accounts connected to it. The uploaded mods and the skins of a
+//! Minecraft account are shown in its place.
 
 use gpui::{
     App, AppContext as _, Context, Div, Entity, FontWeight, InteractiveElement as _, IntoElement,
@@ -15,7 +16,7 @@ use url::Url;
 use crate::{
     assets::MdIcon,
     backend::Backend,
-    i18n::{t, t_with},
+    i18n::t,
     loadable::Loadable,
     motion::{PAGE, PART, arriving, entering},
     ops::{self, InFlight, op_button},
@@ -32,7 +33,10 @@ pub mod minecraft;
 mod uploads;
 
 #[cfg(feature = "launcher")]
-use minecraft::{MinecraftSection, SignInAgain};
+use minecraft::{
+    Asks, MinecraftSection,
+    skins::{self, SkinsPage},
+};
 
 const ACCOUNT_URL: &str = "https://mrquantumoff.dev/account";
 const REGISTER_URL: &str = "https://mrquantumoff.dev/account/register";
@@ -78,18 +82,25 @@ struct Attempt {
     _answer: Task<()>,
 }
 
+/// What the page shows of the account.
+enum Part {
+    Account,
+    Uploads,
+    #[cfg(feature = "launcher")]
+    Skins(Entity<SkinsPage>),
+}
+
 pub struct AccountPage {
     session: Entity<Session>,
     sign_in: SignIn,
     /// The uploaded mods of the signed-in account.
     uploads: Option<Entity<uploads::UploadsSection>>,
-    /// The Minecraft account of the signed-in account, whose id is beside it.
+    /// The Minecraft accounts of the signed-in account, whose id is beside them.
     #[cfg(feature = "launcher")]
     minecraft: Option<(String, Entity<MinecraftSection>)>,
-    /// Whether the uploaded mods are shown in place of the account.
-    managing_uploads: bool,
-    /// Times the uploaded mods were opened or left since the page was shown.
-    /// Each plays the entrance a page switch does.
+    part: Part,
+    /// Times another part was opened or left since the page was shown. Each
+    /// plays the entrance a page switch does.
     entrances: usize,
     _session_changed: Subscription,
 }
@@ -121,7 +132,7 @@ impl AccountPage {
             uploads: None,
             #[cfg(feature = "launcher")]
             minecraft: None,
-            managing_uploads: false,
+            part: Part::Account,
             entrances: 0,
             _session_changed: session_changed,
         };
@@ -144,36 +155,61 @@ impl AccountPage {
         if let Some((_, minecraft)) = &self.minecraft {
             minecraft.update(cx, |minecraft, cx| minecraft.refresh(cx));
         }
-    }
-
-    /// The uploaded mods, while they are shown in place of the account.
-    fn open_uploads(&self) -> Option<&Entity<uploads::UploadsSection>> {
-        self.uploads.as_ref().filter(|_| self.managing_uploads)
-    }
-
-    pub fn title(&self) -> Option<SharedString> {
-        self.open_uploads().map(|_| t("uploadedModsTitle"))
-    }
-
-    /// Goes back from the uploaded mods to the account; false when already
-    /// there.
-    pub fn back(&mut self, cx: &mut Context<Self>) -> bool {
-        let open = self.open_uploads().is_some();
-        self.managing_uploads = false;
-        if open {
-            self.entrances += 1;
-            cx.notify();
+        #[cfg(feature = "launcher")]
+        if let Part::Skins(skins) = &self.part {
+            skins.update(cx, |skins, cx| skins.list(cx));
         }
-        open
+    }
+
+    pub fn title(&self, cx: &App) -> Option<SharedString> {
+        match &self.part {
+            Part::Account => None,
+            Part::Uploads => Some(t("uploadedModsTitle")),
+            #[cfg(feature = "launcher")]
+            Part::Skins(skins) => Some(skins.read(cx).title(cx)),
+        }
+    }
+
+    /// Goes back from another part to the account; false when already there.
+    pub fn back(&mut self, cx: &mut Context<Self>) -> bool {
+        if matches!(self.part, Part::Account) {
+            return false;
+        }
+        // The skins may have changed whose head is shown.
+        #[cfg(feature = "launcher")]
+        if let (Part::Skins(_), Some((_, minecraft))) = (&self.part, &self.minecraft) {
+            minecraft.update(cx, |minecraft, cx| minecraft.refresh(cx));
+        }
+        self.show(Part::Account, cx);
+        true
+    }
+
+    fn show(&mut self, part: Part, cx: &mut Context<Self>) {
+        self.part = part;
+        self.entrances += 1;
+        cx.notify();
     }
 
     fn manage_uploads(&mut self, cx: &mut Context<Self>) {
-        self.managing_uploads = true;
-        self.entrances += 1;
         if let Some(uploads) = &self.uploads {
             uploads.update(cx, |uploads, cx| uploads.refresh(cx));
         }
-        cx.notify();
+        self.show(Part::Uploads, cx);
+    }
+
+    #[cfg(feature = "launcher")]
+    fn do_for_minecraft(&mut self, asks: &Asks, cx: &mut Context<Self>) {
+        match asks {
+            Asks::SignInAgain => self.sign_in(cx),
+            Asks::Skins { id, name } => {
+                let skins = cx.new(|cx| SkinsPage::new(*id, name.clone(), cx));
+                cx.subscribe(&skins, |this, _, _: &skins::Back, cx| {
+                    this.back(cx);
+                })
+                .detach();
+                self.show(Part::Skins(skins), cx);
+            }
+        }
     }
 
     /// Keeps the uploads exactly while someone is signed in. An account that
@@ -195,7 +231,9 @@ impl AccountPage {
             }
             (false, Some(_)) => {
                 self.uploads = None;
-                self.managing_uploads = false;
+                if matches!(self.part, Part::Uploads) {
+                    self.part = Part::Account;
+                }
             }
             _ => {}
         }
@@ -207,7 +245,7 @@ impl AccountPage {
     #[cfg(feature = "launcher")]
     fn match_minecraft(&mut self, cx: &mut Context<Self>) {
         if !crate::launcher::is_shown(cx) {
-            self.minecraft = None;
+            self.leave_minecraft();
             return;
         }
         let id = match self.session.read(cx).account() {
@@ -219,12 +257,29 @@ impl AccountPage {
         if self.minecraft.as_ref().map(|(id, _)| id) == id.as_ref() {
             return;
         }
+        self.leave_minecraft();
         self.minecraft = id.map(|id| {
             let section = cx.new(MinecraftSection::new);
-            cx.subscribe(&section, |this, _, _: &SignInAgain, cx| this.sign_in(cx))
-                .detach();
+            cx.subscribe(&section, |this, _, asks, cx| {
+                this.do_for_minecraft(asks, cx)
+            })
+            .detach();
             (id, section)
         });
+    }
+
+    #[cfg(feature = "launcher")]
+    fn leave_minecraft(&mut self) {
+        self.minecraft = None;
+        if matches!(self.part, Part::Skins(_)) {
+            self.part = Part::Account;
+        }
+    }
+
+    #[cfg(all(feature = "launcher", feature = "screenshot"))]
+    pub fn preview_skins(&mut self, cx: &mut Context<Self>) {
+        let skins = cx.new(SkinsPage::preview);
+        self.show(Part::Skins(skins), cx);
     }
 
     #[cfg(all(feature = "launcher", feature = "screenshot"))]
@@ -328,82 +383,71 @@ impl AccountPage {
     }
 
     fn render_signed_in(&self, info: &AccountInfo, cx: &mut Context<Self>) -> Div {
-        let line = |label: &str, value: SharedString| {
+        let p = theme::palette();
+        let edit = widgets::small_pill_button("edit-account", Tone::Primary, t("edit"), None, cx)
+            .debug_selector(|| "edit-account".into())
+            .on_click(|_, _, cx| cx.open_url(ACCOUNT_URL));
+        let sign_out =
+            widgets::small_pill_button("sign-out", Tone::Control, t("signout"), None, cx)
+                .debug_selector(|| "sign-out".into());
+        let line = |(label, value): (&str, SharedString)| {
             div()
-                .w_full()
-                .p_2()
-                .rounded(theme::radius_card())
-                .bg(theme::palette().surface)
-                .text_center()
-                .font_weight(FontWeight::BOLD)
+                .text_sm()
+                .text_color(p.text_muted)
                 .child(format!("{}: {value}", t(label)))
         };
-        v_flex()
-            .w_full()
-            .px_4()
-            .items_center()
+        let who = v_flex()
+            .flex_1()
+            .min_w(rems(14.))
+            .gap_0p5()
             .child(
-                widgets::heading(t_with("hello", &[("name", &Prefs::hide(&info.name, cx))]))
-                    .text_2xl()
-                    .text_center()
-                    .font_weight(FontWeight::EXTRA_BOLD),
+                div()
+                    .font_weight(FontWeight::BOLD)
+                    .child(Prefs::hide(&info.name, cx)),
             )
-            .child(
-                v_flex()
-                    .w_full()
-                    .max_w(rems(32.))
-                    .mt_4()
-                    .gap_4()
-                    .children(
-                        account_lines(info, cx)
-                            .into_iter()
-                            .map(|(label, value)| line(label, value)),
-                    )
-                    .when(self.offers_uploads(info, cx), |this| {
-                        this.child(
-                            widgets::block_button(
-                                "manage-uploads",
-                                Tone::Inset,
-                                t("uploadedModsManage"),
-                                Some(MdIcon::CloudUpload),
-                            )
-                            .debug_selector(|| "manage-uploads".into())
-                            .on_click(cx.listener(|this, _, _, cx| this.manage_uploads(cx))),
+            .children(account_lines(info, cx).into_iter().map(line));
+        let card =
+            widgets::panel()
+                .debug_selector(|| "account-card".into())
+                .w_full()
+                .p_5()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(
+                    widgets::heading("Quadrant ID")
+                        .text_lg()
+                        .font_weight(FontWeight::EXTRA_BOLD),
+                )
+                .child(h_flex().w_full().flex_wrap().gap_3().child(who).child(
+                    h_flex().gap_2().child(edit).child(op_button(
+                        sign_out,
+                        SignOut,
+                        ops::start,
+                        cx,
+                    )),
+                ))
+                .when(self.offers_uploads(info, cx), |this| {
+                    this.child(
+                        widgets::block_button(
+                            "manage-uploads",
+                            Tone::Control,
+                            t("uploadedModsManage"),
+                            Some(MdIcon::CloudUpload),
                         )
-                    }),
-            )
-            .map(|this| {
-                // Not among the lines: it takes no room while it is empty.
-                #[cfg(feature = "launcher")]
-                let this =
-                    this.children(self.minecraft.as_ref().map(|(_, section)| {
-                        div().w_full().max_w(rems(32.)).child(section.clone())
-                    }));
-                this
-            })
-            .child(
-                h_flex()
-                    .w_full()
-                    .max_w(rems(42.))
-                    .flex_wrap()
-                    .mt_4()
-                    .gap_4()
-                    .child({
-                        let button = widgets::pill_button(
-                            "sign-out",
-                            Tone::Destructive,
-                            t("signout"),
-                            None,
-                            cx,
-                        );
-                        op_button(button.flex_1(), SignOut, ops::start, cx)
-                    })
-                    .child(
-                        widgets::pill_button("edit-account", Tone::Primary, t("edit"), None, cx)
-                            .flex_1()
-                            .on_click(|_, _, cx| cx.open_url(ACCOUNT_URL)),
-                    ),
-            )
+                        .debug_selector(|| "manage-uploads".into())
+                        .on_click(cx.listener(|this, _, _, cx| this.manage_uploads(cx))),
+                    )
+                });
+        let page = v_flex()
+            .w_full()
+            .max_w(rems(56.))
+            .px_4()
+            .gap_3()
+            .child(card);
+        #[cfg(feature = "launcher")]
+        let page = page.children(self.minecraft.as_ref().map(|(_, section)| section.clone()));
+        page
     }
 
     fn render_signed_out(&self, warning: Option<SharedString>, cx: &mut Context<Self>) -> Div {
@@ -477,15 +521,19 @@ impl Render for AccountPage {
         if self.entrances == 0 {
             return content.into_any_element();
         }
-        // Back from the uploads as from a page further in.
-        let play = PAGE.from_above_if(!self.managing_uploads);
+        // Back at the account as from a page further in.
+        let play = PAGE.from_above_if(matches!(self.part, Part::Account));
         entering(content, ("account-entrance", self.entrances), play).into_any_element()
     }
 }
 
 impl AccountPage {
     fn render_content(&mut self, cx: &mut Context<Self>) -> Div {
-        if let Some(uploads) = self.open_uploads().cloned() {
+        #[cfg(feature = "launcher")]
+        if let Part::Skins(skins) = &self.part {
+            return div().size_full().child(skins.clone());
+        }
+        if let (Part::Uploads, Some(uploads)) = (&self.part, self.uploads.clone()) {
             let page = v_flex()
                 .w_full()
                 .px_4()
@@ -673,7 +721,7 @@ mod tests {
             uploads.update(cx, |uploads, _| {
                 *uploads = uploads::UploadsSection::with_uploads(1);
             });
-            page.managing_uploads = true;
+            page.part = Part::Uploads;
             page.entrances += 1;
             cx.notify();
         });
@@ -810,7 +858,7 @@ mod tests {
         });
         page.update(&mut cx, |page, cx| {
             page.uploads = Some(cx.new(|_| uploads::UploadsSection::with_uploads(20)));
-            page.managing_uploads = true;
+            page.part = Part::Uploads;
             cx.notify();
         });
         let height = px(600.);

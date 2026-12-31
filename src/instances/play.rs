@@ -11,7 +11,10 @@ use quadrant_core::{
     events::{PlayingAs, RunningGame},
     models::{InstallProgress, Step},
 };
-use quadrant_host::launcher::{InstanceInfo, InstanceState, PackGame};
+use quadrant_host::{
+    launcher::{InstanceInfo, InstanceState, PackGame},
+    minecraft::NoPlayer,
+};
 
 use super::{Instances, Op, Outcome, mismatch};
 use crate::{
@@ -23,7 +26,11 @@ use crate::{
     local_packs::LocalPacks,
     motion,
     ops::InFlight,
-    pages::{ChooseFor, choose_instance, minecraft, muted},
+    pages::{
+        ChooseFor, choose_instance,
+        minecraft::{self, Whose},
+        muted,
+    },
     route::Route,
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
@@ -39,26 +46,31 @@ pub fn play(id: String, demo: bool, window: &mut Window, cx: &mut App) {
         demo,
     };
     let then = move |result: &Result<Outcome, SharedString>, cx: &mut App| {
-        if let Ok(Outcome::NoPlayer(error)) = result {
-            let _ = handle.update(cx, |_, window, cx| no_player(error, id, window, cx));
+        if let Ok(Outcome::NoPlayer(nobody)) = result {
+            let _ = handle.update(cx, |_, window, cx| no_player(nobody, id, window, cx));
         }
     };
     InFlight::start_then(op, then, cx);
 }
 
 /// Says why there is nobody to play as, and what can be done about it.
-pub fn no_player(error: &MinecraftError, id: String, window: &mut Window, cx: &mut App) {
+pub fn no_player(nobody: &NoPlayer, id: String, window: &mut Window, cx: &mut App) {
+    let error = &nobody.error;
     let said = minecraft::known_words(error);
     let text = match error {
         MinecraftError::PasswordRequired => {
+            let Some(whose) = Whose::of_player(nobody, cx) else {
+                return snackbar::show(cx, SnackbarKind::Error, said);
+            };
             let again = move |window: &mut Window, cx: &mut App| play(id, false, window, cx);
-            return minecraft::unlock(again, window, cx);
+            return minecraft::unlock(&whose, again, window, cx);
         }
         MinecraftError::Failed(error) if is_signed_out(error) => t("playSignInText"),
         // Nothing the user could do on the account page.
         MinecraftError::Unavailable
         | MinecraftError::Changed
         | MinecraftError::WrongPassword
+        | MinecraftError::NeverOnline
         | MinecraftError::Failed(_) => {
             return snackbar::show(cx, SnackbarKind::Error, said);
         }
