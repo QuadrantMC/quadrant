@@ -547,8 +547,9 @@ impl QuadrantHost {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{Folders, PACK};
+    use crate::testing::{Folders, PACK, write_components};
     use quadrant_core::modpacks::items::PackItem;
+    use serde_json::json;
     use std::fs;
 
     /// What one content type holds in a listed location.
@@ -799,12 +800,27 @@ mod tests {
         assert_eq!(prism.instances().unwrap()[0].applied_modpack, None);
     }
 
+    /// The game folder of an instance that is for the modpack already, so nobody
+    /// is asked for a build of the loader.
+    #[cfg(not(target_os = "windows"))]
+    fn write_fabric_instance(folders: &Folders) -> PathBuf {
+        let instance = folders.write_instance("alpha", "Alpha");
+        write_components(
+            &instance,
+            json!([
+                { "uid": "net.minecraft", "version": "1.21.1" },
+                { "uid": "net.fabricmc.fabric-loader", "version": "0.16.9" },
+            ]),
+        );
+        instance.join("minecraft")
+    }
+
     #[cfg(not(target_os = "windows"))]
     #[tokio::test]
     async fn what_changes_in_a_modpack_changes_in_its_games() {
         let folders = Folders::new();
         let host = folders.host();
-        let instance = folders.write_instance("alpha", "Alpha").join("minecraft");
+        let instance = write_fabric_instance(&folders);
         write_packs(&folders.mc_folder, &["Mine.zip"]);
         write_packs(&instance, &["Mine.zip"]);
         fs::write(instance.join("resourcepacks/Both.zip"), "the player's").unwrap();
@@ -911,7 +927,7 @@ mod tests {
     async fn what_a_modpack_left_in_a_game_is_taken_back_later() {
         let folders = Folders::new();
         let host = folders.host();
-        let instance = folders.write_instance("alpha", "Alpha").join("minecraft");
+        let instance = write_fabric_instance(&folders);
         folders.write_resource_packs(&["Look.zip"]);
         host.apply_modpack_to_prism_instance(PACK.to_string(), "alpha".to_string())
             .await
