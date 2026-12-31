@@ -110,9 +110,20 @@ fn the_launcher_comes_and_goes_as_the_server_says(cx: &mut TestAppContext) {
 
     // The instance was left alone.
     account.delete();
-    sign_in(&mut app, token, &["launcher"]);
+    account = sign_in(&mut app, token, &["launcher"]);
     app.wait_shown("rail-instances");
     app.wait_shown("minecraft-section");
     go(&mut app, Route::Instances);
     app.wait_shown("play-Survival");
+
+    // Its folder goes from an open page too. This computer may have Prism's.
+    host.set_config_value("prismLauncher", false.into())
+        .unwrap();
+    go(&mut app, Route::InstalledContent);
+    app.wait_shown("location-1");
+    account.delete();
+    sign_in(&mut app, token, &[]);
+    app.wait("its folder to go", |app| !app.shows("location-1"));
+    assert!(app.shows("fold-minecraft-ResourcePack"));
+    assert_eq!(route(&app), Route::InstalledContent);
 }

@@ -155,6 +155,8 @@ impl Launcher {
     fn now_installing(&self, slot: &mut Slot, progress: Option<InstallProgress>) {
         *lock(&slot.job.state) = InstanceState::Installing { progress };
         slot.farewell = Some(InstanceChange::NotInstalling);
+        // It may have been hidden since the button was pressed.
+        self.decide();
     }
 
     async fn start(&self, slot: &Slot, options: &PlayOptions) -> Result<Running> {

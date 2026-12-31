@@ -70,6 +70,8 @@ impl InstalledContentPage {
             this.reload(cx)
         })
         .detach();
+        #[cfg(feature = "launcher")]
+        crate::launcher::observe(cx, |this: &mut Self, cx| this.revalidate(cx));
         let mut page = Self {
             content: Content {
                 locations: Loadable::Idle,

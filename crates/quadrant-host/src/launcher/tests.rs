@@ -707,4 +707,11 @@ async fn a_rollback_waits_for_the_game_that_runs() {
     next_event(&mut games.events, hidden).await;
     next_event(&mut games.events, hidden).await;
     assert!(!games.launcher.is_shown() && !next.is_shown());
+
+    // Play was pressed just before it was hidden.
+    games.demo().await.unwrap();
+    assert!(games.launcher.is_shown());
+    games.launcher.stop("a", Stop::ByForce).await.unwrap();
+    next_event(&mut games.events, hidden).await;
+    assert!(!games.launcher.is_shown());
 }

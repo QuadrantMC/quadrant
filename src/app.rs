@@ -237,22 +237,17 @@ impl QuadrantApp {
         }
     }
 
-    /// The launcher is shown from now on, or hidden. That takes its page away,
-    /// and the open page may show something of it.
+    /// The launcher is shown from now on, or hidden, which takes its page away.
     #[cfg(feature = "launcher")]
     fn follow_launcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let left = self.history.current();
         if !crate::launcher::is_shown(cx) {
+            let left = self.history.current();
             // One of the launcher's may be open.
             window.close_all_dialogs(cx);
             self.history.replace(Route::Instances, Route::Modpacks);
-        }
-        if self.history.current() != left {
-            self.entered(left, window, cx);
-        } else if let Some(page) = self.pages.get(&left) {
-            page.shown(window, cx);
-        }
-        if !crate::launcher::is_shown(cx) {
+            if self.history.current() != left {
+                self.entered(left, window, cx);
+            }
             self.pages.remove(&Route::Instances);
         }
         cx.notify();
