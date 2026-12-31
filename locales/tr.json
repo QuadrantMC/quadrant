@@ -229,6 +229,8 @@
   "errorCloudSyncNewer": "O modpack'in buluttaki kopyası, bu bilgisayardakinden daha yeni.",
   "errorUnreadableCloudModpack": "Quadrant bu modpack'in buluttaki kopyasındaki modları okuyamıyor. Quadrant'ı güncelleyin ya da modpack'i, bulunduğu bir bilgisayardan yeniden senkronize edin.",
   "errorCloudLinkNotSaved": "Modpack yüklendi ama Quadrant onu buluttaki kopyasına bağlayamadı, bu yüzden senkronize edilmeyecek. Bağlamak için modpack'i Quadrant Sync'ten yeniden indirin.",
+  "launcherOnly": "Yalnızca Quadrant'ta oyna",
+  "launcherOnlyHint": "Minecraft Launcher ve Prism Launcher hiçbir yerde yer almaz. Onlarda hiçbir şey değişmez: oralara uyguladıklarınız uygulanmış kalır ve bunu kapattığınızda geri gelirler.",
   "prismLauncher": "Prism Launcher",
   "prismInstanceSwitchHint": "{{target}} olarak değiştirilecek",
   "prismAppliedTo": "Prism Launcher'a uygulandı: {{instances}}",

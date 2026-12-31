@@ -229,6 +229,8 @@
   "errorCloudSyncNewer": "Хмарна копія цього модпака новіша за ту, що на цьому комп'ютері.",
   "errorUnreadableCloudModpack": "Quadrant не може прочитати моди в хмарній копії цього модпака. Оновіть Quadrant або синхронізуйте модпак ще раз із комп'ютера, на якому він є.",
   "errorCloudLinkNotSaved": "Модпак встановлено, але Quadrant не зміг зв'язати його з хмарною копією, тож він не синхронізуватиметься. Завантажте його з Quadrant Sync ще раз, щоб зв'язати.",
+  "launcherOnly": "Грати лише у Quadrant",
+  "launcherOnlyHint": "Minecraft Launcher і Prism Launcher ніде не пропонуються. У них нічого не змінюється: те, що ви туди встановили, залишиться, а коли ви це вимкнете, вони повернуться.",
   "prismLauncher": "Prism Launcher",
   "prismInstanceSwitchHint": "Буде переключено на {{target}}",
   "prismAppliedTo": "Встановлено в Prism Launcher: {{instances}}",

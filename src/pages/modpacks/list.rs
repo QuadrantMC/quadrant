@@ -667,7 +667,7 @@ impl ModpackList {
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let list = cx.entity();
         // The applied modpack's card has this as a button.
-        let applied = self.local.read(cx).applied().is_some();
+        let clears = self.local.read(cx).applied().is_none() && !launcher::is_only(cx);
         let more = menu::button("list-menu", Tone::Control, None, false, cx)
             .debug_selector(|| "list-menu".into())
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
@@ -689,7 +689,7 @@ impl ModpackList {
                         })
                     },
                 ))
-                .when(!applied, |menu| {
+                .when(clears, |menu| {
                     let clear = |_: &mut _, cx: &mut App| {
                         InFlight::start(Op::Clear, cx);
                     };

@@ -58,6 +58,9 @@ impl LocalPacks {
                 reading: Reload::default(),
                 folders: Weak::new(),
             };
+            // None is applied while there is no other launcher.
+            #[cfg(feature = "launcher")]
+            crate::launcher::observe(cx, Self::refresh);
             packs.start_read(cx);
             packs
         });

@@ -184,6 +184,9 @@ impl PrismMenus {
         // They are there by the time a menu opens.
         #[cfg(feature = "launcher")]
         Players::global(cx);
+        // The host lists none while there is no other launcher.
+        #[cfg(feature = "launcher")]
+        crate::launcher::observe(cx, Self::refresh);
         let mut menus = Self {
             instances: Loadable::Idle,
             plans: HashMap::new(),

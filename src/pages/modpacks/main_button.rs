@@ -90,6 +90,7 @@ pub fn does(
     let (mut place, pack) = match subject {
         Subject::Pack(pack) => (
             place.unwrap_or_else(|| match instances.place(&pack.name) {
+                _ if launcher::is_only(cx) => Place::Quadrant,
                 Place::Quadrant if launcher::needs_sign_in(cx) => Place::Minecraft,
                 place => place,
             }),

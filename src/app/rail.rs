@@ -25,12 +25,10 @@ use crate::{
 /// window buttons macOS draws over it.
 pub fn rail(open: Route, below_controls: bool, cx: &mut Context<QuadrantApp>) -> impl IntoElement {
     let p = theme::palette();
-    let place = Route::ALL
-        .iter()
-        .position(|route| *route == open)
-        .unwrap_or(0);
+    let routes: Vec<_> = Route::offered(cx).collect();
+    let place = routes.iter().position(|route| *route == open).unwrap_or(0);
     let column = v_flex().relative().gap_2();
-    let buttons: Vec<_> = Route::ALL.iter().map(|route| button(*route, cx)).collect();
+    let buttons: Vec<_> = routes.iter().map(|route| button(*route, cx)).collect();
     let pages = motion::gliding(column, "pages", place as f32, |column, at| {
         draw(column, buttons, at)
     });

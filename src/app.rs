@@ -338,11 +338,19 @@ pub struct QuadrantApp {
 
 impl QuadrantApp {
     pub fn new(start: Route, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        // The first page has another name and icon while it is shown.
+        // The first page has another name and icon while it is shown, and the
+        // current modpack has no page while it is the only launcher.
         #[cfg(feature = "launcher")]
-        crate::launcher::observe_in(window, cx, |_, _, cx| cx.notify());
+        crate::launcher::observe_in(window, cx, |this, window, cx| {
+            this.leave_what_is_gone(window, cx);
+            cx.notify();
+        });
         #[cfg(not(feature = "launcher"))]
         let _ = window;
+        let start = match Route::offered(cx).any(|route| route == start) {
+            true => start,
+            false => Route::Modpacks,
+        };
         #[cfg(feature = "updater")]
         if let Some(updater) = crate::updater::Updater::global(cx) {
             cx.observe(&updater, |_, _, cx| cx.notify()).detach();
@@ -364,6 +372,18 @@ impl QuadrantApp {
     pub fn navigate(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
         let left = self.history.current();
         if self.history.navigate(route) {
+            self.entered(left, window, cx);
+        }
+    }
+
+    #[cfg(feature = "launcher")]
+    fn leave_what_is_gone(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !crate::launcher::is_only(cx) {
+            return;
+        }
+        let left = self.history.current();
+        self.history.replace(Route::CurrentModpack, Route::Modpacks);
+        if self.history.current() != left {
             self.entered(left, window, cx);
         }
     }

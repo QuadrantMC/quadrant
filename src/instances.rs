@@ -218,15 +218,16 @@ impl Instances {
         (rival != id && !plays.instance.is_bound_to(pack)).then_some((pack, rival))
     }
 
-    /// Where the modpack was last chosen to go.
+    /// Where the modpack was last chosen to go, which may be no place now.
     pub fn place(&self, pack: &str) -> Place {
         let used = self.places.get(pack);
         used.map(|used| used.place.clone()).unwrap_or_default()
     }
 
-    /// Has the modpack go to `place` from now on.
+    /// Has the modpack go to `place` from now on. That isn't chosen while it can
+    /// only be played here, so the place from before is there afterwards.
     pub fn choose_place(&mut self, pack: &str, place: Place, cx: &mut Context<Self>) {
-        if !launcher::is_shown(cx) {
+        if !launcher::is_shown(cx) || launcher::is_only(cx) {
             return;
         }
         self.places.entry(pack.to_string()).or_default().place = place.clone();
