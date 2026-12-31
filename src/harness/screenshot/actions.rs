@@ -13,12 +13,12 @@ use quadrant_core::models::LocalModpack;
 
 use super::{Stage, WINDOW, samples};
 #[cfg(feature = "launcher")]
-use crate::pages::SettingsPage;
+use crate::pages::{AccountPage, SettingsPage};
 use crate::{
     harness::stage::{move_pointer, scroll},
     local_packs::LocalPacks,
     motion,
-    pages::{AccountPage, CurrentModpackPage, InstalledContentPage, ModpacksPage, Page},
+    pages::{CurrentModpackPage, InstalledContentPage, ModpacksPage, Page},
     route::Route,
     session::Session,
 };
@@ -48,6 +48,7 @@ macro_rules! pages {
 impl Stage {
     pages! {
         settings: Settings(SettingsPage),
+        account: Account(AccountPage),
     }
 }
 
@@ -56,7 +57,6 @@ impl Stage {
         modpacks: Modpacks(ModpacksPage),
         current_modpack: CurrentModpack(CurrentModpackPage),
         installed_content: InstalledContent(InstalledContentPage),
-        account: Account(AccountPage),
     }
 
     /// Puts the window back as a run opens it.
