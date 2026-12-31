@@ -23,17 +23,17 @@ mod modrinth;
 mod pack_files;
 mod provider;
 mod related;
-mod release;
+pub(crate) mod release;
 
 pub use changelog::{Block, Changelog, changelog, changelogs_since};
-pub use files::{FilePage, FileQuery, ProjectFile, ReleaseType, newest_release};
+pub use files::{FilePage, FileQuery, ProjectFile, ReleaseType};
 pub use pack_files::FileRef;
 pub(crate) use pack_files::{NamedFile, Published, curseforge_files, on_curseforge, on_modrinth};
 pub use provider::Provider;
 pub use related::Related;
 pub use release::{
     DependencyKind, FileDependency, FileTarget, Release, UpdateCheck, check_update, newer_release,
-    pick,
+    newest_release, pick,
 };
 
 /// What is known of a mod, a resource pack or a shader pack: its provider's

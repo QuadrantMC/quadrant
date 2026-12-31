@@ -129,7 +129,7 @@ mod tests {
             "https://cdn.modrinth.com/data/AANobbMI/versions/installed/a.jar".into(),
         );
         let target = FileTarget {
-            minecraft: "1.20.1".into(),
+            minecraft: Some("1.20.1".into()),
             loader: ModLoader::Fabric,
             mod_type: ModType::Mod,
             prereleases: false,

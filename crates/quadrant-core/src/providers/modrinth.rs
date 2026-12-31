@@ -385,7 +385,7 @@ mod tests {
 
     fn fabric() -> FileTarget {
         FileTarget {
-            minecraft: "1.20.1".to_string(),
+            minecraft: Some("1.20.1".to_string()),
             loader: ModLoader::Fabric,
             mod_type: ModType::Mod,
             prereleases: false,

@@ -18,10 +18,10 @@ use crate::{
     game_dir::ContentKind,
     install::copy_into_place,
     loose::{self, LooseFile, LooseFiles, WantedFiles, set_rules},
-    models::{ModSource, ModType},
+    models::{ModLoader, ModSource, ModType},
     on_off::{find_file, read_name},
     ports::{EventSink, SettingsStore},
-    providers::Provider,
+    providers::{FileTarget, Provider},
     recently_deleted::{DeletedFrom, DeletedItem, DeletedKind},
     rules::Rules,
     settings,
@@ -123,10 +123,13 @@ impl DataPacks {
         let newest = match file_id {
             Some(_) => None,
             None => {
-                let minecraft = Some(minecraft.to_string());
-                let files = loose::files_of(provider, id, ModType::DataPack, minecraft).await?;
-                let newest = loose::pick(&files, settings.get(&settings::MOD_PRERELEASES)?);
-                Some(newest.ok_or(ErrorCode::NoVersion)?.id.clone())
+                let target = FileTarget {
+                    minecraft: Some(minecraft.to_string()),
+                    loader: ModLoader::Unknown,
+                    mod_type: ModType::DataPack,
+                    prereleases: settings.get(&settings::MOD_PRERELEASES)?,
+                };
+                Some(provider.newest(id, &target).await?.listed.id)
             }
         };
         let file_id = file_id.or(newest.as_deref()).unwrap_or_default();

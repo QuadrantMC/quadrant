@@ -212,7 +212,7 @@ async fn check_mod(
 /// What a newer file of the pack's `entry` has to be for.
 fn target_of(modpack: &LocalModpack, entry: &InstalledMod, prereleases: bool) -> FileTarget {
     FileTarget {
-        minecraft: modpack.version.clone(),
+        minecraft: Some(modpack.version.clone()),
         loader: modpack.mod_loader,
         mod_type: entry.content_type(),
         prereleases: modpack.state_of(entry).prereleases.allows(prereleases),

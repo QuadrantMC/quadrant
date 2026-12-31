@@ -187,7 +187,7 @@ fn needed_target(
         }
     }
     FileTarget {
-        minecraft,
+        minecraft: Some(minecraft),
         loader,
         mod_type: ModType::Mod,
         prereleases: false,
@@ -538,7 +538,7 @@ mod tests {
             let pack = PackDir::open(&mc_folder, "alpha").unwrap();
             let settings = MemorySettings::default();
             let target = FileTarget {
-                minecraft: "1.20.1".into(),
+                minecraft: Some("1.20.1".into()),
                 loader: ModLoader::Fabric,
                 mod_type: ModType::Mod,
                 prereleases: false,

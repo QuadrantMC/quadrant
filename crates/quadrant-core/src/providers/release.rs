@@ -6,7 +6,7 @@ use std::cmp::Reverse;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 
-use super::{FileQuery, ProjectFile, Provider, ReleaseType};
+use super::{FileQuery, ProjectFile, Provider, ReleaseType, modrinth};
 use crate::{
     Result,
     error::{ErrorCode, is_not_found},
@@ -46,9 +46,10 @@ pub enum DependencyKind {
 /// What a file has to be for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileTarget {
-    pub minecraft: String,
+    /// `None` for any version.
+    pub minecraft: Option<String>,
     pub loader: ModLoader,
-    /// A resource or shader pack is for every loader.
+    /// A resource pack, a shader or a data pack is for every loader.
     pub mod_type: ModType,
     /// Whether betas and alphas count like releases.
     pub prereleases: bool,
@@ -63,8 +64,9 @@ impl Release {
     /// for another one crashes the game, so what they answer is checked too.
     pub(crate) fn fits(&self, target: &FileTarget) -> bool {
         let (versions, loaders) = (&self.listed.minecraft_versions, &self.listed.loaders);
+        let minecraft = target.minecraft.as_ref();
         target.mod_type != ModType::Mod
-            || (versions.is_empty() || versions.contains(&target.minecraft))
+            || (versions.is_empty() || minecraft.is_none_or(|it| versions.contains(it)))
                 && (loaders.is_empty()
                     || target.loader == ModLoader::Unknown
                     || loaders.contains(&target.loader))
@@ -80,10 +82,24 @@ pub fn pick(releases: Vec<Release>, target: &FileTarget) -> Option<Release> {
 
 fn candidates(mut releases: Vec<Release>, target: &FileTarget) -> Vec<Release> {
     releases.retain(|release| release.fits(target));
-    if !target.prereleases && releases.iter().any(|release| !release.is_prerelease()) {
+    let types = releases.iter().map(|release| release.listed.release_type);
+    if !target.prereleases && has_release(types) {
         releases.retain(|release| !release.is_prerelease());
     }
     releases
+}
+
+fn has_release(mut types: impl Iterator<Item = ReleaseType>) -> bool {
+    types.any(|it| it == ReleaseType::Release)
+}
+
+/// The file of `files`, which come newest first, that [`pick`] would take for
+/// somebody who doesn't want prereleases.
+pub fn newest_release<'a>(
+    mut files: impl Iterator<Item = &'a ProjectFile> + Clone,
+) -> Option<&'a ProjectFile> {
+    let has_release = has_release(files.clone().map(|file| file.release_type));
+    files.find(|file| !has_release || file.release_type == ReleaseType::Release)
 }
 
 fn newest_of(mut candidates: Vec<Release>) -> Option<Release> {
@@ -103,16 +119,23 @@ impl Provider {
     }
 
     /// The newest files that may be for `target`, up to the first release.
-    pub(super) async fn releases_for(self, id: &str, target: &FileTarget) -> Result<Vec<Release>> {
+    pub(crate) async fn releases_for(self, id: &str, target: &FileTarget) -> Result<Vec<Release>> {
         let is_mod = target.mod_type == ModType::Mod;
         let mut query = FileQuery {
-            minecraft: Some(target.minecraft.clone()),
+            minecraft: target.minecraft.clone(),
             loader: is_mod.then_some(target.loader),
             offset: 0,
         };
         let mut found = Vec::new();
         for _ in 0..MAX_PAGES {
-            let page = self.releases(id, query.clone()).await?;
+            // Modrinth has data packs among the versions of a mod, told apart by
+            // their loader.
+            let page = match self {
+                Self::Modrinth if target.mod_type == ModType::DataPack => {
+                    modrinth::data_packs(id, query.clone()).await?
+                }
+                _ => self.releases(id, query.clone()).await?,
+            };
             found.extend(page.files);
             let is_enough = |release: &Release| {
                 release.fits(target) && (target.prereleases || !release.is_prerelease())
@@ -173,7 +196,6 @@ pub async fn newer_release(
     if releases.is_empty() {
         return Err(ErrorCode::NoVersion.into());
     }
-    let mut candidates = candidates(releases.clone(), target);
     let published = match known_date(provider, installed, &releases) {
         Some(date) => Some(date),
         None => published_of(provider, installed).await?,
@@ -185,8 +207,19 @@ pub async fn newer_release(
         );
         return Ok(None);
     };
-    candidates.retain(|release| release.listed.published > published);
-    Ok(newest_of(candidates))
+    Ok(pick_newer(releases, target, published))
+}
+
+/// What [`pick`] takes of the files that were published after `installed`, unless
+/// those are only prereleases and an older file is a release.
+pub(crate) fn pick_newer(
+    releases: Vec<Release>,
+    target: &FileTarget,
+    installed: DateTime<Utc>,
+) -> Option<Release> {
+    let mut candidates = candidates(releases, target);
+    candidates.retain(|release| release.listed.published > installed);
+    newest_of(candidates)
 }
 
 /// When the file of `installed` was published, if it is one of `releases`.
@@ -237,7 +270,7 @@ pub async fn check_update(
     mod_loader: ModLoader,
 ) -> Result<UpdateCheck> {
     let target = FileTarget {
-        minecraft: minecraft_version,
+        minecraft: Some(minecraft_version),
         loader: mod_loader,
         mod_type: installed.content_type(),
         prereleases: false,
@@ -284,7 +317,7 @@ mod tests {
 
     fn target(prereleases: bool) -> FileTarget {
         FileTarget {
-            minecraft: "1.20.1".into(),
+            minecraft: Some("1.20.1".into()),
             loader: ModLoader::Fabric,
             mod_type: ModType::Mod,
             prereleases,
@@ -310,6 +343,13 @@ mod tests {
         assert_eq!(picked(only, &target(false)).as_deref(), Some("alpha"));
         assert!(pick(only.to_vec(), &target(false)).unwrap().is_prerelease());
         assert_eq!(picked(&[], &target(false)), None);
+
+        let listed = |releases: &[super::Release]| {
+            let listed: Vec<_> = releases.iter().rev().map(|it| it.listed.clone()).collect();
+            newest_release(listed.iter()).map(|file| file.id.clone())
+        };
+        assert_eq!(listed(&files).as_deref(), Some("new"));
+        assert_eq!(listed(only).as_deref(), Some("alpha"));
     }
 
     #[test]

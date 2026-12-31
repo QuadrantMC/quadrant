@@ -54,7 +54,7 @@ pub(super) async fn choose(
             record,
         } => {
             let target = FileTarget {
-                minecraft,
+                minecraft: Some(minecraft),
                 loader,
                 mod_type,
                 prereleases: wants_prereleases(project, record.as_deref(), pack, settings)?,

@@ -219,25 +219,6 @@ impl Provider {
         Ok(found)
     }
 
-    /// The project's newest files that are data packs.
-    pub(crate) async fn data_pack_files(
-        self,
-        id: &str,
-        minecraft: Option<String>,
-    ) -> Result<FilePage> {
-        let page = match self {
-            Self::CurseForge => {
-                let query = FileQuery {
-                    minecraft,
-                    ..FileQuery::default()
-                };
-                curseforge::releases(id, query).await?
-            }
-            Self::Modrinth => modrinth::data_packs(id, minecraft, 0).await?,
-        };
-        Ok(page.listed())
-    }
-
     /// The user names of the project's authors.
     pub async fn owners(self, id: &str) -> Result<Vec<String>> {
         match self {

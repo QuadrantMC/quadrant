@@ -305,7 +305,7 @@ When the app starts it deletes for good what was there for 30 days, and with les
 
 ## Loose packs
 
-No manifest lists resource packs, shaders and data packs. `loose.rs` in quadrant-core finds out by their hashes what they are, when somebody asks, and looks for newer files with the rule that mods have: a release before any prerelease, and never something older. What was decided about one, a lock or its prereleases, is in `.quadrantPack.json` beside the packs. A pack that is off has the ending `.disabled`, and of an unzipped one its `pack.mcmeta` or `shaders` has it, because the game takes any folder for a pack. After an update, `content/game_settings.rs` writes the new name into `options.txt` and into the settings of Iris, Oculus and OptiFine.
+No manifest lists resource packs, shaders and data packs. `loose.rs` in quadrant-core finds out by their hashes what they are, when somebody asks, and looks for newer files with the rule that mods have: a release before any prerelease, and never something older. What was decided about one, a lock or its prereleases, is in `.quadrantPack.json` beside the packs, in the form that modpacks have for their mods (`rules.rs`). A pack that is off has the ending `.disabled`, and of an unzipped one its `pack.mcmeta` or `shaders` has it, because the game takes any folder for a pack. After an update, `content/game_settings.rs` writes the new name into `options.txt` and into the settings of Iris, Oculus and OptiFine.
 
 ## Taskbar progress
 

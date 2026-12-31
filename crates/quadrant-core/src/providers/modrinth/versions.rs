@@ -134,12 +134,8 @@ pub(in super::super) async fn releases(id: &str, query: FileQuery) -> Result<Fil
 }
 
 /// The versions of a project that are data packs. A mod can have some too.
-pub(in super::super) async fn data_packs(
-    id: &str,
-    minecraft: Option<String>,
-    offset: u32,
-) -> Result<FilePage<Release>> {
-    list(id, minecraft, Some("datapack"), offset).await
+pub(in super::super) async fn data_packs(id: &str, query: FileQuery) -> Result<FilePage<Release>> {
+    list(id, query.minecraft, Some("datapack"), query.offset).await
 }
 
 async fn list(

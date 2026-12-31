@@ -24,12 +24,12 @@ use crate::{
     events::{HostEvent, ModProgress, ModStage, Progress},
     fs::{Hashes, hash_file, is_single_path_component, lock_file},
     install::count_installed,
-    models::{ModSource, ModType},
+    models::{ModLoader, ModSource, ModType},
     on_off::{DiskFile, find_file},
     ports::{EventSink, SettingsStore},
     providers::{
-        FileQuery, IdentifiedMod, ProjectFile, Provider, ReleaseType, UnknownJar,
-        curseforge_fingerprint::compute_hash, identify_jars,
+        FileTarget, IdentifiedMod, Provider, Release, ReleaseType, UnknownJar,
+        curseforge_fingerprint::compute_hash, identify_jars, release::pick_newer,
     },
     rules::{Rules, RulesFile},
     settings,
@@ -242,52 +242,23 @@ async fn find_update(
     if rules.locked {
         return Ok(None);
     }
-    let minecraft = wanted.minecraft.map(String::from);
-    let files = files_of(provider, &entry.id, wanted.mod_type, minecraft).await?;
-    let newest = pick(&files, rules.prereleases.allows(prereleases));
-    let newest = newest.filter(|file| file.published > installed);
-    Ok(newest.map(|file| LooseUpdate {
-        file_id: file.id.clone(),
-        name: file.name.clone(),
-        file_name: file.file_name.clone(),
-        release_type: file.release_type,
-        published: file.published,
-        size: file.size,
-        distributable: file.distributable,
+    let target = FileTarget {
+        minecraft: wanted.minecraft.map(String::from),
+        loader: ModLoader::Unknown,
+        mod_type: wanted.mod_type,
+        prereleases: rules.prereleases.allows(prereleases),
+    };
+    let releases = provider.releases_for(&entry.id, &target).await?;
+    let newer = pick_newer(releases, &target, installed);
+    Ok(newer.map(|Release { listed, .. }| LooseUpdate {
+        file_id: listed.id,
+        name: listed.name,
+        file_name: listed.file_name,
+        release_type: listed.release_type,
+        published: listed.published,
+        size: listed.size,
+        distributable: listed.distributable,
     }))
-}
-
-/// The newest files of a project. Modrinth has a data pack among the versions of
-/// a mod, told apart by its loader.
-pub(crate) async fn files_of(
-    provider: Provider,
-    id: &str,
-    mod_type: ModType,
-    minecraft: Option<String>,
-) -> Result<Vec<ProjectFile>> {
-    let page = if mod_type == ModType::DataPack {
-        provider.data_pack_files(id, minecraft).await?
-    } else {
-        let query = FileQuery {
-            minecraft,
-            loader: None,
-            offset: 0,
-        };
-        provider.files(id, query).await?
-    };
-    Ok(page.files)
-}
-
-/// The newest release, or with `prereleases` the newest file. Where there is no
-/// release at all, the newest prerelease has to do.
-pub(crate) fn pick(files: &[ProjectFile], prereleases: bool) -> Option<&ProjectFile> {
-    let newest = |any: bool| {
-        files
-            .iter()
-            .filter(|file| any || file.release_type == ReleaseType::Release)
-            .max_by_key(|file| file.published)
-    };
-    newest(prereleases).or_else(|| newest(true))
 }
 
 /// Downloads one of a project's files and returns its name and where it is.
@@ -370,42 +341,11 @@ fn read_unknown(folder: &Path, file_name: String) -> Option<UnknownJar> {
 pub(crate) mod tests {
     use super::*;
     use crate::{
-        models::{ModLoader, PrereleaseChoice},
+        models::PrereleaseChoice,
         test_support::{MemorySettings, ProviderServer},
     };
     use httpmock::Method::{GET, POST};
     use serde_json::json;
-
-    pub fn file(id: &str, day: u32, release_type: ReleaseType) -> ProjectFile {
-        ProjectFile {
-            id: id.into(),
-            name: id.into(),
-            file_name: format!("{id}.zip"),
-            minecraft_versions: vec!["1.21.1".into()],
-            loaders: Vec::<ModLoader>::new(),
-            release_type,
-            published: format!("2026-01-{day:02}T00:00:00Z").parse().unwrap(),
-            download_count: 0,
-            size: 1,
-            distributable: true,
-        }
-    }
-
-    #[test]
-    fn a_prerelease_is_only_picked_when_wanted_or_when_nothing_else_is_there() {
-        use ReleaseType::{Alpha, Beta, Release};
-        let files = [
-            file("old", 1, Release),
-            file("beta", 3, Beta),
-            file("new", 2, Release),
-        ];
-        let id = |file: Option<&ProjectFile>| file.map(|file| file.id.clone()).unwrap();
-        assert_eq!(id(pick(&files, false)), "new");
-        assert_eq!(id(pick(&files, true)), "beta");
-        let early = [file("a", 1, Alpha), file("b", 2, Beta)];
-        assert_eq!(id(pick(&early, false)), "b");
-        assert_eq!(pick(&[], true), None);
-    }
 
     /// Modrinth with the project `project`, whose `old` file is from 2026-01-02.
     pub fn modrinth_with(
