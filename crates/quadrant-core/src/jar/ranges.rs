@@ -27,7 +27,7 @@ fn starts_with(version: &[u32], start: &[u32]) -> bool {
 
 /// Whether Fabric's `predicate` allows `version`. `None` when either can't be
 /// read, so that nobody is warned for no reason.
-pub(super) fn fabric_allows(predicate: &str, version: &str) -> Option<bool> {
+pub(crate) fn fabric_allows(predicate: &str, version: &str) -> Option<bool> {
     let version = numbers(version)?;
     let mut allows = true;
     for term in predicate.split_whitespace() {
@@ -65,7 +65,7 @@ fn term_allows(term: &str, version: &[u32]) -> Option<bool> {
 
 /// Whether Maven's `range` allows `version`. A version without brackets is only
 /// a recommendation there.
-pub(super) fn maven_allows(range: &str, version: &str) -> Option<bool> {
+pub(crate) fn maven_allows(range: &str, version: &str) -> Option<bool> {
     let version = numbers(version)?;
     let mut rest = range.trim();
     if !rest.starts_with(['[', '(']) {

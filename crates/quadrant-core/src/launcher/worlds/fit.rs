@@ -1,26 +1,18 @@
 //! What a world would lose in another game: blocks of mods that aren't there,
 //! or everything a newer Minecraft wrote.
 
-use std::{
-    collections::BTreeMap,
-    fs::File,
-    io::{BufReader, Read as _},
-    path::Path,
-};
+use std::{collections::BTreeMap, path::Path};
 
 use serde::Serialize;
-use serde_json::Value;
-use zip::ZipArchive;
 
 use super::{level::Level, world_path};
 use crate::{
     Result,
-    jar::has_jar_extension,
+    archive::Archive,
+    jar::{about::About, has_jar_extension},
     launcher::manifest::{VersionList, is_older},
+    models::ModLoader,
 };
-
-/// The most that a jar's description of itself may have.
-const MAX_ABOUT: u64 = 1024 * 1024;
 
 /// What to warn of before a world is copied. Nothing of it keeps the copy from
 /// being made.
@@ -97,97 +89,27 @@ fn mods(folder: &Path) -> BTreeMap<String, String> {
 /// The ids and names of the mods in a jar, or `None` if they only are for what
 /// a player sees and hears.
 fn about(jar: &Path) -> Option<Vec<(String, String)>> {
-    let mut zip = match File::open(jar).map(|file| ZipArchive::new(BufReader::new(file))) {
-        Ok(Ok(zip)) => zip,
-        _ => return Some(Vec::new()),
-    };
-    let mut read = |name: &str| {
-        let mut text = String::new();
-        let entry = zip.by_name(name).ok()?;
-        entry.take(MAX_ABOUT).read_to_string(&mut text).ok()?;
-        Some(text)
-    };
-    let pair = |about: &Value, id: &str| {
-        let id = about.get(id)?.as_str()?;
-        let name = about.get("name").and_then(Value::as_str).unwrap_or(id);
-        Some((id.to_string(), name.to_string()))
-    };
-    let json = |text: String| serde_json::from_str::<Value>(&text).ok();
-    if let Some(about) = read("fabric.mod.json").and_then(json) {
-        if about.get("environment").and_then(Value::as_str) == Some("client") {
-            return None;
-        }
-        return Some(pair(&about, "id").into_iter().collect());
-    }
-    if let Some(about) = read("quilt.mod.json").and_then(json) {
-        let loader = about.get("quilt_loader")?;
-        let id = loader.get("id")?.as_str()?;
-        let name = loader.pointer("/metadata/name").and_then(Value::as_str);
-        return Some(vec![(id.to_string(), name.unwrap_or(id).to_string())]);
-    }
-    let toml = read("META-INF/neoforge.mods.toml").or_else(|| read("META-INF/mods.toml"));
-    if let Some(toml) = toml {
-        return Some(mods_of_toml(&toml));
-    }
-    let about = read("mcmod.info").and_then(json).unwrap_or_default();
-    let list = about.get("modList").unwrap_or(&about).as_array();
-    let list = list.into_iter().flatten();
-    Some(list.filter_map(|about| pair(about, "modid")).collect())
-}
-
-/// The mods of Forge's file, which has each in a `[[mods]]` with one value to a
-/// line.
-fn mods_of_toml(toml: &str) -> Vec<(String, String)> {
-    let mut mods: Vec<(String, String)> = Vec::new();
-    let mut is_mod = false;
-    for line in toml.lines().map(str::trim) {
-        if line.starts_with('[') {
-            is_mod = line.starts_with("[[mods]]");
-            if is_mod {
-                mods.push(Default::default());
-            }
-            continue;
-        }
-        let Some((key, value)) = line.split_once('=').filter(|_| is_mod) else {
-            continue;
-        };
-        let value = value.trim();
-        let quote = value.chars().next().filter(|c| matches!(c, '"' | '\''));
-        let Some(value) = quote.and_then(|quote| value[1..].split(quote).next()) else {
-            continue;
-        };
-        if let Some((id, name)) = mods.last_mut() {
-            match key.trim() {
-                "modId" => *id = value.to_string(),
-                "displayName" => *name = value.to_string(),
-                _ => {}
-            }
-        }
-    }
-    mods.retain(|(id, _)| !id.is_empty());
-    for (id, name) in &mut mods {
-        if name.is_empty() {
-            name.clone_from(id);
-        }
-    }
-    mods
+    let mut archive = Archive::open(jar).ok();
+    let about = archive
+        .as_mut()
+        .and_then(|archive| About::read(archive, ModLoader::Unknown))
+        .unwrap_or_default();
+    let mods = about.mods.iter();
+    let names = mods.map(|it| (it.id.clone(), it.name().to_string()));
+    (!about.is_client_only).then(|| names.collect())
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::tests::make_world;
     use super::*;
-    use std::io::Write as _;
+    use crate::test_support::zip_of;
     use tempfile::tempdir;
 
     fn jar(game: &Path, name: &str, file: &str, contents: &str) {
         let mods = game.join("mods");
         std::fs::create_dir_all(&mods).unwrap();
-        let mut zip = zip::ZipWriter::new(File::create(mods.join(name)).unwrap());
-        let options = zip::write::SimpleFileOptions::default();
-        zip.start_file(file, options).unwrap();
-        zip.write_all(contents.as_bytes()).unwrap();
-        zip.finish().unwrap();
+        std::fs::write(mods.join(name), zip_of(&[(file, contents.as_bytes())])).unwrap();
     }
 
     #[test]

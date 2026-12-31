@@ -3,26 +3,16 @@
 
 use std::path::Path;
 
-use serde_json::Value;
+use crate::{
+    archive::Archive,
+    jar::{
+        about::{About, Format, MAX_ABOUT, Range},
+        ranges,
+    },
+    models::ModLoader,
+};
 
-use super::ranges;
-use crate::{archive::Archive, models::ModLoader};
-
-const FABRIC: &str = "fabric.mod.json";
-const QUILT: &str = "quilt.mod.json";
-const FORGE: &str = "META-INF/mods.toml";
-const NEOFORGE: &str = "META-INF/neoforge.mods.toml";
-const OLD_FORGE: &str = "mcmod.info";
-const LITELOADER: &str = "litemod.json";
-/// The files that only a mod has, in lowercase.
-pub(super) const FILES: [&str; 6] = [
-    FABRIC,
-    QUILT,
-    "meta-inf/mods.toml",
-    "meta-inf/neoforge.mods.toml",
-    OLD_FORGE,
-    LITELOADER,
-];
+pub(super) const LITELOADER: &str = "litemod.json";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct JarInfo {
@@ -35,12 +25,6 @@ pub(crate) struct JarInfo {
     minecraft: Vec<Range>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Range {
-    Fabric(String),
-    Maven(String),
-}
-
 impl JarInfo {
     /// Reads it from the jar at `path`. One that says nothing, or can't be
     /// read, has an empty one.
@@ -49,19 +33,11 @@ impl JarInfo {
             return Self::default();
         };
         let mut info = Self::default();
-        if let Some(text) = text(&mut archive, FABRIC) {
-            info.fabric(&text);
-        }
-        if let Some(text) = text(&mut archive, QUILT) {
-            info.quilt(&text);
-        }
-        for (file, is_neoforge) in [(NEOFORGE, true), (FORGE, false)] {
-            if let Some(text) = text(&mut archive, file) {
-                info.forge(&text, is_neoforge, &mut archive);
+        for format in Format::ALL {
+            if archive.has(format.file()) {
+                let about = format.read_in(&mut archive).unwrap_or_default();
+                info.add(format, about, &mut archive);
             }
-        }
-        if let Some(text) = text(&mut archive, OLD_FORGE) {
-            info.old_forge(&text);
         }
         if archive.has(LITELOADER) {
             info.loaders.push(ModLoader::LiteLoader);
@@ -114,133 +90,38 @@ impl JarInfo {
         (!texts.is_empty()).then(|| texts.join(", "))
     }
 
-    fn named(&mut self, name: Option<&str>, version: Option<&str>) {
-        let said = |text: &str| {
-            let text = text.trim();
-            (!text.is_empty() && !text.contains("${")).then(|| text.chars().take(200).collect())
-        };
-        if self.name.is_none() {
-            self.name = name.and_then(said);
-        }
-        if self.version.is_none() {
-            self.version = version.and_then(said);
-        }
-    }
-
-    fn fabric(&mut self, text: &str) {
-        self.loaders.push(ModLoader::Fabric);
-        let Some(mod_) = lenient_json(text) else {
-            return;
-        };
-        self.named(
-            mod_["name"].as_str().or(mod_["id"].as_str()),
-            mod_["version"].as_str(),
-        );
-        self.minecraft
-            .extend(strings(&mod_["depends"]["minecraft"]).map(Range::Fabric));
-    }
-
-    fn quilt(&mut self, text: &str) {
-        self.loaders.push(ModLoader::Quilt);
-        let Some(mod_) = lenient_json(text) else {
-            return;
-        };
-        let loader = &mod_["quilt_loader"];
-        self.named(
-            loader["metadata"]["name"]
-                .as_str()
-                .or(loader["id"].as_str()),
-            loader["version"].as_str(),
-        );
-        // A jar for both has the same in Fabric's file.
-        let depends = loader["depends"].as_array().into_iter().flatten();
-        if self.minecraft.is_empty() {
-            let minecraft = depends.filter(|it| it["id"] == "minecraft");
-            self.minecraft.extend(
-                minecraft
-                    .flat_map(|it| strings(&it["versions"]))
-                    .map(Range::Fabric),
-            );
-        }
-    }
-
-    fn forge(&mut self, text: &str, is_neoforge: bool, archive: &mut Archive) {
-        let mods: toml::Table = text.parse().unwrap_or_default();
-        let tables = |value: Option<&toml::Value>| -> Vec<toml::Table> {
-            let list = value.and_then(toml::Value::as_array).into_iter().flatten();
-            list.filter_map(|it| it.as_table().cloned()).collect()
-        };
-        let string = |table: &toml::Table, key: &str| Some(table.get(key)?.as_str()?.to_string());
-        let first = tables(mods.get("mods")).into_iter().next();
-        let first = first.unwrap_or_default();
-        let version = string(&first, "version");
-        let version = match version {
-            Some(version) if version.contains("${file.jarVersion}") => jar_version(archive),
-            version => version,
-        };
-        let name = string(&first, "displayName").or_else(|| string(&first, "modId"));
-        self.named(name.as_deref(), version.as_deref());
-
-        let of_mod = |of_mod: &toml::Value| tables(Some(of_mod));
-        let dependencies: Vec<_> = mods
-            .get("dependencies")
-            .and_then(toml::Value::as_table)
-            .into_iter()
-            .flat_map(|dependencies| dependencies.values().flat_map(of_mod))
-            .collect();
-        let needs = |id: &str| {
-            dependencies
-                .iter()
-                .find(|it| string(it, "modId").as_deref() == Some(id))
-        };
+    fn add(&mut self, format: Format, about: About, archive: &mut Archive) {
         // NeoForge had Forge's file name until Minecraft 1.20.4.
-        self.loaders
-            .push(if is_neoforge || needs("neoforge").is_some() {
-                ModLoader::NeoForge
-            } else {
-                ModLoader::Forge
-            });
-        let range = needs("minecraft").and_then(|it| string(it, "versionRange"));
-        self.minecraft.extend(range.map(Range::Maven));
-    }
-
-    fn old_forge(&mut self, text: &str) {
-        if !self.loaders.contains(&ModLoader::Forge) {
-            self.loaders.push(ModLoader::Forge);
-        }
-        let Some(info) = lenient_json(text) else {
-            return;
+        let is_neoforge = || about.needs.iter().flatten().any(|id| id == "neoforge");
+        let loader = match format {
+            Format::Fabric => ModLoader::Fabric,
+            Format::Quilt => ModLoader::Quilt,
+            Format::NeoForge => ModLoader::NeoForge,
+            Format::Forge if is_neoforge() => ModLoader::NeoForge,
+            Format::Forge | Format::OldForge => ModLoader::Forge,
         };
-        let list = info.as_array().or(info["modList"].as_array());
-        if let Some(first) = list.and_then(|list| list.first()) {
-            self.named(first["name"].as_str(), first["version"].as_str());
+        if !self.loaders.contains(&loader) {
+            self.loaders.push(loader);
+        }
+        if let Some(own) = about.mods.into_iter().next() {
+            self.name.get_or_insert_with(|| own.name().to_string());
+            let is_forges = matches!(format, Format::NeoForge | Format::Forge);
+            let of_jar = || is_forges.then(|| jar_version(archive)).flatten();
+            self.version = self.version.take().or(own.version).or_else(of_jar);
+        }
+        // A jar for both has the same in Fabric's file.
+        if format != Format::Quilt || self.minecraft.is_empty() {
+            self.minecraft.extend(about.minecraft);
         }
     }
 }
 
-fn text(archive: &mut Archive, file: &str) -> Option<String> {
-    let bytes = archive.read(file).ok()??;
-    let text = String::from_utf8_lossy(&bytes);
-    Some(text.trim_start_matches('\u{feff}').to_string())
-}
-
-/// Reads JSON that has line breaks within its strings, which the loaders put
-/// up with.
-fn lenient_json(text: &str) -> Option<Value> {
-    serde_json::from_str(&text.replace(|c: char| c.is_control(), " ")).ok()
-}
-
-/// A string, or those of a list, any of which will do.
-fn strings(value: &Value) -> impl Iterator<Item = String> {
-    let list = match value {
-        Value::Array(list) => list.as_slice(),
-        value => std::slice::from_ref(value),
-    };
-    list.iter().filter_map(|it| it.as_str().map(String::from))
-}
-
+/// The version that a Forge mod means with `${file.jarVersion}`.
 fn jar_version(archive: &mut Archive) -> Option<String> {
-    let manifest = text(archive, "META-INF/MANIFEST.MF")?;
+    let manifest = archive
+        .read_up_to("META-INF/MANIFEST.MF", MAX_ABOUT)
+        .ok()??;
+    let manifest = String::from_utf8_lossy(&manifest);
     let version = manifest
         .lines()
         .find_map(|line| line.strip_prefix("Implementation-Version:"))?;

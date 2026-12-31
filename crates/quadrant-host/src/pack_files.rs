@@ -5,9 +5,9 @@ use std::path::PathBuf;
 
 use quadrant_core::{
     Result,
-    archive::GiveUp,
     error::ErrorCode,
     game_dir::GameDir,
+    give_up::GiveUp,
     install::{
         InstallTarget, ProjectRef,
         modpack::{ImportedPack, PackImport, fetch_pack, free_pack_name, import_modpack},

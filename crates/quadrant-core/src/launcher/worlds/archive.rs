@@ -1,18 +1,17 @@
 //! Worlds as zip archives, and worlds from elsewhere.
 //!
-//! What is brought in can come from anybody. Names in an archive only ever lead
-//! into the new world's own folder, links are left out, and it may not have more
-//! than it says or than the drive has room for.
+//! What is brought in can come from anybody. It may not need more room than the
+//! drive has, and [`crate::archive`] looks after the rest.
 
 use std::{
     collections::BTreeSet,
     fs::File,
-    io::{BufReader, Read, Write as _},
+    io::Write as _,
     path::{Path, PathBuf},
 };
 
 use anyhow::{Context as _, anyhow};
-use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
+use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
 use super::{
     LEVEL, SAVES,
@@ -24,19 +23,16 @@ use super::{
 };
 use crate::{
     Result,
+    archive::Archive,
     error::ErrorCode,
-    fs::{
-        folders::{
-            copy_folder, free_path, free_space, numbered, partial_beside, remove_partial, size_of,
-        },
-        is_portable_file_name,
+    fs::folders::{
+        copy_folder, free_path, free_space, numbered, partial_beside, remove_partial, size_of,
     },
+    give_up::GiveUp,
 };
 
 /// Where Minecraft keeps its own backups.
 const BACKUPS: &str = "backups";
-/// More than any world has that somebody played in.
-const MAX_FILES: usize = 1_000_000;
 /// What has to stay free on the drive.
 const SPARE: u64 = 512 * 1024 * 1024;
 
@@ -98,8 +94,7 @@ pub fn import(game_folder: &Path, from: &Path) -> Result<Vec<String>> {
     let mut source = if from.is_dir() {
         Source::Folder(from.to_path_buf())
     } else {
-        let file = BufReader::new(File::open(from)?);
-        Source::Zip(ZipArchive::new(file).context(ErrorCode::NoWorldFound)?)
+        Source::Zip(Archive::open(from).context(ErrorCode::NoWorldFound)?)
     };
     let roots = source.worlds()?;
     if roots.is_empty() {
@@ -128,30 +123,23 @@ pub fn import(game_folder: &Path, from: &Path) -> Result<Vec<String>> {
 
 enum Source {
     Folder(PathBuf),
-    Zip(ZipArchive<BufReader<File>>),
+    Zip(Archive),
 }
 
 /// The folders that lead to a world.
 type Root = Vec<String>;
 
 impl Source {
-    fn worlds(&mut self) -> Result<Vec<Root>> {
+    fn worlds(&self) -> Result<Vec<Root>> {
         let roots = match self {
             Self::Folder(folder) => worlds_in(folder)?,
-            Self::Zip(zip) => {
-                if zip.len() > MAX_FILES {
-                    return Err(ErrorCode::NoWorldFound.into());
-                }
-                let mut roots = BTreeSet::new();
-                for index in 0..zip.len() {
-                    let entry = zip.by_index_raw(index)?;
-                    let Ok(name) = entry.name() else { continue };
-                    let mut parts = parts(&name)?;
-                    if parts.pop().as_deref() == Some(LEVEL) {
-                        roots.insert(parts);
-                    }
-                }
-                roots
+            Self::Zip(archive) => {
+                let entries = archive.entries().iter();
+                let root = |path: &str| {
+                    let mut parts: Root = path.split('/').map(String::from).collect();
+                    (parts.pop()? == LEVEL).then_some(parts)
+                };
+                entries.filter_map(|entry| root(&entry.path)).collect()
             }
         };
         let is_at = |root: &&Root, depth| match &root[..] {
@@ -183,68 +171,29 @@ impl Source {
             }
             Ok(())
         };
-        let zip = match self {
+        match self {
             Self::Folder(folder) => {
                 let world = root.iter().fold(folder.clone(), |path, it| path.join(it));
                 let _session = SessionLock::take(&world)?;
                 room(size_of(&world))?;
-                return Ok(copy_folder(&world, to, &|path| {
+                copy_folder(&world, to, &|path| {
                     path == Path::new(session::FILE) || world.join(path).is_symlink()
-                })?);
+                })?;
             }
-            Self::Zip(zip) => zip,
-        };
-        let mut files = Vec::new();
-        let mut size = 0_u64;
-        for index in 0..zip.len() {
-            let entry = zip.by_index_raw(index)?;
-            let Ok(name) = entry.name() else { continue };
-            let parts = parts(&name)?;
-            let Some(inside) = parts.strip_prefix(&root[..]) else {
-                continue;
-            };
-            if entry.is_dir() || entry.is_symlink() || inside == [session::FILE] {
-                continue;
-            }
-            if !inside.iter().all(|part| is_portable_file_name(part)) {
-                return Err(
-                    anyhow!("{name:?} is no name for a file").context(ErrorCode::WorldUnreadable)
-                );
-            }
-            size = size.saturating_add(entry.size());
-            files.push((index, inside.iter().collect::<PathBuf>(), entry.size()));
-        }
-        room(size)?;
-        for (index, path, size) in files {
-            let path = to.join(path);
-            std::fs::create_dir_all(path.parent().unwrap_or(to))?;
-            // Two entries of one name, or of two that a system takes for one.
-            let mut file = File::create_new(&path).context(ErrorCode::WorldUnreadable)?;
-            let entry = zip.by_index(index).context(ErrorCode::WorldUnreadable)?;
-            let written = std::io::copy(&mut entry.take(size + 1), &mut file)?;
-            if written != size {
-                return Err(anyhow!("{} has another size than it says", path.display())
-                    .context(ErrorCode::WorldUnreadable));
+            Self::Zip(archive) => {
+                let root: String = root.iter().map(|folder| format!("{folder}/")).collect();
+                let place = |path: &str| {
+                    let inside = path.strip_prefix(&root)?;
+                    (inside != session::FILE).then(|| inside.to_string())
+                };
+                let entries = archive.entries().iter();
+                let files = entries.filter(|entry| place(&entry.path).is_some());
+                room(files.fold(0, |size, file| size.saturating_add(file.size)))?;
+                archive.unpack(to, place, &GiveUp::default())?;
             }
         }
         Ok(())
     }
-}
-
-/// The names that a path in an archive is made of. It may have been packed on
-/// Windows.
-fn parts(name: &str) -> Result<Vec<String>> {
-    let parts = name.split(['/', '\\']).filter(|part| !part.is_empty());
-    let parts: Vec<_> = parts
-        .filter(|part| *part != ".")
-        .map(String::from)
-        .collect();
-    if name.starts_with(['/', '\\']) || parts.iter().any(|part| part == "..") {
-        return Err(
-            anyhow!("{name:?} leads out of the archive").context(ErrorCode::WorldUnreadable)
-        );
-    }
-    Ok(parts)
 }
 
 fn worlds_in(folder: &Path) -> Result<BTreeSet<Root>> {
@@ -352,17 +301,10 @@ mod tests {
         let world = make_world(dir.path(), "Hill", "Hill", "1.21.1");
         let level = std::fs::read(world.join(LEVEL)).unwrap();
         let archive = dir.path().join("a.zip");
-        for name in [
-            "a/../../out.txt",
-            "/out.txt",
-            "..\\out.txt",
-            "a/C:\\out.txt",
-            "a/nul",
-            "a/level.dat:x",
-        ] {
+        for name in ["a/../../out.txt", "a/..\\out.txt", "a/C:\\out.txt"] {
             zip(&archive, &[("a/level.dat", &level), (name, b"x")]);
             let imported = import(game.path(), &archive);
-            assert_eq!(code(imported), "errorWorldUnreadable", "{name}");
+            assert_eq!(code(imported), "errorUnsafeArchive", "{name}");
             let saves = std::fs::read_dir(game.path().join(SAVES));
             assert_eq!(saves.into_iter().flatten().count(), 0, "{name}");
             assert!(!game.path().join("out.txt").exists());
@@ -372,7 +314,19 @@ mod tests {
         let both: [(&str, &[u8]); 2] = [("a/level.dat", &level), ("b/level.dat", b"no level")];
         zip(&archive, &both);
         assert_eq!(code(import(game.path(), &archive)), "errorWorldUnreadable");
-        let saves = std::fs::read_dir(game.path().join(SAVES)).unwrap();
-        assert_eq!(saves.count(), 0);
+        let saves = || std::fs::read_dir(game.path().join(SAVES)).unwrap();
+        assert_eq!(saves().count(), 0);
+
+        // What isn't the world's, or no name on every system, stays away.
+        let files =
+            ["/out.txt", "..\\out.txt", "a/nul", "a/level.dat:x"].map(|name| (name, &b"x"[..]));
+        zip(
+            &archive,
+            &[&[("a/level.dat", &level[..])][..], &files].concat(),
+        );
+        assert_eq!(import(game.path(), &archive).unwrap(), ["a"]);
+        let inside = game.path().join(SAVES).join("a");
+        assert_eq!(std::fs::read_dir(inside).unwrap().count(), 1);
+        assert_eq!(saves().count(), 1);
     }
 }

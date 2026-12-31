@@ -7,8 +7,8 @@ use std::{
 use anyhow::anyhow;
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
-use super::GiveUp;
 use crate::Result;
+use crate::give_up::GiveUp;
 
 /// An archive that is written beside its destination and takes that name once
 /// it is whole. The same files in the same order make the same bytes: it has no

@@ -16,11 +16,11 @@ use super::{
 };
 use crate::{
     Result,
-    archive::GiveUp,
     download::{get_file, safe_download_file_name},
     error::ErrorCode,
     events::{HostEvent, ModProgress, ModStage, Progress},
     fs::{hash_file, is_portable_file_name},
+    give_up::GiveUp,
     identify::FileKind,
     install::{ProjectRef, count_installed},
     missing_files,

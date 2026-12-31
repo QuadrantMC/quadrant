@@ -1,17 +1,12 @@
 //! The data packs of a world, which are files in its own folder. Which of them
 //! the game itself has turned off is in the world's `level.dat`.
 
-use std::{
-    fs::File,
-    io::BufReader,
-    path::{Path, PathBuf},
-};
-
-use zip::ZipArchive;
+use std::path::{Path, PathBuf};
 
 use super::{level::Level, session::SessionLock, world_path};
 use crate::{
     Result,
+    archive::Archive,
     content::{ContentFile, list_content_files, switch, updates::replace_file},
     error::ErrorCode,
     fs::{hash_file, is_portable_file_name},
@@ -214,16 +209,10 @@ fn id(file_name: &str) -> String {
 
 /// Whether a zip is a data pack: one of resources has no `data`.
 fn is_data_pack(file: &Path) -> bool {
-    let Ok(file) = File::open(file) else {
-        return false;
-    };
-    let Ok(zip) = ZipArchive::new(BufReader::new(file)) else {
-        return false;
-    };
-    let has_data = zip
-        .file_names()
-        .any(|name| name.is_ok_and(|name| name.starts_with("data/")));
-    has_data && zip.index_for_name(switch::PACK_FILE).is_some()
+    Archive::open(file).is_ok_and(|archive| {
+        let mut entries = archive.entries().iter();
+        entries.any(|entry| entry.path.starts_with("data/")) && archive.has(switch::PACK_FILE)
+    })
 }
 
 #[cfg(test)]

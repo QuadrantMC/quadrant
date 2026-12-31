@@ -1,25 +1,96 @@
-//! Reading a mod's jar and the jars inside it. They come from strangers, so
-//! what is read of one is bounded in every direction.
+//! What the jar of a mod brings and needs, with the jars inside it.
 
 use std::{
-    fs::File,
-    io::{BufReader, Cursor, Read, Seek},
+    io::{Read, Seek},
     path::{Path, PathBuf},
     sync::{Arc, LazyLock},
     time::SystemTime,
 };
 
-use zip::ZipArchive;
+use crate::{
+    archive::Archive,
+    jar::{
+        about::{About, Format},
+        inner::{Budget, inner_jars},
+    },
+    models::ModLoader,
+};
 
-use super::metadata::{Format, JarMod};
-use crate::models::ModLoader;
-
-const MAX_METADATA: u64 = 1024 * 1024;
-const MAX_INNER_JAR: u64 = 32 * 1024 * 1024;
 /// Fabric API has some fifty jars inside.
 const MAX_INNER_JARS: usize = 256;
 const MAX_INNER_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_DEPTH: usize = 3;
+
+/// What the jar of a mod brings and needs, by the ids mods have in jars.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct JarMod {
+    name: Option<String>,
+    /// Lowercase ids, those of the jars inside it too.
+    pub brings: Vec<String>,
+    pub needs: Vec<Need>,
+}
+
+/// Something a mod needs: one of these ids.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Need(Vec<String>);
+
+impl Need {
+    fn new(ids: Vec<String>) -> Option<Self> {
+        let ids: Vec<_> = ids.into_iter().map(|id| id.to_lowercase()).collect();
+        let is_loaders = ids.iter().any(|id| LOADERS_OWN.contains(&id.as_str()));
+        (!ids.is_empty() && !is_loaders).then_some(Self(ids))
+    }
+
+    pub fn name(&self) -> &str {
+        &self.0[0]
+    }
+}
+
+/// What the game and the loaders bring, which no pack holds a file of.
+const LOADERS_OWN: [&str; 14] = [
+    "minecraft",
+    "java",
+    "mixinextras",
+    "fabricloader",
+    "fabric-loader",
+    "quilt_loader",
+    "forge",
+    "neoforge",
+    "fml",
+    "fmlloader",
+    "javafml",
+    "lowcodefml",
+    "mcp",
+    "mixin",
+];
+
+impl JarMod {
+    pub fn brings(&self, need: &Need) -> bool {
+        need.0.iter().any(|id| self.brings.contains(id))
+    }
+
+    /// What to call it: the name in the pack's list, or else the jar's own.
+    pub fn name_or(&self, listed: &str, fallback: &str) -> String {
+        let own = self.name.as_deref().unwrap_or(fallback);
+        if listed.trim().is_empty() {
+            own
+        } else {
+            listed
+        }
+        .to_string()
+    }
+}
+
+impl From<About> for JarMod {
+    fn from(about: About) -> Self {
+        let ids = about.mods.iter().map(|it| &it.id).chain(&about.provides);
+        Self {
+            brings: ids.map(|id| id.to_lowercase()).collect(),
+            name: about.mods.first().and_then(|it| it.name.clone()),
+            needs: about.needs.into_iter().filter_map(Need::new).collect(),
+        }
+    }
+}
 
 /// What the jar says, remembered until its size or modification time changes.
 /// One that says nothing, or can't be read, brings and needs nothing.
@@ -38,93 +109,44 @@ pub(super) fn read_jar(path: &Path, loader: ModLoader) -> Arc<JarMod> {
         metadata.modified().ok(),
         first,
     );
-    JARS.get_with(key, || {
-        let read = File::open(path)
-            .map_err(anyhow::Error::from)
-            .and_then(|file| Ok(ZipArchive::new(BufReader::new(file))?));
-        match read {
-            Ok(mut archive) => {
-                let mut budget = Budget {
-                    jars: MAX_INNER_JARS,
-                    bytes: MAX_INNER_BYTES,
-                };
-                Arc::new(read_archive(&mut archive, loader, &mut budget, 0))
-            }
-            Err(error) => {
-                log::warn!("Can't look into {}: {error}", path.display());
-                Arc::default()
-            }
+    JARS.get_with(key, || match Archive::open(path) {
+        Ok(mut archive) => {
+            let mut budget = Budget {
+                jars: MAX_INNER_JARS,
+                bytes: MAX_INNER_BYTES,
+            };
+            Arc::new(read_archive(&mut archive, loader, &mut budget, 0))
+        }
+        Err(error) => {
+            log::warn!("Can't look into {}: {error:#}", path.display());
+            Arc::default()
         }
     })
 }
 
-/// What may still be read of the jars inside one.
-struct Budget {
-    jars: usize,
-    bytes: u64,
-}
-
-fn read_archive<R: Read + Seek>(
-    archive: &mut ZipArchive<R>,
+fn read_archive(
+    archive: &mut Archive<impl Read + Seek>,
     loader: ModLoader,
     budget: &mut Budget,
     depth: usize,
 ) -> JarMod {
-    let mut jar = Format::in_order_for(loader)
-        .into_iter()
-        .find_map(|format| {
-            let contents = read_entry(archive, format.file(), MAX_METADATA)?;
-            format.read(&contents)
-        })
-        .unwrap_or_default();
+    let mut jar = About::read(archive, loader).map_or_else(JarMod::default, JarMod::from);
     if depth < MAX_DEPTH {
-        for contents in inner_jars(archive, budget) {
-            if let Ok(mut inner) = ZipArchive::new(Cursor::new(contents)) {
-                let inner = read_archive(&mut inner, loader, budget, depth + 1);
-                jar.brings.extend(inner.brings);
-            }
+        for mut inner in inner_jars(archive, budget) {
+            jar.brings
+                .extend(read_archive(&mut inner, loader, budget, depth + 1).brings);
         }
     }
-    jar.settle();
+    let mut needs = std::mem::take(&mut jar.needs);
+    needs.retain(|need| !jar.brings(need));
+    jar.needs = needs;
     jar
-}
-
-/// The jars inside one, which every loader keeps somewhere in `META-INF`.
-fn inner_jars<R: Read + Seek>(archive: &mut ZipArchive<R>, budget: &mut Budget) -> Vec<Vec<u8>> {
-    let mut names: Vec<_> = archive
-        .file_names()
-        .filter_map(|name| Some(name.ok()?.into_owned()))
-        .filter(|name| name.starts_with("META-INF/") && name.ends_with(".jar"))
-        .collect();
-    names.truncate(budget.jars);
-    budget.jars -= names.len();
-    names
-        .iter()
-        .filter_map(|name| {
-            let contents = read_entry(archive, name, MAX_INNER_JAR.min(budget.bytes))?;
-            budget.bytes -= contents.len() as u64;
-            Some(contents)
-        })
-        .collect()
-}
-
-/// An entry's contents, unless there are more than `limit` bytes of them,
-/// whatever the archive says about its size.
-fn read_entry<R: Read + Seek>(
-    archive: &mut ZipArchive<R>,
-    name: &str,
-    limit: u64,
-) -> Option<Vec<u8>> {
-    let entry = archive.by_name(name).ok()?;
-    let mut contents = Vec::new();
-    entry.take(limit + 1).read_to_end(&mut contents).ok()?;
-    (contents.len() as u64 <= limit).then_some(contents)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::zip_of;
+    use crate::{jar::about::MAX_ABOUT, test_support::zip_of};
 
     fn read(contents: &[u8], loader: ModLoader) -> Arc<JarMod> {
         let dir = tempfile::tempdir().unwrap();
@@ -145,7 +167,8 @@ mod tests {
             &zip_of(&[
                 (
                     "fabric.mod.json",
-                    br#"{"id":"outer","depends":{"inner":"*","deepest":"*","else":"*"}}"#,
+                    br#"{"id":"Outer","name":"Out","provides":["other"],"depends":
+                    {"inner":"*","deepest":"*","other":"*","java":"17","else":"*"}}"#,
                 ),
                 ("META-INF/jars/inner.jar", &inner),
                 ("META-INF/jars/library.jar", &library),
@@ -153,10 +176,12 @@ mod tests {
             ]),
             ModLoader::Fabric,
         );
-        assert_eq!(jar.brings, ["outer", "inner", "deepest"]);
+        assert_eq!(jar.brings, ["outer", "other", "inner", "deepest"]);
         // What an inner one needs is the author's business.
         assert_eq!(jar.needs.len(), 1);
         assert_eq!(jar.needs[0].name(), "else");
+        assert_eq!(jar.name_or("", "file.jar"), "Out");
+        assert_eq!(jar.name_or("Listed", "file.jar"), "Listed");
     }
 
     #[test]
@@ -177,7 +202,7 @@ mod tests {
     fn what_is_too_large_or_no_jar_says_nothing() {
         let huge = format!(
             r#"{{"id":"huge","name":"{}"}}"#,
-            "x".repeat(MAX_METADATA as usize)
+            "x".repeat(MAX_ABOUT as usize)
         );
         let jar = zip_of(&[("fabric.mod.json", huge.as_bytes())]);
         assert_eq!(*read(&jar, ModLoader::Fabric), JarMod::default());

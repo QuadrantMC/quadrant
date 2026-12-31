@@ -18,11 +18,9 @@ use crate::{
     pack_dir::PackDir,
 };
 
-mod archive;
-mod metadata;
+mod jar_mod;
 
-use archive::read_jar;
-use metadata::{JarMod, Need};
+use jar_mod::{JarMod, Need, read_jar};
 
 /// A mod of the pack that has to do with another one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

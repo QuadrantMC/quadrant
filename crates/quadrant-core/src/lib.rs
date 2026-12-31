@@ -15,6 +15,7 @@
 //! - [`config`]: where Minecraft's folder is by default
 //! - [`error`]: stable error codes a host translates for the user
 //! - [`fs`]: locking, writing, hashing and naming files
+//! - [`give_up`]: telling work that nobody waits for it any more
 //! - [`language`]: the language Quadrant speaks
 //! - [`proxy`]: the proxy that requests go out through
 //! - [`http`]: the HTTP clients and the address of the Quadrant API
@@ -135,6 +136,7 @@ pub mod error;
 pub mod events;
 pub mod fs;
 pub mod game_dir;
+pub mod give_up;
 pub mod http;
 pub mod identify;
 pub mod install;

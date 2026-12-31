@@ -11,7 +11,6 @@
 mod causes;
 mod find;
 mod jars;
-mod metadata;
 mod signs;
 mod suspects;
 mod trace;

@@ -18,9 +18,9 @@ pub use write::write;
 
 use crate::{
     Result,
-    archive::GiveUp,
     error::ErrorCode,
     game_dir::{ContentKind, GameDir},
+    give_up::GiveUp,
     identify::jar_info::JarInfo,
     jar::has_jar_extension,
     models::{InstalledMod, ModLoader, ModSource, stated_version},

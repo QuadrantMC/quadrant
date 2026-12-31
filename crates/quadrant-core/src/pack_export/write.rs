@@ -5,10 +5,11 @@ use serde_json::{Map, Value, json};
 use super::{ExportFormat, ExportOptions, ExportPlan, Link, PlannedFile, Way, settings_files};
 use crate::{
     Result,
-    archive::{ArchiveWriter, GiveUp},
+    archive::ArchiveWriter,
     error::ErrorCode,
     events::{HostEvent, Progress},
     fs::hash_file,
+    give_up::GiveUp,
     identify::{CURSEFORGE_MANIFEST, MODRINTH_INDEX},
     models::ModLoader,
     on_off::off_name,

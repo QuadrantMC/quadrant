@@ -7,18 +7,14 @@ mod write;
 
 use std::{
     fs::File,
-    io::{BufReader, Read as _, Write as _},
+    io::{BufReader, Cursor, Read, Seek, Write as _},
     path::{Path, PathBuf},
-    sync::{
-        Arc, PoisonError, RwLock, RwLockReadGuard,
-        atomic::{AtomicBool, Ordering},
-    },
 };
 
 use anyhow::{Context as _, anyhow};
 use serde::de::DeserializeOwned;
 
-use crate::{Result, error::ErrorCode, fs::is_portable_file_name};
+use crate::{Result, error::ErrorCode, fs::is_portable_file_name, give_up::GiveUp};
 
 pub(crate) use write::ArchiveWriter;
 
@@ -33,65 +29,18 @@ const MAX_GROWTH: u64 = 100;
 const ALWAYS_ALLOWED: u64 = 512 * 1024 * 1024;
 const NEVER_MORE_THAN: u64 = 64 * 1024 * 1024 * 1024;
 
-/// Tells work on another thread that nobody waits for it any more. All copies
-/// are the same.
-#[derive(Debug, Clone, Default)]
-pub struct GiveUp(Arc<GivenUp>);
-
-#[derive(Debug, Default)]
-struct GivenUp {
-    is_so: AtomicBool,
-    /// Read by whoever writes files.
-    writing: RwLock<()>,
-}
-
-impl GiveUp {
-    pub fn now(&self) {
-        self.0.is_so.store(true, Ordering::SeqCst);
-    }
-
-    pub(crate) fn check(&self) -> Result<()> {
-        if self.0.is_so.load(Ordering::SeqCst) {
-            return Err(anyhow!("given up"));
-        }
-        Ok(())
-    }
-
-    /// Hold the result while writing files, and [`Self::check`] often.
-    pub(crate) fn writing(&self) -> Result<RwLockReadGuard<'_, ()>> {
-        let writing = self.0.writing.read();
-        self.check()?;
-        Ok(writing.unwrap_or_else(PoisonError::into_inner))
-    }
-
-    /// Gives up when the result is dropped, as the future is that waits for a
-    /// thread's work. Nothing is written any more after that, so the folder
-    /// can be deleted.
-    pub fn when_dropped(&self) -> GivesUp {
-        GivesUp(self.clone())
-    }
-}
-
-/// See [`GiveUp::when_dropped`].
-pub struct GivesUp(GiveUp);
-
-impl Drop for GivesUp {
-    fn drop(&mut self) {
-        self.0.now();
-        drop(self.0.0.writing.write());
-    }
-}
-
 /// A file in an archive.
 #[derive(Debug, Clone)]
 pub(crate) struct Entry {
     index: usize,
     /// With slashes between the folders, whatever the archive has there.
     pub path: String,
+    /// In bytes, as the archive says.
+    pub size: u64,
 }
 
-pub(crate) struct Archive {
-    zip: zip::ZipArchive<BufReader<File>>,
+pub(crate) struct Archive<R = BufReader<File>> {
+    zip: zip::ZipArchive<R>,
     entries: Vec<Entry>,
     /// How much may still come out.
     left: u64,
@@ -103,15 +52,28 @@ impl Archive {
     pub fn open(path: &Path) -> Result<Self> {
         let file = File::open(path)?;
         let length = file.metadata()?.len();
-        let mut zip =
-            zip::ZipArchive::new(BufReader::new(file)).context(ErrorCode::ArchiveUnreadable)?;
+        Self::new(BufReader::new(file), length)
+    }
+}
+
+impl Archive<Cursor<Vec<u8>>> {
+    /// An archive that was in another one.
+    pub fn of_bytes(bytes: Vec<u8>) -> Result<Self> {
+        let length = bytes.len() as u64;
+        Self::new(Cursor::new(bytes), length)
+    }
+}
+
+impl<R: Read + Seek> Archive<R> {
+    fn new(from: R, length: u64) -> Result<Self> {
+        let zip = zip::ZipArchive::new(from).context(ErrorCode::ArchiveUnreadable)?;
         if zip.len() > MAX_ENTRIES {
             return Err(ErrorCode::ArchiveTooLarge.into());
         }
         let mut entries = Vec::new();
         for index in 0..zip.len() {
             // A name that can't be read can't be asked for either.
-            let Ok(entry) = zip.by_index_raw(index) else {
+            let Ok(entry) = zip.by_index_data(index) else {
                 continue;
             };
             let Ok(name) = entry.name() else { continue };
@@ -125,6 +87,7 @@ impl Archive {
             entries.push(Entry {
                 index,
                 path: path.trim_start_matches("./").to_string(),
+                size: entry.size(),
             });
         }
         let allowed = length.saturating_mul(MAX_GROWTH).max(ALWAYS_ALLOWED);
@@ -146,6 +109,11 @@ impl Archive {
     /// The contents of the file `path`, or `None` when there is none. It may
     /// have [`MAX_TEXT`] at most.
     pub fn read(&mut self, path: &str) -> Result<Option<Vec<u8>>> {
+        self.read_up_to(path, MAX_TEXT)
+    }
+
+    /// [`Self::read`] for a file that may have `max` bytes at most.
+    pub fn read_up_to(&mut self, path: &str, max: u64) -> Result<Option<Vec<u8>>> {
         let Some(index) = self
             .entries
             .iter()
@@ -160,10 +128,10 @@ impl Archive {
             .context(ErrorCode::ArchiveUnreadable)?;
         let mut contents = Vec::new();
         entry
-            .take(MAX_TEXT + 1)
+            .take(max + 1)
             .read_to_end(&mut contents)
             .context(ErrorCode::ArchiveUnreadable)?;
-        if contents.len() as u64 > MAX_TEXT {
+        if contents.len() as u64 > max {
             return Err(ErrorCode::ArchiveTooLarge.into());
         }
         Ok(Some(contents))
@@ -223,6 +191,10 @@ impl Archive {
                 Some(path) => files.push((entry.clone(), path)),
                 None => log::warn!("Leaving out {path:?}, which not every system can have"),
             }
+        }
+        let sizes = files.iter().map(|(entry, _)| entry.size);
+        if sizes.fold(0, u64::saturating_add) > self.left {
+            return Err(ErrorCode::ArchiveTooLarge.into());
         }
         let _writing = give_up.writing()?;
         for (entry, path) in &files {
@@ -355,6 +327,11 @@ mod tests {
             )
             .unwrap_err();
         assert_eq!(code(&error), Some(&ErrorCode::ArchiveTooLarge));
+        // Whatever the archive says.
+        let entries = archive.entries().to_vec();
+        let mut extract = |entry| archive.extract(entry, &dir.path().join("a"), &GiveUp::default());
+        extract(&entries[0]).unwrap();
+        assert!(extract(&entries[1]).is_err());
 
         let give_up = GiveUp::default();
         drop(give_up.when_dropped());

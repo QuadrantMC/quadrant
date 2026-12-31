@@ -3,7 +3,6 @@
 //! a modpack are all `.zip`.
 
 pub(crate) mod jar_info;
-mod ranges;
 
 use std::path::Path;
 
@@ -12,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     Result,
     archive::Archive,
-    jar::{has_jar_extension, is_jar},
+    jar::{about::Format, has_jar_extension, is_jar},
 };
 
 pub(crate) const MODRINTH_INDEX: &str = "modrinth.index.json";
@@ -122,8 +121,10 @@ fn is_wrapped_shader(name: &str) -> bool {
 
 /// Whether only a mod has a file of this name.
 fn has_code(name: &str) -> bool {
-    let name = name.to_ascii_lowercase();
-    name.ends_with(".class") || jar_info::FILES.contains(&name.as_str())
+    let mut files = Format::ALL.iter().map(|format| format.file());
+    name.to_ascii_lowercase().ends_with(".class")
+        || name.eq_ignore_ascii_case(jar_info::LITELOADER)
+        || files.any(|file| name.eq_ignore_ascii_case(file))
 }
 
 fn is_curseforge_pack(archive: &mut Archive) -> bool {

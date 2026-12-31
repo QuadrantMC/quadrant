@@ -10,8 +10,9 @@ use futures::StreamExt as _;
 use super::super::DOWNLOAD_CONCURRENCY;
 use crate::{
     Result,
-    archive::{Archive, GiveUp, relative},
+    archive::{Archive, relative},
     download::get_file,
+    give_up::GiveUp,
     identify::FileKind,
     on_off,
     pack_dir::is_own_file,
