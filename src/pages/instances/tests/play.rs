@@ -73,7 +73,7 @@ impl App {
         })
     }
 
-    fn wait_idle(&mut self) {
+    pub(super) fn wait_idle(&mut self) {
         self.wait("the ops", |app| {
             app.cx.update(|_, cx| {
                 let is_known = Instances::global(cx).read(cx).is_known();

@@ -78,10 +78,7 @@ impl Cards {
             Doing::Here(info) => Some(info),
             _ => None,
         };
-        // Another modpack that shares the instance may have been played last.
-        let plays = instances.played_with(name);
-        let plays = plays.filter(|info| info.modpack.as_ref() == Some(name));
-        let played = plays.and_then(|info| info.instance.last_played);
+        let played = instances.last_played(name);
         let facts = with_played(&local_facts(modpack), here.is_some_and(is_running), played);
         let activity = here.and_then(play::activity_line);
         let shared = match &entry {

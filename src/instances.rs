@@ -12,7 +12,7 @@
 
 use std::collections::HashMap;
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use gpui::{App, AppContext as _, Context, Entity, Global, SharedString};
 use quadrant_core::{
     error::ErrorCode,
@@ -250,6 +250,28 @@ impl Instances {
         }
     }
 
+    /// When the modpack was last played in Quadrant.
+    pub fn last_played(&self, pack: &str) -> Option<DateTime<Utc>> {
+        let (_, entry) = self.entry_of(pack)?;
+        entries::last_played(entry, self.all(), &self.places)
+    }
+
+    /// Remembers which modpacks the games that run are of, since what modpacks
+    /// share only knows when it was played.
+    fn remember_games(&mut self, cx: &mut Context<Self>) {
+        for (pack, at) in entries::started(self.all()) {
+            let used = self.places.entry(pack.clone()).or_default();
+            if used.played < Some(at) {
+                used.played = Some(at);
+                self.save_place(
+                    &pack,
+                    move |values, pack| places::played(values, pack, at),
+                    cx,
+                );
+            }
+        }
+    }
+
     /// Where the modpack was last chosen to go.
     pub fn place(&self, pack: &str) -> Place {
         let used = self.places.get(pack);
@@ -370,6 +392,8 @@ impl Instances {
                 this.arrange(cx);
                 if this.reading.landed() {
                     this.start_read(cx);
+                } else {
+                    this.remember_games(cx);
                 }
             });
         }));
