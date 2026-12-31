@@ -213,16 +213,9 @@ impl SkinsPage {
                     .child(muted(t("minecraftLocked")))
                     .child(opener(unlock, unlocks, ask, cx))
             }
-            Worn::Failed(why) => place.child(muted(why.clone())).child(
-                widgets::small_pill_button(
-                    "skins-try-again",
-                    Tone::Primary,
-                    t("tryAgain"),
-                    None,
-                    cx,
-                )
-                .debug_selector(|| "skins-try-again".into())
-                .on_click(cx.listener(|page, _, _, cx| page.ask(cx))),
+            Worn::Failed(why) => place.child(widgets::note(why.clone())).child(
+                widgets::try_again("skins-try-again", cx)
+                    .on_click(cx.listener(|page, _, _, cx| page.ask(cx))),
             ),
             Worn::Known(wardrobe) => {
                 let label = match self.change() {

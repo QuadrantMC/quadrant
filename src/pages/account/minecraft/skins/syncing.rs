@@ -2,9 +2,7 @@
 //! many it keeps, and the button for the skin that is looked at. The page syncs
 //! each time it is shown, and the library is there without waiting for that.
 
-use gpui::{
-    App, Context, Div, InteractiveElement as _, ParentElement as _, Styled as _, div, rems,
-};
+use gpui::{App, Context, Div, InteractiveElement as _, ParentElement as _, Styled as _};
 use gpui_component::h_flex;
 use quadrant_core::account::minecraft::skins::Skin;
 
@@ -90,19 +88,10 @@ impl SkinsPage {
     /// Why the last sync wasn't finished, until one is.
     pub(super) fn render_sync_failed(&self, cx: &mut Context<Self>) -> Option<Div> {
         let why = self.sync_failed.as_ref()?;
-        let again =
-            widgets::small_pill_button("skins-sync-again", Tone::Control, t("tryAgain"), None, cx)
-                .debug_selector(|| "skins-sync-again".into());
-        let why = muted(t_with("skinsSyncFailed", &[("error", why)]));
-        Some(
-            h_flex()
-                .w_full()
-                .flex_wrap()
-                .gap_2()
-                .px_1()
-                .child(div().flex_1().min_w(rems(12.)).child(why))
-                .child(op_button(again, Op::Sync, ops::start, cx)),
-        )
+        let again = widgets::try_again("skins-sync-again", cx);
+        let again = op_button(again, Op::Sync, ops::start, cx);
+        let why = widgets::note(t_with("skinsSyncFailed", &[("error", why)]));
+        Some(widgets::note_with(why, Some(again)).px_1())
     }
 
     /// What can be done about `skin`, once it is known whether anything can.

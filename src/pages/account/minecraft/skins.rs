@@ -19,7 +19,7 @@ use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _,
     ParentElement as _, PathPromptOptions, SharedString, Styled as _, Task, Window, div,
 };
-use gpui_component::{WindowExt as _, v_flex};
+use gpui_component::WindowExt as _;
 use quadrant_core::account::minecraft::{
     ConnectionId, MinecraftError,
     cloud_skins::SkinId,
@@ -45,6 +45,7 @@ use crate::{
     pages::dialog_choice,
     prefs::Prefs,
     snackbar::{self, SnackbarKind},
+    widgets,
 };
 use op::{Did, Op, Outcome};
 use syncing::Cloud;
@@ -178,10 +179,12 @@ impl SkinsPage {
         page
     }
 
+    /// What it says once neither Minecraft nor the account could be reached.
     #[cfg(feature = "screenshot")]
-    pub fn preview_sync_failed(&mut self, cx: &mut Context<Self>) {
-        let offline = quadrant_core::error::ErrorCode::Network;
-        self.sync_failed = Some(describe(offline.into()));
+    pub fn preview_offline(&mut self, cx: &mut Context<Self>) {
+        let offline = describe(quadrant_core::error::ErrorCode::Network.into());
+        self.sync_failed = Some(offline.clone());
+        self.worn = Worn::Failed(offline);
         cx.notify();
     }
 
@@ -191,6 +194,21 @@ impl SkinsPage {
         if let Some(skin) = self.shown() {
             delete(skin, cx.entity(), window, cx);
         }
+    }
+
+    #[cfg(feature = "screenshot")]
+    pub fn preview_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(skin) = self.shown() {
+            rename(skin, window, cx);
+        }
+    }
+
+    /// The question for the password that Minecraft can't be asked without.
+    #[cfg(feature = "screenshot")]
+    pub fn preview_unlock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.worn = Worn::Locked;
+        self.unlock(window, cx);
+        cx.notify();
     }
 
     /// Reads the library again, where the user may have put pictures.
@@ -564,23 +582,27 @@ fn rename(skin: &Skin, window: &mut Window, cx: &mut App) {
 fn delete(skin: &Skin, page: Entity<SkinsPage>, window: &mut Window, cx: &mut App) {
     let title = t_with("skinDeleteTitle", &[("name", skin.name())]);
     let (seen, waits) = (skin.as_seen(), is_busy(skin));
-    let id = skin.id.clone();
+    let (id, noted) = (skin.id.clone(), page.clone());
+    let noted_id = id.clone();
+    let notes = move |cx: &App| {
+        let (_, is_synced) = noted.read(cx).deleting(&noted_id);
+        let note = is_synced.then(|| {
+            widgets::note(t("skinDeleteSyncedText")).debug_selector(|| "skin-delete-synced".into())
+        });
+        note.into_iter().collect()
+    };
     Ask::destructive(title, t("delete"))
         .of_launcher()
+        .notes(notes)
         .open_form(
             move |_, cx| {
-                let (is_worn, is_synced) = page.read(cx).deleting(&id);
+                let (is_worn, _) = page.read(cx).deleting(&id);
                 let text = if is_worn {
                     "skinDeleteWornText"
                 } else {
                     "skinDeleteText"
                 };
-                let synced = is_synced.then(|| {
-                    div()
-                        .debug_selector(|| "skin-delete-synced".into())
-                        .child(t("skinDeleteSyncedText"))
-                });
-                v_flex().min_w_0().gap_3().child(t(text)).children(synced)
+                div().min_w_0().child(t(text))
             },
             move |cx| ready_if(true, waits(cx)),
             move |dialog, window, cx| {
