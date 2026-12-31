@@ -51,6 +51,7 @@ sha2 = { workspace = true }
 sysinfo = { workspace = true, optional = true }
 tar = { workspace = true, optional = true }
 tokio = { workspace = true }
+toml = { workspace = true }
 unicode-normalization = { workspace = true, optional = true }
 url = { workspace = true }
 urlencoding = { workspace = true }

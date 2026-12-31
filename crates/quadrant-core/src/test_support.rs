@@ -285,6 +285,17 @@ pub(crate) fn zip_with(names: &[&str]) -> Vec<u8> {
     zip.finish().unwrap().into_inner()
 }
 
+/// A zip archive with these files.
+pub(crate) fn zip_of(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, contents) in files {
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file(*name, options).unwrap();
+        zip.write_all(contents).unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}
+
 /// A jar of a Fabric mod.
 pub(crate) fn jar_bytes() -> Vec<u8> {
     zip_with(&["fabric.mod.json", "com/example/Mod.class"])

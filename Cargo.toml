@@ -75,6 +75,7 @@ tokio-tungstenite = { version = "0.30.0", features = [
     "rustls-tls-webpki-roots",
     "connect",
 ] }
+toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }
 unicode-normalization = "0.1.26"
 url = { version = "2.5.8", features = ["serde", "std"] }
 urlencoding = "2.1.3"

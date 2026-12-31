@@ -74,10 +74,20 @@ pub enum ErrorCode {
     InstanceRunning,
     /// The modpack an instance plays with is gone.
     InstanceModpackMissing,
+    ArchiveUnreadable,
+    ArchiveTooLarge,
+    /// A modpack for another game, or in a form that came later.
+    UnsupportedPackFile,
+    /// An archive names a file outside of the folder it is unpacked into.
+    UnsafeArchive,
+    /// A file that is being added is no longer what it was looked at as.
+    LocalFileChanged,
+    /// A file is none of those that are missing.
+    WrongFile,
 }
 
 impl ErrorCode {
-    pub const ALL: [ErrorCode; 65] = [
+    pub const ALL: [ErrorCode; 71] = [
         Self::ThirdPartyDownloadDisabled,
         Self::DownloadRefused,
         Self::InvalidRequest,
@@ -143,6 +153,12 @@ impl ErrorCode {
         Self::InvalidArguments,
         Self::InstanceRunning,
         Self::InstanceModpackMissing,
+        Self::ArchiveUnreadable,
+        Self::ArchiveTooLarge,
+        Self::UnsupportedPackFile,
+        Self::UnsafeArchive,
+        Self::LocalFileChanged,
+        Self::WrongFile,
     ];
 
     pub const fn key(self) -> &'static str {
@@ -212,6 +228,12 @@ impl ErrorCode {
             Self::InvalidArguments => "errorInvalidArguments",
             Self::InstanceRunning => "errorInstanceRunning",
             Self::InstanceModpackMissing => "errorInstanceModpackMissing",
+            Self::ArchiveUnreadable => "errorArchiveUnreadable",
+            Self::ArchiveTooLarge => "errorArchiveTooLarge",
+            Self::UnsupportedPackFile => "errorUnsupportedPackFile",
+            Self::UnsafeArchive => "errorUnsafeArchive",
+            Self::LocalFileChanged => "errorLocalFileChanged",
+            Self::WrongFile => "errorWrongFile",
         }
     }
 
@@ -257,7 +279,8 @@ impl ErrorCode {
         }
     }
 
-    fn classify(error: &anyhow::Error) -> Option<Self> {
+    /// What `error` is, if it is one that has a code.
+    pub fn classify(error: &anyhow::Error) -> Option<Self> {
         // A code attached with `.context(code)` is only reachable through
         // anyhow's own downcast, not through the `chain()` of causes.
         if let Some(code) = error.downcast_ref::<Self>() {

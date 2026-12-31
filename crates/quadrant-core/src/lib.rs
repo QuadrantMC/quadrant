@@ -17,6 +17,8 @@
 //! - [`fs`]: locking, writing, hashing and naming files
 //! - [`http`]: the HTTP clients and the address of the Quadrant API
 //! - [`cache`]: the downloads kept for the next install of the same file
+//! - [`on_off`]: files that are turned off, by their names
+//! - [`archive`]: zip archives that nobody vouches for, read, unpacked and written
 //!
 //! What the rest and its hosts talk to each other with:
 //!
@@ -28,6 +30,7 @@
 //!
 //! What is on disk, and what is on the web:
 //!
+//! - [`identify`]: what a file is that somebody picked or dropped
 //! - [`pack_dir`]: one modpack's folder, manifest and sync metadata on disk
 //! - [`game_dir`]: a folder Minecraft runs from and the link that applies a modpack
 //! - [`prism`]: Prism Launcher instance discovery and modpack application
@@ -113,6 +116,7 @@
 )]
 
 pub mod account;
+pub mod archive;
 pub mod cache;
 pub mod config;
 pub mod content;
@@ -122,6 +126,7 @@ pub mod events;
 pub mod fs;
 pub mod game_dir;
 pub mod http;
+pub mod identify;
 pub mod install;
 pub mod install_defaults;
 mod jar;
@@ -130,6 +135,7 @@ pub mod launcher;
 pub mod links;
 pub mod models;
 pub mod modpacks;
+pub mod on_off;
 pub mod pack_dir;
 pub mod ports;
 pub mod prism;
