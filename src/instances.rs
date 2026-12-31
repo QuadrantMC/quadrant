@@ -6,13 +6,19 @@
 //! tells of a change to the instances themselves, so whoever makes one through
 //! an [`Op`] has them read again.
 //!
-//! [`play`] is what every Play button does, [`Group`] a part of the options
+//! [`entries`] says in which entry of the list of all that can be played an
+//! instance is, and [`play`] is what every Play button does, [`Group`] a part of the options
 //! that is chosen as a whole.
 
 use std::collections::HashMap;
 
+use chrono::Utc;
 use gpui::{App, AppContext as _, Context, Entity, Global};
-use quadrant_core::events::{GameEnd, InstanceChange, InstanceEvent, RunningGame};
+use quadrant_core::{
+    events::{GameEnd, InstanceChange, InstanceEvent, RunningGame},
+    launcher::places::{self, PackPlaces, Place},
+    settings::Values,
+};
 use quadrant_host::launcher::{InstanceInfo, InstanceInfos, InstanceState};
 
 use crate::{
@@ -26,22 +32,35 @@ use crate::{
     taskbar::{self, Job},
 };
 
+pub mod entries;
 mod group;
 mod import;
 pub mod mismatch;
 mod op;
 pub mod play;
+#[cfg(test)]
+mod tests;
 
+use entries::{Doing, Entry, PackEntry, doing};
 pub use group::Group;
 pub use import::Import;
 pub use op::{Change, Op, Outcome};
 
 pub struct Instances {
-    list: Loadable<InstanceInfos>,
+    /// What the last read that worked found. An instance that can't be read for
+    /// a moment is no reason to forget the others, or a game that runs.
+    found: InstanceInfos,
+    read: Loadable<()>,
     reading: Reload,
     /// The states heard of since the read in flight began, which it may have
     /// been too early for.
     meanwhile: HashMap<String, InstanceState>,
+    /// Kept, since drawing a card asks for them.
+    entries: Vec<Entry>,
+    places: PackPlaces,
+    /// The modpacks whose place changed since the read in flight began, which
+    /// it may have been too early for, with how many changes aren't saved yet.
+    placed: HashMap<String, usize>,
     /// How the last game of an instance ended.
     ends: HashMap<String, GameEnd>,
     /// The last change asked for to what a running op still changes.
@@ -60,16 +79,23 @@ impl Instances {
         let instances = cx.new(|cx| {
             // A modpack that is renamed or deleted takes its instances along.
             let packs = LocalPacks::global(cx);
-            cx.observe(&packs, |this: &mut Self, _, cx| this.refresh(cx))
-                .detach();
+            cx.observe(&packs, |this: &mut Self, _, cx| {
+                this.arrange(cx);
+                this.refresh(cx);
+            })
+            .detach();
             launcher::observe(cx, |this: &mut Self, cx| this.refresh(cx));
             let ops = InFlight::<Op>::global(cx);
             cx.observe(&ops, |this, _, cx| this.start_waiting(cx))
                 .detach();
             let mut this = Self {
-                list: Loadable::Idle,
+                found: InstanceInfos::default(),
+                read: Loadable::Idle,
                 reading: Reload::default(),
                 meanwhile: HashMap::new(),
+                entries: Vec::new(),
+                places: PackPlaces::new(),
+                placed: HashMap::new(),
                 ends: HashMap::new(),
                 waiting: Vec::new(),
             };
@@ -85,46 +111,138 @@ impl Instances {
         Self::global(cx).update(cx, |instances, cx| instances.refresh(cx));
     }
 
-    pub fn list(&self) -> &Loadable<InstanceInfos> {
-        &self.list
+    /// Every instance, or why they can't be read now. The other methods go by
+    /// the last time they could.
+    pub fn list(&self) -> Loadable<&InstanceInfos> {
+        match &self.read {
+            Loadable::Idle => Loadable::Idle,
+            Loadable::Loading => Loadable::Loading,
+            Loadable::Ready(()) => Loadable::Ready(&self.found),
+            Loadable::Failed(error) => Loadable::Failed(error.clone()),
+        }
     }
 
     /// Whether an instance that isn't in the list is gone.
     pub fn is_ready(&self) -> bool {
-        matches!(self.list, Loadable::Ready(_))
+        matches!(self.read, Loadable::Ready(()))
+    }
+
+    /// Whether the instances are as the last read says. If not, one that seems
+    /// to be missing can be there.
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub fn is_known(&self) -> bool {
+        self.is_ready() && !self.reading.runs()
     }
 
     /// None until they are read.
     pub fn all(&self) -> &[InstanceInfo] {
-        match &self.list {
-            Loadable::Ready(list) => &list.instances,
-            Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => &[],
-        }
+        &self.found.instances
     }
 
     pub fn get(&self, id: &str) -> Option<&InstanceInfo> {
         self.all().iter().find(|info| info.instance.id() == id)
     }
 
-    /// The instance that the modpack is always played with.
-    pub fn bound_to(&self, pack: &str) -> Option<&InstanceInfo> {
-        let mut all = self.all().iter();
-        all.find(|info| info.instance.is_bound_to(pack))
+    /// Every modpack, in the order they were read in, and every instance that
+    /// is in none of their entries. There are none until the modpacks were
+    /// read.
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub fn entries(&self) -> &[Entry] {
+        &self.entries
     }
 
-    /// The instance that plays the modpack now, or is installed to.
+    fn entry_of(&self, pack: &str) -> Option<(&Entry, &PackEntry)> {
+        self.entries.iter().find_map(|entry| match entry {
+            Entry::Pack(found) if found.pack == pack => Some((entry, found)),
+            _ => None,
+        })
+    }
+
+    /// The instance that the modpack is played with, once it has one.
+    pub fn played_with(&self, pack: &str) -> Option<&InstanceInfo> {
+        let (_, entry) = self.entry_of(pack)?;
+        self.get(entry.plays.as_ref()?)
+    }
+
+    /// The instance that the modpack is played with, while its game runs or is
+    /// installed.
     pub fn playing(&self, pack: &str) -> Option<&InstanceInfo> {
-        let mut all = self.all().iter();
-        all.find(|info| info.modpack.as_deref() == Some(pack) && info.state != InstanceState::Idle)
+        let (entry, _) = self.entry_of(pack)?;
+        match doing(entry, self.all()) {
+            Doing::Here(info) => Some(info),
+            Doing::Nothing | Doing::Elsewhere(_) => None,
+        }
     }
 
-    /// The instance that has the modpack and was played last, those with the
-    /// game it is made for first.
-    pub fn of_modpack(&self, pack: &str) -> Option<&InstanceInfo> {
-        let with_it = self.all().iter();
-        with_it
-            .filter(|info| info.modpack.as_deref() == Some(pack))
-            .max_by_key(|info| info.suits_its_modpack())
+    /// Where the modpack was last chosen to go.
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub fn place(&self, pack: &str) -> Place {
+        let used = self.places.get(pack);
+        used.map(|used| used.place.clone()).unwrap_or_default()
+    }
+
+    /// Has the modpack go to `place` from now on.
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub fn choose_place(&mut self, pack: &str, place: Place, cx: &mut Context<Self>) {
+        if !launcher::is_shown(cx) {
+            return;
+        }
+        self.places.entry(pack.to_string()).or_default().place = place.clone();
+        self.save_place(
+            pack,
+            move |values, pack| places::choose(values, pack, &place),
+            cx,
+        );
+    }
+
+    /// The modpack was applied or played where it goes.
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub fn used(&mut self, pack: &str, cx: &mut Context<Self>) {
+        if !launcher::is_shown(cx) {
+            return;
+        }
+        let at = Utc::now();
+        self.places.entry(pack.to_string()).or_default().at = Some(at);
+        self.save_place(pack, move |values, pack| places::used(values, pack, at), cx);
+    }
+
+    fn save_place(
+        &mut self,
+        pack: &str,
+        change: impl FnOnce(&mut Values, &str) + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let pack = pack.to_string();
+        *self.placed.entry(pack.clone()).or_default() += 1;
+        cx.notify();
+        let task = Backend::global(cx).run(cx, {
+            let pack = pack.clone();
+            |host| async move { host.change_settings(|values| change(values, &pack)) }
+        });
+        cx.spawn(async move |this, cx| {
+            if let Err(error) = task.await {
+                log::warn!("Couldn't save where a modpack goes: {error:#}");
+            }
+            let _ = this.update(cx, |this, _| {
+                if let Some(unsaved) = this.placed.get_mut(&pack) {
+                    *unsaved -= 1;
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Finds out anew in which entry each instance is.
+    fn arrange(&mut self, cx: &mut Context<Self>) {
+        let packs = LocalPacks::global(cx);
+        let packs = packs.read(cx);
+        self.entries = if packs.were_read() && launcher::is_shown(cx) {
+            let names = packs.listed().map(|pack| pack.name.as_str());
+            entries::entries(names, &self.found.instances)
+        } else {
+            Vec::new()
+        };
+        cx.notify();
     }
 
     /// How the instance's last game ended, if that was seen.
@@ -142,19 +260,42 @@ impl Instances {
     fn start_read(&mut self, cx: &mut Context<Self>) {
         self.meanwhile.clear();
         if !launcher::is_shown(cx) {
-            self.list = Loadable::Idle;
-            cx.notify();
+            self.found = InstanceInfos::default();
+            self.read = Loadable::Idle;
+            self.places.clear();
+            self.placed.clear();
+            self.arrange(cx);
             return;
         }
-        let task = Backend::global(cx).run(cx, |host| async move { host.launcher().list() });
+        self.placed.retain(|_, unsaved| *unsaved > 0);
+        let task = Backend::global(cx).run(cx, |host| async move {
+            let places = host.config_values().map(|values| places::read(&values));
+            let places = places.inspect_err(|error| {
+                log::warn!("Couldn't read where the modpacks go: {error:#}");
+            });
+            Ok((host.launcher().list(), places.ok()))
+        });
         self.reading.start(cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.list = Loadable::from_result(result);
+                let (list, places) = match result {
+                    Ok((list, places)) => (list, places),
+                    Err(error) => (Err(error), None),
+                };
+                if let Some(mut places) = places {
+                    for pack in this.placed.keys() {
+                        match this.places.remove(pack) {
+                            Some(used) => places.insert(pack.clone(), used),
+                            None => places.remove(pack),
+                        };
+                    }
+                    this.places = places;
+                }
+                this.read = Loadable::from_result(list.map(|list| this.found = list));
                 for (id, state) in std::mem::take(&mut this.meanwhile) {
                     this.set_state(&id, state);
                 }
-                cx.notify();
+                this.arrange(cx);
                 if this.reading.landed() {
                     this.start_read(cx);
                 }
@@ -163,11 +304,8 @@ impl Instances {
     }
 
     fn set_state(&mut self, id: &str, state: InstanceState) -> bool {
-        let Loadable::Ready(list) = &mut self.list else {
-            return false;
-        };
-        let known = list.instances.iter_mut();
-        let known = known.into_iter().find(|info| info.instance.id() == id);
+        let mut known = self.found.instances.iter_mut();
+        let known = known.find(|info| info.instance.id() == id);
         known.map(|info| info.state = state).is_some()
     }
 
@@ -261,8 +399,9 @@ impl Instances {
     #[cfg(feature = "screenshot")]
     pub fn preview(&mut self, infos: InstanceInfos, cx: &mut Context<Self>) {
         self.reading = Reload::default();
-        self.list = Loadable::Ready(infos);
-        cx.notify();
+        self.found = infos;
+        self.read = Loadable::Ready(());
+        self.arrange(cx);
     }
 }
 

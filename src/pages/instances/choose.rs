@@ -36,9 +36,7 @@ impl Chooser {
     fn new(pack: String, purpose: Purpose, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let instances = Instances::global(cx);
         let instances = instances.read(cx);
-        let now = instances
-            .bound_to(&pack)
-            .or_else(|| instances.of_modpack(&pack));
+        let now = instances.played_with(&pack);
         let chosen = now.map(|info| info.instance.id().to_string());
         let choices = instances.all().iter().map(|info| {
             let instance = &info.instance;

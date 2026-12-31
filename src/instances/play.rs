@@ -225,7 +225,8 @@ pub fn modpack_button(name: &str, pack: &str, cx: &mut App) -> Button {
     }
     let reads = matches!(instances.list(), Loadable::Idle | Loadable::Loading);
     let bound = instances
-        .bound_to(pack)
+        .played_with(pack)
+        .filter(|info| info.instance.is_bound_to(pack))
         .map(|info| info.instance.id().to_string());
     let starts = InFlight::<Op>::is_any(cx, |op| match op {
         Op::PlaceModpack { pack: placed, .. } => placed == pack,

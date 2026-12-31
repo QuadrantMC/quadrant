@@ -598,7 +598,10 @@ fn bound_line(name: &str, cx: &mut App) -> Option<SharedString> {
     #[cfg(feature = "launcher")]
     {
         let instances = crate::instances::Instances::global(cx);
-        let info = instances.read(cx).bound_to(name)?;
+        let info = instances.read(cx).played_with(name)?;
+        if !info.instance.is_bound_to(name) {
+            return None;
+        }
         Some(t_with("modpackBoundTo", &[("name", &info.instance.name)]))
     }
     #[cfg(not(feature = "launcher"))]
@@ -625,7 +628,8 @@ fn instance_entries(
         return menu;
     }
     let instances = Instances::global(cx);
-    let is_bound = instances.read(cx).bound_to(pack).is_some();
+    let is_bound = instances.read(cx).played_with(pack);
+    let is_bound = is_bound.is_some_and(|info| info.instance.is_bound_to(pack));
     let choose = |purpose| {
         let pack = pack.to_string();
         move |window: &mut gpui::Window, cx: &mut App| {

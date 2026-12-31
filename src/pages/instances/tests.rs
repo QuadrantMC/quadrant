@@ -829,7 +829,7 @@ fn a_modpack_that_moved_on_asks_before_it_is_played(cx: &mut TestAppContext) {
     app.wait("its modpack", |app| {
         app.cx.update(|_, cx| {
             let instances = Instances::global(cx);
-            instances.read(cx).of_modpack("Pack").is_some()
+            instances.read(cx).played_with("Pack").is_some()
         })
     });
     // The instance that has it is chosen already.
