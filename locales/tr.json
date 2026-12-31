@@ -391,6 +391,8 @@
   "changeWhereItRuns": "Nerede çalıştığını değiştir",
   "chooseWhere": "Nereye uygulanacağını seç",
   "chooseWhereFor": "{{name}} modpack'inin nereye uygulanacağını seç",
+  "choosePlace": "Nerede oynanacağını seç",
+  "choosePlaceFor": "{{name}} için nerede oynanacağını seç",
   "stopUsing": "Kullanmayı bırak",
   "stopUsingAny": "Hiçbir modpack'i kullanma",
   "runsInMinecraft": "Minecraft'ta çalışıyor",

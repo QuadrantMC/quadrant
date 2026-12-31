@@ -391,6 +391,8 @@
   "changeWhereItRuns": "Change where it runs",
   "chooseWhere": "Choose where to apply it",
   "chooseWhereFor": "Choose where to apply {{name}}",
+  "choosePlace": "Choose where to play it",
+  "choosePlaceFor": "Choose where to play {{name}}",
   "stopUsing": "Stop using",
   "stopUsingAny": "Stop using any modpack",
   "runsInMinecraft": "Runs in Minecraft",

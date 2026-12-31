@@ -396,6 +396,15 @@ fn the_second_press_of_a_double_click_starts_nothing(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn what_only_quadrant_plays_has_nowhere_else_to_go_while_it_runs(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    let id = app.make("Survival", InstanceOptions::default());
+    assert!(app.shows("where-0"));
+    app.report(&id, InstanceChange::Installing(assets()));
+    assert!(app.shows("cancel-pack-0") && !app.shows("where-0"));
+}
+
+#[gpui::test]
 fn a_deleted_modpacks_worlds_stay_in_the_list(cx: &mut TestAppContext) {
     let mut app = App::open(cx);
     app.has_pack("Pack");

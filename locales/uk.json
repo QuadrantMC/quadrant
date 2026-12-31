@@ -401,6 +401,8 @@
   "changeWhereItRuns": "Змінити, де він працює",
   "chooseWhere": "Вибрати, куди встановити",
   "chooseWhereFor": "Вибрати, куди встановити {{name}}",
+  "choosePlace": "Вибрати, де грати",
+  "choosePlaceFor": "Вибрати, де грати в {{name}}",
   "stopUsing": "Припинити використання",
   "stopUsingAny": "Не використовувати жодного модпака",
   "runsInMinecraft": "Працює в Minecraft",

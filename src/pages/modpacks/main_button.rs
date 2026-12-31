@@ -199,9 +199,13 @@ pub fn split(subject: &Subject, at: At, prism: &Entity<PrismMenus>, cx: &mut App
         }
         _ => None,
     };
+    // What only Quadrant plays has nowhere else to go while it does.
+    let goes = !matches!(
+        (&main, subject),
+        (Main::Cancel(_) | Main::Stop(_), Subject::Own(_))
+    );
     let button: Button = button
-        .pr_3()
-        .rounded_r(px(0.))
+        .when(goes, |button| button.pr_3().rounded_r(px(0.)))
         .map(widgets::disabled_when(off == Some(Off::Unable)))
         .when_some(why, |button, why| button.tooltip(why))
         .when(off.is_none(), |button| {
@@ -214,6 +218,10 @@ pub fn split(subject: &Subject, at: At, prism: &Entity<PrismMenus>, cx: &mut App
                 }
             })
         });
+    let buttons = h_flex().flex_none().gap(px(1.)).child(button);
+    if !goes {
+        return buttons;
+    }
     let arrow = widgets::filled(
         SharedString::from(format!("where:{:?}", subject.shown())),
         tone,
@@ -224,13 +232,9 @@ pub fn split(subject: &Subject, at: At, prism: &Entity<PrismMenus>, cx: &mut App
     .px_2()
     .rounded_l(px(0.))
     .child(Icon::new(MdIcon::ExpandMore).size_5())
-    .accessibility_label(t_with("chooseWhereFor", &[("name", subject.name())]))
-    .tooltip(t("chooseWhere"));
-    h_flex()
-        .flex_none()
-        .gap(px(1.))
-        .child(button)
-        .child(places::menu(prism, subject, arrow, anchor, cx).into_any_element())
+    .accessibility_label(t_with("choosePlaceFor", &[("name", subject.name())]))
+    .tooltip(t("choosePlace"));
+    buttons.child(places::menu(prism, subject, arrow, anchor, cx).into_any_element())
 }
 
 /// Who plays with the instance of `subject`.

@@ -61,7 +61,7 @@ const NEW: Point<Pixels> = point(px(151.), px(129.));
 const BESIDE: Point<Pixels> = point(px(93.), px(250.));
 
 /// The menu of the entry on top, from the left.
-const MORE_ON_TOP: Point<Pixels> = point(px(411.), px(376.));
+const MORE_ON_TOP: Point<Pixels> = point(px(371.), px(376.));
 
 /// The menu of the entry after it, from the right.
 const MORE: Point<Pixels> = point(px(102.), px(525.));
