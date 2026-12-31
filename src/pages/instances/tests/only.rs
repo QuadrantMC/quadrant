@@ -24,7 +24,7 @@ fn wait_only(only: bool, app: &mut App<QuadrantApp>) {
 
 /// A window that all of the Settings page fits in.
 fn tall(cx: &mut TestAppContext) -> App<QuadrantApp> {
-    let mut app = release(cx);
+    let app = release(cx);
     app.cx.simulate_resize(size(px(1082.), px(5000.)));
     app
 }

@@ -12,13 +12,13 @@ use gpui_component::WindowExt as _;
 use quadrant_core::models::LocalModpack;
 
 use super::{Stage, WINDOW, samples};
+#[cfg(feature = "launcher")]
+use crate::pages::AccountPage;
 use crate::{
     harness::stage::{move_pointer, scroll},
     local_packs::LocalPacks,
     motion,
-    pages::{
-        AccountPage, CurrentModpackPage, InstalledContentPage, ModpacksPage, Page, SettingsPage,
-    },
+    pages::{CurrentModpackPage, InstalledContentPage, ModpacksPage, Page, SettingsPage},
     route::Route,
     session::Session,
 };
@@ -44,9 +44,15 @@ macro_rules! pages {
     )*};
 }
 
+#[cfg(feature = "launcher")]
 impl Stage {
     pages! {
         account: Account(AccountPage),
+    }
+}
+
+impl Stage {
+    pages! {
         settings: Settings(SettingsPage),
         modpacks: Modpacks(ModpacksPage),
         current_modpack: CurrentModpack(CurrentModpackPage),
