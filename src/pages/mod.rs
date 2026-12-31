@@ -1,6 +1,7 @@
 use gpui::{AnyView, App, AppContext as _, Entity, SharedString, Window};
 
 mod account;
+pub mod add_files;
 mod current_modpack;
 mod install_location;
 mod installed_content;
@@ -16,6 +17,7 @@ mod modpacks;
 mod pack_ui;
 pub mod search;
 mod settings;
+mod target;
 
 pub use account::AccountPage;
 #[cfg(feature = "launcher")]
@@ -36,8 +38,9 @@ pub use modpacks::{ModpacksPage, is_installing};
 pub use pack_ui::muted;
 pub use search::SearchPage;
 pub use settings::SettingsPage;
+pub use target::Target;
 
-use crate::route::Route;
+use crate::{local_packs::LocalPacks, route::Route};
 
 /// A built page, one variant per [`Route`]. The app asks each page the
 /// questions below, and every one answers all of them.
@@ -93,6 +96,27 @@ impl Page {
             Self::Search(page) => page.read(cx).title(cx),
             Self::Account(page) => page.read(cx).title(cx),
             Self::CurrentModpack(_) | Self::InstalledContent(_) | Self::Settings(_) => None,
+        }
+    }
+
+    /// What files that are dropped on the page are for.
+    pub fn target(&self, cx: &mut App) -> Option<Target> {
+        match self {
+            #[cfg(feature = "launcher")]
+            Self::Instances(page) => {
+                let name = page.read(cx).title(cx)?;
+                Target::of_instance_named(&name, cx)
+            }
+            Self::Modpacks(page) => {
+                let name = page.read(cx).title(cx)?;
+                let packs = LocalPacks::global(cx);
+                let is_here = packs.read(cx).named(&name).is_some();
+                is_here.then(|| Target::of_modpack(&name, cx))
+            }
+            Self::CurrentModpack(_) => Target::applied(cx),
+            Self::Search(_) | Self::InstalledContent(_) | Self::Account(_) | Self::Settings(_) => {
+                None
+            }
         }
     }
 
