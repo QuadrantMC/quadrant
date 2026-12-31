@@ -535,6 +535,7 @@
   "newEntryModpackHint": "Оберіть версію й додайте моди",
   "newEntryMinecraft": "Minecraft без модів",
   "newEntryMinecraftHint": "Будь-яка версія чи снапшот",
+  "newMinecraftLoaderHint": "Завантажувач потрібен лише для власних модів, які ви покладете в теку гри.",
   "importFile": "Імпортувати файл",
   "importFileTitle": "Імпортувати {{name}}?",
   "importFileUnlisted_one": "{{count}} файл не з CurseForge чи Modrinth.",

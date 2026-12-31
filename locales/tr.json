@@ -523,6 +523,7 @@
   "newEntryModpackHint": "Bir sürüm seçip mod ekleyin",
   "newEntryMinecraft": "Modsuz Minecraft",
   "newEntryMinecraftHint": "Herhangi bir sürüm veya snapshot",
+  "newMinecraftLoaderHint": "Mod loader yalnızca oyun klasörüne koyacağınız kendi modlarınız için gerekir.",
   "importFile": "Dosya içe aktar",
   "importFileTitle": "{{name}} içe aktarılsın mı?",
   "importFileUnlisted_one": "Dosyalarının {{count}} tanesi CurseForge veya Modrinth'ten değil.",

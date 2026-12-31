@@ -101,6 +101,7 @@ fn minecraft_without_mods_is_made_and_opened(cx: &mut TestAppContext) {
     app.click("create-first");
     app.click("new-minecraft");
     app.wait_shown("version");
+    assert!(app.shows("loader-hint"), "it is without mods");
     // The versions have to be there first.
     app.wait("the instance to be made", |app| {
         // It can close at any time after the first press.
