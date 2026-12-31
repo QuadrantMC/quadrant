@@ -196,12 +196,14 @@ fn needed_target(
 
 /// Does what the plan says. Everything is downloaded before the first file goes
 /// into the pack, so one that can't be had leaves the pack as it was. Done
-/// again after an interruption, it does what is left.
+/// again after an interruption, it does what is left. `may_change` is asked in
+/// between, as the downloads can take long.
 pub async fn install_planned(
     plan: &InstallPlan,
     pack: &PackDir,
     settings: &impl SettingsStore,
     events: &impl EventSink,
+    may_change: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
     let progress: Vec<_> = plan
         .files
@@ -220,6 +222,7 @@ pub async fn install_planned(
         .buffered(DOWNLOADS_AT_ONCE)
         .try_collect()
         .await?;
+    may_change()?;
     let mut counted = Vec::new();
     for ((file, download), progress) in plan.files.iter().zip(downloads).zip(&progress) {
         download.put_in_pack(pack.clone(), progress).await?;
@@ -416,9 +419,15 @@ mod tests {
 
         let pack = PackDir::open(&mc_folder, "alpha").unwrap();
         let store = MemorySettings::default();
-        install_planned(&plan, &pack, &store, &CollectingEvents::default())
-            .await
-            .unwrap();
+        install_planned(
+            &plan,
+            &pack,
+            &store,
+            &CollectingEvents::default(),
+            || Ok(()),
+        )
+        .await
+        .unwrap();
         let ids: Vec<_> = read_manifest(&mc_folder, "alpha")
             .mods
             .into_iter()
@@ -499,9 +508,15 @@ mod tests {
         );
 
         let settings = MemorySettings::default();
-        install_planned(&plan, &pack, &settings, &CollectingEvents::default())
-            .await
-            .unwrap();
+        install_planned(
+            &plan,
+            &pack,
+            &settings,
+            &CollectingEvents::default(),
+            || Ok(()),
+        )
+        .await
+        .unwrap();
         for name in ["iris.jar", "sodium.jar", "api.jar"] {
             assert!(pack.path().join(name).is_file(), "{name}");
         }
@@ -535,9 +550,15 @@ mod tests {
             };
             let plan = plan_install(&[update], &pack, &settings).await.unwrap();
             assert_eq!(plan.files.len(), expected, "{file}");
-            install_planned(&plan, &pack, &settings, &CollectingEvents::default())
-                .await
-                .unwrap();
+            install_planned(
+                &plan,
+                &pack,
+                &settings,
+                &CollectingEvents::default(),
+                || Ok(()),
+            )
+            .await
+            .unwrap();
             assert_eq!(
                 pack.path().join("iris.jar").exists(),
                 file == "iris-old.jar"
@@ -549,7 +570,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_file_that_cannot_be_downloaded_leaves_the_pack_as_it_was() {
+    async fn an_install_that_cannot_go_on_leaves_the_pack_as_it_was() {
         let _guard = set_cache_dir();
         let mods = [("iris", needs("sodium")), ("sodium", needs(""))];
         let server = modrinth(&mods).await;
@@ -562,7 +583,15 @@ mod tests {
         let settings = MemorySettings::default();
         let events = CollectingEvents::default();
         assert!(
-            install_planned(&plan, &pack, &settings, &events)
+            install_planned(&plan, &pack, &settings, &events, || Ok(()))
+                .await
+                .is_err()
+        );
+        // Nor does one that mustn't change anything by the time it could.
+        let plan = super::tests::plan(&mc_folder, "iris").await;
+        let refused = || Err(ErrorCode::InstanceRunning.into());
+        assert!(
+            install_planned(&plan, &pack, &settings, &events, refused)
                 .await
                 .is_err()
         );

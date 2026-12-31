@@ -122,11 +122,15 @@ impl QuadrantHost {
             .files
             .iter()
             .any(|file| file.details.installed_in(&mods).is_some());
-        if replaces || !plan.turned_on.is_empty() {
-            self.require_stopped(modpack)?;
-        }
+        let may_change = || {
+            if replaces || !plan.turned_on.is_empty() {
+                self.require_stopped(modpack)?;
+            }
+            Ok(())
+        };
+        may_change()?;
         let (settings, events) = (&self.inner.config_store, &self.inner.events);
-        let installed = install_planned(&plan, &pack, settings, events).await;
+        let installed = install_planned(&plan, &pack, settings, events, may_change).await;
         // One that failed halfway changed the pack too.
         if installed.is_ok() || pack.changed_since_sync().unwrap_or(false) {
             self.inner.pushes.push_change(modpack).await;
