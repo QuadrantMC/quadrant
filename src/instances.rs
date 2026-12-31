@@ -307,9 +307,10 @@ impl Instances {
         self.ends.get(id)
     }
 
-    /// Reads the instances again. A read asked for while one runs follows it.
+    /// Reads the instances again. A read asked for while one runs follows it,
+    /// but while the launcher is hidden, they are forgotten at once.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        if self.reading.ask() {
+        if !launcher::is_shown(cx) || self.reading.ask() {
             self.start_read(cx);
         }
     }
@@ -317,6 +318,7 @@ impl Instances {
     fn start_read(&mut self, cx: &mut Context<Self>) {
         self.meanwhile.clear();
         if !launcher::is_shown(cx) {
+            self.reading = Reload::default();
             self.found = InstanceInfos::default();
             self.read = Loadable::Idle;
             self.places.clear();
