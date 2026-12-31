@@ -497,6 +497,7 @@
   "skinsReading": "Дізнаємося в Minecraft, що на вас зараз…",
   "skinWide": "Широкі руки",
   "skinSlim": "Тонкі руки",
+  "errorMinecraftRefused": "Xbox або Minecraft зараз не приймає цей обліковий запис. Увійдіть на xbox.com і minecraft.net, щоб перевірити, чи від вас чогось не вимагають, і спробуйте ще раз.",
   "skinUse": "Вдягнути цей скін",
   "skinWorn": "Зараз на вас саме це.",
   "skinWornNamed": "{{name}}, зараз на вас",

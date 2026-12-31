@@ -949,6 +949,7 @@ fn connecting_again_names_the_account_and_another_one_doesnt(cx: &mut TestAppCon
     app.wait_shown("minecraft-problem-0");
     assert_eq!((again.calls(), another.calls()), (1, 0));
     assert!(!app.shows("minecraft-problem"));
+            MinecraftError::Refused(String::new()),
 
     app.wait_shown("minecraft-connect");
     app.click("minecraft-connect");

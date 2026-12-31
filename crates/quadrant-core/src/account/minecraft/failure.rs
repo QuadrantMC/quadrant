@@ -55,6 +55,9 @@ pub enum MinecraftError {
     /// Minecraft asked to slow down with changes of the skin or the cape, so
     /// none is sent for some minutes.
     TooManyChanges,
+    /// Xbox Live or Minecraft turned the account or a request of it down, for a
+    /// reason that has no error of its own. This is what they answered.
+    Refused(String),
     Failed(anyhow::Error),
 }
 
@@ -90,6 +93,9 @@ impl fmt::Display for MinecraftError {
             Self::NeverOnline => "play online once on this computer before you play offline",
             Self::TooManyChanges => {
                 "Minecraft takes no more changes of the skin for now; try again in a few minutes"
+            }
+            Self::Refused(said) => {
+                return write!(f, "Xbox or Minecraft refused this account: {said}");
             }
             Self::Failed(error) => return write!(f, "{error:#}"),
         })

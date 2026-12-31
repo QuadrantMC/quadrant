@@ -5,6 +5,7 @@
 //! Minecraft is said to lock accounts for a while whose changes it had to
 //! refuse again and again. So nothing here asks twice for a change.
 
+use anyhow::anyhow;
 use once_cell::sync::Lazy;
 use reqwest::{Client, Method, Response, StatusCode, redirect::Policy};
 use serde::Deserialize;
@@ -17,7 +18,7 @@ use super::{
     skin_image::{CapeImage, MAX_FILE, SkinImage, SkinModel},
     xbox::{MinecraftSession, Profile, answer, minecraft_url, refused, test_base, unreadable},
 };
-use crate::{account::client::HTTP_CLIENT, http::shared_client_builder};
+use crate::{account::client::HTTP_CLIENT, error::ErrorCode, http::shared_client_builder};
 
 type Result<T> = std::result::Result<T, MinecraftError>;
 
@@ -74,7 +75,13 @@ impl Texture {
     async fn file(&self) -> Result<Vec<u8>> {
         let mut response = TEXTURE_CLIENT.get(self.0.clone()).send().await?;
         if !response.status().is_success() {
-            return Err(refused(self.0.path(), response.status(), None));
+            return Err(match refused(self.0.path(), response.status(), None) {
+                // Nobody is asked for here, so it isn't about the account.
+                MinecraftError::Refused(said) => {
+                    anyhow!(said).context(ErrorCode::BadResponse).into()
+                }
+                error => error,
+            });
         }
         let mut file = Vec::new();
         while let Some(part) = response.chunk().await? {
@@ -285,10 +292,7 @@ mod tests {
     use httpmock::Method::{DELETE, GET, POST, PUT};
 
     use super::{super::secret::Secret, super::skin_image::tests::png, *};
-    use crate::{
-        account::client::testing::Api,
-        error::{ErrorCode, user_facing},
-    };
+    use crate::{account::client::testing::Api, error::user_facing};
 
     const TEST_BASE: &str = "QUADRANT_TEST_MINECRAFT_API_BASE";
 
@@ -478,5 +482,10 @@ mod tests {
         );
         assert!(at("huge").skin().await.is_err());
         assert!(at("elsewhere").skin().await.is_err());
+        let gone = at("gone").skin().await.unwrap_err();
+        let MinecraftError::Failed(error) = gone else {
+            panic!("a picture is nobody's account: {gone:?}");
+        };
+        assert_eq!(user_facing(error).to_string(), "errorBadResponse");
     }
 }

@@ -485,6 +485,7 @@
   "skinsReading": "Asking Minecraft what you wear…",
   "skinWide": "Wide",
   "skinSlim": "Slim",
+  "errorMinecraftRefused": "Xbox or Minecraft doesn't accept this account right now. Sign in on xbox.com and minecraft.net to see whether they want something from you, then try again.",
   "skinUse": "Use this skin",
   "skinWorn": "You wear this now.",
   "skinWornNamed": "{{name}}, worn now",

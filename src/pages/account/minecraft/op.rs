@@ -132,6 +132,7 @@ fn key(error: &MinecraftError) -> Option<&'static str> {
         MinecraftError::NoMinecraft => "errorMinecraftNoMinecraft",
         MinecraftError::NeverOnline => "errorMinecraftNeverOnline",
         MinecraftError::TooManyChanges => "errorMinecraftTooManyChanges",
+        MinecraftError::Refused(_) => "errorMinecraftRefused",
         MinecraftError::Failed(_) => return None,
     })
 }
@@ -168,7 +169,8 @@ pub fn lasting(error: &MinecraftError) -> Option<(SharedString, Remedy)> {
         | MinecraftError::AdultVerification
         | MinecraftError::ChildAccount
         | MinecraftError::NotApproved
-        | MinecraftError::NoMinecraft => Remedy::TryAgain,
+        | MinecraftError::NoMinecraft
+        | MinecraftError::Refused(_) => Remedy::TryAgain,
         MinecraftError::Unavailable
         | MinecraftError::SignInAgain
         | MinecraftError::NotConnected

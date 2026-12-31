@@ -485,6 +485,7 @@
   "skinsReading": "Minecraft'a ne giydiğiniz soruluyor…",
   "skinWide": "Geniş",
   "skinSlim": "İnce",
+  "errorMinecraftRefused": "Xbox veya Minecraft bu hesabı şu anda kabul etmiyor. Sizden bir şey istenip istenmediğini görmek için xbox.com ve minecraft.net'te giriş yapın, sonra tekrar deneyin.",
   "skinUse": "Bu skini kullan",
   "skinWorn": "Şu anda bunu giyiyorsunuz.",
   "skinWornNamed": "{{name}}, şu anda giyiliyor",

@@ -205,18 +205,24 @@ pub(super) async fn answer<T: DeserializeOwned>(response: Response) -> Result<T,
     serde_json::from_str(body.expose()).map_err(|_| unreadable(&path))
 }
 
-/// These hosts don't know the Quadrant account, so theirs is never
+/// What an answer that is no success means. Only a host with trouble of its own
+/// is [`ErrorCode::Server`], since that counts as one that can't be reached. And
+/// as these hosts don't know the Quadrant account, theirs is never
 /// [`ErrorCode::Forbidden`], whose text asks to sign in to it again.
 pub(super) fn refused(path: &str, status: StatusCode, code: Option<u64>) -> MinecraftError {
-    let error = match code {
-        Some(code) => anyhow!("{path} answered {status} with the code {code}"),
-        None => anyhow!("{path} answered {status}"),
+    let said = match code {
+        Some(code) => format!("{path} answered {status} with the code {code}"),
+        None => format!("{path} answered {status}"),
     };
-    let code = match status {
-        StatusCode::TOO_MANY_REQUESTS => ErrorCode::RateLimited,
-        _ => ErrorCode::Server,
+    let code = match (status, code) {
+        (StatusCode::TOO_MANY_REQUESTS, _) => ErrorCode::RateLimited,
+        (_, None) if status.is_server_error() => ErrorCode::Server,
+        _ => {
+            log::warn!("Refused: {said}");
+            return MinecraftError::Refused(said);
+        }
     };
-    MinecraftError::Failed(error.context(code))
+    MinecraftError::Failed(anyhow!(said).context(code))
 }
 
 pub(super) fn unreadable(path: &str) -> MinecraftError {
@@ -233,7 +239,10 @@ mod tests {
     use serde_json::Value;
 
     use super::*;
-    use crate::{account::client::testing::Api, error::user_facing};
+    use crate::{
+        account::client::testing::Api,
+        error::{is_unreachable, user_facing},
+    };
 
     /// Xbox Live and Minecraft in one server, until a test stands another
     /// answer in front.
@@ -359,11 +368,24 @@ mod tests {
             refusal.delete();
         }
         hosts.answer("/xsts/authorize", 401, json!({ "XErr": 1 }));
-        let MinecraftError::Failed(error) = hosts.log_in().await.unwrap_err() else {
-            panic!("an unknown code is no known failure");
-        };
-        assert!(format!("{error:#}").contains("code 1"), "{error:#}");
-        assert_eq!(user_facing(error).to_string(), "errorServer");
+        let error = hosts.log_in().await.unwrap_err();
+        assert!(matches!(error, MinecraftError::Refused(_)), "{error:?}");
+        assert!(error.to_string().contains("code 1"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn only_a_host_in_trouble_counts_as_unreachable() {
+        let hosts = Hosts::start();
+        hosts.accept_xbox();
+        hosts.accept_xsts();
+        hosts.accept_login();
+        for (status, is_away) in [(401, false), (403, false), (500, true), (503, true)] {
+            let mut answer = hosts.answer("/minecraft/profile", status, json!({}));
+            let error = hosts.log_in().await.unwrap_err();
+            let counts = matches!(&error, MinecraftError::Failed(error) if is_unreachable(error));
+            assert_eq!(counts, is_away, "{status}: {error:?}");
+            answer.delete();
+        }
     }
 
     #[tokio::test]

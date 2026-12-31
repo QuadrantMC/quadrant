@@ -297,3 +297,19 @@ async fn without_a_network_the_last_default_plays() {
     assert_eq!(plays(minecraft, PlayAs::default()).await, expected("jeb_"));
     assert_eq!(plays(minecraft, as_player(NOTCH)).await, expected("Notch"));
 }
+#[tokio::test]
+async fn a_refusal_without_a_name_isnt_a_missing_network() {
+    let setup = Setup::new();
+    connect(setup.minecraft(), None).await.unwrap();
+    let folders = &setup.fixture.folders;
+    let old = folders.host();
+    old.minecraft().kept.age_players(Duration::days(31));
+    setup.fake.cloud().xbox_error = Some(1);
+    for who in [OFFLINE, PlayAs::default()] {
+        let error = refused_as(folders.host().minecraft().player(who).await);
+        assert!(matches!(error, MinecraftError::Refused(_)), "{error:?}");
+    }
+    setup.fake.cloud().xbox_error = None;
+    assert!(folders.host().minecraft().player(OFFLINE).await.is_ok());
+}
+
