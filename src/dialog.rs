@@ -233,7 +233,7 @@ pub fn text(message: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) 
 /// How high a body can be before the heading and the buttons leave the window.
 pub fn room(window: &Window) -> Pixels {
     let rem = window.rem_size();
-    let room = window.viewport_size().height - rems(14.5).to_pixels(rem);
+    let room = window.viewport_size().height - rems(14.75).to_pixels(rem);
     room.max(rems(6.).to_pixels(rem))
 }
 

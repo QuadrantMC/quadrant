@@ -23,7 +23,7 @@ use super::{
 use crate::{
     assets::MdIcon,
     backend::Backend,
-    dialog::{Ask, Ready},
+    dialog::{self, Ask, Ready},
     events::HostEvents,
     i18n::{describe, t, t_count},
     ops::InFlight,
@@ -498,10 +498,10 @@ impl Render for Found {
             .any(|item| matches!(item.becomes, Becomes::DataPack));
         let world = self.worlds.as_ref().filter(|_| needs_world);
         let every = self.render_every(cx);
-        // The heading, the fields and the buttons stay in a small window.
+        // The fields stay in a small window too.
         let fields = usize::from(world.is_some()) + usize::from(self.targets.is_some());
-        let around = 15. + 3.5 * fields as f32 + 3. * f32::from(u8::from(every.is_some()));
-        let room = window.viewport_size().height * 0.9 - rems(around).to_pixels(rem);
+        let around = 3.5 * fields as f32 + 3. * f32::from(u8::from(every.is_some()));
+        let room = dialog::room(window) - rems(around).to_pixels(rem);
         let room = room.clamp(rems(5.).to_pixels(rem), rems(26.).to_pixels(rem));
         let files = v_flex()
             // The ticks line up with the title.
@@ -513,11 +513,13 @@ impl Render for Found {
             .track_focus(&self.focus)
             .gap_4()
             .children(self.targets.as_ref().map(|targets| {
-                line(t("filesAddTo"), targets.field()).debug_selector(|| "files-to".into())
+                line(t("filesAddTo"), targets.field().max_w_full())
+                    .debug_selector(|| "files-to".into())
             }))
             .child(files)
             .children(world.map(|worlds| {
-                line(t("filesInWorld"), worlds.field()).debug_selector(|| "files-world".into())
+                line(t("filesInWorld"), worlds.field().max_w_full())
+                    .debug_selector(|| "files-world".into())
             }))
             .children(
                 self.progress

@@ -273,7 +273,9 @@ impl Render for PrismParts {
             self.scroll.scroll_to_item(notes + row);
         }
         match &self.choices {
-            Loadable::Idle | Loadable::Loading => super::waiting().into_any_element(),
+            Loadable::Idle | Loadable::Loading => {
+                super::waiting(super::is_low(window)).into_any_element()
+            }
             Loadable::Failed(error) => {
                 super::failed(error, cx.listener(|this, _, _, cx| this.look(cx)), cx)
                     .into_any_element()

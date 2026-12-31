@@ -51,7 +51,7 @@ use op::{Export, What};
 pub use preview::preview_running;
 
 /// How high the row about an export that runs is.
-const RUNNING: Rems = rems(2.5);
+const RUNNING: Rems = rems(2.75);
 
 /// How many of the files that can't be links are named.
 const NAMED: usize = 3;
@@ -352,7 +352,7 @@ impl ExportForm {
     fn render_format(
         &self,
         format: Format,
-        with_hint: bool,
+        is_low: bool,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let p = theme::palette();
@@ -366,20 +366,16 @@ impl ExportForm {
             .debug_selector(move || format!("format-{}", format.name()))
             .min_w_0()
             .px_4()
-            .py_2()
+            .map(|card| if is_low { card.py_1() } else { card.py_2() })
             .rounded(theme::radius_tile())
             .border_2()
-            .border_color(if is_picked {
-                p.primary
-            } else {
-                gpui::Rgba { a: 0., ..p.primary }
-            })
+            .border_color(if is_picked { p.primary } else { p.card_border })
             .focus_visible(|card| card.bg(p.control))
             .cursor_pointer();
         widgets::glow(card, Colors::new(p.card, p.control, p.text))
             .on_click(cx.listener(move |this, _, _, cx| this.pick(format, cx)))
             .child(div().font_weight(FontWeight::BOLD).child(format.name()))
-            .when(with_hint, |card| card.child(muted(format.hint())))
+            .when(!is_low, |card| card.child(muted(format.hint())))
     }
 
     fn render_name(&self) -> Div {
@@ -403,7 +399,7 @@ impl ExportForm {
             )
     }
 
-    fn render_plan(&self, plan: &ExportPlan, cx: &Context<Self>) -> Div {
+    fn render_plan(&self, plan: &ExportPlan, is_low: bool, cx: &Context<Self>) -> Div {
         let options = self.options(cx);
         let count = |is_it: &dyn Fn(&PlannedFile) -> bool| {
             plan.files.iter().filter(|file| is_it(file)).count()
@@ -450,7 +446,7 @@ impl ExportForm {
             .gap_4()
             // First, since it is what the user has to decide.
             .when(!blocked.is_empty(), |this| {
-                this.child(self.render_blocked(plan.format, &blocked, cx))
+                this.child(self.render_blocked(plan.format, &blocked, is_low, cx))
             })
             .when(plan.settings + content + off > 0, |this| {
                 this.child(switches)
@@ -477,6 +473,7 @@ impl ExportForm {
         &self,
         format: ExportFormat,
         blocked: &[&PlannedFile],
+        is_low: bool,
         cx: &Context<Self>,
     ) -> Div {
         let p = theme::palette();
@@ -514,8 +511,13 @@ impl ExportForm {
         let title = t_count("exportBlocked", blocked.len(), &[("site", elsewhere)]);
         v_flex()
             .debug_selector(|| "export-blocked".into())
-            .gap_3()
-            .p_4()
+            .map(|this| {
+                if is_low {
+                    this.gap_2().px_4().py_2()
+                } else {
+                    this.gap_3().p_4()
+                }
+            })
             .rounded(theme::radius_tile())
             .map(theme::card)
             .bg(p.card)
@@ -537,19 +539,19 @@ impl ExportForm {
             })
     }
 
-    fn render_what(&self, cx: &mut Context<Self>) -> Div {
+    fn render_what(&self, is_low: bool, cx: &mut Context<Self>) -> Div {
         match self.format {
             Format::Site(site) => {
                 let plan = match self.found() {
-                    Loadable::Idle | Loadable::Loading => waiting(),
+                    Loadable::Idle | Loadable::Loading => waiting(is_low),
                     Loadable::Failed(error) => failed(
                         error,
                         cx.listener(move |this, _, _, cx| this.plan(site, cx)),
                         cx,
                     ),
-                    Loadable::Ready(plan) => self.render_plan(plan, cx),
+                    Loadable::Ready(plan) => self.render_plan(plan, is_low, cx),
                 };
-                v_flex().gap_4().child(self.render_name()).child(plan)
+                gaps(is_low).child(self.render_name()).child(plan)
             }
             #[cfg(feature = "launcher")]
             Format::Prism => div(),
@@ -558,6 +560,15 @@ impl ExportForm {
             }
         }
     }
+}
+
+/// Whether the window has no room for more than what has to be decided.
+fn is_low(window: &Window) -> bool {
+    window.viewport_size().height < rems(40.).to_pixels(window.rem_size())
+}
+
+fn gaps(is_low: bool) -> Div {
+    v_flex().map(|this| if is_low { this.gap_3() } else { this.gap_4() })
 }
 
 /// The labels line up with the title, and the rows reach out around them.
@@ -603,9 +614,9 @@ fn switch(
 
 /// While a format is looked into. It has the room that most need, so that the
 /// buttons under it stay.
-fn waiting() -> Div {
+fn waiting(is_low: bool) -> Div {
     h_flex()
-        .h(rems(9.))
+        .h(rems(if is_low { 5. } else { 9. }))
         .justify_center()
         .child(widgets::spinner())
 }
@@ -615,10 +626,14 @@ fn failed(
     again: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> Div {
-    v_flex()
+    h_flex()
         .gap_3()
-        .items_start()
-        .child(widgets::warning_note(error.clone()))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(widgets::warning_note(error.clone())),
+        )
         .child(
             widgets::small_pill_button("again", Tone::Control, t("tryAgain"), None, cx)
                 .debug_selector(|| "export-again".into())
@@ -659,10 +674,10 @@ fn stop(cx: &App) {
 impl Render for ExportForm {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rem = window.rem_size();
-        let is_low = window.viewport_size().height < rems(40.).to_pixels(rem);
+        let is_low = is_low(window);
         let formats = self.formats.iter();
         let formats: Vec<_> = formats
-            .map(|format| self.render_format(*format, !is_low, cx))
+            .map(|format| self.render_format(*format, is_low, cx))
             .collect();
         let formats = (formats.len() > 1).then(|| {
             div()
@@ -696,7 +711,7 @@ impl Render for ExportForm {
         if running.is_some() {
             room -= (RUNNING + rems(1.)).to_pixels(rem);
         }
-        let form = v_flex().gap_4().children(formats);
+        let form = gaps(is_low).children(formats);
         let form = match self.format {
             // Its parts scroll by themselves, under the formats.
             #[cfg(feature = "launcher")]
@@ -705,7 +720,7 @@ impl Render for ExportForm {
                 .children(self.parts.clone())
                 .into_any_element(),
             _ => {
-                let form = form.child(self.render_what(cx));
+                let form = form.child(self.render_what(is_low, cx));
                 dialog::scrolling("export-form", &self.scroll, room, form).into_any_element()
             }
         };
