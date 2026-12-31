@@ -174,6 +174,6 @@ fn names(about: SharedString, names: &[&'static str]) -> Div {
         .gap_y_1()
         .text_sm()
         .text_color(p.text_muted)
-        .child(about)
+        .child(div().max_w_full().child(about))
         .children(names)
 }

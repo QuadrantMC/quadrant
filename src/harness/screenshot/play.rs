@@ -271,14 +271,14 @@ async fn details(stage: &Stage, camera: &Camera, made: &InstanceInfos, suffix: &
         .take(stage, &format!("instance-play{suffix}.png"))
         .await?;
     stage.close_dialogs().await?;
-    stage.settings(|page, window, cx| page.preview_launcher_defaults(window, cx))?;
+    stage.settings(|page, _, cx| page.preview_launcher_defaults(cx))?;
     let small = stage.update(|window, _| window.viewport_size())?;
     stage.resize(size(small.width, px(4400.)))?;
     camera
         .take(stage, &format!("settings-launcher{suffix}.png"))
         .await?;
     stage.resize(small)?;
-    stage.settings(|page, window, cx| page.preview_launcher_defaults(window, cx))?;
+    stage.settings(|page, _, cx| page.preview_launcher_defaults(cx))?;
     prism_import(stage, camera, suffix).await?;
     stage.show(Route::Modpacks)
 }

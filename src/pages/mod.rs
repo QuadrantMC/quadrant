@@ -20,6 +20,7 @@ mod modpacks;
 mod pack_ui;
 pub mod recently_deleted;
 pub mod search;
+mod setting_rows;
 mod settings;
 mod target;
 
@@ -134,7 +135,8 @@ impl Page {
             Self::InstalledContent(page) => {
                 page.update(cx, |page, cx| page.focus_search(window, cx))
             }
-            Self::Search(_) | Self::Account(_) | Self::Settings(_) => {}
+            Self::Settings(page) => page.update(cx, |page, cx| page.focus_search(window, cx)),
+            Self::Search(_) | Self::Account(_) => {}
         }
     }
 

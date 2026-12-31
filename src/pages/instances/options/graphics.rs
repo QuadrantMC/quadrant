@@ -1,8 +1,8 @@
 //! The graphics card that draws the game, where there are several, and Zink.
 
 use gpui::{
-    Context, Div, Global, InteractiveElement as _, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window,
+    Context, Div, Global, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window,
 };
 use gpui_component::v_flex;
 use quadrant_core::{
@@ -19,7 +19,6 @@ use crate::{
     backend::Backend,
     i18n::t,
     instances::Group,
-    pages::instances::ui,
     widgets::{self, Choice, Picker},
 };
 
@@ -115,6 +114,7 @@ impl OptionsForm {
     }
 
     pub(super) fn render_graphics(&self, cx: &mut Context<Self>) -> Div {
+        let style = self.style();
         let is_on = self.own.graphics == Some(GraphicsChoice::Zink);
         let choice = if is_on {
             GraphicsChoice::Default
@@ -122,8 +122,9 @@ impl OptionsForm {
             GraphicsChoice::Zink
         };
         let zink = SharedString::from("Zink");
-        let switch =
-            ui::switch("zink", zink.clone(), is_on).on_click(cx.listener(move |this, _, _, cx| {
+        let switch = style
+            .switch("zink", zink.clone(), is_on)
+            .on_click(cx.listener(move |this, _, _, cx| {
                 this.change(
                     Group::Graphics,
                     |options| options.graphics = Some(choice),
@@ -143,17 +144,18 @@ impl OptionsForm {
         });
         let chosen = self.own.graphics_card;
         let card = self.has_cards(chosen).then(|| {
-            let picker = self.graphics.card.field();
-            ui::row(
+            style.row(
                 t("graphicsCard"),
-                self.card_meant(chosen.unwrap_or_default()).map(ui::hint),
-                ui::wide(picker.debug_selector(|| "graphics-card".into())),
+                self.card_meant(chosen.unwrap_or_default())
+                    .map(|card| style.hint(card)),
+                style.picker("graphics-card", &self.graphics.card),
             )
         });
+        let zink = style.row(zink, Some(style.hint(about.join(" "))), switch);
+        let rows = card.into_iter().chain([zink]);
         v_flex()
             .gap_3()
-            .children(card)
-            .child(ui::row(zink, Some(ui::hint(about.join(" "))), switch))
+            .child(style.stack(rows.map(Div::into_any_element)))
             .children(problem)
     }
 

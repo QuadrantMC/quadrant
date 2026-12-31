@@ -17,10 +17,10 @@ use quadrant_core::{
     settings::PROXY,
 };
 
-use super::{hint, setting};
 use crate::{
     backend::Backend,
     i18n::{describe, t},
+    pages::setting_rows,
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
     widgets::{self, Choice, Picker},
@@ -231,16 +231,16 @@ impl Render for Network {
             .problem
             .clone()
             .map(|problem| widgets::note(problem).max_w(rems(40.)));
-        let field = v_flex()
-            .gap_4()
-            .child(self.kind.field())
-            .children(own)
-            .children(problem)
-            .child(hint(t("proxyHint")));
-        div()
+        let picker = setting_rows::picker("proxy", &self.kind);
+        let hint = setting_rows::hint(t("proxyHint"));
+        let has_more = own.is_some() || problem.is_some();
+        v_flex()
             .debug_selector(|| "network".into())
             .when(self.saved.is_none(), |this| this.opacity(0.5))
-            .child(setting(t("proxy"), field))
+            .child(setting_rows::row(t("proxy"), Some(hint), picker))
+            .when(has_more, |this| {
+                this.child(setting_rows::below().children(own).children(problem))
+            })
     }
 }
 

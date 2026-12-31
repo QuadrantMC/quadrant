@@ -105,11 +105,11 @@ async fn looks(
         stage.modpacks(|page, _, cx| page.back(cx))?;
         stage.settle_frames().await?;
     }
-    stage.settings(|page, window, cx| page.preview_launcher_defaults(window, cx))?;
+    stage.settings(|page, _, cx| page.preview_launcher_defaults(cx))?;
     stage.resize(tall)?;
     camera.take(stage, &picture("-settings")).await?;
     stage.resize(window)?;
-    stage.settings(|page, window, cx| page.preview_launcher_defaults(window, cx))?;
+    stage.settings(|page, _, cx| page.preview_launcher_defaults(cx))?;
     stage.show(Route::Modpacks)
 }
 

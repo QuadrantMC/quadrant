@@ -25,7 +25,7 @@ use crate::{
     launcher,
     loadable::{Loadable, Reload},
     ops::{self, Ended, InFlight},
-    pages::installed_content::format_size,
+    pages::{installed_content::format_size, setting_rows},
     theme::{self, Tone},
     widgets,
 };
@@ -411,10 +411,8 @@ impl PrismImport {
             .debug_selector(|| "import-progress".into())
             .w_full()
             .gap_4()
-            .p_5()
-            .rounded(theme::radius_card())
-            .map(theme::card)
-            .bg(theme::palette().surface)
+            .py_3()
+            .text_sm()
             .child(bar)
             .child(cancel);
         Some(card.into_any_element())
@@ -428,9 +426,8 @@ fn can_import(choice: &PrismChoice) -> bool {
 
 impl Render for PrismImport {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = theme::palette();
         let (title, hint) = (t("prismImport"), t("prismImportHint"));
-        let fold = ui::fold("prism-import", title, hint, self.is_open)
+        let fold = setting_rows::fold("prism-import", title, hint, self.is_open)
             .on_click(cx.listener(|this, _, _, cx| this.toggle(cx)));
         let list = self.is_open.then(|| {
             let list = match &self.list {
@@ -441,19 +438,11 @@ impl Render for PrismImport {
                 Loadable::Failed(error) => widgets::note(error.clone()).into_any_element(),
                 Loadable::Ready(list) => self.render_list(list, cx),
             };
-            v_flex()
-                .w_full()
-                .gap_4()
-                .p_5()
-                .rounded(theme::radius_card())
-                .map(theme::card)
-                .bg(p.surface)
-                .child(ui::hint(t("prismImportStays")))
+            setting_rows::below()
+                .child(setting_rows::hint(t("prismImportStays")))
                 .child(list)
         });
         v_flex()
-            .my_4()
-            .gap_4()
             .child(fold)
             .children(list)
             .children(self.render_progress(cx))

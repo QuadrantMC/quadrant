@@ -61,9 +61,10 @@ fn what_happens_while_it_runs_is_its_own_or_the_settings(cx: &mut TestAppContext
 
 #[gpui::test]
 fn the_settings_say_what_happens_while_a_game_runs(cx: &mut TestAppContext) {
-    let mut app = App::with(cx, |_, cx| LauncherDefaults::new(cx));
-    app.cx.update(|_, cx| preview_cards(&CARDS, cx));
-    app.click("launcher-defaults");
+    let mut app = App::with(cx, |_, cx| {
+        preview_cards(&CARDS, cx);
+        LauncherDefaults::new(cx)
+    });
     app.pick("while-playing", 1);
     app.click("opens-log");
     app.pick("graphics-card", 1);

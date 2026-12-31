@@ -4,19 +4,68 @@
 use chrono::{DateTime, Local, Utc};
 use gpui::{
     AnyElement, Div, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
-    accesskit::{Role, Toggled},
-    div,
-    prelude::FluentBuilder as _,
-    px, relative, rems,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, accesskit::Role, div,
+    prelude::FluentBuilder as _, relative, rems,
 };
 use gpui_component::{h_flex, input::InputState, scroll::ScrollableElement as _, v_flex};
 
 use crate::{
     i18n::{t, t_count, t_with},
+    pages::setting_rows,
     theme::{self, Colors},
-    widgets::{self, Glow},
+    widgets::{self, Glow, Picker},
 };
+
+/// How the options of a game are drawn: on the cards of an entry, or as rows
+/// of the Settings page.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Style {
+    Cards,
+    Settings,
+}
+
+impl Style {
+    pub fn row(self, label: SharedString, hint: Option<Div>, control: impl IntoElement) -> Div {
+        match self {
+            Self::Cards => row(label, hint, control),
+            Self::Settings => setting_rows::row(label, hint, control),
+        }
+    }
+
+    pub fn hint(self, text: impl Into<SharedString>) -> Div {
+        match self {
+            Self::Cards => hint(text),
+            Self::Settings => setting_rows::hint(text),
+        }
+    }
+
+    /// `picker` as a row's control, called `name` in the tests.
+    pub fn picker<V: Clone + PartialEq>(self, name: &'static str, picker: &Picker<V>) -> Div {
+        match self {
+            Self::Cards => wide(picker.field().debug_selector(move || name.into())),
+            Self::Settings => setting_rows::picker(name, picker),
+        }
+    }
+
+    pub fn switch(
+        self,
+        name: impl Into<SharedString>,
+        label: SharedString,
+        on: bool,
+    ) -> Stateful<Div> {
+        match self {
+            Self::Cards => switch(name, label, on),
+            Self::Settings => setting_rows::switch(name, label, on),
+        }
+    }
+
+    pub fn stack(self, rows: impl IntoIterator<Item = AnyElement>) -> Div {
+        match self {
+            Self::Cards => v_flex().gap_3().children(rows),
+            Self::Settings => setting_rows::stack(rows),
+        }
+    }
+}
 
 /// The `cards` of a tab, which scroll together.
 pub fn cards(name: &'static str, cards: impl IntoIterator<Item = AnyElement>) -> impl IntoElement {
@@ -107,22 +156,7 @@ pub fn wide(control: Div) -> Div {
 /// The switch of a [`row`], called `name` in the tests. A screen reader reads
 /// `label`, which is beside it.
 pub fn switch(name: impl Into<SharedString>, label: SharedString, on: bool) -> Stateful<Div> {
-    let name = name.into();
-    // What shows the focus is around the switch, which stays at the edge.
-    let ring = px(3.);
-    div()
-        .id(name.clone())
-        .debug_selector(move || name.to_string())
-        .role(Role::Switch)
-        .aria_label(label)
-        .aria_toggled(Toggled::from(on))
-        .flex_none()
-        .p(ring)
-        .m(-ring)
-        .rounded(theme::radius_pill())
-        .tab_index(0)
-        .focus_visible(|this| this.bg(theme::palette().primary))
-        .child(widgets::setting_switch("track", on))
+    setting_rows::ringed(name, label, on, widgets::setting_switch("track", on))
 }
 
 pub fn hint(text: impl Into<SharedString>) -> Div {
