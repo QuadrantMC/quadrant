@@ -179,7 +179,9 @@ pub fn follow_messages(
 /// While the launcher isn't shown, a shortcut only opens the app.
 fn play_for_shortcut(id: String, window: &mut Window, cx: &mut App) {
     #[cfg(feature = "launcher")]
-    if crate::launcher::is_shown(cx) {
+    if crate::launcher::needs_sign_in(cx) {
+        sign_in::ask(window, cx);
+    } else if crate::launcher::is_shown(cx) {
         crate::instances::play::play(id, false, window, cx);
     }
     #[cfg(not(feature = "launcher"))]

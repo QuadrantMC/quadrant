@@ -1,5 +1,11 @@
 //! Signing in to Quadrant ID through the browser. There is one [`SignIn`], which
 //! any page starts and follows; it ends by itself once somebody is signed in.
+//!
+//! While the launcher waits for a Quadrant ID
+//! ([`launcher::needs_sign_in`](crate::launcher::needs_sign_in)), a page shows
+//! the [`SignInCard`] over what it lists, [`to_play`] stands where a Play button
+//! would be the only one, and what would play or make an instance asks with
+//! [`ask`] instead.
 
 use gpui::{App, AppContext as _, Context, Entity, Global, SharedString, Subscription, Task};
 use quadrant_host::sign_in::{AnswerPages, PORTS, SignInError};
@@ -12,6 +18,15 @@ use crate::{
     session::Session,
     snackbar::{self, SnackbarKind},
 };
+
+#[cfg(feature = "launcher")]
+#[cfg_attr(not(feature = "screenshot"), allow(dead_code))]
+mod card;
+
+// The Play list shows them once it is there.
+#[cfg(feature = "launcher")]
+#[cfg_attr(not(feature = "screenshot"), allow(unused_imports))]
+pub use card::{SignInCard, ask, to_play};
 
 const REGISTER_URL: &str = "https://mrquantumoff.dev/account/register";
 
