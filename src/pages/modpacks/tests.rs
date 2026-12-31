@@ -267,6 +267,56 @@ fn a_row_and_its_menu_open_the_mods_of_the_modpack(cx: &mut gpui::TestAppContext
 }
 
 #[gpui::test]
+fn a_double_click_opens_the_mods_and_nothing_in_them(cx: &mut gpui::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (page, mut cx) = open_list(None, dir.path(), cx);
+    show_local(
+        vec![applied("Pack"), (*local("Other", None)).clone()],
+        &mut cx,
+    );
+    crate::test_app::at_rest(&mut cx);
+    let title = |cx: &gpui::VisualTestContext| page.read_with(cx, |page, cx| page.title(cx));
+    let click = |at: gpui::Point<gpui::Pixels>, count, cx: &mut gpui::VisualTestContext| {
+        cx.simulate_event(gpui::MouseDownEvent {
+            position: at,
+            button: gpui::MouseButton::Left,
+            click_count: count,
+            ..Default::default()
+        });
+        cx.simulate_event(gpui::MouseUpEvent {
+            position: at,
+            button: gpui::MouseButton::Left,
+            click_count: count,
+            ..Default::default()
+        });
+        cx.run_until_parked();
+    };
+    let card = cx.debug_bounds("applied-pack").unwrap();
+    let on_card = card.origin + gpui::point(gpui::px(30.), gpui::px(30.));
+    click(on_card, 1, &mut cx);
+    assert_eq!(title(&cx), None, "one press doesn't open the large card");
+    click(on_card, 2, &mut cx);
+    assert_eq!(title(&cx), Some("Pack".into()));
+
+    // A row opens at the first press, and the second is at what came there.
+    page.update(&mut cx, |page, cx| page.back(cx));
+    crate::test_app::at_rest(&mut cx);
+    let row = cx.debug_bounds("pack-1").unwrap().center();
+    click(row, 1, &mut cx);
+    assert_eq!(title(&cx), Some("Other".into()));
+    crate::test_app::at_rest(&mut cx);
+    let back = cx.debug_bounds("back").expect("back").center();
+    click(back, 2, &mut cx);
+    assert_eq!(
+        title(&cx),
+        Some("Other".into()),
+        "the rest of the double click"
+    );
+    click(back, 1, &mut cx);
+    assert_eq!(title(&cx), None);
+}
+
+#[gpui::test]
 fn a_modpacks_mods_grow_out_of_its_card_and_turn_back_midway(cx: &mut gpui::TestAppContext) {
     use crate::test_app::{at_rest, frame};
     const MS: std::time::Duration = std::time::Duration::from_millis(1);

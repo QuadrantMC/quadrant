@@ -146,9 +146,10 @@ impl Cards {
         let shown = Shown::Own(id.to_string());
         let open = move || OpenMods::Entry(shown.clone(), Tab::Worlds);
         if large {
+            let details_of = open.clone();
             let details = widgets::pill_button("open-entry", Tone::Primary, t("details"), None, cx)
                 .debug_selector(|| "open-entry".into())
-                .on_click(cx.listener(move |_, _, _, cx| cx.emit(open())));
+                .on_click(cx.listener(move |_, _, _, cx| cx.emit(details_of())));
             let card = large_card()
                 .child(pack_ui::about(name, parts.facts, [], parts.lines))
                 .children(parts.activity.map(|line| div().pt_3().child(line)))
@@ -159,7 +160,7 @@ impl Cards {
                         .children(parts.settings)
                         .child(menu),
                 );
-            return outlined("on-top", card);
+            return outlined("on-top", card, cx, open);
         }
         let about = about(name, None, parts.facts).children(parts.lines.into_iter().map(muted));
         let row = row(

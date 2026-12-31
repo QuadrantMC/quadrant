@@ -2,8 +2,8 @@
 //! into it.
 
 use gpui::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Window,
-    div, prelude::FluentBuilder as _,
+    AnyElement, Context, InteractiveElement as _, IntoElement, MouseDownEvent, ParentElement as _,
+    Render, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 
 use super::{ModpacksPage, View};
@@ -14,6 +14,22 @@ use crate::{
 
 impl Render for ModpacksPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let layers = self.layers(window, cx);
+        div()
+            .size_full()
+            .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                if this.opened_by_press && event.click_count > 1 {
+                    cx.stop_propagation();
+                } else {
+                    this.opened_by_press = false;
+                }
+            }))
+            .child(layers)
+    }
+}
+
+impl ModpacksPage {
+    fn layers(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         for modpack in self.sync_conflicts.drain(..) {
             let page = cx.entity();
             window.defer(cx, move |window, cx| {

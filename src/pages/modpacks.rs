@@ -164,6 +164,9 @@ pub struct ModpacksPage {
     /// A pack's mods on their way out of its card in the list, or back into it.
     /// Those without one, as a link's, come up over the list instead.
     flight: Option<Flight>,
+    /// A press on the list opened what is shown, and the next one is a new press.
+    /// The rest of a double click isn't for what came under the mouse.
+    opened_by_press: bool,
     /// Held while the page is shown.
     watch: Option<Watch>,
     /// The syncs the cloud refused for being older, waiting for the page to be
@@ -177,10 +180,9 @@ impl ModpacksPage {
         cx.subscribe_in(&ops, window, Self::op_ended).detach();
         let installer = cx.new(Installer::new);
         let list = cx.new(|cx| ModpackList::new(installer.clone(), window, cx));
-        cx.subscribe_in(
-            &list,
-            window,
-            |this, _, open: &OpenMods, window, cx| match open {
+        cx.subscribe_in(&list, window, |this, _, open: &OpenMods, window, cx| {
+            this.opened_by_press = true;
+            match open {
                 OpenMods::Local(modpack) => this.open_details(modpack.clone(), window, cx),
                 OpenMods::Cloud(modpack, link) => {
                     let origin = Origin::Cloud(link.clone());
@@ -188,8 +190,8 @@ impl ModpacksPage {
                 }
                 #[cfg(feature = "launcher")]
                 OpenMods::Entry(shown, tab) => this.open_entry(shown.clone(), *tab, window, cx),
-            },
-        )
+            }
+        })
         .detach();
         cx.observe(&list, |this, _, cx| this.follow_details(cx))
             .detach();
@@ -205,6 +207,7 @@ impl ModpacksPage {
             leaving: None,
             over: Ramp::default(),
             flight: None,
+            opened_by_press: false,
             watch: Some(LocalPacks::watch(cx)),
             sync_conflicts: Vec::new(),
         }

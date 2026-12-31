@@ -240,7 +240,9 @@ impl Cards {
                     .children(stop)
                     .child(self.local_menu(at, modpack, cloud, cx)),
             );
-        outlined(if is_shown { "on-top" } else { "applied-pack" }, card)
+        let name = if is_shown { "on-top" } else { "applied-pack" };
+        let modpack = modpack.clone();
+        outlined(name, card, cx, move || OpenMods::Local(modpack.clone()))
     }
 
     fn parts(&self, at: At, modpack: &Arc<LocalModpack>, cx: &mut Context<ModpackList>) -> Parts {
@@ -514,14 +516,25 @@ pub(super) fn large_card() -> Div {
 
 /// The buttons of a large card.
 pub(super) fn large_buttons() -> Div {
-    h_flex().flex_wrap().pt_3().gap_2()
+    buttons().pt_3()
 }
 
 /// The large `card` with the line around it, which doesn't cover the edges that
-/// a theme gives the card.
-pub(super) fn outlined(name: &'static str, card: Div) -> AnyElement {
+/// a theme gives the card. A double click on it opens what the pack's row would.
+pub(super) fn outlined(
+    name: &'static str,
+    card: Div,
+    cx: &mut Context<ModpackList>,
+    open: impl Fn() -> OpenMods + 'static,
+) -> AnyElement {
     div()
+        .id(name)
         .debug_selector(move || name.into())
+        .on_click(cx.listener(move |_, event: &ClickEvent, _, cx| {
+            if event.click_count() == 2 {
+                cx.emit(open());
+            }
+        }))
         .grid()
         .rounded(theme::radius_card())
         .border(OUTLINE)
