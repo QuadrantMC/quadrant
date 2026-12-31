@@ -49,25 +49,18 @@ impl Known {
         }
     }
 
-    /// Forgets the files that aren't there anymore or are others by now.
-    pub fn keep_listed(&mut self, locations: &[ContentLocation]) {
+    /// Forgets the files that are others by now. One that is gone may come back
+    /// from what was recently deleted.
+    pub fn compare(&mut self, locations: &[ContentLocation]) {
         for (section, told) in &mut self.0 {
             let listed: HashMap<_, _> = files_in(locations, section)
                 .map(|file| (&file.file_name[..], stamp(file)))
                 .collect();
             told.retain(|name, told| match listed.get(&name[..]) {
                 Some(now) => told.seen.get_or_insert(*now) == now,
-                None => false,
+                None => true,
             });
         }
-    }
-
-    /// The updates that Quadrant can install itself, in no order.
-    pub fn updates(&self) -> impl Iterator<Item = (&SectionRef, &LooseFile)> {
-        let told = self.0.iter();
-        let files =
-            told.flat_map(|(section, files)| files.values().map(move |told| (section, &told.file)));
-        files.filter(|(_, file)| can_update(file))
     }
 }
 
@@ -107,13 +100,14 @@ mod tests {
         assert!(known.of(&packs, "b.zip").is_some());
 
         let mut games = [location("minecraft", &["a.zip", "b.zip"], &[])];
-        known.keep_listed(&games);
+        known.compare(&games);
         games[0].sections[0].files[0].size += 1;
-        known.keep_listed(&games);
+        known.compare(&games);
         assert!(known.of(&packs, "a.zip").is_none(), "it is another file");
-        assert!(known.of(&packs, "b.zip").is_some());
-        games[0].sections[0].files.clear();
-        known.keep_listed(&games);
-        assert!(known.of(&packs, "b.zip").is_none());
+        let deleted = std::mem::take(&mut games[0].sections[0].files);
+        known.compare(&games);
+        games[0].sections[0].files = deleted;
+        known.compare(&games);
+        assert!(known.of(&packs, "b.zip").is_some(), "it was put back");
     }
 }

@@ -171,7 +171,7 @@ impl InstalledContentPage {
                 }
                 this.locations = Loadable::from_result(result.map(|(locations, prereleases)| {
                     this.prereleases = prereleases;
-                    this.known.keep_listed(&locations);
+                    this.known.compare(&locations);
                     if let Some(selection) = &mut this.selection
                         && !selection.is_empty()
                     {
@@ -340,7 +340,7 @@ impl InstalledContentPage {
             return;
         }
         let rows = if std::mem::take(&mut self.stale) {
-            self.updates = self.known.updates().count();
+            self.updates = self.updates_of(&all_files(self.listed())).len();
             rows(self.listed(), &self.shown, &self.known)
         } else {
             self.rows.clone()

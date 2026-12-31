@@ -35,7 +35,7 @@ impl InstalledContentPage {
     ) {
         self.locations = match games {
             Ok(games) => {
-                self.known.keep_listed(&games);
+                self.known.compare(&games);
                 Loadable::Ready(games)
             }
             Err(error) => Loadable::Failed(error),
