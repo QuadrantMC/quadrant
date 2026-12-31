@@ -17,7 +17,7 @@ use crate::{
     app::QuadrantApp,
     instances::Instances,
     launcher,
-    test_app::{at_rest, open_showing, wait_for},
+    test_app::{at_rest, click, open_showing, wait_for},
 };
 
 /// The page over the modpacks "Pack" and "Zeta", with a Prism Launcher
@@ -77,9 +77,9 @@ fn told(cx: &mut VisualTestContext) -> String {
 /// Presses `place` in the menu of the button `arrow`.
 #[track_caller]
 fn go(arrow: &'static str, place: &'static str, cx: &mut VisualTestContext) {
-    press(arrow, cx);
-    wait_shown(cx, place);
-    press(place, cx);
+    // What the host answers meanwhile moves them.
+    click(cx, arrow);
+    click(cx, place);
 }
 
 /// Makes a Minecraft without mods, which comes after the modpacks.
