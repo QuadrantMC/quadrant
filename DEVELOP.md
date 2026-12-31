@@ -34,7 +34,7 @@ At startup the app refreshes the Minecraft version list in the background and, w
 | `launcher` | Minecraft accounts and starting the game, in the app, the host, core and `quadrantmc`. On by default, and in every release, but hidden until the account has it: see "Rollouts". |
 | `screenshot` | `--screenshot <dir>`: renders every page and its main states to PNGs and quits. The window stays hidden, so clicks can't reach it, and it runs without the Quadrant ID client and API key, so it never signs in, syncs or shares. It reads GPUI's scene, not the screen. |
 | `updater` | The self-updater (see "Updates"). Release builds turn it on; dev builds leave it off. |
-| `perf` | `--perf <scenario\|all> --perf-out <dir> [--perf-runs <n>]`: drives a maximized window through fixed scenarios and records every frame's time. Needs `--data-dir` and `--mc-folder`, runs without credentials, and ignores real mouse and keyboard input. Windows only so far. |
+| `perf` | `--perf <scenario\|all> --perf-out <dir> [--perf-runs <n>]`: drives a maximized window through fixed scenarios and records every frame's time. Needs `--data-dir` and `--mc-folder`, and runs without credentials. Windows, where it ignores real mouse and keyboard input, and Linux. `--perf-rate <Hz>` sets the refresh rate to keep up with. |
 
 ### Pointing it somewhere else
 
@@ -52,6 +52,11 @@ On Windows the exe is a GUI app, so starting it from the Start menu, the install
 Flags win over the environment. The host saves `--mc-folder` as the `mcFolder` setting of the data folder in use, so the app refuses `--mc-folder` without `--data-dir`: it would otherwise change the installed app's setting. A `--data-dir` also gets its own Quadrant ID sign-in in the OS keyring, so a sandbox starts signed out and never uses the installed app's account.
 
 Applying, creating and deleting modpacks changes the Minecraft folder. Try things against the sandbox instead:
+
+```bash
+scripts/sandbox.sh /tmp/box   # on Linux, with the same kinds of things in it as below
+cargo run -- --data-dir /tmp/box/data --mc-folder /tmp/box/mc
+```
 
 ```powershell
 scripts\sandbox.ps1   # under %TEMP%\quadrant-gpui-sandbox: two fixture modpacks (one applied), packs, two Prism Launcher instances (one with Alpha Pack applied)
@@ -468,7 +473,13 @@ Secrets:
 
 ## Frame times
 
-The app has to keep up with the display: a frame every refresh, and never less than 120 a second, so the budget is `1000 / max(120, refresh rate)` ms. `scripts\perf.ps1` measures it in one command. It builds a release binary with `perf`, rebuilds a large sandbox (`scripts\sandbox.ps1 -Large`: 300 modpacks, 500 mods in the applied one, about 1000 resource and shader packs) and runs every scenario five times, then prints the median of each statistic.
+The app has to keep up with the display: a frame every refresh, and never less than 120 a second, so the budget is `1000 / max(120, refresh rate)` ms. `scripts/perf.sh` measures it on Linux and `scripts\perf.ps1` on Windows, in one command. Either builds a release binary with `perf`, rebuilds a large sandbox (`scripts/sandbox.sh --large`, `scripts\sandbox.ps1 -Large`: 300 modpacks, 500 mods in the applied one, about 1000 resource and shader packs) and runs every scenario five times, then prints the median of each statistic.
+
+```bash
+scripts/perf.sh                                    # every scenario, 5 runs, large sandbox
+scripts/perf.sh -s scroll-modpacks -n 3 -b small
+scripts/perf.sh --visible                          # maximized on your desktop, for a final check
+```
 
 ```powershell
 scripts\perf.ps1                                   # every scenario, 5 runs, large sandbox
@@ -476,9 +487,23 @@ scripts\perf.ps1 -Scenario scroll-modpacks -Runs 3 -Sandbox small
 scripts\perf.ps1 -Placement visible                # maximized on screen, for a final check
 ```
 
+Compare a run only with one of the same system: the fixtures' names and counts differ between the two sandboxes, and so does where a frame starts and ends.
+
+### On Linux
+
+The app runs in a KWin session of its own, on the real graphics card but without a screen, inside bubblewrap. Nothing of yours is read, changed or shown, and no real input reaches the window. The session's display has the size and scale of your main one, or what `--display` and `--scale` say. KWin always refreshes it at 60 Hz, so the scenarios draw 60 frames a second there. The budget is still that of your display's refresh rate (`--rate`), and `draw` and `over` are the verdict. `dropped` and `missed` go by the 60 Hz. The session's KWin counts as another process in `load`. With `--visible` the window is on your desktop and gets its real refresh rate, but real input reaches it and isn't counted, so keep your hands off.
+
+GPUI has no hook around a frame there. The harness always has a next-frame callback waiting, which starts the tick, and ends it once GPUI's update has drawn and presented the frame. `frame` ends when the frame is handed to the graphics driver, so it leaves out the time the graphics card takes. `--profile` builds with `perf-profile`, which adds each view's share to the JSON files but makes the frames slower.
+
+### On Windows
+
 By default the window is off screen: the primary display's work-area size (the client area a maximized window gets, so the same resolution and scale), placed past the right edge of the virtual desktop and shown without activation. It never takes focus, never appears on screen or in the taskbar, and real input can't reach it, so a run doesn't disturb whoever is using the machine. GPUI's vsync thread still asks it for a frame every refresh: off screen, ticks arrive every 6.94 ms on a 144 Hz display with less jitter than on screen, so `DwmFlush` paces them and GPUI never falls back to sleeping. The app's own work per frame matches: on four scenarios the off-screen medians were within the run-to-run noise of a busy machine of the visible ones (`scroll-modpacks` 129 vs 126 ms p50, `search` 10.4 vs 10.4 ms, `snackbar` 135 vs 121 ms, `idle` 0 vs 0 frames), the gaps following the background load. `Present` does not match: off screen, Windows sometimes holds it back for 10 to 30 ms every few frames, which a visible window never showed, so off screen the whole-frame time, the present intervals and the drop counts are unreliable. The process also opts out of Windows' power throttling, which otherwise slows down processes whose windows are hidden or unfocused.
 
-Each frame is timed from the window procedure, around the `WM_PAINT` that GPUI's vsync thread asks for every refresh. `draw` is the app's work, from the start of the tick to an element GPUI paints after everything else: next-frame callbacks, render, layout, prepaint and paint. `frame` adds GPUI rendering the scene and `Present`. `over` counts frames whose draw alone exceeded the budget; that is the verdict off screen. On screen, a frame presented more than 1.5 refresh periods after the one before also counts as dropped, and `missed` counts refreshes that showed no new frame. The scenarios step once per frame through GPUI (scroll-wheel and mouse-move events, navigation, snackbars, dialogs, window resizes) and invalidate only what the change would: a scroll step notifies its page, so the page redraws every refresh, while a snackbar, a dialog or the pointer redraw what they touch. A refresh with nothing new to draw is not a drop. `idle` leaves each page alone for five seconds and counts what it draws anyway. Results go to `perf-log\runs\` (ignored by git): a JSON file per scenario with every frame, and `summary.txt`. Each run also records how many cores other processes used meanwhile (`load` in the summary) and warns above two: frame times rise with background load, so compare runs taken under similar load.
+Each frame is timed from the window procedure, around the `WM_PAINT` that GPUI's vsync thread asks for every refresh.
+
+### What the numbers say
+
+`draw` is the app's work, from the start of the tick to an element GPUI paints after everything else: next-frame callbacks, render, layout, prepaint and paint. `frame` adds GPUI rendering the scene and `Present`. `over` counts frames whose draw alone exceeded the budget; that is the verdict off screen. On screen, a frame presented more than 1.5 refresh periods after the one before also counts as dropped, and `missed` counts refreshes that showed no new frame. The scenarios step once per frame through GPUI (scroll-wheel and mouse-move events, navigation, snackbars, dialogs, window resizes) and invalidate only what the change would: a scroll step notifies its page, so the page redraws every refresh, while a snackbar, a dialog or the pointer redraw what they touch. A refresh with nothing new to draw is not a drop. `idle` leaves each page alone for five seconds and counts what it draws anyway. Results go to `perf-log\runs\` (ignored by git): a JSON file per scenario with every frame, and `summary.txt`. Each run also records how many cores other processes used meanwhile (`load` in the summary) and warns above two: frame times rise with background load, so compare runs taken under similar load.
 
 ## The crates
 

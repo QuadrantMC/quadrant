@@ -62,6 +62,7 @@ impl Args {
         let mut api_url = None;
         let [mut play, mut modpack] = [None, None];
         let [mut perf, mut perf_out, mut perf_runs, mut perf_placement] = [None, None, None, None];
+        let mut perf_rate = None;
         let [mut no_updater, mut debug, mut autostart] = [false; 3];
         let mut urls = Vec::new();
         let mut args = args.into_iter();
@@ -104,6 +105,7 @@ impl Args {
                 Some("--perf-out") if cfg!(feature = "perf") => &mut perf_out,
                 Some("--perf-runs") if cfg!(feature = "perf") => &mut perf_runs,
                 Some("--perf-placement") if cfg!(feature = "perf") => &mut perf_placement,
+                Some("--perf-rate") if cfg!(feature = "perf") => &mut perf_rate,
                 _ => bail!("unknown argument {}", arg.to_string_lossy()),
             };
             let value = args
@@ -126,6 +128,7 @@ impl Args {
                     perf_placement
                         .as_deref()
                         .and_then(|placement| placement.to_str()),
+                    perf_rate.as_deref().and_then(|rate| rate.to_str()),
                 )?),
                 _ => bail!("--screenshot and --perf can't run together"),
             },
@@ -138,7 +141,7 @@ impl Args {
             urls,
         };
         #[cfg(not(feature = "perf"))]
-        let _ = (perf_out, perf_runs, perf_placement);
+        let _ = (perf_out, perf_runs, perf_placement, perf_rate);
         // Whoever sends a link must not have a game started with it.
         if parsed.play.is_some() && !parsed.urls.is_empty() {
             bail!("--play takes no links");
@@ -371,6 +374,8 @@ mod tests {
         assert!(!parsed.interactive());
         assert!(perf(&["--data-dir", "d", "--mc-folder", "m", "--perf-runs", "0"]).is_err());
         assert!(perf(&["--data-dir", "d", "--mc-folder", "m", "--perf", "nope"]).is_err());
+        assert!(perf(&["--data-dir", "d", "--mc-folder", "m", "--perf-rate", "0"]).is_err());
+        assert!(perf(&["--data-dir", "d", "--mc-folder", "m", "--perf-rate", "144"]).is_ok());
         let all = Args::parse(
             args(&[
                 "--perf",

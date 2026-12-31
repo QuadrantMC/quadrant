@@ -11,6 +11,10 @@
 //! - What counts is `draw` and `over`, the frames whose draw exceeded the budget
 //!   of `1000 / max(120, Hz)` ms. Off screen, Windows sometimes stalls
 //!   `Present`, so `frame`, `dropped` and `missed` count only in a visible run.
+//!   On Linux it has a session of 60 Hz, which `dropped` and `missed` go by,
+//!   while the budget is that of `--perf-rate`.
+//! - Numbers from Linux and from Windows aren't comparable with each other: the
+//!   sandboxes' names differ, and so does what the times start and end with.
 //! - Build and run nothing else meanwhile. The summary's `load` is the cores
 //!   other processes used. A run that warns about load, real input or lost focus
 //!   was disturbed: run it again, or compare it only with runs under similar
@@ -153,19 +157,24 @@ impl Scenario {
 pub enum Placement {
     /// The primary display's work-area size, past the right edge of the
     /// virtual desktop, shown without activation: it never takes focus or
-    /// appears on screen, and real input can't reach it.
+    /// appears on screen, and real input can't reach it. On Linux maximized in
+    /// the session of `scripts/perf.sh`.
     Offscreen,
-    /// Maximized on the primary display and focused, for a final check.
+    /// Maximized on the primary display and focused, for a final check. Real
+    /// input reaches it on Linux.
     Visible,
 }
 
-/// What `--perf`, `--perf-out`, `--perf-runs` and `--perf-placement` asked for.
+/// What `--perf` and the `--perf-` arguments beside it asked for.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Plan {
     pub scenarios: Vec<Scenario>,
     pub out: PathBuf,
     pub runs: usize,
     pub placement: Placement,
+    /// The refresh rate to keep up with, in Hz, or that of the display the
+    /// window is on. The one of a hidden Linux session is always 60.
+    pub rate: Option<f64>,
 }
 
 impl Plan {
@@ -174,6 +183,7 @@ impl Plan {
         out: Option<PathBuf>,
         runs: Option<&str>,
         placement: Option<&str>,
+        rate: Option<&str>,
     ) -> Result<Self> {
         let scenarios = match scenario {
             "all" => Scenario::ALL.to_vec(),
@@ -203,11 +213,20 @@ impl Plan {
             Some("visible") => Placement::Visible,
             Some(other) => bail!("--perf-placement is offscreen or visible, not {other}"),
         };
+        let rate = rate
+            .map(|rate| {
+                rate.parse::<f64>()
+                    .ok()
+                    .filter(|rate| rate.is_finite() && *rate > 0.)
+                    .ok_or_else(|| anyhow!("--perf-rate needs a rate in Hz, not {rate}"))
+            })
+            .transpose()?;
         Ok(Self {
             scenarios,
             out: out.context("--perf needs --perf-out <dir> for its results")?,
             runs,
             placement,
+            rate,
         })
     }
 }
@@ -218,7 +237,6 @@ struct Setup {
     period: Duration,
     budget_ms: f64,
     placement: Placement,
-    scale: f32,
 }
 
 /// Opens the window and measures `plan` in it.
@@ -233,6 +251,8 @@ pub fn run(plan: Plan, cx: &mut App) {
                 .window_bounds
                 .map(|bounds| WindowBounds::Maximized(bounds.get_bounds()));
         }
+        // A Wayland window can't be shown later.
+        Placement::Offscreen if !cfg!(windows) => {}
         Placement::Offscreen => {
             options.show = false;
             options.focus = false;
@@ -249,27 +269,24 @@ pub fn run(plan: Plan, cx: &mut App) {
 async fn run_plan(stage: &Stage, plan: &Plan) -> Result<()> {
     std::fs::create_dir_all(&plan.out)?;
     frames::run_at_full_speed();
-    let hz = frames::refresh_rate()?;
     stage.update(|window, _| {
         if plan.placement == Placement::Visible {
             window.activate_window();
         }
         frames::install(window)
     })??;
-    // Outside any update: moving the window makes gpui handle WM_SIZE, which
-    // updates the app.
     if plan.placement == Placement::Offscreen {
-        frames::place_offscreen()?;
+        frames::place_offscreen(stage)?;
     }
     stage.timer(SETTLE * 2).await;
     let (scale, viewport) =
         stage.update(|window, _| (window.scale_factor(), window.viewport_size()))?;
+    let hz = stage.update(|window, cx| frames::refresh_rate(window, cx))??;
     let display = Setup {
         hz,
         period: Duration::from_secs_f64(1. / hz),
-        budget_ms: 1000. / hz.max(MIN_RATE),
+        budget_ms: 1000. / plan.rate.unwrap_or(hz).max(MIN_RATE),
         placement: plan.placement,
-        scale,
     };
     let header = format!(
         "refresh {:.2} Hz, budget {:.2} ms, scale {scale}, viewport {}x{} px ({}x{} device), {:?} window",
@@ -430,8 +447,8 @@ async fn measure(
         Scenario::Dialogs => stage.update(|window, cx| window.close_all_dialogs(cx))?,
         Scenario::Resize => {
             match display.placement {
-                Placement::Visible => frames::maximize(),
-                Placement::Offscreen => frames::place_offscreen()?,
+                Placement::Visible => frames::maximize(stage)?,
+                Placement::Offscreen => frames::place_offscreen(stage)?,
             }
             stage.timer(SETTLE).await;
         }
@@ -527,7 +544,10 @@ async fn prepare(
             }
             stage.show(Route::Modpacks)?;
         }
-        Scenario::Resize if placement == Placement::Visible => frames::restore(),
+        // Only on Windows is a window off screen that isn't maximized.
+        Scenario::Resize if placement == Placement::Visible || !cfg!(windows) => {
+            frames::restore(stage)?;
+        }
         Scenario::Search => return prepare_search(stage, search_icons).await,
         _ => {}
     }
@@ -574,7 +594,6 @@ async fn drive(
     let driver = Driver {
         scenario,
         viewport,
-        scale: display.scale,
         started: Instant::now(),
         frame: 0,
         slot: None,
@@ -610,7 +629,6 @@ async fn within(
 struct Driver {
     scenario: Scenario,
     viewport: Size<Pixels>,
-    scale: f32,
     started: Instant,
     frame: u32,
     /// The current period of a scenario that acts every so often.
@@ -712,22 +730,7 @@ impl Driver {
                 }
             }
             Scenario::Hover => move_pointer(sweep(elapsed, viewport), window, cx),
-            Scenario::Resize => {
-                // Resizing sends WM_SIZE, which gpui handles by updating the
-                // app, so it can't happen inside this callback. gpui's own
-                // `Window::resize` defers the same way, but activates the
-                // window.
-                let size = resized(elapsed);
-                let scale = self.scale;
-                cx.foreground_executor()
-                    .spawn(async move {
-                        frames::resize(
-                            f32::from(size.width) * scale,
-                            f32::from(size.height) * scale,
-                        )
-                    })
-                    .detach();
-            }
+            Scenario::Resize => frames::resize(resized(elapsed), window, cx),
         }
     }
 }
