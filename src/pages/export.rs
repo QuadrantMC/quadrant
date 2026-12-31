@@ -41,10 +41,14 @@ use crate::{
 };
 
 mod op;
+#[cfg(feature = "screenshot")]
+mod preview;
 #[cfg(feature = "launcher")]
 mod prism;
 
 use op::{Export, What};
+#[cfg(feature = "screenshot")]
+pub use preview::preview_running;
 
 /// How many of the files that can't be links are named.
 const NAMED: usize = 3;
@@ -133,13 +137,10 @@ pub struct ExportForm {
 }
 
 /// Asks how to export `target` and where to, then exports it.
-pub fn open(target: Target, window: &mut Window, cx: &mut App) {
+pub fn open(target: Target, window: &mut Window, cx: &mut App) -> Entity<ExportForm> {
     let title = t_with("exportInstanceTitle", &[("name", &target.name(cx))]);
     let form = cx.new(|cx| ExportForm::new(target, window, cx));
-    open_with(title, form, window, cx);
-}
-
-pub fn open_with(title: SharedString, form: Entity<ExportForm>, window: &mut Window, cx: &mut App) {
+    let asks = form.clone();
     let (shown, asked) = (form.clone(), form.clone());
     let opening = Cell::new(true);
     Ask::new(title, t("export")).open_form(
@@ -177,10 +178,11 @@ pub fn open_with(title: SharedString, form: Entity<ExportForm>, window: &mut Win
         window,
         cx,
     );
+    asks
 }
 
 impl ExportForm {
-    pub fn new(target: Target, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(target: Target, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let formats = Format::of(&target);
         let format = formats.first().copied().unwrap_or(Format::Quadrant);
         let mut field = |text: SharedString| {

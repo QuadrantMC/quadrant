@@ -14,6 +14,7 @@
 mod account;
 mod actions;
 mod camera;
+mod files;
 #[cfg(windows)]
 mod hit_test;
 #[cfg(feature = "launcher")]
@@ -81,6 +82,8 @@ enum Scene {
     Prefs,
     Themes,
     InstalledContent,
+    /// Files dropped on the window, what they are, and the export dialog.
+    Files,
     Account,
     /// The Instances page, with instances made for it.
     #[cfg(feature = "launcher")]
@@ -123,6 +126,7 @@ impl Scene {
         Scene::Prefs,
         Scene::Themes,
         Scene::InstalledContent,
+        Scene::Files,
         Scene::Account,
         #[cfg(feature = "launcher")]
         Scene::Instances,
@@ -155,6 +159,7 @@ impl Scene {
             Scene::Prefs => "prefs",
             Scene::Themes => "themes",
             Scene::InstalledContent => "installed-content",
+            Scene::Files => "files",
             Scene::Account => "account",
             #[cfg(feature = "launcher")]
             Scene::Instances => "instances",
@@ -214,6 +219,7 @@ impl Scene {
             Scene::Prefs => settings::prefs(stage, camera).await,
             Scene::Themes => settings::themes(stage, camera).await,
             Scene::InstalledContent => mods::installed_content(stage, camera).await,
+            Scene::Files => files::page(stage, camera).await,
             Scene::Account => account::page(stage, camera).await,
             #[cfg(feature = "launcher")]
             Scene::Instances => instances::page(stage, camera).await,

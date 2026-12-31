@@ -18,21 +18,34 @@ struct App {
     cx: VisualTestContext,
 }
 
-/// The mods of the modpack, and what CurseForge finds them by.
-const ON: (&str, u32) = ("export-on", 1_550_557_244);
-const OFF: (&str, u32) = ("export-off", 2_873_626_054);
-const MAP: (&str, u32) = ("export-map", 4_127_163_404);
-const MAP_SHA1: &str = "dbcf0b01af3407d9faf67facc57795958dc89bd6";
+/// A mod that CurseForge has and whose author bars other apps from it.
+struct Barred {
+    bytes: &'static str,
+    sha1: &'static str,
+    /// What CurseForge finds it by.
+    fingerprint: u32,
+}
 
-/// The sites' answers about the modpack: [`MAP`] is on CurseForge, whose author
-/// bars other apps from it, and nobody has the others.
-fn sites() -> Vec<httpmock::Mock<'static>> {
+const MAP: Barred = Barred {
+    bytes: "export-map",
+    sha1: "dbcf0b01af3407d9faf67facc57795958dc89bd6",
+    fingerprint: 4_127_163_404,
+};
+/// For the test in which the sites don't answer at first.
+const LATER: Barred = Barred {
+    bytes: "export-again",
+    sha1: "baecb6ee58302c8ca83d90563a5c2ffb5d032783",
+    fingerprint: 1_119_963_752,
+};
+
+/// The sites' answers about a modpack with `barred`. Nobody has its other mods.
+fn sites(barred: &Barred) -> Vec<httpmock::Mock<'static>> {
     use httpmock::Method::POST;
 
-    let project = 771_420_126;
-    let map = json!({"id": 1, "file": {
+    let project = barred.fingerprint;
+    let found = json!({"id": 1, "file": {
         "id": 20, "modId": project, "isAvailable": true, "fileName": "map.jar",
-        "hashes": [{"value": MAP_SHA1, "algo": 1}],
+        "hashes": [{"value": barred.sha1, "algo": 1}],
         "fileDate": "2026-01-01T00:00:00Z", "fileLength": 10, "downloadUrl": null
     }});
     let server = stand_in();
@@ -40,15 +53,15 @@ fn sites() -> Vec<httpmock::Mock<'static>> {
         server.mock(|when, then| {
             when.method(POST)
                 .path("/v2/version_files")
-                .body_includes(MAP_SHA1);
+                .body_includes(barred.sha1);
             then.status(200).json_body(json!({}));
         }),
         server.mock(|when, then| {
             when.method(POST)
                 .path("/v1/fingerprints/432")
-                .body_includes(MAP.1.to_string());
+                .body_includes(barred.fingerprint.to_string());
             then.status(200)
-                .json_body(json!({"data": {"exactMatches": [map]}}));
+                .json_body(json!({"data": {"exactMatches": [found]}}));
         }),
         server.mock(|when, then| {
             when.method(POST)
@@ -64,7 +77,7 @@ fn sites() -> Vec<httpmock::Mock<'static>> {
 
 impl App {
     /// The modpack "Alpha", with a mod that is off among its three.
-    fn new(cx: &mut TestAppContext) -> Self {
+    fn new(barred: &Barred, cx: &mut TestAppContext) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let (_, cx) = test_app::open_showing(&["launcher"], dir.path(), cx, |_, _| gpui::Empty);
         let mut app = Self { dir, cx };
@@ -76,15 +89,19 @@ impl App {
                 .await
         });
         let pack = app.dir.path().join("mc/modpacks/Alpha");
-        for (file, (bytes, _)) in [("on.jar", ON), ("off.jar.disabled", OFF), ("map.jar", MAP)] {
+        for (file, bytes) in [
+            ("on.jar", "export-on"),
+            ("off.jar.disabled", "export-off"),
+            ("map.jar", barred.bytes),
+        ] {
             std::fs::write(pack.join(file), bytes).unwrap();
         }
         app
     }
 
     /// The dialog over "Alpha".
-    fn open(cx: &mut TestAppContext) -> Self {
-        let mut app = Self::new(cx);
+    fn open(barred: &Barred, cx: &mut TestAppContext) -> Self {
+        let mut app = Self::new(barred, cx);
         app.ask(|cx| Target::of_modpack("Alpha", cx));
         app
     }
@@ -162,8 +179,8 @@ fn forget(sites: Vec<httpmock::Mock>) {
 
 #[gpui::test]
 fn what_is_off_or_barred_goes_in_when_asked(cx: &mut TestAppContext) {
-    let sites = sites();
-    let mut app = App::open(cx);
+    let sites = sites(&MAP);
+    let mut app = App::open(&MAP, cx);
     app.wait_shown("export-off");
     let index = "modrinth.index.json";
     assert_eq!(app.export(), [index, "overrides/mods/on.jar"]);
@@ -184,9 +201,9 @@ fn what_is_off_or_barred_goes_in_when_asked(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_site_that_does_not_answer_is_asked_again(cx: &mut TestAppContext) {
-    let mut app = App::open(cx);
+    let mut app = App::open(&LATER, cx);
     app.wait_shown("export-again");
-    let sites = sites();
+    let sites = sites(&LATER);
     app.click("export-again");
     app.wait_shown("export-blocked");
     assert!(!app.shows("export-again"));
@@ -195,14 +212,14 @@ fn a_site_that_does_not_answer_is_asked_again(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn quadrants_own_archive_leaves_out_what_is_off(cx: &mut TestAppContext) {
-    let mut app = App::open(cx);
+    let mut app = App::open(&MAP, cx);
     app.click("format-Quadrant");
     assert_eq!(app.export(), ["map.jar", "modConfigV2.json", "on.jar"]);
 }
 
 #[gpui::test]
 fn a_place_that_is_not_chosen_leaves_the_dialog(cx: &mut TestAppContext) {
-    let mut app = App::open(cx);
+    let mut app = App::open(&MAP, cx);
     app.click("format-Quadrant");
     app.click("confirm");
     app.cx.simulate_new_path_selection(|_| None);
@@ -211,7 +228,7 @@ fn a_place_that_is_not_chosen_leaves_the_dialog(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_dialog_cancels_the_export_that_runs(cx: &mut TestAppContext) {
-    let mut app = App::new(cx);
+    let mut app = App::new(&MAP, cx);
     let what = What::Whole {
         modpack: "Alpha".into(),
         with_off: false,
@@ -233,6 +250,36 @@ fn the_dialog_cancels_the_export_that_runs(cx: &mut TestAppContext) {
     assert!(!app.dir.path().join("out").exists());
 }
 
+/// The dialog in the smallest window, its form scrolled to the end.
+#[cfg(target_os = "linux")]
+#[test]
+fn everything_can_be_reached_in_the_smallest_window() {
+    let sites = sites(&MAP);
+    test_app::at_every_size(|locale, _| {
+        let mut cx = test_app::with_real_text();
+        let mut app = App::open(&MAP, &mut cx);
+        app.cx.simulate_resize(size(px(800.), px(500.)));
+        app.wait_shown("export-blocked");
+        let mut bounds = |part| {
+            test_app::at_rest(&mut app.cx);
+            app.cx.debug_bounds(part).expect(part)
+        };
+        let (form, confirm) = (bounds("export-form"), bounds("confirm"));
+        assert!(
+            form.bottom() <= confirm.top() && confirm.bottom() <= px(500.),
+            "{locale:?}: {confirm:?} under {form:?}"
+        );
+        for part in ["format-Modrinth", "format-Quadrant", "export-blocked"] {
+            let part = bounds(part);
+            assert!(
+                form.left() <= part.left() && part.right() <= form.right(),
+                "{locale:?}: {part:?} leaves {form:?}"
+            );
+        }
+    });
+    forget(sites);
+}
+
 #[cfg(feature = "launcher")]
 mod prism {
     use quadrant_core::{
@@ -246,7 +293,7 @@ mod prism {
     /// The dialog over an instance without a modpack that has a world, a mod
     /// and a screenshot.
     fn open_survival(cx: &mut TestAppContext) -> App {
-        let mut app = App::new(cx);
+        let mut app = App::new(&MAP, cx);
         let host = app.cx.update(|_, cx| Backend::global(cx).host());
         host.set_config_value("prismLauncher", false.into())
             .unwrap();
@@ -315,7 +362,7 @@ mod prism {
 
     #[gpui::test]
     fn an_instance_with_a_modpack_has_every_format(cx: &mut TestAppContext) {
-        let mut app = App::new(cx);
+        let mut app = App::new(&MAP, cx);
         let host = app.cx.update(|_, cx| Backend::global(cx).host());
         host.set_config_value("prismLauncher", false.into())
             .unwrap();
