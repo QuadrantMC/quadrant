@@ -108,6 +108,7 @@ async fn a_known_mod_is_listed_and_an_unknown_one_stays_on_this_computer() {
         found[0].already,
         Some(Already::OtherVersion("Sodium".to_string()))
     );
+    assert!(found[0].replaces());
     assert_eq!(
         (found[1].kind, found[1].known.is_some()),
         (FileKind::Mod, false)

@@ -167,7 +167,8 @@ impl QuadrantHost {
 
     /// Adds mods to `modpack`, and resource packs and shaders to the game at
     /// `content_location`, or else to those that play the modpack. See
-    /// [`local_files::add`].
+    /// [`local_files::add`]. While a game runs with the modpack, no file may take
+    /// the place of one it has open.
     pub async fn add_files(
         &self,
         files: Vec<FoundFile>,
@@ -175,6 +176,10 @@ impl QuadrantHost {
         content_location: Option<&str>,
     ) -> Result<Vec<AddedFile>> {
         let target = self.add_target(modpack, content_location)?;
+        #[cfg(feature = "launcher")]
+        if let Some(modpack) = modpack.filter(|_| files.iter().any(FoundFile::replaces)) {
+            self.launcher().require_stopped(modpack)?;
+        }
         let add = move || local_files::add(files, &target);
         let added = tokio::task::spawn_blocking(add).await?;
         let is_changed = added

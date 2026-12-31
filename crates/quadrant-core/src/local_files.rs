@@ -105,6 +105,12 @@ impl FoundFile {
             FileKind::Mod | FileKind::ResourcePack | FileKind::ShaderPack
         )
     }
+
+    /// Whether [`add`] takes a file of the modpack away for it.
+    pub fn replaces(&self) -> bool {
+        let is_there = matches!(self.already, Some(Already::Same | Already::OtherVersion(_)));
+        is_there && self.known.is_some()
+    }
 }
 
 impl FileKind {
