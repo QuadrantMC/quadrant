@@ -16,6 +16,7 @@ use super::{
     model::{Row, SectionFiles, SectionRef, Selection, Tab},
     op::{Op, RuleChange},
     places,
+    row::copy_button,
 };
 use crate::{
     app,
@@ -186,18 +187,13 @@ impl InstalledContentPage {
             }))
         });
         let copy = (self.listed().len() > 1).then(|| {
-            button(
-                "copy-chosen",
-                Tone::Control,
-                "packCopyTo",
-                MdIcon::ContentCopy,
-                cx,
-            )
-            .map(widgets::disabled_when(none))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                let files = chosen(this);
-                this.copy(files, window, cx);
-            }))
+            copy_button("copy-chosen".into(), Tone::Control, is_roomy, cx)
+                .debug_selector(|| "copy-chosen".into())
+                .map(widgets::disabled_when(none))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let files = chosen(this);
+                    this.copy(files, window, cx);
+                }))
         });
         let delete = button(
             "delete-chosen",

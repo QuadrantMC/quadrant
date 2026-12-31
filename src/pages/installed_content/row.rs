@@ -304,15 +304,7 @@ impl InstalledContentPage {
         }
         let is_running = runs(|op| matches!(op, Op::Copy(_)), cx);
         let files = SectionFiles::one(section, &file.file_name);
-        let (label, icon) = (t("packCopyTo"), MdIcon::ContentCopy);
-        let button = if is_roomy {
-            widgets::wide_button(id("copy"), Tone::Neutral, label, icon, cx)
-        } else {
-            widgets::round_button(id("copy"), Tone::Neutral, icon, Round::Toolbar, cx)
-                .tooltip(label.clone())
-                .accessibility_label(label)
-        };
-        let button = button
+        let button = copy_button(id("copy"), Tone::Neutral, is_roomy, cx)
             .debug_selector(|| format!("copy-{}", file.file_name))
             .loading(is_running)
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -542,4 +534,16 @@ fn facts(file: &ContentFile, known: Option<&LooseFile>) -> String {
     };
     let facts: Vec<_> = facts.into_iter().flatten().collect();
     facts.join(" · ")
+}
+
+/// What copies packs to other games, without its words where there is no room for
+/// them.
+pub(super) fn copy_button(id: ElementId, tone: Tone, is_roomy: bool, cx: &App) -> Button {
+    let (label, icon) = (t("packCopyTo"), MdIcon::ContentCopy);
+    if is_roomy {
+        return widgets::wide_button(id, tone, label, icon, cx);
+    }
+    widgets::round_button(id, tone, icon, Round::Toolbar, cx)
+        .tooltip(label.clone())
+        .accessibility_label(label)
 }

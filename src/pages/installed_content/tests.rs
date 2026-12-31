@@ -502,6 +502,10 @@ fn everything_fits() {
             "done",
         ];
         in_line(&mut test, &[&["chosen-count"], &buttons[..]].concat());
+        let count = test.cx.debug_bounds("chosen-count").unwrap().right();
+        let room = test.cx.debug_bounds("update-chosen").unwrap().left() - count;
+        // For two more digits.
+        assert!(room > px(24.), "{room} at {width} in {locale:?}");
         test.cx.quit();
     });
 }
