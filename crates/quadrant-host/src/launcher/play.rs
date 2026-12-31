@@ -31,7 +31,7 @@ use quadrant_core::{
 use tokio::process::{Child, Command};
 
 use super::{
-    InstanceInfo, InstanceState, Launcher,
+    InstanceInfo, InstanceState, Launcher, gate,
     hooks::Hooks,
     lock,
     output::{Lines, Output},
@@ -118,7 +118,7 @@ impl Launcher {
     /// for somebody who can't play.
     pub async fn play(&self, id: &str, options: PlayOptions) -> Result<RunningGame> {
         let mut slot = self.claim(id).await?;
-        self.now_installing(&mut slot, None);
+        self.now_installing(&mut slot)?;
         let job = slot.job.clone();
         let running = tokio::select! {
             biased;
@@ -129,6 +129,7 @@ impl Launcher {
         let game = running.record.game.clone();
         slot.farewell = None;
         *lock(&slot.job.state) = InstanceState::Running { game: game.clone() };
+        slot.end_install();
         self.tell(id, InstanceChange::Started(game.clone()));
         tokio::spawn(self.clone().follow(slot, running));
         Ok(game)
@@ -138,7 +139,7 @@ impl Launcher {
     /// also replaces files that something has changed.
     pub async fn install(&self, id: &str, check: Check) -> Result<()> {
         let mut slot = self.claim(id).await?;
-        self.now_installing(&mut slot, None);
+        self.now_installing(&mut slot)?;
         let job = slot.job.clone();
         let install = async {
             let instance = self.inner.instances.get(id)?;
@@ -152,11 +153,13 @@ impl Launcher {
         }
     }
 
-    fn now_installing(&self, slot: &mut Slot, progress: Option<InstallProgress>) {
-        *lock(&slot.job.state) = InstanceState::Installing { progress };
+    fn now_installing(&self, slot: &mut Slot) -> quadrant_core::Result<()> {
+        slot.begin_install()?;
+        *lock(&slot.job.state) = InstanceState::Installing { progress: None };
         slot.farewell = Some(InstanceChange::NotInstalling);
         // It may have been hidden since the button was pressed.
         self.decide();
+        Ok(())
     }
 
     async fn start(&self, slot: &Slot, options: &PlayOptions) -> Result<Running> {
@@ -346,7 +349,8 @@ impl Launcher {
         }
         let list = self.inner.instances.list()?;
         // What an unreadable instance wants isn't known.
-        if !list.unreadable.is_empty() || self.has_a_game(&list)? {
+        if !list.unreadable.is_empty() || gate::any(&self.inner.instances, &list, gate::has_a_game)?
+        {
             return Ok(());
         }
         let instances = list.instances.iter();

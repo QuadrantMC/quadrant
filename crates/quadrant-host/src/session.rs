@@ -110,7 +110,10 @@ impl Session {
     /// Asks the server for the account, and keeps which features it has.
     pub(crate) async fn account_info(&self) -> Result<AccountInfo> {
         #[cfg(feature = "launcher")]
-        let login = self.config.get(&LAST_LOGIN);
+        let (login, asked) = (
+            self.config.get(&LAST_LOGIN),
+            chrono::Utc::now().timestamp_millis(),
+        );
         let answer = self.account.get_account_info().await;
         #[cfg(feature = "launcher")]
         {
@@ -118,7 +121,7 @@ impl Session {
             let kept = match &answer {
                 Ok(info) => login.and_then(|login| {
                     self.launcher
-                        .keep_answer(login, &info.features, is_signed_in)
+                        .keep_answer(login, asked, &info.features, is_signed_in)
                 }),
                 Err(error) => {
                     if is_signed_out(error) {

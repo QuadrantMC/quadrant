@@ -574,6 +574,27 @@ pub mod tests {
         assert_eq!(picked.as_deref(), Some("1.20.1"));
     }
 
+    #[cfg(feature = "launcher")]
+    #[gpui::test]
+    fn the_instances_to_install_to_come_and_go_with_the_launcher(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (panel, mut cx) = test_app::open(dir.path(), cx, FiltersPanel::new);
+        test_app::make_survival(&mut cx);
+        wait_until_booted(&panel, &mut cx);
+        panel.update_in(&mut cx, |panel, window, cx| {
+            panel.select_content(ContentType::ResourcePacks, window, cx)
+        });
+        let offered = |cx: &mut gpui::VisualTestContext| {
+            panel.read_with(cx, |panel, cx| panel.install_to.read(cx).select().is_some())
+        };
+        let mut account = test_app::sign_in("search-locations", &["launcher"], &mut cx);
+        test_app::wait_for(&mut cx, "the instance", offered);
+
+        account.delete();
+        test_app::sign_in("search-locations", &[], &mut cx);
+        test_app::wait_for(&mut cx, "the instance to go", |cx| !offered(cx));
+    }
+
     pub fn wait_until_booted(panel: &Entity<FiltersPanel>, cx: &mut gpui::VisualTestContext) {
         test_app::wait_for(cx, "the filters", |cx| {
             panel.read_with(cx, |panel, _| panel.booted())

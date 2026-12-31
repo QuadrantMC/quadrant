@@ -168,9 +168,7 @@ impl Launcher {
                 watched: Mutex::default(),
                 copies: Mutex::default(),
                 cleaned: Once::new(),
-                always_shown: development_features
-                    .iter()
-                    .any(|name| name == gate::FEATURE),
+                always_shown: gate::names_it(development_features),
                 shown: Mutex::default(),
             }),
         };

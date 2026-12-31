@@ -3,7 +3,7 @@
 use httpmock::Mock;
 
 use super::*;
-use crate::session::Session;
+use crate::dialog::{Ask, text};
 
 /// A release's window that was last on the instances, with a modpack and an
 /// instance from when the launcher was shown.
@@ -12,28 +12,13 @@ fn release(cx: &mut TestAppContext) -> App<QuadrantApp> {
         QuadrantApp::new(Route::Instances, window, cx)
     });
     app.has_pack("Pack");
-    let instance = NewInstance {
-        name: "Survival".into(),
-        minecraft_version: "1.21.1".into(),
-        loader: None,
-        options: InstanceOptions::default(),
-    };
-    app.host().launcher().create(instance).unwrap();
+    test_app::make_survival(&mut app.cx);
     app
 }
 
 /// Signs in to an account with these features. The token is the test's own.
 fn sign_in(app: &mut App<QuadrantApp>, token: &str, features: &[&str]) -> Mock<'static> {
-    let account = json!({
-        "id": "1", "name": "Alex", "email": "", "login": "alex",
-        "quadrant_sync_limit": 1, "quadrant_share_limit": 1, "features": features,
-    });
-    let mock = serve(token, GET, "/account/info/get", 200, account);
-    test_support::sign_in(&app.host(), token).unwrap();
-    app.cx.update(|_, cx| {
-        Session::global(cx).update(cx, |session, cx| session.refresh(cx));
-    });
-    mock
+    test_app::sign_in(token, features, &mut app.cx)
 }
 
 fn go(app: &mut App<QuadrantApp>, route: Route) {
@@ -75,7 +60,6 @@ fn a_release_shows_nothing_of_the_launcher(cx: &mut TestAppContext) {
 fn the_launcher_comes_and_goes_as_the_server_says(cx: &mut TestAppContext) {
     let token = "rollout";
     let mut app = release(cx);
-    let host = app.host();
     serve(token, GET, "/account/minecraft", 200, on(json!(null)));
     go(&mut app, Route::Account);
 
@@ -110,9 +94,7 @@ fn the_launcher_comes_and_goes_as_the_server_says(cx: &mut TestAppContext) {
     go(&mut app, Route::Instances);
     app.wait_shown("play-Survival");
 
-    // Its folder goes from an open page too. This computer may have Prism's.
-    host.set_config_value("prismLauncher", false.into())
-        .unwrap();
+    // Its folder goes from an open page too.
     go(&mut app, Route::InstalledContent);
     app.wait_shown("location-1");
     account.delete();
@@ -120,4 +102,28 @@ fn the_launcher_comes_and_goes_as_the_server_says(cx: &mut TestAppContext) {
     app.wait("its folder to go", |app| !app.shows("location-1"));
     assert!(app.shows("fold-minecraft-ResourcePack"));
     assert_eq!(route(&app), Route::InstalledContent);
+}
+
+#[gpui::test]
+fn a_question_that_is_not_the_launchers_stays_open(cx: &mut TestAppContext) {
+    let token = "rollout-question";
+    let mut app = release(cx);
+    let mut account = sign_in(&mut app, token, &["launcher"]);
+    app.wait_shown("rail-instances");
+    go(&mut app, Route::Settings);
+    let answers = std::rc::Rc::<std::cell::RefCell<Vec<&str>>>::default();
+    app.cx.update(|window, cx| {
+        let cancelled = answers.clone();
+        Ask::new("Invite", "Invite")
+            .on_cancel(move |_, _| cancelled.borrow_mut().push("cancelled"))
+            .open(text("Whom?"), |_, _| {}, window, cx);
+    });
+
+    account.delete();
+    sign_in(&mut app, token, &[]);
+    app.wait("the end of it", |app| !app.shows("rail-instances"));
+    assert!(app.dialog_open() && answers.borrow().is_empty());
+    app.click("cancel");
+    assert!(!app.dialog_open());
+    assert_eq!(*answers.borrow(), ["cancelled"]);
 }

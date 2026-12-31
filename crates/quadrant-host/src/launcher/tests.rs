@@ -670,24 +670,26 @@ async fn an_instance_tells_when_its_modpack_moved_on_or_is_gone() {
     assert_eq!(get().stray_mods, None);
 }
 
+/// Another process on the same folders, as a release starts it.
+fn release(games: &Games) -> Launcher {
+    Launcher::new(
+        games.launcher.inner.instances.clone(),
+        games.launcher.shared().clone(),
+        games.folders.config.clone(),
+        games.launcher.inner.events.clone(),
+        games.minecraft.clone(),
+        &[],
+    )
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_rollback_waits_for_the_game_that_runs() {
     let mut games = Games::new();
     games.does("wait");
-    let release = |games: &Games| {
-        Launcher::new(
-            games.launcher.inner.instances.clone(),
-            games.launcher.shared().clone(),
-            games.folders.config.clone(),
-            games.launcher.inner.events.clone(),
-            games.minecraft.clone(),
-            &[],
-        )
-    };
     let hidden = release(&games);
     assert!(!hidden.is_shown());
     let granted = ["launcher".to_string()];
-    hidden.keep_answer(None, &granted, || true).unwrap();
+    hidden.keep_answer(None, 0, &granted, || true).unwrap();
     games.launcher = release(&games);
     assert!(games.launcher.is_shown());
     games.demo().await.unwrap();
@@ -714,4 +716,46 @@ async fn a_rollback_waits_for_the_game_that_runs() {
     games.launcher.stop("a", Stop::ByForce).await.unwrap();
     next_event(&mut games.events, hidden).await;
     assert!(!games.launcher.is_shown());
+}
+
+/// From the button on, before there is a game or a download to see.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rollback_waits_for_what_another_process_installs() {
+    let mut games = Games::new();
+    games.does("wait");
+    let prepares = "sh -c 'until [ -e go ]; do sleep 0.05; done'";
+    games
+        .launcher
+        .edit("a", |instance| {
+            instance.options.pre_launch = Some(prepares.to_string());
+        })
+        .unwrap();
+    let other = release(&games);
+    assert!(!other.is_shown());
+    let starts = tokio::spawn({
+        let launcher = games.launcher.clone();
+        async move { launcher.play("a", PlayOptions { demo: true }).await }
+    });
+    let installing = |event: &HostEvent| matches!(event, HostEvent::Instance(event) if matches!(event.change, InstanceChange::Installing(_)));
+    next_event(&mut games.events, installing).await;
+    let is_shown = || {
+        other.decide();
+        other.is_shown()
+    };
+    assert!(is_shown());
+    let go = games.launcher.game_folder("a").unwrap().join("go");
+    fs::write(go, "").unwrap();
+    // Not for a moment between the install and its game.
+    while !starts.is_finished() {
+        assert!(is_shown());
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    starts.await.unwrap().unwrap();
+    assert!(is_shown());
+    games.launcher.stop("a", Stop::ByForce).await.unwrap();
+    assert!(!is_shown());
+
+    // Changing an instance is neither.
+    let _changes = games.launcher.claim("a").await.unwrap();
+    assert!(!is_shown());
 }

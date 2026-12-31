@@ -1,26 +1,28 @@
 //! Whether the launcher is shown. The app, the command line and the host all
 //! ask here.
 
+use std::path::Path;
+
 use chrono::Utc;
 use quadrant_core::{
     Result,
     events::HostEvent,
     launcher::instance::{Instance, InstanceList, Instances},
     ports::{EventSink as _, SettingsStore as _},
-    settings::Setting,
+    settings::{Setting, Values},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{InstanceState, Launcher, lock, record::Record};
-use crate::keyring::LAST_LOGIN;
+use super::{InstanceState, Launcher, lock, record::Record, slot::is_installing};
+use crate::{QuadrantHostOptions, config_store::ConfigStore, keyring::LAST_LOGIN};
 
 /// The feature's name, as the server and `QUADRANT_FEATURES` say it.
-pub(super) const FEATURE: &str = "launcher";
+const FEATURE: &str = "launcher";
 
-/// After this many seconds the server is asked again, the next time that it is
+/// After this many milliseconds the server is asked again, the next time that it is
 /// looked at. While Quadrant runs, that is soon enough for once an hour.
-const FRESH: i64 = 55 * 60;
+const FRESH: i64 = 55 * 60 * 1000;
 
 /// What the server last said the account has, so that a start begins with it.
 /// Another sign-in than `login` can be another account's.
@@ -28,7 +30,7 @@ const FRESH: i64 = 55 * 60;
 struct Answer {
     login: Option<String>,
     features: Vec<String>,
-    /// In unix seconds.
+    /// When it was asked, in unix milliseconds.
     at: i64,
 }
 
@@ -39,6 +41,68 @@ impl From<Answer> for Value {
 }
 
 const ANSWER: Setting<Option<Answer>> = Setting::new("accountFeatures", || None);
+
+/// The last answer, unless it was to another sign-in.
+fn kept(values: &Values) -> Option<Answer> {
+    let answer = ANSWER.read(values);
+    answer.filter(|answer| answer.login == LAST_LOGIN.read(values))
+}
+
+/// Whether the launcher is shown, as far as the data folder says.
+fn is_due(always_shown: bool, values: &Values, instances: &Instances) -> bool {
+    let is_granted = || kept(values).is_some_and(|answer| names_it(&answer.features));
+    always_shown || is_granted() || is_busy(instances)
+}
+
+pub(super) fn names_it(features: &[String]) -> bool {
+    features.iter().any(|name| name == FEATURE)
+}
+
+impl QuadrantHostOptions {
+    /// Whether [`Launcher::is_shown`] begins with yes on a host with these.
+    /// Makes none, asks nobody and changes nothing. What can't be read counts
+    /// as a no.
+    pub fn shows_launcher(&self) -> bool {
+        let config = self.data_dir.join(&self.config_store_name);
+        let values = ConfigStore::read_values_from_disk(&config).unwrap_or_default();
+        let instances = Instances::new(&self.data_dir);
+        is_due(names_it(&self.features), &values, &instances)
+    }
+}
+
+/// Whether a game or an install of an instance is under way in any process.
+fn is_busy(instances: &Instances) -> bool {
+    // An install ends once its game's record is there, so that comes second.
+    let is_busy = |folder: &Path| is_installing(folder) || has_a_game(folder);
+    let found = instances
+        .list()
+        .and_then(|list| any(instances, &list, is_busy));
+    found.unwrap_or_else(|error| {
+        log::warn!("Couldn't look for games that run: {error:#}");
+        false
+    })
+}
+
+/// Whether `is` holds for the run folder of one of `list`.
+pub(super) fn any(
+    instances: &Instances,
+    list: &InstanceList,
+    is: impl Fn(&Path) -> bool,
+) -> Result<bool> {
+    let ids = list.instances.iter().map(Instance::id);
+    for id in ids.chain(list.unreadable.iter().map(String::as_str)) {
+        if is(&instances.run_folder(id)?) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether the game of this run folder runs, which another process may have
+/// started.
+pub(super) fn has_a_game(folder: &Path) -> bool {
+    Record::read(folder).is_some_and(|record| record.is_running())
+}
 
 impl Launcher {
     /// Whether the account has the launcher, or something of it is under way:
@@ -55,77 +119,56 @@ impl Launcher {
     /// Finds out whether it is shown now, and tells if that changed.
     pub(crate) fn decide(&self) {
         let mut shown = lock(&self.inner.shown);
-        let now = self.inner.always_shown || self.is_granted() || self.is_busy();
+        let values = self.inner.config.entries().unwrap_or_default();
+        let now =
+            is_due(self.inner.always_shown, &values, &self.inner.instances) || self.has_a_job();
         if std::mem::replace(&mut *shown, now) != now {
             self.inner.events.publish(HostEvent::LauncherShown(now));
         }
     }
 
-    fn is_granted(&self) -> bool {
-        let answer = self.answer();
-        answer.is_some_and(|answer| answer.features.iter().any(|name| name == FEATURE))
-    }
-
-    fn is_busy(&self) -> bool {
+    /// Whether this process has a game or an install, also one that its files
+    /// couldn't tell of.
+    fn has_a_job(&self) -> bool {
         let jobs: Vec<_> = lock(&self.inner.jobs).values().cloned().collect();
-        let has_a_game = || {
-            let list = self.inner.instances.list()?;
-            self.has_a_game(&list)
-        };
         self.is_copying()
             || jobs
                 .iter()
                 .any(|job| *lock(&job.state) != InstanceState::Idle)
-            || has_a_game().unwrap_or_else(|error| {
-                log::warn!("Couldn't look for games that run: {error:#}");
-                false
-            })
     }
 
-    /// Whether the game of one of `list` runs, which another process may have
-    /// started.
-    pub(super) fn has_a_game(&self, list: &InstanceList) -> Result<bool> {
-        let ids = list.instances.iter().map(Instance::id);
-        for id in ids.chain(list.unreadable.iter().map(String::as_str)) {
-            let record = Record::read(&self.inner.instances.run_folder(id)?);
-            if record.is_some_and(|record| record.is_running()) {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
-    /// The last one, unless it was to another sign-in.
     fn answer(&self) -> Option<Answer> {
-        let values = self.inner.config.entries().ok()?;
-        ANSWER
-            .read(&values)
-            .filter(|answer| answer.login == LAST_LOGIN.read(&values))
+        kept(&self.inner.config.entries().ok()?)
     }
 
     /// Whether the server said it lately.
     pub(crate) fn answer_is_fresh(&self) -> bool {
         let age = self
             .answer()
-            .map(|answer| Utc::now().timestamp() - answer.at);
+            .map(|answer| Utc::now().timestamp_millis() - answer.at);
         age.is_some_and(|age| (0..FRESH).contains(&age))
     }
 
-    /// Keeps `features` as the server's answer to the sign-in `login`, unless
-    /// that has ended meanwhile.
+    /// Keeps `features` as the server's answer to the sign-in `login`, which was
+    /// `asked` for at that time, unless the sign-in has ended meanwhile or a
+    /// later request was answered first.
     pub(crate) fn keep_answer(
         &self,
         login: Option<String>,
+        asked: i64,
         features: &[String],
         is_signed_in: impl FnOnce() -> bool,
     ) -> Result<()> {
         self.inner.config.edit(|values| {
+            // One from the future is from before the clock was set back.
+            let later = asked + 1..=Utc::now().timestamp_millis();
+            let is_overtaken = kept(values).is_some_and(|last| later.contains(&last.at));
             // Signing out deletes the tokens before it forgets the answer.
-            if LAST_LOGIN.read(values) == login && is_signed_in() {
+            if LAST_LOGIN.read(values) == login && !is_overtaken && is_signed_in() {
                 let answer = Answer {
                     login,
                     features: features.to_vec(),
-                    at: Utc::now().timestamp(),
+                    at: asked,
                 };
                 ANSWER.write(values, Some(answer));
             }
@@ -141,7 +184,7 @@ impl Launcher {
 mod tests {
     use std::time::Duration;
 
-    use httpmock::Method::POST;
+    use httpmock::Method::{GET, POST};
     use quadrant_core::models::ModType;
     use tokio::sync::broadcast;
 
@@ -193,6 +236,7 @@ mod tests {
             host.get_account_info().await.unwrap();
             assert_eq!(is_shown(&host), shows, "{features:?}");
             assert_eq!(is_shown(&start(&fixture)), shows, "{features:?}");
+            assert_eq!(host.options().shows_launcher(), shows, "{features:?}");
             account.delete();
         }
         assert_eq!(told(&mut events), [true, false, true]);
@@ -263,7 +307,7 @@ mod tests {
         let keep = |login: Option<&str>, is_signed_in| {
             let features = ["launcher".to_string()];
             launcher
-                .keep_answer(login.map(str::to_string), &features, || is_signed_in)
+                .keep_answer(login.map(str::to_string), 0, &features, || is_signed_in)
                 .unwrap();
             launcher.answer().is_some()
         };
@@ -271,6 +315,36 @@ mod tests {
         folders.set(&LAST_LOGIN, Some("now".to_string()));
         assert!(!keep(None, true));
         assert!(keep(Some("now"), true));
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_was_overtaken_changes_nothing() {
+        let fixture = Fixture::new();
+        for (slow, quick) in [(["launcher"], ["another"]), (["another"], ["launcher"])] {
+            let host = start(&fixture);
+            let account = fixture.server.mock(|when, then| {
+                when.method(GET).path("/account/info/get");
+                then.status(200)
+                    .delay(Duration::from_millis(600))
+                    .json_body(Fixture::account_info("access", &slow));
+            });
+            let asks = tokio::spawn({
+                let host = host.clone();
+                async move { host.get_account_info().await }
+            });
+            while account.calls_async().await == 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            account.delete_async().await;
+            let mut account = fixture.serve_account("access", &quick);
+            host.get_account_info().await.unwrap();
+            assert_eq!(is_shown(&host), quick == ["launcher"]);
+
+            assert_eq!(asks.await.unwrap().unwrap().features, slow);
+            assert_eq!(is_shown(&host), quick == ["launcher"]);
+            assert_eq!(is_shown(&start(&fixture)), quick == ["launcher"]);
+            account.delete();
+        }
     }
 
     #[tokio::test]

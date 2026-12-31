@@ -163,6 +163,14 @@ impl LocationPicker {
         self.select.read(cx).selected_value().cloned().flatten()
     }
 
+    /// Picks as the user does.
+    #[cfg(test)]
+    pub fn pick(&self, id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        self.select.update(cx, |select, cx| {
+            select.set_selected_value(&id, window, cx);
+        });
+    }
+
     /// The select, while there is more than one location to choose from.
     pub fn select(&self) -> Option<Select<SearchableVec<Choice<Option<String>>>>> {
         (self.locations.len() > 1).then(|| Select::new(&self.select))

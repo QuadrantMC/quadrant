@@ -6,12 +6,12 @@ use std::ffi::OsString;
 
 use anyhow::{Result, bail};
 use clap::{
-    CommandFactory as _, FromArgMatches as _,
-    error::{ContextKind, ContextValue},
+    Arg, ArgAction, CommandFactory as _, FromArgMatches as _,
+    error::{ContextKind, ContextValue, ErrorKind},
 };
 use quadrant_host::QuadrantHost;
 
-use crate::{Cli, GlobalArgs, build_host, data_folder};
+use crate::{Cli, GlobalArgs, host_options};
 
 const COMMANDS: [&str; 2] = ["minecraft", "instance"];
 
@@ -29,18 +29,18 @@ pub async fn require(host: &QuadrantHost) -> Result<()> {
 /// What to print for `words` that clap couldn't make a command of, most often
 /// because they ask for help.
 pub fn explain(mut error: clap::Error, words: &[OsString]) -> Result<clap::Error> {
+    if error.kind() == ErrorKind::DisplayVersion {
+        return Ok(error);
+    }
     let (command, global) = understood(words)?;
-    let is_ours = command.is_some_and(|name| COMMANDS.contains(&name.as_str()));
-    let is_there = data_folder(global.data_dir.clone()).is_ok_and(|dir| dir.is_dir());
-    // Help for the rest asks nobody, and makes no data folder.
-    let is_shown = if is_ours || is_there {
-        let host = build_host(global.data_dir, global.api_url, global.keyring_service)?;
-        if is_ours {
-            tokio::runtime::Runtime::new()?.block_on(require(&host))?;
-        }
-        host.launcher().is_shown()
+    let options = host_options(global.data_dir, global.api_url, global.keyring_service);
+    let is_shown = if command.is_some_and(|name| COMMANDS.contains(&name.as_str())) {
+        let host = QuadrantHost::new(options?)?;
+        tokio::runtime::Runtime::new()?.block_on(require(&host))?;
+        true
     } else {
-        false
+        // Help for the rest needs nothing and nobody.
+        options.is_ok_and(|options| options.shows_launcher())
     };
     if is_shown {
         let again = with_the_commands().try_get_matches_from(words);
@@ -62,10 +62,16 @@ pub fn explain(mut error: clap::Error, words: &[OsString]) -> Result<clap::Error
 
 /// The command and the options that `words` name, as far as they make sense.
 fn understood(words: &[OsString]) -> Result<(Option<String>, GlobalArgs)> {
-    let is_help = |word: &OsString| ["help", "--help", "-h"].iter().any(|help| word == help);
+    // clap's own flags would end this with the help or the version, wherever
+    // they are, as in `-vh`.
+    let help = Arg::new("help").short('h').long("help").global(true);
     let matches = Cli::command()
+        .disable_help_flag(true)
+        .disable_help_subcommand(true)
+        .disable_version_flag(true)
+        .arg(help.action(ArgAction::Count))
         .ignore_errors(true)
-        .try_get_matches_from(words.iter().filter(|word| !is_help(word)))?;
+        .try_get_matches_from(words.iter().filter(|word| *word != "help"))?;
     let command = matches.subcommand_name().map(str::to_string);
     Ok((command, GlobalArgs::from_arg_matches(&matches)?))
 }
@@ -88,7 +94,9 @@ mod tests {
     fn answer(data: &Path, words: &str) -> Result<String> {
         quadrant_host::test_support::use_memory_keyring();
         let mut all = vec!["quadrantmc".into(), "--data-dir".into(), data.into()];
-        all.extend(["--api-url", NO_API].map(OsString::from));
+        if !words.contains("--api-url") {
+            all.extend(["--api-url", NO_API].map(OsString::from));
+        }
         all.extend(words.split_whitespace().map(OsString::from));
         let error = Cli::command().try_get_matches_from(&all).unwrap_err();
         explain(error, &all).map(|error| error.to_string())
@@ -96,7 +104,7 @@ mod tests {
 
     /// A data folder in which the server just said that the account has these.
     fn told(dir: &Path, features: &[&str]) {
-        let now = chrono::Utc::now().timestamp();
+        let now = chrono::Utc::now().timestamp_millis();
         let answer = serde_json::json!({ "login": null, "features": features, "at": now });
         let config = serde_json::json!({ "accountFeatures": answer }).to_string();
         std::fs::create_dir_all(dir).unwrap();
@@ -151,6 +159,72 @@ mod tests {
                 .unwrap()
                 .contains("'instance'")
         );
+    }
+
+    /// Packaging checks an installed `quadrantmc` with it.
+    #[test]
+    fn the_version_is_an_answer_and_no_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        for words in ["--version", "-V", "-qV"] {
+            let words = ["quadrantmc", words].map(OsString::from);
+            let error = Cli::command().try_get_matches_from(&words).unwrap_err();
+            let answer = explain(error, &words).unwrap();
+            assert_eq!(answer.exit_code(), 0);
+            assert!(answer.to_string().contains(env!("CARGO_PKG_VERSION")));
+        }
+        assert!(answer(dir.path(), "--version").is_ok());
+    }
+
+    #[test]
+    fn help_beside_other_flags_is_still_help() {
+        let dir = tempfile::tempdir().unwrap();
+        told(dir.path(), &["another"]);
+        for words in ["-qh", "-hq", "-vvh", "-hV", "modpack -qh", "-q modpack -h"] {
+            let text = answer(dir.path(), words).unwrap();
+            assert!(text.contains("Usage: quadrantmc"), "{words}: {text}");
+            assert!(!names_them(&text), "{words}: {text}");
+        }
+        for words in [
+            "instance -vh",
+            "instance list -vh",
+            "minecraft -hq",
+            "instance -hh",
+        ] {
+            let refusal = answer(dir.path(), words).unwrap_err().to_string();
+            assert!(refusal.contains("isn't available to you yet"), "{words}");
+        }
+    }
+
+    #[test]
+    fn help_needs_and_changes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config.json");
+        let names = || {
+            let entries = std::fs::read_dir(dir.path()).unwrap();
+            let names = entries.map(|entry| entry.unwrap().file_name());
+            names.collect::<Vec<_>>()
+        };
+        let helps = || {
+            for words in [
+                "--help",
+                "modpack --help",
+                "--api-url nonsense --help",
+                "modpac",
+            ] {
+                let text = answer(dir.path(), words).unwrap();
+                assert!(!names_them(&text), "{words}: {text}");
+            }
+        };
+        helps();
+        assert!(names().is_empty());
+        std::fs::write(&config, "{").unwrap();
+        helps();
+        assert_eq!(names(), ["config.json"]);
+        std::fs::remove_file(&config).unwrap();
+        // Can't be read at all.
+        std::fs::create_dir(&config).unwrap();
+        helps();
+        assert_eq!(names(), ["config.json"]);
     }
 
     #[tokio::test]

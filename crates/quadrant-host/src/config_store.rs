@@ -113,7 +113,7 @@ impl ConfigStore {
         Ok(Values::new())
     }
 
-    fn read_values_from_disk(path: &Path) -> Result<Values> {
+    pub(crate) fn read_values_from_disk(path: &Path) -> Result<Values> {
         let raw = match fs::read_to_string(path) {
             Ok(raw) => raw,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
