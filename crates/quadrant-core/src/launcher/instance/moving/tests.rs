@@ -102,6 +102,16 @@ fn the_instances_go_where_they_are_wanted_and_back() {
 }
 
 #[test]
+fn what_was_deleted_comes_along_and_can_still_be_put_back() {
+    let fixture = fixture();
+    let deleted = fixture.instances.delete("b").unwrap();
+    fixture.move_to(&fixture.path("games")).unwrap().unwrap();
+    assert_eq!(fixture.worlds(), WORLDS[..1]);
+    assert_eq!(fixture.instances.restore(&deleted.id).unwrap(), "b");
+    assert_eq!(fixture.worlds(), WORLDS);
+}
+
+#[test]
 fn a_folder_that_can_not_have_them_is_refused() {
     let fixture = fixture();
     let default = fixture.instances.default_place().to_path_buf();
