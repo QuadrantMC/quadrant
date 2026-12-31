@@ -26,7 +26,7 @@ use crate::{
 enum Worlds {
     /// Only for this modpack: those it has, or new ones if it shared them.
     Own,
-    /// New ones in place of its own.
+    /// New ones, in place of its own or although some can't be read.
     New,
     /// Those of the instance with this id.
     Of(String),
@@ -55,7 +55,9 @@ impl Chooser {
         let instances = Instances::global(cx);
         let instances = instances.read(cx);
         let has_own = entry.plays.is_some() && entry.shared_with.is_empty();
-        let new = has_own.then(|| Choice::translated("newWorlds", Worlds::New));
+        // Until it is known that it has none, Play makes none.
+        let may_have = entry.plays.is_none() && instances.doubt().is_some();
+        let new = (has_own || may_have).then(|| Choice::translated("newWorlds", Worlds::New));
         let others = instances.all().iter().map(|info| info.instance.clone());
         let others = others.filter(|instance| entry.plays.as_deref() != Some(instance.id()));
         let others = others.map(|instance| {
@@ -100,7 +102,10 @@ impl Chooser {
         match &self.chosen {
             Worlds::Own => match shared {
                 Some(names) => t_with("ownWorldsSharedHint", &[("name", pack), ("names", &names)]),
-                None => t("ownWorldsHint"),
+                None => {
+                    let doubt = self.entry.plays.is_none().then(|| instances.doubt());
+                    doubt.flatten().unwrap_or_else(|| t("ownWorldsHint"))
+                }
             },
             Worlds::New => with_old(t("newWorldsHint")),
             Worlds::Of(id) => {

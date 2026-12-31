@@ -418,6 +418,27 @@ fn no_second_worlds_are_made_for_what_cant_be_read(cx: &mut TestAppContext) {
     app.try_playing("play-pack-0");
 }
 
+/// They can be of anything, for as long as the folder is there.
+#[gpui::test]
+fn worlds_are_made_on_purpose_while_others_cant_be_read(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.has_pack("Pack");
+    app.make("Broken", InstanceOptions::default());
+    let file = app.dir.path().join("data/instances/Broken/instance.json");
+    std::fs::write(&file, "{").unwrap();
+    app.cx.update(|_, cx| Instances::changed(cx));
+    app.wait_shown("instances-unreadable");
+    app.click("play-pack-0");
+    app.wait_idle();
+    assert_eq!(folders(&app), ["Broken"]);
+
+    app.change_worlds("more-0", 1);
+    app.wait("new worlds", |app| app.bound("Pack") == ["Pack"]);
+    app.wait_idle();
+    app.try_playing("play-pack-0");
+    assert_eq!(folders(&app), ["Broken", "Pack"]);
+}
+
 /// What was under the pointer can have gone elsewhere since.
 #[gpui::test]
 fn the_second_press_of_a_double_click_starts_nothing(cx: &mut TestAppContext) {
