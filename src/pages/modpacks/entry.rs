@@ -8,7 +8,7 @@ use std::sync::Arc;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _,
     IntoElement, ParentElement as _, Rems, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, prelude::FluentBuilder as _, rems,
+    Styled as _, Window, accesskit::Role, div, prelude::FluentBuilder as _, rems,
 };
 use gpui_component::{h_flex, v_flex};
 use quadrant_core::models::LocalModpack;
@@ -32,7 +32,7 @@ use crate::{
         instances::{GamePage, LogView, Worlds},
         modpack_view::{self, ModpackView},
         pack_ui::{Back, back_button, header_bar, unreadable_notice},
-        search::controls::option_chip,
+        search::controls::option_tab,
     },
     theme::Tone,
     widgets,
@@ -397,11 +397,18 @@ impl EntryPage {
     fn render_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let tabs = self.tabs().iter().map(|&tab| {
             let (name, label) = tab.names();
-            option_chip(name, t(label), None, tab == self.tab, false)
+            option_tab(name, t(label), tab == self.tab, cx)
                 .debug_selector(move || name.into())
                 .on_click(cx.listener(move |this, _, window, cx| this.show_tab(tab, window, cx)))
         });
-        h_flex().ml_2().mr_4().flex_wrap().gap_2().children(tabs)
+        h_flex()
+            .id("tabs")
+            .role(Role::TabList)
+            .ml_2()
+            .mr_4()
+            .flex_wrap()
+            .gap_2()
+            .children(tabs)
     }
 
     /// What is on `tab`.

@@ -24,6 +24,9 @@ use gpui_component::{
     menu::DropdownMenu,
 };
 
+#[cfg(feature = "launcher")]
+use gpui::accesskit::Role;
+
 use crate::{
     assets::MdIcon,
     motion::{Heat, lively_while, lowered},
@@ -58,6 +61,14 @@ impl Button {
 
     pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
         self.base = self.base.accessibility_label(label);
+        self
+    }
+
+    /// One of several tabs for a screen reader, which is told whether it is the
+    /// `picked` one.
+    #[cfg(feature = "launcher")]
+    pub fn tab(mut self, picked: bool) -> Self {
+        self.base = self.base.role(Role::Tab).aria_selected(picked);
         self
     }
 

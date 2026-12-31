@@ -56,6 +56,19 @@ fn a_press_on_a_modpack_opens_its_page(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_tabs_are_reached_with_the_keyboard(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.has_pack("Pack");
+    app.go("pack-0");
+    // Back, Play, its arrow, the menu, then the tabs.
+    for _ in 0..6 {
+        app.press("tab");
+    }
+    app.press("enter");
+    app.wait_shown("no-worlds");
+}
+
+#[gpui::test]
 fn the_menu_of_a_row_opens_the_game_settings(cx: &mut TestAppContext) {
     let mut app = App::open(cx);
     app.has_pack("Pack");
