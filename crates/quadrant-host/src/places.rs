@@ -84,6 +84,7 @@ mod tests {
         events::{HostEvent, LauncherAccess},
         give_up::GiveUp,
         models::ModType,
+        pack_export::ExportFormat,
         prism::PrismInstance,
     };
     use serde_json::json;
@@ -200,8 +201,13 @@ mod tests {
             let content = &host.inner.content;
             content.install_target(ModType::ShaderPack, modpack, None)
         };
-        assert_eq!(code(target(None)), ErrorCode::LauncherOnly);
-        assert_eq!(code(target(Some(PACK))), ErrorCode::LauncherOnly);
+        assert_eq!(code(target(None)), ErrorCode::NoGameYet);
+        assert_eq!(code(target(Some(PACK))), ErrorCode::NoGameYet);
+        // It has no game, which nothing but packs need.
+        assert!(host.missing_files(PACK).await.unwrap().is_empty());
+        host.plan_export(PACK, ExportFormat::Modrinth)
+            .await
+            .unwrap();
         host.launcher().for_modpack(PACK).unwrap();
         assert!(target(Some(PACK)).is_ok(), "Quadrant's own game has it");
         assert_eq!(kinds(&host), [Instance]);

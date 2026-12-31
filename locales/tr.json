@@ -224,6 +224,7 @@
   "errorSignedOut": "Oturumunuz kapalı. Quadrant ID ile giriş yapıp tekrar deneyin.",
   "errorQuadrantIdNeeded": "Bunun için bir Quadrant ID gerekli. Önce giriş yapın.",
   "errorLauncherOnly": "Bunun için Minecraft Launcher ya da Prism Launcher gerekli, ama yalnızca Quadrant'ta oynuyorsunuz. Bunu ayarlardan değiştirebilirsiniz.",
+  "errorNoGameYet": "Quadrant'taki oyunlarınızdan hiçbiri bunu henüz alamaz. Modpack'i bir kez oynayın, sonra yeniden ekleyin.",
   "errorBusy": "Quadrant hâlâ başka bir işle meşgul. İşlem bitince tekrar deneyin.",
   "errorCloudSyncNewer": "O modpack'in buluttaki kopyası, bu bilgisayardakinden daha yeni.",
   "errorUnreadableCloudModpack": "Quadrant bu modpack'in buluttaki kopyasındaki modları okuyamıyor. Quadrant'ı güncelleyin ya da modpack'i, bulunduğu bir bilgisayardan yeniden senkronize edin.",

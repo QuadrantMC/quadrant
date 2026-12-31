@@ -7,16 +7,13 @@ use std::path::PathBuf;
 use quadrant_core::events::LauncherAccess;
 use quadrant_core::{
     Result,
-    error::ErrorCode,
-    game_dir::GameDir,
     give_up::GiveUp,
     install::{
-        InstallTarget, ProjectRef,
+        ProjectRef,
         modpack::{ImportedPack, PackImport, fetch_pack, free_pack_name, import_modpack},
     },
     local_files::{self, AddTarget, AddedFile, FoundFile},
     missing_files,
-    models::ModType,
     pack_dir::PackDir,
     pack_export::{self, ExportFormat, ExportOptions, ExportPlan},
     pack_file::{PackFile, missing::MissingFile},
@@ -130,7 +127,7 @@ impl QuadrantHost {
         file: PathBuf,
     ) -> Result<String> {
         let mc_folder = self.get_minecraft_folder()?;
-        let games = self.games_of(Some(&modpack), None)?;
+        let games = self.inner.content.games_of(Some(&modpack), None)?;
         let take = move || missing_files::take(&mc_folder, &modpack, &wanted, &file, &games);
         tokio::task::spawn_blocking(take).await?
     }
@@ -144,7 +141,7 @@ impl QuadrantHost {
         folder: PathBuf,
     ) -> Result<Vec<String>> {
         let mc_folder = self.get_minecraft_folder()?;
-        let games = self.games_of(Some(&modpack), None)?;
+        let games = self.inner.content.games_of(Some(&modpack), None)?;
         let look = move || missing_files::look_into(&mc_folder, &modpack, &wanted, &folder, &games);
         tokio::task::spawn_blocking(look).await?
     }
@@ -199,17 +196,8 @@ impl QuadrantHost {
             pack: modpack
                 .map(|modpack| PackDir::open(&mc_folder, modpack))
                 .transpose()?,
-            games: self.games_of(modpack, location)?,
+            games: self.inner.content.games_of(modpack, location)?,
         })
-    }
-
-    /// The game at `location`, or else those that play the modpack.
-    fn games_of(&self, modpack: Option<&str>, location: Option<&str>) -> Result<Vec<GameDir>> {
-        let content = &self.inner.content;
-        match content.install_target(ModType::ResourcePack, modpack, location)? {
-            InstallTarget::GameDirs { dirs, .. } => Ok(dirs),
-            InstallTarget::Pack(_) => Err(ErrorCode::InvalidRequest.into()),
-        }
     }
 
     /// What an export of the modpack would have. Its settings, resource packs
@@ -222,7 +210,7 @@ impl QuadrantHost {
         if let Some((game, loader)) = self.launcher().game_to_export(modpack)? {
             return pack_export::plan(&pack, format, Some(&game), loader).await;
         }
-        let games = self.games_of(Some(modpack), None)?;
+        let games = self.inner.content.games_of(Some(modpack), None)?;
         pack_export::plan(&pack, format, games.first(), None).await
     }
 

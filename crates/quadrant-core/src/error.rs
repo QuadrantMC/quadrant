@@ -64,6 +64,8 @@ error_codes! {
     /// The user only plays in Quadrant, so there is no other launcher to do it
     /// in.
     LauncherOnly => "errorLauncherOnly",
+    /// The user only plays in Quadrant, and none of its games can take this.
+    NoGameYet => "errorNoGameYet",
     Busy => "errorBusy",
     PrismInstanceMissing => "errorPrismInstanceMissing",
     PrismInstanceUnreadable => "errorPrismInstanceUnreadable",
