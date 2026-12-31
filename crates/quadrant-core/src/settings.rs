@@ -349,6 +349,10 @@ settings! {
     #[cfg(feature = "launcher")]
     LAUNCHER_GRAPHICS: GraphicsChoice =
         Setting::new("launcherGraphics", GraphicsChoice::default).left_unset();
+    /// Where each modpack goes, which `launcher::places` reads. It names what is
+    /// on this computer, so it may never be synced.
+    #[cfg(feature = "launcher")]
+    PACK_PLACES: Values = Setting::new("packPlaces", Values::new).left_unset();
     SEARCH_FILTERS: SavedFilters =
         Setting::new("searchFilters", SavedFilters::default).left_unset();
 }
@@ -578,6 +582,7 @@ mod tests {
             "searchFilters",
             "oauthState",
             "streamerMode",
+            "packPlaces",
         ] {
             assert!(!synced(key), "{key}");
         }

@@ -26,6 +26,7 @@ pub mod manifest;
 pub mod natives;
 pub mod options;
 mod paths;
+pub mod places;
 pub mod platform;
 pub mod rules;
 pub mod shared;
