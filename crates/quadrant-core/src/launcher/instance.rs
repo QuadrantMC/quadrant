@@ -505,6 +505,22 @@ mod tests {
     }
 
     #[test]
+    fn its_minecraft_account_is_named_only_when_one_was_chosen() {
+        let (dir, instances) = instances();
+        let id = instances.create(new("a")).unwrap().id;
+        let path = dir.path().join("instances").join(&id).join(FILE);
+        let read = || serde_json::from_slice::<Value>(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(read().get("account"), None);
+        let notch: Uuid = "069a79f4-44e9-4726-a5be-fca90e38aaf5".parse().unwrap();
+        instances
+            .edit(&id, |instance| instance.account = Some(notch))
+            .unwrap();
+        assert_eq!(read()["account"], notch.to_string());
+        let copy = instances.duplicate(&id, "b").unwrap();
+        assert_eq!(instances.get(copy.id()).unwrap().account, Some(notch));
+    }
+
+    #[test]
     fn an_id_can_not_lead_elsewhere() {
         let (dir, instances) = instances();
         instances.create(new("a")).unwrap();

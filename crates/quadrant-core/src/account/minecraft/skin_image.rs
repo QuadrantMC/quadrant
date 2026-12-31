@@ -83,7 +83,7 @@ impl Picture {
         if (frame.width, frame.height) != (width, height) {
             return Err(refused());
         }
-        for (index, pixel) in picture.pixels.chunks_exact_mut(4).enumerate() {
+        for (index, pixel) in picture.pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let read: [u8; 4] = match frame.color_type {
                 ColorType::Rgba => bytes[index * 4..][..4].try_into()?,
                 ColorType::GrayscaleAlpha => {

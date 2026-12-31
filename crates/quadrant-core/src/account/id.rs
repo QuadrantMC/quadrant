@@ -1,5 +1,7 @@
 //! The signed-in account and its notifications.
 
+#[cfg(feature = "launcher")]
+use super::client::HTTP_CLIENT;
 use super::client::{AccountClient, json};
 use crate::{Result, models::Notification, ports::SecretStore};
 use reqwest::Method;
@@ -94,6 +96,25 @@ impl<S: SecretStore> AccountClient<S> {
                 .await?,
         )
         .await
+    }
+
+    /// The features that every account has by now, by their names. Nobody has to
+    /// be signed in to ask. A server from before this answers that there are
+    /// none; after any failure the last answer still holds.
+    #[cfg(feature = "launcher")]
+    pub async fn get_features_of_all(&self) -> Result<Vec<String>> {
+        #[derive(Deserialize)]
+        struct Open {
+            features: Vec<String>,
+        }
+        let response = self
+            .request(&HTTP_CLIENT, Method::GET, "features")
+            .send()
+            .await?;
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(Vec::new());
+        }
+        Ok(json::<Open>(response).await?.features)
     }
 
     /// Every notification after `cursor`, oldest first, and the cursor to ask
@@ -367,5 +388,32 @@ mod tests {
                 server_time: "now".to_string()
             }
         );
+    }
+
+    #[cfg(feature = "launcher")]
+    #[tokio::test]
+    async fn what_everybody_has_is_told_to_somebody_signed_out() {
+        let api = Api::start();
+        let client = client(&MemorySecrets::default());
+        let ask = async |status: u16, body: &str| {
+            let mut route = api.mock(|when, then| {
+                when.method(GET)
+                    .path("/features")
+                    .header("user-agent", "test-agent")
+                    .header_missing("authorization");
+                then.status(status).body(body);
+            });
+            let answer = client.get_features_of_all().await;
+            route.assert();
+            route.delete();
+            answer
+        };
+        let open = ask(200, r#"{"features":["launcher"]}"#).await.unwrap();
+        assert_eq!(open, ["launcher"]);
+        // From before there was such a route.
+        assert!(ask(404, "Not found").await.unwrap().is_empty());
+        for (status, body) in [(429, ""), (503, ""), (200, "{}")] {
+            assert!(ask(status, body).await.is_err(), "{status} is no answer");
+        }
     }
 }

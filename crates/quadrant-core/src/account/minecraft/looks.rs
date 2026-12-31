@@ -43,7 +43,7 @@ pub struct Texture(Url);
 
 impl Texture {
     /// Takes only an address among Minecraft's own pictures.
-    pub(super) fn at(address: &str) -> Option<Self> {
+    pub fn at(address: &str) -> Option<Self> {
         let mut url = Url::parse(address).ok()?;
         if let Some(base) = test_base()
             && address.starts_with(&base)

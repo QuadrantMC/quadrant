@@ -7,7 +7,7 @@
 use std::{
     collections::BTreeMap,
     fs::File,
-    io::ErrorKind,
+    io::{ErrorKind, Read as _},
     path::{Path, PathBuf},
 };
 
@@ -177,6 +177,22 @@ impl Skins {
             image,
             file,
         })
+    }
+
+    /// [`Self::add`] for a PNG anywhere on this computer, which goes by its
+    /// own name unless it gets another. The PNG stays where it is.
+    pub fn import(
+        &self,
+        picture: &Path,
+        name: Option<&str>,
+        model: Option<SkinModel>,
+    ) -> Result<Skin> {
+        let mut read = Vec::new();
+        // Whatever the user picks, never more of it than a skin can have.
+        let file = File::open(picture)?;
+        file.take(MAX_FILE as u64 + 1).read_to_end(&mut read)?;
+        let own = picture.file_stem().unwrap_or_default().to_string_lossy();
+        self.add(name.unwrap_or(&own), &SkinImage::read(&read)?, model)
     }
 
     /// Keeps `image` as a skin called `name`, or a name like it that is free.
@@ -450,6 +466,26 @@ mod tests {
             .unwrap();
         assert_eq!((again.name(), again.model), ("Autumn", SkinModel::Slim));
         assert_eq!(skins.list().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_picture_from_elsewhere_is_kept_by_its_name_or_another() {
+        let (dir, skins) = library();
+        let picture = dir.path().join("Autumn.v2.png");
+        std::fs::write(&picture, image(1).to_png().unwrap()).unwrap();
+        assert_eq!(
+            skins.import(&picture, None, None).unwrap().name(),
+            "Autumn.v2"
+        );
+        std::fs::write(&picture, image(2).to_png().unwrap()).unwrap();
+        let named = skins.import(&picture, Some("Leaves"), None).unwrap();
+        assert_eq!(named.name(), "Leaves");
+        assert!(picture.is_file(), "it is the user's");
+
+        std::fs::write(&picture, vec![0; MAX_FILE + 1]).unwrap();
+        let refused = skins.import(&picture, None, None).unwrap_err();
+        assert_eq!(code(refused), Some(ErrorCode::NotASkin));
+        assert_eq!(files(&skins).len(), 2);
     }
 
     #[test]
