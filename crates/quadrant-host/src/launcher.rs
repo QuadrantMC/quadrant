@@ -31,7 +31,7 @@ use std::{
     collections::{HashMap, HashSet},
     fmt,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, Once, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, Once, PoisonError, atomic::AtomicBool},
     time::SystemTime,
 };
 
@@ -132,6 +132,8 @@ struct Inner {
     always_shown: bool,
     /// What [`Launcher::decide`] last decided.
     shown: Mutex<bool>,
+    /// Whether it is about to decide again.
+    decides_again: AtomicBool,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -160,6 +162,7 @@ impl Launcher {
                 cleaned: Once::new(),
                 always_shown: gate::names_it(development_features),
                 shown: Mutex::default(),
+                decides_again: AtomicBool::default(),
             }),
         };
         launcher.decide();

@@ -146,7 +146,7 @@ impl Session {
         #[cfg(feature = "launcher")]
         loop {
             tokio::time::sleep(FEATURES_CHECK_INTERVAL).await;
-            // Another process can have asked, or have started or ended a game.
+            // Another process can have asked, or have started something.
             self.launcher.decide();
             if !self.launcher.answer_is_fresh()
                 && let Err(error) = self.account_info().await

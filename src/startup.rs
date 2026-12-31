@@ -97,12 +97,6 @@ impl Services {
         app::bind_zoom_keys(cx);
         snackbar::install(cx);
         notifications::install(cx);
-        // Shown, it can be for a game that another process started. Reading the
-        // instances has the host watch for its end.
-        #[cfg(feature = "launcher")]
-        if crate::launcher::is_shown(cx) {
-            crate::instances::Instances::global(cx);
-        }
     }
 }
 
