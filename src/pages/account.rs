@@ -157,7 +157,7 @@ impl AccountPage {
         }
         #[cfg(feature = "launcher")]
         if let Part::Skins(skins) = &self.part {
-            skins.update(cx, |skins, cx| skins.list(cx));
+            skins.update(cx, |skins, cx| skins.refresh(cx));
         }
     }
 
@@ -278,8 +278,7 @@ impl AccountPage {
     }
 
     #[cfg(all(feature = "launcher", feature = "screenshot"))]
-    pub fn preview_skins(&mut self, cx: &mut Context<Self>) {
-        let skins = cx.new(SkinsPage::preview);
+    pub fn preview_skins(&mut self, skins: Entity<SkinsPage>, cx: &mut Context<Self>) {
         self.show(Part::Skins(skins), cx);
     }
 

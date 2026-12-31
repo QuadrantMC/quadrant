@@ -2,13 +2,13 @@
 //! made-up ones. Someone is signed in and the account page is shown.
 
 use anyhow::{Context as _, Result};
-use gpui::{Context, Window, px, size};
+use gpui::{AppContext as _, Context, Window, px, size};
 
 use super::{Camera, Stage, WINDOW, settings::apply};
 use crate::{
     color_theme,
     i18n::Locale,
-    pages::{MinecraftPreview, MinecraftSection},
+    pages::{MinecraftPreview, MinecraftSection, SkinsPage},
     prefs::Prefs,
 };
 
@@ -60,11 +60,31 @@ pub async fn card(stage: &Stage, camera: &Camera) -> Result<()> {
     skins(stage, camera, "").await
 }
 
+/// The skins with a synced one to look at, with one that isn't, and with one
+/// that can't be, after a sync that failed. Then the question before a synced
+/// one is deleted.
 async fn skins(stage: &Stage, camera: &Camera, look: &str) -> Result<()> {
-    stage.account(|page, _, cx| page.preview_skins(cx))?;
-    camera
-        .take(stage, &format!("minecraft-skins{look}.png"))
-        .await?;
+    let show = |picked, limit| {
+        stage.account(|page, _, cx| {
+            let skins = cx.new(|cx| SkinsPage::preview(picked, limit, cx));
+            page.preview_skins(skins.clone(), cx);
+            skins
+        })
+    };
+    let take = async |name: &str| {
+        let name = format!("minecraft-skins{name}{look}.png");
+        camera.take(stage, &name).await
+    };
+    show(3, 5)?;
+    take("-unsynced").await?;
+    let full = show(3, 3)?;
+    stage.update(|_, cx| full.update(cx, |page, cx| page.preview_sync_failed(cx)))?;
+    take("-full").await?;
+    let synced = show(1, 5)?;
+    take("").await?;
+    stage.update(|window, cx| synced.update(cx, |page, cx| page.preview_delete(window, cx)))?;
+    take("-delete").await?;
+    stage.close_dialogs().await?;
     stage.account(|page, _, cx| page.back(cx))?;
     Ok(())
 }

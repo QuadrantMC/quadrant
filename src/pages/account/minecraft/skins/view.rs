@@ -3,8 +3,8 @@
 
 use gpui::{
     Anchor, Context, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window, accesskit::Role,
-    div, prelude::FluentBuilder as _, rems,
+    Render, Rgba, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    accesskit::Role, div, prelude::FluentBuilder as _, rems,
 };
 use gpui_component::{
     Icon, h_flex, menu::DropdownMenu as _, scroll::ScrollableElement as _, v_flex,
@@ -46,6 +46,17 @@ fn heading(label: &str) -> Div {
 fn figure(picture: &super::Picture, width: f32) -> impl IntoElement {
     let height = width * (FIGURE.1 / FIGURE.0) as f32;
     picture.element().w(rems(width)).h(rems(height))
+}
+
+/// A round sign in an upper corner of a tile.
+fn mark(icon: MdIcon, fill: Rgba, color: Rgba) -> Div {
+    div()
+        .absolute()
+        .top_2()
+        .rounded_full()
+        .bg(fill)
+        .p_0p5()
+        .child(Icon::new(icon).size_3().text_color(color))
 }
 
 impl SkinsPage {
@@ -109,6 +120,7 @@ impl SkinsPage {
         let skin = figures.skin.clone();
         let is_busy = is_busy(&skin)(cx);
         let is_worn = self.worn_file() == Some(&skin.file);
+        let is_synced = self.is_synced(&skin);
         let arms = |id: &'static str, label, model| {
             let is_model = skin.model == model;
             let file = skin.file.clone();
@@ -147,7 +159,7 @@ impl SkinsPage {
                     .item(danger_entry(
                         "skin-menu-delete",
                         "delete",
-                        move |window, cx| delete(&deleted, is_worn, window, cx),
+                        move |window, cx| delete(&deleted, is_worn, is_synced, window, cx),
                     ))
                 }
             });
@@ -175,6 +187,7 @@ impl SkinsPage {
                     .child(more),
             )
             .child(arms)
+            .children(self.render_syncing(&skin, cx))
     }
 
     /// Puts on what is picked, or says why that can't be done now.
@@ -262,10 +275,16 @@ impl SkinsPage {
             .as_ref()
             .is_some_and(|figures| figures.skin.file == file);
         let named = [("name", kept.skin.name())];
-        let label = if is_worn {
+        let label: SharedString = if is_worn {
             t_with("skinWornNamed", &named)
         } else {
             kept.skin.name().to_string().into()
+        };
+        let is_synced = self.is_synced(&kept.skin);
+        let label = if is_synced {
+            t_with("skinSyncedNamed", &[("name", &label)])
+        } else {
+            label
         };
         let outline = match (is_worn, is_shown) {
             (true, _) => p.positive,
@@ -301,17 +320,13 @@ impl SkinsPage {
                     .font_weight(FontWeight::BOLD)
                     .child(kept.skin.name().to_string()),
             )
+            .when(is_synced, |this| {
+                let mark = mark(MdIcon::Cloud, p.synced_badge_fill, p.synced_badge_text);
+                let selector = format!("skin-synced-{index}");
+                this.child(mark.left_2().debug_selector(move || selector))
+            })
             .when(is_worn, |this| {
-                this.child(
-                    div()
-                        .absolute()
-                        .top_2()
-                        .right_2()
-                        .rounded_full()
-                        .bg(p.positive)
-                        .p_0p5()
-                        .child(Icon::new(MdIcon::Check).size_3().text_color(p.on_positive)),
-                )
+                this.child(mark(MdIcon::Check, p.positive, p.on_positive).right_2())
             })
     }
 
@@ -336,7 +351,16 @@ impl SkinsPage {
         v_flex()
             .w_full()
             .gap_3()
-            .child(heading("skins"))
+            .child(
+                h_flex()
+                    .w_full()
+                    .flex_wrap()
+                    .justify_between()
+                    .gap_2()
+                    .child(heading("skins"))
+                    .children(self.render_count().map(|count| count.px_1())),
+            )
+            .children(self.render_sync_failed(cx))
             .child(body)
     }
 

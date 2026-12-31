@@ -4,17 +4,22 @@
 //! The library is read from disk and is there without a network. What is worn
 //! is asked of Minecraft, once as the page opens and after what the user does
 //! about a failure. A change is an [`Op`], which answers with what is worn
-//! after it.
+//! after it. The skins that the user wants on every computer are kept with the
+//! Quadrant ID ([`syncing`]).
 
 mod op;
+mod syncing;
 #[cfg(test)]
 mod tests;
 mod view;
 
+use std::collections::HashMap;
+
 use gpui::{
-    App, AppContext as _, Context, EventEmitter, PathPromptOptions, SharedString, Task, Window,
+    App, AppContext as _, Context, EventEmitter, ParentElement as _, PathPromptOptions,
+    SharedString, Styled as _, Task, Window,
 };
-use gpui_component::WindowExt as _;
+use gpui_component::{WindowExt as _, v_flex};
 use quadrant_core::account::minecraft::{
     ConnectionId, MinecraftError,
     skin_image::Side,
@@ -32,7 +37,7 @@ use super::{
 };
 use crate::{
     backend::Backend,
-    dialog::{self, Ask},
+    dialog::Ask,
     i18n::{describe, t, t_with},
     loadable::Loadable,
     ops::{Ended, InFlight},
@@ -41,6 +46,7 @@ use crate::{
     snackbar::{self, SnackbarKind},
 };
 use op::{Did, Op, Outcome};
+use syncing::Cloud;
 
 /// How much larger a skin's pixels are drawn in the library, and of the one
 /// that is looked at. Both are sharp on a screen with twice the pixels too.
@@ -107,12 +113,22 @@ pub struct SkinsPage {
     /// The cape that was picked, or none. Until then it is the worn one.
     cape: Option<Option<String>>,
     figures: Option<Figures>,
+    cloud: Cloud,
+    /// Why the last sync wasn't finished.
+    sync_failed: Option<SharedString>,
 }
 
 impl EventEmitter<Back> for SkinsPage {}
 
 impl SkinsPage {
     pub fn new(id: ConnectionId, name: String, cx: &mut Context<Self>) -> Self {
+        let mut page = Self::unread(id, name, cx);
+        page.refresh(cx);
+        page.ask(cx);
+        page
+    }
+
+    fn unread(id: ConnectionId, name: String, cx: &mut Context<Self>) -> Self {
         let ops = InFlight::follow(cx);
         cx.subscribe(&ops, |page: &mut Self, _, ended: &Ended<Op>, cx| {
             page.ended(&ended.op, &ended.result, cx)
@@ -125,7 +141,7 @@ impl SkinsPage {
             page.show_figures(None, cx);
         })
         .detach();
-        let mut page = Self {
+        Self {
             id,
             name,
             library: Loadable::Loading,
@@ -135,29 +151,45 @@ impl SkinsPage {
             picked: None,
             cape: None,
             figures: None,
-        };
-        page.list(cx);
-        page.ask(cx);
-        page
+            cloud: Cloud::Unknown,
+            sync_failed: None,
+        }
     }
 
     pub fn title(&self, cx: &App) -> SharedString {
         t_with("skinsOf", &[("name", &Prefs::hide(&self.name, cx))])
     }
 
-    /// Shows made-up skins, of which the second one is picked.
+    /// Shows made-up skins, of which `picked` is looked at and the first few are
+    /// synced. As many as `limit` may be.
     #[cfg(feature = "screenshot")]
-    pub fn preview(cx: &mut Context<Self>) -> Self {
+    pub fn preview(picked: usize, limit: usize, cx: &mut Context<Self>) -> Self {
         use super::preview;
         let (id, name) = preview::player();
-        let mut page = Self::new(id, name, cx);
-        (page.listing, page.asking) = (Task::ready(()), Task::ready(()));
+        let mut page = Self::unread(id, name, cx);
         let library: Vec<_> = preview::library().into_iter().map(Kept::new).collect();
-        page.picked = Some(library[1].skin.file.clone());
+        page.picked = Some(library[picked].skin.file.clone());
+        let count = library.iter().filter(|kept| kept.skin.is_synced).count();
+        page.cloud = Cloud::Keeps { count, limit };
         page.library = Loadable::Ready(library);
         page.worn = Worn::Known(Box::new(preview::wardrobe()));
         page.draw(cx);
         page
+    }
+
+    #[cfg(feature = "screenshot")]
+    pub fn preview_sync_failed(&mut self, cx: &mut Context<Self>) {
+        let offline = quadrant_core::error::ErrorCode::Network;
+        self.sync_failed = Some(describe(offline.into()));
+        cx.notify();
+    }
+
+    /// The question before the shown skin is deleted.
+    #[cfg(feature = "screenshot")]
+    pub fn preview_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(skin) = self.shown() {
+            delete(skin, false, self.is_synced(skin), window, cx);
+        }
     }
 
     /// Reads the library again, where the user may have put pictures.
@@ -181,9 +213,50 @@ impl SkinsPage {
         cx.notify();
     }
 
-    fn show_library(&mut self, library: Loadable<Vec<Kept>>, cx: &mut App) {
-        if let Loadable::Ready(old) = std::mem::replace(&mut self.library, library) {
-            old.into_iter().for_each(|kept| kept.figure.forget(cx));
+    fn show_library(&mut self, mut library: Loadable<Vec<Kept>>, cx: &mut App) {
+        let old = match std::mem::replace(&mut self.library, Loadable::Idle) {
+            Loadable::Ready(old) => old,
+            _ => Vec::new(),
+        };
+        if let Loadable::Ready(new) = &library {
+            self.follow_renamed(&old, new);
+        }
+        let old = old.into_iter();
+        let mut old: HashMap<_, _> = old.map(|kept| (kept.skin.file.clone(), kept)).collect();
+        if let Loadable::Ready(new) = &mut library {
+            for kept in new {
+                // What is on the screen already stays there.
+                if let Some(same) = old.get_mut(&kept.skin.file)
+                    && looks_like(&same.skin, &kept.skin)
+                {
+                    std::mem::swap(&mut same.figure, &mut kept.figure);
+                }
+            }
+        }
+        old.into_values().for_each(|kept| kept.figure.forget(cx));
+        self.library = library;
+    }
+
+    /// Finds the picked skin and the worn one by their pictures again, whose
+    /// names a sync can change.
+    fn follow_renamed(&mut self, old: &[Kept], new: &[Kept]) {
+        let worn = self.worn_file().map(str::to_string);
+        for file in [self.picked.clone(), worn].into_iter().flatten() {
+            let Some(was) = old.iter().find(|kept| kept.skin.file == file) else {
+                continue;
+            };
+            let same = |kept: &&Kept| kept.skin.image == was.skin.image;
+            let mut same = new.iter().filter(same).map(|kept| &kept.skin.file);
+            let Some(now) = same.next() else {
+                continue;
+            };
+            if *now == file || same.any(|now| *now == file) {
+                continue;
+            }
+            self.follow_name(&file, now);
+            if self.picked.as_ref() == Some(&file) {
+                self.picked = Some(now.clone());
+            }
         }
     }
 
@@ -220,14 +293,14 @@ impl SkinsPage {
     fn ended(&mut self, op: &Op, result: &Result<Outcome, SharedString>, cx: &mut Context<Self>) {
         let is_mine = match op {
             Op::Wear(id, _) | Op::TakeOff(id) => *id == self.id,
-            Op::Add(_) | Op::Change { .. } | Op::Delete(_) => true,
+            _ => true,
         };
         if !is_mine {
             return self.list(cx);
         }
         match result {
             // It is drawn once the library that has it is read.
-            Ok(Ok(Did::Library(now))) => {
+            Ok(Ok(Did::Library { file: now, .. })) => {
                 if let (Op::Change { file, .. }, Some(now)) = (op, now) {
                     self.follow_name(file, now);
                 }
@@ -238,6 +311,10 @@ impl SkinsPage {
             }
             Ok(Ok(Did::Added { file, .. })) => {
                 self.picked = file.clone().or(self.picked.take());
+                return self.list(cx);
+            }
+            Ok(Ok(Did::Synced(synced))) => {
+                self.synced(op, synced, cx);
                 return self.list(cx);
             }
             Ok(Ok(Did::Wears(wardrobe))) => {
@@ -347,11 +424,14 @@ impl SkinsPage {
     /// Draws the shown skin anew if it isn't drawn as it is now.
     fn draw(&mut self, cx: &mut Context<Self>) {
         let cape = self.shown_cape().map(str::to_string);
-        let is_drawn = |figures: &Figures| {
-            figures.cape == cape && self.shown().is_some_and(|skin| *skin == figures.skin)
-        };
-        if !self.figures.as_ref().is_some_and(is_drawn) {
-            let figures = self.shown().cloned().map(|skin| {
+        let shown = self.shown().cloned();
+        if let (Some(figures), Some(skin)) = (&mut self.figures, &shown)
+            && figures.cape == cape
+            && looks_like(&figures.skin, skin)
+        {
+            figures.skin = skin.clone();
+        } else {
+            let figures = shown.map(|skin| {
                 let capes = self.wardrobe().map(|wardrobe| &wardrobe.capes);
                 let picture = capes.and_then(|capes| capes.get(cape.as_ref()?));
                 let figure =
@@ -419,6 +499,11 @@ impl SkinsPage {
     }
 }
 
+/// Whether both are drawn alike, whatever else is known of them.
+fn looks_like(one: &Skin, other: &Skin) -> bool {
+    one.image == other.image && one.model == other.model
+}
+
 fn open_folder(cx: &mut App) {
     let task = Backend::global(cx).run(cx, |host| async move {
         Ok(host.minecraft().skins().folder()?.to_path_buf())
@@ -464,7 +549,7 @@ fn rename(skin: &Skin, window: &mut Window, cx: &mut App) {
         );
 }
 
-fn delete(skin: &Skin, is_worn: bool, window: &mut Window, cx: &mut App) {
+fn delete(skin: &Skin, is_worn: bool, is_synced: bool, window: &mut Window, cx: &mut App) {
     let title = t_with("skinDeleteTitle", &[("name", skin.name())]);
     let text = if is_worn {
         "skinDeleteWornText"
@@ -475,7 +560,10 @@ fn delete(skin: &Skin, is_worn: bool, window: &mut Window, cx: &mut App) {
     Ask::destructive(title, t("delete"))
         .of_launcher()
         .open_form(
-            dialog::text(t(text)),
+            move |_, _| {
+                let synced = is_synced.then(|| t("skinDeleteSyncedText"));
+                v_flex().min_w_0().gap_3().child(t(text)).children(synced)
+            },
             move |cx| ready_if(true, waits(cx)),
             move |dialog, window, cx| {
                 window.close_dialog_by_id(dialog, cx);

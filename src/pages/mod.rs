@@ -21,7 +21,7 @@ pub use account::AccountPage;
 #[cfg(feature = "launcher")]
 pub use account::minecraft;
 #[cfg(all(feature = "launcher", feature = "screenshot"))]
-pub use account::minecraft::{MinecraftSection, Preview as MinecraftPreview};
+pub use account::minecraft::{MinecraftSection, Preview as MinecraftPreview, skins::SkinsPage};
 pub use current_modpack::{ChooseModpack, CurrentModpackPage};
 pub use install_location::is_pack;
 pub use installed_content::InstalledContentPage;

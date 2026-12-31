@@ -125,7 +125,8 @@ impl MinecraftSection {
     }
 }
 
-/// Whose skins are shown, and the made-up skins, of which the first is worn.
+/// Whose skins are shown, and the made-up skins, of which the first is worn and
+/// all but the last are synced.
 pub fn player() -> (ConnectionId, String) {
     (id(0), PLAYERS[0].into())
 }
@@ -216,7 +217,7 @@ fn sample(index: usize) -> Skin {
         file: format!("{name}.png"),
         model,
         cape: None,
-        is_synced: false,
+        is_synced: index < 3,
         image: SkinImage::read(&png).expect("it has a skin's size"),
     }
 }
