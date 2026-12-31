@@ -342,7 +342,7 @@ fn the_keyboard_is_at_the_lines_first(cx: &mut TestAppContext) {
     let mut desk = Desk::new(cx);
     let mut log = desk.open();
     log.update(|window, _| window.activate_window());
-    log.simulate_keystrokes("ctrl-a ctrl-c");
+    log.simulate_keystrokes("secondary-a secondary-c");
     assert_eq!(desk.copied(), LOG);
 }
 

@@ -93,7 +93,7 @@ impl Tab {
 
     /// Types `text` in place of what the focused field has.
     fn type_over(&mut self, text: &str) {
-        press_keys("ctrl-a", &mut self.cx);
+        press_keys("secondary-a", &mut self.cx);
         self.cx.simulate_input(text);
         self.cx.run_until_parked();
     }
