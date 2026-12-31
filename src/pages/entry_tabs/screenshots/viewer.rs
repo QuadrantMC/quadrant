@@ -4,7 +4,7 @@
 use gpui::{
     App, AppContext as _, Context, Div, Entity, FocusHandle, InteractiveElement as _, IntoElement,
     KeyDownEvent, ObjectFit, ParentElement as _, Render, SharedString, Styled as _, Subscription,
-    Window, div, prelude::FluentBuilder as _, px, rems,
+    Window, div, prelude::FluentBuilder as _, rems,
 };
 use gpui_component::{WindowExt as _, dialog::DialogId, h_flex, v_flex};
 use quadrant_core::launcher::screenshots::Screenshot;
@@ -204,15 +204,15 @@ impl Viewer {
             fit: ObjectFit::Contain,
         };
         // As high for all of them, so the buttons stay where they are.
-        let (rem, view) = (window.rem_size(), window.viewport_size());
+        let (rem, room) = (window.rem_size(), window.viewport_size().width);
         let width =
-            (rems(WIDTH) * rem).min(view.width - rems(2.) * rem) - rems(2. * dialog::PADDING) * rem;
-        let height = (width * (9. / 16.)).min(view.height - rems(8.5) * rem);
+            (rems(WIDTH) * rem).min(room - rems(2.) * rem) - rems(2. * dialog::PADDING) * rem;
+        let height = (width * (9. / 16.)).min(dialog::room(window));
         let side = |button: Button| h_flex().absolute().top_0().bottom_0().child(button);
         div()
             .relative()
             .w_full()
-            .h(height.max(px(80.)))
+            .h(height)
             .child(filling("small", small))
             .child(filling("large", large))
             .when(at > 0, |this| {
