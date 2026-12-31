@@ -442,7 +442,7 @@ pub(super) fn place(name: SharedString, runs: bool) -> Div {
         })
 }
 
-pub(super) fn muted(text: impl Into<SharedString>) -> impl IntoElement {
+fn muted(text: impl Into<SharedString>) -> impl IntoElement {
     div()
         .text_color(theme::palette().text_muted)
         .child(text.into())

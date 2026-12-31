@@ -57,7 +57,7 @@ const TABS: [(Tab, &str); 6] = [
 const SMALLEST: Size<Pixels> = size(px(800.), px(500.));
 
 /// The button in the list's toolbar that makes something new, from the right.
-const NEW: Point<Pixels> = point(px(200.), px(82.));
+const NEW: Point<Pixels> = point(px(151.), px(129.));
 
 pub async fn page(stage: &Stage, camera: &Camera) -> Result<()> {
     camera.take(stage, "play-new.png").await?;

@@ -119,6 +119,7 @@ pub fn delete(info: &InstanceInfo, pack: Option<String>, window: &mut Window, cx
 struct Deleted {
     title: SharedString,
     confirm: SharedString,
+    text: SharedString,
     /// The modpack that stays.
     stays: Option<String>,
     /// The other modpacks that lose the worlds too.
@@ -131,6 +132,7 @@ impl Deleted {
             return Self {
                 title: t_with("deleteInstanceTitle", &[("name", &info.instance.name)]),
                 confirm: t("deleteInstance"),
+                text: t("deleteInstanceText"),
                 stays: info.modpack.clone(),
                 shared: None,
             };
@@ -143,6 +145,7 @@ impl Deleted {
         Self {
             title: t_with("deleteWorldsTitle", &[("name", &pack)]),
             confirm: t("deleteWorlds"),
+            text: t("deleteWorldsText"),
             stays: Some(pack),
             shared,
         }
@@ -168,7 +171,7 @@ impl Deleted {
                         .debug_selector(|| "lost-for-others".into())
                         .child(widgets::warning_box(shared))
                 }))
-                .child(t("deleteInstanceText"))
+                .child(self.text.clone())
                 .children(stays.clone().map(ui::hint))
         };
         Ask::destructive(self.title, self.confirm)

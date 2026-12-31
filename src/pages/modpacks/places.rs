@@ -12,14 +12,14 @@ use quadrant_core::{launcher::places::Place, models::LocalModpack};
 use super::{
     main_button::{self, Subject, does},
     op::Op,
-    prism::{self, PrismMenus, is_linked, menu_item, muted, summary},
+    prism::{self, PrismMenus, is_linked, menu_item, summary},
 };
 use crate::{
     i18n::{t, t_with},
     instances::{Instances, entries::Main},
     local_packs::LocalPacks,
     ops::{InFlight, Op as _},
-    pages::pack_ui::changeable,
+    pages::pack_ui::{changeable, muted},
     widgets::Button,
 };
 

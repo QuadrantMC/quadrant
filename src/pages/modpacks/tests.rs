@@ -14,6 +14,9 @@ use quadrant_core::{
 use super::{review::Review, *};
 use crate::{minecraft_versions::MinecraftVersions, mod_catalog::ModCatalog, session::Session};
 
+#[cfg(feature = "launcher")]
+mod shown;
+
 pub fn cloud(name: &str, id: &str, last_synced: i64) -> SyncedModpack {
     SyncedModpack {
         name: name.into(),

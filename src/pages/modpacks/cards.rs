@@ -187,8 +187,8 @@ impl Cards {
                     .debug_selector(|| "stop-using".into());
             op_button(button, Op::Clear, start, cx)
         });
-        let badges = modpack
-            .is_applied
+        // While the launcher is shown a line says where it is applied.
+        let badges = (!is_shown && modpack.is_applied)
             .then(|| Badge::Applied.element())
             .into_iter()
             .chain(cloud.map(|cloud| sync_badge(modpack, cloud)));

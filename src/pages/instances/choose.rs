@@ -173,10 +173,7 @@ impl Render for Chooser {
         let picker = self.worlds.field();
         v_flex()
             .gap_2()
-            .child(ui::field(
-                t("worldsAndSettings"),
-                picker.debug_selector(|| "choose-worlds".into()),
-            ))
+            .child(picker.debug_selector(|| "choose-worlds".into()))
             .child(ui::hint(hint).debug_selector(|| "worlds-hint".into()))
     }
 }

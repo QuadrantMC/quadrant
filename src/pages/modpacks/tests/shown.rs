@@ -1,0 +1,254 @@
+//! The list while the launcher is shown.
+
+use std::path::{Path, PathBuf};
+
+use gpui::{TestAppContext, VisualTestContext, px, size};
+use quadrant_core::launcher::{
+    instance::NewInstance,
+    options::InstanceOptions,
+    places::{self, Place},
+};
+
+use super::*;
+use crate::{
+    app::QuadrantApp,
+    test_app::{at_rest, open_showing, wait_for},
+};
+
+/// The page over the modpacks "Pack" and "Zeta", with a Prism Launcher
+/// instance.
+fn open(dir: &Path, cx: &mut TestAppContext) -> (Entity<ModpacksPage>, VisualTestContext) {
+    write_packs(dir);
+    again(dir, cx)
+}
+
+fn write_packs(dir: &Path) {
+    with_an_instance(dir);
+    for name in ["Pack", "Zeta"] {
+        let folder = dir.join("mc/modpacks").join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        let manifest = serde_json::json!({
+            "modConfigVersion": "2", "quadrantVersion": "", "name": name,
+            "version": "1.21.1", "modLoader": "Fabric", "mods": [],
+        });
+        std::fs::write(folder.join("modConfigV2.json"), manifest.to_string()).unwrap();
+    }
+}
+
+/// The app started again.
+fn again(dir: &Path, cx: &mut TestAppContext) -> (Entity<ModpacksPage>, VisualTestContext) {
+    let (page, mut cx) = open_showing(&["launcher"], dir, cx, ModpacksPage::new);
+    cx.simulate_resize(size(px(1082.), px(1200.)));
+    wait_shown(&mut cx, "where-1");
+    (page, cx)
+}
+
+fn is_shown(part: &'static str, cx: &mut VisualTestContext) -> bool {
+    cx.debug_bounds(part).is_some()
+}
+
+#[track_caller]
+fn wait_shown(cx: &mut VisualTestContext, part: &'static str) {
+    wait_for(cx, part, |cx| is_shown(part, cx));
+}
+
+fn told(cx: &mut VisualTestContext) -> String {
+    let text = cx.update(|_, cx| snackbar::text(cx));
+    text.map(String::from).unwrap_or_default()
+}
+
+/// Presses `place` in the menu of the button `arrow`.
+#[track_caller]
+fn go(arrow: &'static str, place: &'static str, cx: &mut VisualTestContext) {
+    press(arrow, cx);
+    wait_shown(cx, place);
+    press(place, cx);
+}
+
+/// Makes a Minecraft without mods, which comes after the modpacks.
+fn make(name: &str, cx: &mut VisualTestContext) {
+    let host = cx.update(|_, cx| Backend::global(cx).host());
+    let new = NewInstance {
+        name: name.into(),
+        minecraft_version: "1.21.1".into(),
+        loader: None,
+        options: InstanceOptions::default(),
+    };
+    host.launcher().create(new).unwrap();
+    cx.update(|_, cx| Instances::changed(cx));
+    wait_shown(cx, "entry-2");
+}
+
+#[gpui::test]
+fn the_main_button_goes_where_the_modpack_went_last(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, mut cx) = open(dir.path(), cx);
+    wait_shown(&mut cx, "play-pack-0");
+    go("where-0", "place-minecraft", &mut cx);
+    wait_shown(&mut cx, "applied-0");
+    assert!(is_shown("on-top", &mut cx), "it was used last");
+    assert!(dir.path().join("mc/mods").exists());
+
+    press("applied-0", &mut cx);
+    assert!(told(&mut cx).contains("Minecraft Launcher"));
+    assert!(running(&mut cx).is_empty() && !asks(&mut cx));
+    assert!(is_shown("applied-0", &mut cx), "it stays applied");
+
+    go("where-0", "place-minecraft", &mut cx);
+    wait_shown(&mut cx, "apply-0");
+    press("apply-0", &mut cx);
+    wait_shown(&mut cx, "applied-0");
+
+    go("where-0", "place-prism-survival", &mut cx);
+    let linked = dir.path().join("prism/instances/survival/minecraft/mods");
+    wait_for(&mut cx, "the link", |_| linked.exists());
+    wait_shown(&mut cx, "applied-0");
+    press("applied-0", &mut cx);
+    assert!(told(&mut cx).contains("Prism Launcher (survival)"));
+
+    let (_, mut cx) = again(dir.path(), &mut cx);
+    wait_shown(&mut cx, "applied-0");
+    let host = cx.update(|_, cx| Backend::global(cx).host());
+    let kept = places::read(&host.config_values().unwrap());
+    assert_eq!(kept["Pack"].place, Place::Prism("survival".into()));
+
+    // An instance that is gone is no place to go.
+    std::fs::remove_dir_all(dir.path().join("prism/instances/survival")).unwrap();
+    let (_, mut cx) = again(dir.path(), &mut cx);
+    wait_shown(&mut cx, "play-pack-0");
+}
+
+#[gpui::test]
+fn an_unreadable_modpack_is_applied_and_put_away_but_not_played(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, mut cx) = open(dir.path(), cx);
+    let manifest = dir.path().join("mc/modpacks/Pack/modConfigV2.json");
+    std::fs::write(manifest, "{").unwrap();
+    let packs = cx.update(|_, cx| {
+        LocalPacks::changed(cx);
+        LocalPacks::global(cx)
+    });
+    wait_for(&mut cx, "the broken one", |cx| {
+        packs.read_with(cx, |packs, _| {
+            packs.named("Pack").unwrap().manifest_error.is_some()
+        })
+    });
+    wait_shown(&mut cx, "play-pack-0");
+    press("play-pack-0", &mut cx);
+    assert!(!asks(&mut cx) && running(&mut cx).is_empty());
+
+    go("where-0", "place-minecraft", &mut cx);
+    wait_shown(&mut cx, "applied-0");
+    press("where-0", &mut cx);
+    wait_shown(&mut cx, "place-minecraft");
+    assert!(!is_shown("place-prism-survival", &mut cx));
+    press("place-minecraft", &mut cx);
+    wait_shown(&mut cx, "apply-0");
+}
+
+#[gpui::test]
+fn what_was_used_last_is_on_top_and_a_search_looks_everywhere(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (page, mut cx) = open(dir.path(), cx);
+    make("Plain", &mut cx);
+    assert!(!is_shown("on-top", &mut cx), "nothing was used yet");
+    go("where-1", "place-minecraft", &mut cx);
+    wait_shown(&mut cx, "on-top");
+    let top = |name, cx: &mut VisualTestContext| cx.debug_bounds(name).expect(name).top();
+    assert!(top("on-top", &mut cx) < top("pack-0", &mut cx));
+
+    page.update_in(&mut cx, |page, window, cx| {
+        window.activate_window();
+        page.focus_search(window, cx);
+    });
+    for (typed, found) in [
+        ("zeta", vec!["pack-1"]),
+        ("plain", vec!["entry-2"]),
+        ("1.21.1", vec!["pack-0", "pack-1", "entry-2"]),
+        ("nothing", vec!["no-match"]),
+        ("", vec!["on-top", "pack-0", "entry-2"]),
+    ] {
+        cx.simulate_keystrokes("secondary-a backspace");
+        cx.simulate_input(typed);
+        cx.run_until_parked();
+        let parts = ["on-top", "pack-0", "pack-1", "entry-2", "no-match"];
+        let shown = parts.into_iter().filter(|part| is_shown(part, &mut cx));
+        assert_eq!(shown.collect::<Vec<_>>(), found, "{typed:?}");
+    }
+}
+
+#[gpui::test]
+fn an_exported_modpack_is_imported_under_a_free_name(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    write_packs(dir.path());
+    std::fs::write(dir.path().join("mc/modpacks/Pack/own.jar"), "own").unwrap();
+    let (_, mut cx) = open_showing(&["launcher"], dir.path(), cx, |window, cx| {
+        QuadrantApp::new(Route::Modpacks, window, cx)
+    });
+    wait_shown(&mut cx, "where-1");
+    pick("more-0", "menu-export-modpack", &mut cx);
+    let file = dir.path().join("out.zip");
+    cx.simulate_new_path_selection(|_| Some(file.clone()));
+    wait_for(&mut cx, "the export", |cx| {
+        file.exists() && running(cx).is_empty()
+    });
+
+    let choose = |file: PathBuf, cx: &mut VisualTestContext| {
+        press("create", cx);
+        press("new-import", cx);
+        cx.simulate_path_prompt_response(|_| Some(vec![file]));
+        cx.run_until_parked();
+    };
+    let other = dir.path().join("other.zip");
+    std::fs::write(&other, "no archive").unwrap();
+    choose(other, &mut cx);
+    let refusal = crate::i18n::t("errorNotAModpackFile");
+    wait_for(&mut cx, "the refusal", |cx| {
+        told(cx).starts_with(refusal.as_ref())
+    });
+    assert!(!asks(&mut cx));
+
+    choose(file, &mut cx);
+    wait_for(&mut cx, "the question", asks);
+    assert!(is_shown("import-unlisted", &mut cx));
+    press("confirm", &mut cx);
+    let imported = dir.path().join("mc/modpacks/Pack 2/own.jar");
+    wait_for(&mut cx, "the import", |_| imported.exists());
+    wait_for(&mut cx, "its mods", |cx| {
+        at_rest(cx);
+        is_shown("pack-header", cx)
+    });
+    assert!(!asks(&mut cx));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_buttons_of_an_entry_stay_on_its_card() {
+    crate::test_app::at_every_size(|locale, width| {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cx = crate::test_app::with_real_text();
+        let (_, mut cx) = open(dir.path(), &mut cx);
+        cx.simulate_resize(size(width, px(1500.)));
+        make("Minecraft with a name that is rather long", &mut cx);
+        let long = applied("Better Minecraft Plus Extended");
+        show_local(vec![long, (*local("Other", None)).clone()], &mut cx);
+        for (card, buttons) in [
+            (
+                "on-top",
+                vec!["play-pack-0", "where-0", "see-mods", "more-0"],
+            ),
+            ("pack-1", vec!["play-pack-1", "where-1", "more-1"]),
+            ("entry-2", vec!["play-pack-2", "where-2", "more-2"]),
+        ] {
+            let card = cx.debug_bounds(card).expect(card);
+            assert!(card.right() <= width, "{locale:?}: {card:?}");
+            for button in buttons {
+                let at = cx.debug_bounds(button).expect(button);
+                assert!(
+                    card.left() <= at.left() && at.right() <= card.right(),
+                    "{locale:?} {width}: {button} {at:?} leaves {card:?}"
+                );
+            }
+        }
+    });
+}
