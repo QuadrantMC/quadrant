@@ -334,16 +334,16 @@ async fn worlds_in(
 ) -> Result<()> {
     let picture = |part: &str| format!("worlds{part}{suffix}.png");
     camera.take(stage, &picture("")).await?;
-    stage.wheel(-2000.)?;
-    camera.take(stage, &picture("-servers")).await?;
-    stage.wheel(2000.)?;
-    stage.draw()?;
     let menu = stage.update(first_menu)?;
     stage.press(menu, 1)?;
+    stage.draw()?;
     camera.take(stage, &picture("-menu")).await?;
     // Outside of it, which closes it.
     stage.press(point(px(4.), px(4.)), 1)?;
     stage.draw()?;
+    stage.wheel(-2000.)?;
+    camera.take(stage, &picture("-servers")).await?;
+    stage.wheel(2000.)?;
 
     let update = |f: &dyn Fn(&mut Worlds, &mut Window, &mut Context<Worlds>)| {
         stage.update(|window, cx| tab.update(cx, |tab, cx| f(tab, window, cx)))

@@ -5,11 +5,7 @@ mod current_modpack;
 #[cfg(feature = "launcher")]
 #[cfg_attr(
     not(any(test, feature = "screenshot")),
-    expect(
-        dead_code,
-        unused_imports,
-        reason = "the page of a game doesn't have them yet"
-    )
+    expect(dead_code, reason = "the page of a game doesn't have them yet")
 )]
 pub mod entry_tabs;
 mod install_location;
