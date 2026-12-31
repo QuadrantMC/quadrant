@@ -427,9 +427,11 @@ pub fn wide_button(
     pill(id, tone, icon_first(icon, label).text_sm(), cx)
 }
 
-/// The Cancel button of a page.
+/// The Cancel button of a page, which leads back: an arrow says so. A dialog's
+/// is a [`dialog_button`] without one.
 pub fn cancel_button(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: &App) -> Button {
-    pill_button(id, Tone::Neutral, label, None, cx)
+    let icon = Icon::new(MdIcon::ArrowBack).size_6();
+    pill(id, Tone::Neutral, icon_first(icon, label).gap_1(), cx)
 }
 
 /// The Search button: sky-700, the search icon before the label.
