@@ -158,7 +158,7 @@ These features require a Quadrant ID.
   - Every member of a modpack can see its contents and the usernames of the other members. Its administrators also see who was invited and hasn't answered yet.
   - When someone changes, deletes, joins or leaves the modpack, the other members are notified with that person's display name. When someone invites or removes you, you are notified with theirs.
 - **Settings sync** is on by default when you are signed in. It stores a selected set of app preferences: data collection, enabled mod sources, news feeds, theme, interface scale, cache duration and similar options, and which page of the app you last opened.
-  - Only you can read it.
+  - Only you can read it, in the app and in other apps you give access to it (see section 6). It isn't encrypted in a way that keeps us from reading it.
   - It never includes your installation ID, file paths, your Minecraft folder's location, the groups and icons of your modpacks, or how your games start, such as Java, memory, commands and environment variables.
   - You can turn it off in Settings.
 
