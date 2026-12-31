@@ -7,6 +7,7 @@ use std::{
 pub mod app_paths;
 mod config_store;
 mod content;
+mod entries;
 mod events;
 mod keyring;
 #[cfg(feature = "launcher")]
@@ -56,6 +57,7 @@ use serde_json::Value;
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
+pub use entries::PackCopy;
 pub use keyring::KeyringSecretStore;
 pub use pack_files::MadePack;
 pub use pack_mods::{CheckedMod, UpdateOffer};
@@ -394,6 +396,9 @@ impl QuadrantHost {
     pub async fn prune_mod_cache(&self) -> Result<()> {
         if let Err(error) = self.empty_recently_deleted().await {
             log::warn!("Couldn't empty what was recently deleted: {error:#}");
+        }
+        if let Err(error) = self.prune_pictures() {
+            log::warn!("Couldn't look for pictures that nothing has: {error:#}");
         }
         #[cfg(feature = "launcher")]
         if let Err(error) = quadrant_core::launcher::screenshots::prune_thumbnails() {

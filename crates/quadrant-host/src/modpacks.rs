@@ -5,6 +5,7 @@ use std::{path::PathBuf, time::Duration};
 
 use quadrant_core::{
     Result,
+    entries::EntryKey,
     error::ErrorCode,
     events::HostEvent,
     give_up::GiveUp,
@@ -30,7 +31,7 @@ use quadrant_core::{
 };
 use tokio::time::timeout;
 
-use crate::{QuadrantHost, config_store::ConfigStore};
+use crate::{QuadrantHost, config_store::ConfigStore, entries};
 
 impl QuadrantHost {
     pub async fn get_modpacks(&self, hide_free: bool) -> Result<Vec<LocalModpack>> {
@@ -53,7 +54,9 @@ impl QuadrantHost {
         version: String,
         mod_loader: ModLoader,
     ) -> Result<()> {
-        create_modpack(&self.get_minecraft_folder()?, &name, &version, mod_loader)
+        create_modpack(&self.get_minecraft_folder()?, &name, &version, mod_loader)?;
+        entries::is_new(&self.inner.config_store, &EntryKey::pack(name));
+        Ok(())
     }
 
     pub async fn update_modpack(
@@ -77,9 +80,12 @@ impl QuadrantHost {
             },
         );
         // It can also fail after the rename.
-        #[cfg(feature = "launcher")]
         if modpack != modpack_source && self.is_gone(&modpack_source)? {
+            let (from, to) = (EntryKey::pack(&modpack_source), EntryKey::pack(&modpack));
+            entries::follow(&self.inner.config_store, &from, Some(&to));
+            #[cfg(feature = "launcher")]
             let launcher = &self.inner.launcher;
+            #[cfg(feature = "launcher")]
             launcher.follow_modpack(&instances, &modpack_source, Some(&modpack));
         }
         updated?;
@@ -95,20 +101,24 @@ impl QuadrantHost {
     /// Moves a modpack to what was recently deleted, from where
     /// [`Self::restore_deleted`] brings it back. Its cloud copy stays.
     pub fn move_modpack_to_deleted(&self, name: &str) -> Result<DeletedItem> {
-        #[cfg(feature = "launcher")]
+        let (config, key) = (&self.inner.config_store, EntryKey::pack(name));
         let places = ModpackPlaces {
+            #[cfg(feature = "launcher")]
             instances: self.inner.launcher.running_pack(name),
+            #[cfg(feature = "launcher")]
             bound: self.inner.launcher.bound_to(name),
+            #[cfg(feature = "launcher")]
+            place: self.inner.launcher.kept_place(name),
+            entry: entries::kept(config, &key),
             ..ModpackPlaces::default()
         };
-        #[cfg(not(feature = "launcher"))]
-        let places = ModpackPlaces::default();
         let deleted = delete_modpack(
             &self.get_minecraft_folder()?,
             self.inner.prism.instances_dir_for_maintenance()?.as_deref(),
             name,
             places.clone(),
         )?;
+        entries::follow(config, &key, None);
         #[cfg(feature = "launcher")]
         let launcher = &self.inner.launcher;
         #[cfg(feature = "launcher")]
@@ -132,7 +142,6 @@ impl QuadrantHost {
         Ok(())
     }
 
-    #[cfg(feature = "launcher")]
     fn is_gone(&self, modpack: &str) -> Result<bool> {
         Ok(!quadrant_core::models::modpack_path(&self.get_minecraft_folder()?, modpack).is_dir())
     }

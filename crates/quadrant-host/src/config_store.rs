@@ -68,7 +68,6 @@ impl ConfigStore {
     }
 
     /// The data folder, where this is kept.
-    #[cfg(feature = "launcher")]
     pub(crate) fn folder(&self) -> &Path {
         self.path.parent().unwrap_or(Path::new(""))
     }

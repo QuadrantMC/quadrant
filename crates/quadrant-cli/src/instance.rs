@@ -199,7 +199,7 @@ pub async fn run(command: InstanceCommand, ctx: &Ctx) -> Result<Report> {
         InstanceCommand::Set(args) => set(*args, ctx).await,
         InstanceCommand::Duplicate { instance, name } => {
             let id = find(launcher, &instance)?;
-            let copy = launcher.duplicate(&id, name).await?;
+            let copy = launcher.duplicate(&id, name, true).await?;
             shown(ctx, copy.id())
         }
         InstanceCommand::Delete { instance, yes } => {

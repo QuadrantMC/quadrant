@@ -64,6 +64,7 @@ impl Launcher {
         let mc_folder = self.inner.config.minecraft_folder()?;
         let instances = &self.inner.instances;
         let finished = prepared.finish().and_then(|instance| {
+            let instance = self.as_new(instance);
             let applied = instances.apply_modpack(instance.id(), &mc_folder, modpack);
             if applied.is_err() {
                 instances.erase(instance.id())?;
