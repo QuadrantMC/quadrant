@@ -69,13 +69,38 @@ pub(crate) struct FileThere {
 /// The jars, resource packs and shaders in a pack's folder.
 pub(crate) fn pack_files(pack_folder: &Path) -> Result<Vec<FileThere>> {
     let mut files = files_of(pack_folder, ModType::Mod)?;
+    files.extend(files_in_folders(pack_folder)?);
+    Ok(files)
+}
+
+/// The resource packs and shaders in their folders of `folder`, which can be a
+/// game's too.
+pub(crate) fn files_in_folders(folder: &Path) -> Result<Vec<FileThere>> {
+    let mut files = Vec::new();
     for kind in ContentKind::ALL {
-        match files_of(pack_folder, kind.mod_type()) {
+        match files_of(folder, kind.mod_type()) {
             Ok(more) => files.extend(more),
             Err(error) if error.kind() == ErrorKind::NotFound => {}
             Err(error) => return Err(error),
         }
     }
+    Ok(files)
+}
+
+/// The resource packs and shaders that the pack in `folder` has. Those of `mods`
+/// can still be at the top.
+pub(crate) fn content_files(folder: &Path, mods: &[InstalledMod]) -> Result<Vec<FileThere>> {
+    let mut files = files_in_folders(folder)?;
+    let at_the_top = mods.iter().filter_map(|entry| {
+        let file = file_of(entry).filter(|file| file.kind.is_some())?;
+        let there = entry_file(folder, entry)?;
+        (there.path.parent() == Some(folder)).then_some(FileThere {
+            file,
+            path: there.path,
+            is_on: there.is_on,
+        })
+    });
+    files.extend(at_the_top);
     Ok(files)
 }
 

@@ -8,7 +8,7 @@
 mod write;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
 };
 
@@ -23,10 +23,12 @@ use crate::{
     game_dir::GameDir,
     give_up::GiveUp,
     identify::jar_info::JarInfo,
-    jar::has_jar_extension,
-    models::{ContentKind, InstalledMod, ModLoader, ModSource, stated_version},
-    on_off::read_name,
-    pack_dir::PackDir,
+    models::{FileInPack, InstalledMod, ModLoader, ModSource, stated_version},
+    on_off::{file_of, read_name},
+    pack_dir::{
+        PackDir,
+        files::{content_files, files_in_folders, pack_files},
+    },
     pack_file::allowed_link,
     prism::components::resolve_loader_version,
     providers::{FileRef, Provider, Published, UnknownJar, on_curseforge, on_modrinth},
@@ -162,8 +164,8 @@ fn can_ask_for(loader: ModLoader) -> bool {
 }
 
 /// Finds out how each file of `pack` can go into an export. `game` is the
-/// folder of the game that plays it, for its settings, resource packs and
-/// shaders. `loader_version` is the one that game has; without it the export
+/// folder of the game that plays it, for its settings and the resource packs and
+/// shaders that only it has. `loader_version` is the one that game has; without it the export
 /// asks for the newest.
 ///
 /// A file is looked up by its hash, whatever the pack lists it as: the same one
@@ -188,8 +190,9 @@ pub async fn plan(
     let give_up = GiveUp::default();
     let _gives_up = give_up.when_dropped();
     let (folder, own_game) = (pack.path(), game.cloned());
+    let listed = manifest.mods.clone();
     let (found, settings) = tokio::task::spawn_blocking(move || {
-        let found = collect(&folder, own_game.as_ref(), &give_up)?;
+        let found = collect(&folder, &listed, own_game.as_ref(), &give_up)?;
         let settings = own_game.as_ref().map_or(Ok(0), |game| {
             settings_files(game.root(), &give_up).map(|files| files.len())
         })?;
@@ -231,63 +234,49 @@ pub async fn plan(
 /// A file on the disk that the export is to have.
 struct Found {
     path: PathBuf,
-    /// The folder of the game it belongs to.
-    folder: &'static str,
-    file_name: String,
+    /// By the name it has turned on.
+    file: FileInPack,
     is_on: bool,
     title: Option<String>,
 }
 
+/// What the pack has, and the resource packs and shaders of the game beside
+/// those.
 fn collect(
     pack: &Path,
+    mods: &[InstalledMod],
     game: Option<&GameDir>,
     give_up: &GiveUp,
 ) -> Result<Vec<(Found, UnknownJar)>> {
-    let mut found = Vec::new();
-    let mut look_in = |folder: &Path, name: &'static str| -> Result<()> {
-        let entries = match std::fs::read_dir(folder) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(error) => return Err(error.into()),
-        };
-        for entry in entries {
-            give_up.check()?;
-            let path = entry?.path();
-            // The name goes into the archive, where it has to be readable.
-            let Some(own_name) = path.file_name().and_then(|name| name.to_str()) else {
-                continue;
-            };
-            let (file_name, is_on) = read_name(own_name);
-            let is_wanted = if name == "mods" {
-                has_jar_extension(file_name)
-            } else {
-                file_name.to_lowercase().ends_with(".zip")
-            };
-            if !is_wanted || own_name.starts_with('.') || !path.is_file() {
-                continue;
-            }
-            let title = (name == "mods")
-                .then(|| JarInfo::read(&path).name)
-                .flatten();
-            let jar = UnknownJar::read(&path, file_name.to_string())?;
-            let file = Found {
-                file_name: file_name.to_string(),
-                folder: name,
-                is_on,
-                title,
-                path: path.clone(),
-            };
-            found.push((file, jar));
-        }
-        Ok(())
-    };
-    look_in(pack, "mods")?;
+    let mut there = pack_files(pack)?;
+    there.retain(|there| there.file.kind.is_none());
+    there.extend(content_files(pack, mods)?);
+    // One beside another of its name is off there, and is so in the export.
+    for one in &mut there {
+        one.file = one.file.renamed(read_name(&one.file.name).0.to_string());
+    }
     if let Some(game) = game {
-        look_in(
-            &game.content_folder(ContentKind::ResourcePack),
-            "resourcepacks",
-        )?;
-        look_in(&game.content_folder(ContentKind::ShaderPack), "shaderpacks")?;
+        let of_pack: HashSet<_> = there.iter().map(|there| there.file.key()).collect();
+        let mut own = files_in_folders(game.root())?;
+        own.retain(|own| !game.is_of_modpack(&own.path) && !of_pack.contains(&own.file.key()));
+        there.extend(own);
+    }
+    let mut found = Vec::new();
+    for there in there {
+        give_up.check()?;
+        // The name goes into the archive, where it has to be readable.
+        if !there.path.is_file() || there.path.to_str().is_none() {
+            continue;
+        }
+        let is_mod = there.file.kind.is_none();
+        let jar = UnknownJar::read(&there.path, there.file.name.clone())?;
+        let file = Found {
+            title: is_mod.then(|| JarInfo::read(&there.path).name).flatten(),
+            file: there.file,
+            is_on: there.is_on,
+            path: there.path,
+        };
+        found.push((file, jar));
     }
     Ok(found)
 }
@@ -303,8 +292,7 @@ impl Sites {
     fn place(&self, found: Found, jar: UnknownJar, mods: &[InstalledMod]) -> PlannedFile {
         let entry = mods.iter().find(|entry| {
             let same_file = entry.sha512.as_deref() == Some(&jar.sha512);
-            let name = crate::download::download_file_name(&entry.download_url);
-            same_file || name.as_deref() == Some(&found.file_name)
+            same_file || file_of(entry).as_ref() == Some(&found.file)
         });
         let sha1 = &jar.sha1;
         let link = match self.format.provider() {
@@ -322,18 +310,21 @@ impl Sites {
                 .map(|entry| entry.name.clone())
                 .filter(|name| !name.is_empty())
                 .or(found.title)
-                .unwrap_or_else(|| found.file_name.clone()),
+                .unwrap_or_else(|| found.file.name.clone()),
             size: jar.size,
             is_on: found.is_on,
-            is_mod: found.folder == "mods",
+            is_mod: found.file.kind.is_none(),
             way: match link {
                 Some(_) => Way::Link,
                 None if is_published => Way::Blocked,
                 None => Way::Inside,
             },
             link,
-            target: format!("{}/{}", found.folder, found.file_name),
-            file_name: found.file_name,
+            target: match found.file.kind {
+                Some(_) => found.file.to_string(),
+                None => format!("mods/{}", found.file.name),
+            },
+            file_name: found.file.name,
             from: found.path,
             sha1: jar.sha1,
             sha512: jar.sha512,

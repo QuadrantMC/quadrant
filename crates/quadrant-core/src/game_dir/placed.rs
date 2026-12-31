@@ -31,7 +31,7 @@ use crate::{
     on_off::{DiskFile, entry_file, find_file, off_name},
     pack_dir::{
         PackDir, PacksLock,
-        files::{move_into_folders, pack_files},
+        files::{content_files, move_into_folders},
     },
 };
 
@@ -150,8 +150,7 @@ impl Record {
     }
 }
 
-/// What is on in the modpack, in its order. The caller moves what an older
-/// version left at the top first.
+/// The resource packs and shaders that are on in the modpack, in its order.
 fn wanted(pack: &PackDir, mods: &[InstalledMod]) -> Result<Vec<Wanted>> {
     let folder = pack.path();
     let place_of = |path: &Path| {
@@ -159,8 +158,8 @@ fn wanted(pack: &PackDir, mods: &[InstalledMod]) -> Result<Vec<Wanted>> {
             .position(|entry| entry_file(&folder, entry).is_some_and(|file| file.path == path))
     };
     let mut wanted = Vec::new();
-    for there in pack_files(&folder)? {
-        if there.file.kind.is_none() || !there.is_on || !there.path.is_file() {
+    for there in content_files(&folder, mods)? {
+        if !there.is_on || !there.path.is_file() {
             continue;
         }
         let place = place_of(&there.path);
@@ -240,6 +239,15 @@ impl GameDir {
         let mut files = self.placed_files();
         files.retain(|file| file.kind == Some(kind));
         files.into_iter().map(|file| file.name).collect()
+    }
+
+    /// Whether the file at `path` is there for a modpack.
+    pub(crate) fn is_of_modpack(&self, path: &Path) -> bool {
+        let mut placed = Record::read(&self.root).placed.into_iter();
+        placed.any(|placed| {
+            let there = placed.find(&self.root, remembered_sha512);
+            there.is_some_and(|there| there.path == path)
+        })
     }
 
     fn placed_files(&self) -> Vec<FileInPack> {

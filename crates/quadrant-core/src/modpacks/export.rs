@@ -5,15 +5,14 @@ use crate::{
     events::{HostEvent, Progress},
     give_up::GiveUp,
     models::FileInPack,
-    on_off::{entry_file, file_of, read_name},
+    on_off::{entry_file, read_name},
     pack_dir::{
-        LEGACY_MANIFEST, MANIFEST, PackDir, SYNC_INFO, files::pack_files, validate_modpack_name,
+        LEGACY_MANIFEST, MANIFEST, PackDir, SYNC_INFO, files::content_files, validate_modpack_name,
     },
     ports::EventSink,
 };
 use anyhow::anyhow;
 use std::{
-    collections::HashMap,
     io::Write as _,
     path::{Path, PathBuf},
 };
@@ -47,20 +46,22 @@ pub fn export_modpack_to(
     };
     // Only regular files belong in the archive. Subdirectories (for example a
     // staging folder left by an interrupted install) must not abort the export.
-    let places = places_of_old_content(&pack);
+    let listed = pack.manifest().ok().flatten();
+    let listed = listed.map_or_else(Vec::new, |manifest| manifest.mods);
+    let content = content_files(&modpack_folder, &listed)?;
     let mut files = std::fs::read_dir(&modpack_folder)?
         .collect::<std::result::Result<Vec<_>, _>>()?
         .into_iter()
         .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+        .filter(|entry| content.iter().all(|there| there.path != entry.path()))
         .map(|entry| {
-            let path = entry.path();
-            let name = places
-                .get(&path)
-                .cloned()
-                .unwrap_or_else(|| entry.file_name().to_string_lossy().to_string());
-            (name, Contents::File(path))
+            let name = entry.file_name().to_string_lossy().to_string();
+            (name, Contents::File(entry.path()))
         })
-        .chain(content_files(&modpack_folder)?)
+        .chain(content.iter().map(|there| {
+            let name = name_of(&there.file, &there.path);
+            (name, Contents::File(there.path.clone()))
+        }))
         .filter(|(name, _)| is_exported_file(name) && (with_off || read_name(name).1))
         .collect::<Vec<_>>();
     if let Some(manifest) = manifest {
@@ -97,34 +98,6 @@ pub fn export_modpack_to(
 /// interrupted atomic write (`.modConfigV2.json.<pid>.<n>.tmp`) or of the OS.
 pub(crate) fn is_exported_file(name: &str) -> bool {
     !name.eq_ignore_ascii_case(SYNC_INFO) && !name.starts_with('.')
-}
-
-/// The resource packs and shaders in their folders of the pack's.
-fn content_files(folder: &Path) -> Result<impl Iterator<Item = (String, Contents)>> {
-    let content = pack_files(folder)?.into_iter();
-    Ok(content
-        .filter(|there| there.file.kind.is_some())
-        .map(|there| {
-            (
-                name_of(&there.file, &there.path),
-                Contents::File(there.path),
-            )
-        }))
-}
-
-/// Where the archive has the resource packs and shaders that are still at the
-/// top of the pack's folder.
-fn places_of_old_content(pack: &PackDir) -> HashMap<PathBuf, String> {
-    let folder = pack.path();
-    let manifest = pack.manifest().ok().flatten();
-    let entries = manifest.into_iter().flat_map(|manifest| manifest.mods);
-    entries
-        .filter_map(|entry| {
-            let file = file_of(&entry).filter(|file| file.kind.is_some())?;
-            let path = entry_file(&folder, &entry)?.path;
-            Some((path.clone(), name_of(&file, &path)))
-        })
-        .collect()
 }
 
 /// What the archive calls `file`, which is at `path`, on or off.

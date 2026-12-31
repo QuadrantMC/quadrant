@@ -204,3 +204,16 @@ fn a_folder_that_cannot_be_read_only_keeps_its_own_part_back() {
     let error = format!("{:#}", config.unwrap_err());
     assert!(error.contains("closed"), "{error}");
 }
+
+#[test]
+fn a_modpacks_resource_packs_are_only_in_the_games_folders() {
+    let game = game(&[
+        "mods/mod.jar",
+        "mods/resourcepacks/pack.zip",
+        "mods/shaderpacks/pack.zip",
+        "resourcepacks/pack.zip",
+        ".quadrantContent.json",
+    ]);
+    let names = names(game.path(), all(game.path()));
+    assert_eq!(names, ["mods/mod.jar", "resourcepacks/pack.zip"]);
+}

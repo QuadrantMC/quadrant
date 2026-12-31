@@ -13,6 +13,7 @@ use crate::{
     Result,
     archive::{Archive, relative},
     download::get_file,
+    game_dir::placed,
     give_up::GiveUp,
     identify::FileKind,
     models::FileInPack,
@@ -36,6 +37,9 @@ impl Place {
         let (folder, rest) = path.split_once('/').unwrap_or((path, ""));
         if let Some(file) = content(path) {
             return Self::Pack(file.to_string());
+        }
+        if path.eq_ignore_ascii_case(placed::FILE) {
+            return Self::Nowhere;
         }
         if !folder.eq_ignore_ascii_case("mods") {
             return Self::Game(path.to_string());
@@ -194,6 +198,7 @@ mod tests {
             "mods",
             "mods/.quadrantMissing.json",
             "mods/MODCONFIGV2.json",
+            ".quadrantContent.json",
         ] {
             assert_eq!(Place::of(nowhere), Place::Nowhere, "{nowhere}");
         }
