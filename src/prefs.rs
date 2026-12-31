@@ -255,14 +255,17 @@ pub fn window_decorations(prefs: &Prefs) -> gpui::WindowDecorations {
     }
 }
 
+/// Writes a setting, or takes it out.
+type Save = Box<dyn FnOnce(&mut Values) + Send>;
+
 /// What the config and the window still have to tell each other. One request
 /// runs at a time, so a burst of zoom steps can't be saved out of order, and
 /// an answer that something newer overtook is asked for again instead of
 /// shown.
 #[derive(Default)]
 struct Exchange {
-    /// Settings waiting to be written, or to be taken out.
-    unsaved: Vec<Box<dyn FnOnce(&mut Values) + Send>>,
+    /// Settings waiting to be written.
+    unsaved: Vec<Save>,
     /// The config changed since it was last read.
     stale: bool,
     running: bool,
