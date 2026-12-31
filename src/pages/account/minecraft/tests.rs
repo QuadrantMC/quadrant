@@ -229,6 +229,7 @@ impl App {
         let offered = self.shows(entry);
         self.cx.simulate_keystrokes("escape");
         self.wait("the menu to close", |app| {
+            test_app::at_rest(&mut app.cx);
             !app.shows("minecraft-menu-disconnect")
         });
         offered

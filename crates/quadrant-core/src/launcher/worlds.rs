@@ -146,6 +146,20 @@ pub fn last_played(game_folder: &Path, count: usize) -> Vec<(String, String)> {
     found.map(|(_, folder, name)| (folder, name)).collect()
 }
 
+/// The picture of the world that was played last, of those that have one. It
+/// reads nothing of the worlds, so that every game can be asked at any time.
+pub fn last_picture(game_folder: &Path) -> Option<PathBuf> {
+    let saves = std::fs::read_dir(game_folder.join(SAVES)).ok()?;
+    let pictures = saves.flatten().filter_map(|world| {
+        let world = world.path();
+        let saved = world.join(LEVEL).metadata().ok()?.modified().ok()?;
+        let name = world.file_name()?.to_str()?;
+        let picture = world.join(ICON);
+        (!is_partial(name) && picture.is_file()).then_some((saved, picture))
+    });
+    pictures.max().map(|(_, picture)| picture)
+}
+
 fn describe(path: &Path, folder: String) -> World {
     let level = Level::open(path)
         .inspect_err(|error| log::warn!("Can't read the world {folder:?}: {error:#}"))
@@ -234,6 +248,27 @@ pub(crate) mod tests {
         for wrong in ["", "..", "other", "../saves/Alpha"] {
             assert!(world_path(game.path(), wrong).is_err(), "{wrong:?}");
         }
+    }
+
+    #[test]
+    fn the_last_picture_is_of_the_world_that_was_saved_last() {
+        let game = tempfile::tempdir().unwrap();
+        assert_eq!(last_picture(game.path()), None);
+        let mut icons = Vec::new();
+        for (age, folder) in [(20, "New"), (90, "Old"), (0, "Without")] {
+            let world = game.path().join(SAVES).join(folder);
+            std::fs::create_dir_all(&world).unwrap();
+            let level = std::fs::File::create(world.join(LEVEL)).unwrap();
+            let age = std::time::Duration::from_secs(age);
+            level
+                .set_modified(std::time::SystemTime::now() - age)
+                .unwrap();
+            if folder != "Without" {
+                std::fs::write(world.join(ICON), "png").unwrap();
+                icons.push(world.join(ICON));
+            }
+        }
+        assert_eq!(last_picture(game.path()).as_ref(), Some(&icons[0]));
     }
 
     #[test]

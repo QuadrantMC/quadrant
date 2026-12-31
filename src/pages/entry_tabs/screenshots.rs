@@ -4,9 +4,10 @@
 use std::ops::Range;
 
 use gpui::{
-    AnyElement, AppContext as _, Context, Div, Entity, InteractiveElement as _, IntoElement,
-    ObjectFit, ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, accesskit::Role, div, list, prelude::FluentBuilder as _, px, relative,
+    AnyElement, AnyView, AppContext as _, Context, Div, Entity, InteractiveElement as _,
+    IntoElement, ObjectFit, ParentElement as _, Pixels, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, accesskit::Role, div, list,
+    prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::{Icon, h_flex, scroll::ScrollableElement as _, v_flex};
 use quadrant_core::{
@@ -62,6 +63,8 @@ fn columns(width: Pixels) -> usize {
 /// An item of the list.
 #[derive(Clone, PartialEq, Eq, Debug)]
 enum Row {
+    /// The head of the page.
+    Top,
     /// Stands for all of it while it is read, or when that failed.
     Status,
     Nothing,
@@ -83,6 +86,7 @@ pub struct Screenshots {
     width: WidthProbe,
     columns: usize,
     rows: Vec<Row>,
+    top: Option<AnyView>,
     coming: Coming<()>,
 }
 
@@ -118,10 +122,27 @@ impl Screenshots {
             width: WidthProbe::default(),
             columns: 0,
             rows: Vec::new(),
+            top: None,
             coming: Coming::default(),
         };
         this.read(cx);
         this
+    }
+
+    /// Has `top`, the head of the page, scroll away over the list.
+    pub fn below(mut self, top: AnyView) -> Self {
+        self.top = Some(top);
+        self
+    }
+
+    /// The list, for the page to have its head where the tab before had it.
+    pub fn list(&mut self) -> &mut HintedList {
+        &mut self.list
+    }
+
+    /// Has all but the head come in, as another tab was shown until now.
+    pub fn come_in(&mut self) {
+        self.coming.come((), PART);
     }
 
     /// Reads them again, as whenever the tab is shown again.
@@ -212,8 +233,10 @@ impl Screenshots {
         let Some(row) = self.rows.get(ix).cloned() else {
             return div().into_any_element();
         };
-        let (first, last) = (ix == 0, ix + 1 == self.rows.len());
+        let first = matches!(self.rows.get(ix.wrapping_sub(1)), None | Some(Row::Top));
+        let last = ix + 1 == self.rows.len();
         let content = match (&row, &self.days) {
+            (Row::Top, _) => return div().children(self.top.clone()).into_any_element(),
             (Row::Nothing, _) => {
                 let head = ui::head(t("tabScreenshots"), [self.folder_button(cx)]);
                 div()
@@ -305,7 +328,8 @@ impl Render for Screenshots {
         self.pictures
             .update(cx, |pictures, cx| pictures.next_drawing(cx));
         self.columns = columns(self.width.width());
-        let rows = self.rows();
+        let top = self.top.as_ref().map(|_| Row::Top);
+        let rows = top.into_iter().chain(self.rows()).collect();
         self.list.show(&mut self.rows, rows);
         div()
             .size_full()

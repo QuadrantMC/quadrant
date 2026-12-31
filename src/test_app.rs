@@ -477,7 +477,6 @@ pub fn frame(cx: &mut VisualTestContext, after: Duration) -> bool {
 }
 
 /// Presses `keys` as a keyboard does, which lets each go too.
-#[cfg(feature = "launcher")]
 pub fn press_keys(keys: &'static str, cx: &mut VisualTestContext) {
     let os = cx.read(|cx| cx.platform_info().os);
     for key in keys.split(' ') {

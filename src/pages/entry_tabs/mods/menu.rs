@@ -1,13 +1,10 @@
 //! The menu of a mod's row.
 
 use gpui::{
-    Anchor, App, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    App, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     Styled as _, Window, div, prelude::FluentBuilder as _, rems,
 };
-use gpui_component::{
-    Icon,
-    menu::{DropdownMenu as _, PopupMenuItem},
-};
+use gpui_component::{Icon, menu::PopupMenuItem};
 use quadrant_core::{models::PrereleaseChoice, modpacks::items::RulesChange};
 
 use super::{ModsTab, changelog, rows::ModRow, versions};
@@ -69,7 +66,7 @@ pub(super) fn button(
         cx,
     )
     .debug_selector(move || selector);
-    button.dropdown_menu_with_anchor(Anchor::TopRight, move |menu, window, cx| {
+    button.with_menu(move |menu, window, cx| {
         let on_tab = |act: fn(
             &mut ModsTab,
             &quadrant_core::modpacks::items::PackItem,

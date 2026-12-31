@@ -2,11 +2,11 @@
 //! is done with the selected ones.
 
 use gpui::{
-    Anchor, AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement as _,
+    AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement as _,
     ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, accesskit::Toggled,
     div, prelude::FluentBuilder as _, px, rems,
 };
-use gpui_component::{Icon, h_flex, input::Input, menu::DropdownMenu as _, tooltip::Tooltip};
+use gpui_component::{Icon, h_flex, input::Input, tooltip::Tooltip};
 use quadrant_core::modpacks::items::{PackItem, RulesChange};
 
 use super::{ModsTab, Shown};
@@ -113,7 +113,7 @@ impl ModsTab {
             .child(Icon::new(MdIcon::ExpandMore).size_5())
             .accessibility_label(t("addModsFrom"))
             .tooltip(t("addModsFrom"))
-            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+            .with_menu(move |menu, _, _| {
                 let disk = name.clone();
                 let search = [
                     ("add-search", "addModsSearch", ContentType::Mods),

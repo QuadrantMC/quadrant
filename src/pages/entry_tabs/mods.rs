@@ -5,19 +5,24 @@
 //! first asks the host what the mods need of each other, and meanwhile the row
 //! already shows where it goes ([`Switching`]).
 //!
+//! All of the page scrolls: its head, which the page gives with
+//! [`ModsTab::set_top`], and the bar are the first parts of the list. While the
+//! bar is needed for the rows, it stays at the top of the screen
+//! ([`ModsTab::holds_bar`]).
+//!
 //! Its page watches the modpacks while it is shown.
 
-use std::{collections::HashMap, rc::Rc, sync::Arc};
+use std::{cell::Cell, collections::HashMap, rc::Rc, sync::Arc};
 
 use gpui::{
-    AnyElement, AnyView, App, AppContext as _, Context, Entity, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, list, prelude::FluentBuilder as _, px,
+    AnyElement, AnyView, App, AppContext as _, Context, Entity, Focusable as _,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, ScrollEvent,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, canvas, div, list,
+    prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{
     input::{InputEvent, InputState},
     scroll::ScrollableElement as _,
-    v_flex,
 };
 use quadrant_core::{
     events::{HostEvent, ModStage},
@@ -37,7 +42,7 @@ use crate::{
     loadable::Reload,
     local_packs::LocalPacks,
     mod_catalog::ModCatalog,
-    motion::{self, Coming, PART},
+    motion::{Coming, PART},
     ops::{Ended, InFlight},
     pages::{
         content_words, is_installing, mod_grid::HintedList, mod_uploads::UnknownModUploads, pack_ui,
@@ -72,7 +77,9 @@ use unlisted::Unlisted;
 use updates::Updates;
 
 /// About one row, for the scrollbar until rows are measured.
-const ROW_HINT: gpui::Pixels = px(80.);
+const ROW_HINT: Pixels = px(80.);
+/// Over the bar while it stays at the top of the screen.
+const OVER_BAR: gpui::Rems = rems(1.);
 
 /// What the tab shows.
 enum Shown {
@@ -128,6 +135,8 @@ pub struct ModsTab {
     /// How many files the modpack asks for that only its player can download.
     missing: usize,
     reading_missing: Reload,
+    /// The head of the page that the tab is on.
+    top: Option<AnyView>,
     /// The games that use files of the player's own instead of the modpack's
     /// resource packs and shaders.
     absent: Vec<AbsentIn>,
@@ -153,6 +162,12 @@ pub struct ModsTab {
     progress: HashMap<String, u8>,
     list: HintedList,
     parts: Vec<Part>,
+    /// How high the bar was drawn last.
+    bar_height: Rc<Cell<Pixels>>,
+    /// Whether other rows were asked for, which are shown from the first on.
+    has_other_rows: bool,
+    /// Whether the bar is at the top of the screen and not among the parts.
+    bar_is_held: bool,
     coming: Coming<New>,
 }
 
@@ -160,8 +175,9 @@ impl ModsTab {
     /// The mods of the modpack `name`, for as long as it has that name.
     pub fn new(name: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).clean_on_escape());
-        cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
+        cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
+                this.has_other_rows = true;
                 cx.notify();
             }
         })
@@ -228,6 +244,7 @@ impl ModsTab {
             reading_needs: Reload::default(),
             missing: 0,
             reading_missing: Reload::default(),
+            top: None,
             absent: Vec::new(),
             reading_absent: Reload::default(),
             #[cfg(feature = "launcher")]
@@ -247,6 +264,9 @@ impl ModsTab {
             progress: HashMap::new(),
             list: HintedList::new(ROW_HINT),
             parts: Vec::new(),
+            bar_height: Rc::default(),
+            has_other_rows: false,
+            bar_is_held: false,
             coming,
             name,
         };
@@ -468,6 +488,26 @@ impl ModsTab {
         cx.notify();
     }
 
+    /// Has `top` scroll away over the mods.
+    pub fn set_top(&mut self, top: AnyView, cx: &mut Context<Self>) {
+        if self.top.as_ref() != Some(&top) {
+            self.top = Some(top);
+            cx.notify();
+        }
+    }
+
+    /// The list, for the page to have its head where the tab before had it.
+    #[cfg(feature = "launcher")]
+    pub fn list(&mut self) -> &mut HintedList {
+        &mut self.list
+    }
+
+    /// Has all but the head come in, as another tab was shown until now.
+    #[cfg(feature = "launcher")]
+    pub fn come_in(&mut self) {
+        self.coming.come(self.newest(), PART);
+    }
+
     /// Shows what can be done with the modpack's copy in Quadrant Sync, above
     /// the mods.
     pub fn show_sync_panel(&mut self, panel: Option<AnyView>, cx: &mut Context<Self>) {
@@ -519,13 +559,18 @@ impl ModsTab {
             panel.update(cx, |panel, cx| panel.close(cx));
         }
         self.selection = None;
-        let new = match shown {
+        self.shown = shown;
+        self.has_other_rows = true;
+        self.coming.come(self.newest(), PART);
+        cx.notify();
+    }
+
+    /// What is in the list now.
+    fn newest(&self) -> New {
+        match self.shown {
             Shown::Mods => New::Mods,
             Shown::Updates | Shown::Uploads => New::Updates,
-        };
-        self.shown = shown;
-        self.coming.come(new, PART);
-        cx.notify();
+        }
     }
 
     pub fn open_uploads(&mut self, cx: &mut Context<Self>) {
@@ -742,64 +787,145 @@ impl ModsTab {
     }
 }
 
+impl ModsTab {
+    fn bar(&self, cx: &mut Context<Self>) -> AnyElement {
+        let bar = match self.shown {
+            Shown::Mods => self.toolbar(cx),
+            Shown::Updates => self.updates_bar(cx),
+            Shown::Uploads => self.uploads_bar(cx),
+        };
+        let (height, view) = (self.bar_height.clone(), cx.entity_id());
+        let measure = canvas(
+            move |bounds, window, _| {
+                // The rows under it have to know.
+                if height.replace(bounds.size.height) != bounds.size.height {
+                    window.on_next_frame(move |_, cx| cx.notify(view));
+                }
+            },
+            |_, _, _, _| {},
+        );
+        let bar = div()
+            .relative()
+            .w_full()
+            .child(bar)
+            .child(measure.absolute().size_full());
+        self.coming.place(bar, |_| true).into_any_element()
+    }
+
+    /// Whether the bar stays at the top of the screen as the rows go under it:
+    /// while it says what is done with them, or which are shown.
+    fn holds_bar(&self, window: &Window, cx: &App) -> bool {
+        let search = self.search.read(cx);
+        match self.shown {
+            Shown::Mods => {
+                self.selection.is_some()
+                    || !search.value().is_empty()
+                    || search.focus_handle(cx).is_focused(window)
+            }
+            Shown::Updates => true,
+            Shown::Uploads => false,
+        }
+    }
+
+    /// Whether the place of the bar in the list has reached the top of the
+    /// screen.
+    fn is_past_bar(&self, window: &Window) -> bool {
+        let Some(place) = self.parts.iter().position(|part| *part == Part::Bar) else {
+            return false;
+        };
+        if place == 0 {
+            return false;
+        }
+        let state = &self.list.state;
+        match state.bounds_for_item(place) {
+            Some(bar) => {
+                let over = OVER_BAR.to_pixels(window.rem_size());
+                bar.top() - state.viewport_bounds().top() < over
+            }
+            None => state.logical_scroll_top().item_ix >= place,
+        }
+    }
+
+    /// The parts of the list, under a bar that stays if it `holds` it.
+    fn render_parts(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let rows = list(
+            self.list.state.clone(),
+            cx.processor(|this, ix, _, cx| this.render_part(ix, cx)),
+        );
+        // What the bar is over isn't drawn, as the page behind it shows through.
+        let hidden = match self.bar_is_held {
+            true => self.bar_height.get() + OVER_BAR.to_pixels(window.rem_size()),
+            false => px(0.),
+        };
+        let below = |top: Pixels| div().absolute().left_0().right_0().bottom_0().top(top);
+        div()
+            .size_full()
+            .relative()
+            .child(
+                below(hidden)
+                    .overflow_hidden()
+                    .child(below(-hidden).child(rows.size_full())),
+            )
+            .children(self.bar_is_held.then(|| {
+                let bar = div().absolute().top_0().left_0().right_0();
+                let rows = self.list.state.clone();
+                bar.pt(OVER_BAR).child(self.bar(cx)).on_scroll(cx.listener(
+                    move |_, event: &ScrollEvent, window, cx| {
+                        rows.scroll_by(-event.delta.pixel_delta(window.line_height()).y);
+                        cx.notify();
+                    },
+                ))
+            }))
+            .child(self.list.probe(cx.entity_id()))
+            .vertical_scrollbar(&self.list.state)
+            .into_any_element()
+    }
+}
+
 impl Render for ModsTab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.coming.frame(window, cx);
         if std::mem::take(&mut self.stale) {
             self.rows = rows::rows(self.pack.as_deref(), self.needs.as_deref(), cx);
         }
-        let parts = match self.shown {
-            Shown::Mods => self.mod_parts(cx),
-            Shown::Updates => self.update_parts(),
-            Shown::Uploads => Vec::new(),
-        };
-        let (bar, body): (AnyElement, AnyElement) = match (&self.shown, &self.uploads) {
+        let body = match (&self.shown, &self.uploads) {
             (Shown::Uploads, Some(panel)) => {
-                let body = div()
+                let panel = div().pl_6().pr_8().pb_4().child(panel.clone());
+                div()
                     .id("uploads")
                     .size_full()
                     .overflow_y_scroll()
-                    .pl_6()
-                    .pr_8()
-                    .pb_4()
-                    .child(panel.clone());
-                (self.uploads_bar(cx), body.into_any_element())
+                    .children(self.top.clone())
+                    .child(self.bar(cx))
+                    .child(self.coming.place(panel, |_| true))
+                    .into_any_element()
             }
             _ => {
-                self.list.show(&mut self.parts, parts);
-                let rows = list(
-                    self.list.state.clone(),
-                    cx.processor(|this, ix, _, cx| this.render_part(ix, cx)),
-                );
-                let bar = match self.shown {
-                    Shown::Updates => self.updates_bar(cx),
-                    _ => self.toolbar(cx),
+                let rows = match self.shown {
+                    Shown::Updates => self.update_parts(),
+                    _ => self.mod_parts(cx),
                 };
-                let body = div()
-                    .size_full()
-                    .relative()
-                    .child(rows.size_full())
-                    .child(self.list.probe(cx.entity_id()))
-                    .vertical_scrollbar(&self.list.state);
-                (bar, body.into_any_element())
+                let top = self.top.as_ref().map(|_| Part::Top);
+                let parts = top.into_iter().chain([Part::Bar]).chain(rows).collect();
+                let was_past_bar = self.is_past_bar(window);
+                self.list.show(&mut self.parts, parts);
+                if std::mem::take(&mut self.has_other_rows) && was_past_bar {
+                    self.list
+                        .leave_of_first(OVER_BAR.to_pixels(window.rem_size()));
+                }
+                self.bar_is_held = self.holds_bar(window, cx) && self.is_past_bar(window);
+                self.render_parts(window, cx)
             }
         };
-        let is_inside = self.is_inside();
-        v_flex()
+        div()
             .size_full()
-            .min_h_0()
             .key_context("ModsTab")
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" && this.back(cx) {
                     cx.stop_propagation();
                 }
             }))
-            .child(motion::entering(
-                div().w_full().child(bar),
-                ("mods-bar", usize::from(is_inside)),
-                PART,
-            ))
-            .child(div().flex_1().min_h_0().w_full().child(body))
+            .child(body)
             .when(cfg!(test), |this| this.debug_selector(|| "mods-tab".into()))
     }
 }

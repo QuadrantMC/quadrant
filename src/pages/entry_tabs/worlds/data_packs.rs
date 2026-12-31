@@ -4,12 +4,12 @@
 use std::{collections::HashMap, path::Path};
 
 use gpui::{
-    Anchor, AnyElement, App, AppContext as _, Context, Div, Entity, EventEmitter,
+    AnyElement, AnyView, App, AppContext as _, Context, Div, Entity, EventEmitter,
     InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Pixels, Render,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, accesskit::Role, div, list,
     prelude::FluentBuilder as _, px, rems,
 };
-use gpui_component::{Icon, h_flex, menu::DropdownMenu as _, scroll::ScrollableElement as _};
+use gpui_component::{Icon, h_flex, scroll::ScrollableElement as _};
 use quadrant_core::{
     content::ContentFile,
     error::ErrorCode,
@@ -61,6 +61,8 @@ const ROW_HINT: Pixels = px(72.);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Row {
+    /// The head of the page.
+    Top,
     Head,
     Status,
     Nothing,
@@ -87,6 +89,7 @@ pub struct DataPacks {
     pictures: Entity<LocalImages>,
     list: HintedList,
     rows: Vec<Row>,
+    top: Option<AnyView>,
     coming: Coming<()>,
 }
 
@@ -139,11 +142,22 @@ impl DataPacks {
             pictures,
             list: HintedList::new(ROW_HINT),
             rows: Vec::new(),
+            top: None,
             coming: Coming::default(),
         };
         this.coming.come((), PART);
         this.read(cx);
         this
+    }
+
+    /// Has `top`, the head of the page, scroll away over the list.
+    pub fn below(mut self, top: Option<AnyView>) -> Self {
+        self.top = top;
+        self
+    }
+
+    pub fn list(&mut self) -> &mut HintedList {
+        &mut self.list
     }
 
     pub fn revalidate(&mut self, cx: &mut Context<Self>) {
@@ -233,7 +247,8 @@ impl DataPacks {
     }
 
     fn rows(&self) -> Vec<Row> {
-        let mut rows = vec![Row::Head];
+        let mut rows: Vec<_> = self.top.iter().map(|_| Row::Top).collect();
+        rows.push(Row::Head);
         match &self.packs {
             Loadable::Ready(packs) if packs.is_empty() => rows.push(Row::Nothing),
             Loadable::Ready(packs) => {
@@ -252,6 +267,7 @@ impl DataPacks {
         let first = matches!(self.rows.get(ix.wrapping_sub(1)), None | Some(Row::Head));
         let last = ix + 1 == self.rows.len();
         let content = match (row, &self.packs) {
+            (Row::Top, _) => return div().children(self.top.clone()).into_any_element(),
             (Row::Head, _) => {
                 let head = self.render_head(cx);
                 let slice = ui::slice(true, true, head);
@@ -312,7 +328,7 @@ impl DataPacks {
         .loading(adds)
         .map(widgets::disabled_when(busy && !adds));
         let view = cx.entity();
-        let add = add.dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+        let add = add.with_menu(move |menu, _, _| {
             let (found, picked) = (view.clone(), view.clone());
             menu.item(ui::entry(
                 "data-pack-search",
@@ -506,7 +522,7 @@ impl DataPacks {
                 rules: Rules { locked, ..*rules },
             })
         });
-        more.dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+        more.with_menu(move |menu, _, _| {
             let delete = delete.clone();
             menu.when_some(project.clone().zip(rule.clone()), |menu, (known, rule)| {
                 let (project, rules) = known;

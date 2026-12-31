@@ -2,14 +2,10 @@
 //! the ticked ones, and the kinds of pack.
 
 use gpui::{
-    Anchor, App, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    App, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, rems,
 };
-use gpui_component::{
-    Icon, h_flex,
-    input::Input,
-    menu::{DropdownMenu as _, PopupMenu},
-};
+use gpui_component::{Icon, h_flex, input::Input, menu::PopupMenu};
 
 use super::{
     InstalledContentPage,
@@ -91,7 +87,7 @@ impl InstalledContentPage {
         widgets::small_pill_button("add", Tone::Positive, t("packsAdd"), None, cx)
             .icon(Icon::new(MdIcon::Add).size_4())
             .debug_selector(|| "add".into())
-            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
+            .with_menu(move |menu, _, cx| {
                 let content = match page.read(cx).shown.tab {
                     Tab::Shaders => ContentType::Shaders,
                     Tab::All | Tab::ResourcePacks => ContentType::ResourcePacks,
@@ -118,7 +114,7 @@ impl InstalledContentPage {
         let page = cx.entity();
         menu::button("packs-menu", Tone::Control, None, is_busy, cx)
             .debug_selector(|| "packs-menu".into())
-            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
+            .with_menu(move |menu, _, cx| {
                 let (reload, check) = (page.clone(), page.clone());
                 // Otherwise the button beside it does this.
                 let checks = page.read(cx).updates > 0;
@@ -244,7 +240,7 @@ impl InstalledContentPage {
         let page = cx.entity();
         menu::button("chosen-menu", Tone::Control, None, false, cx)
             .debug_selector(|| "chosen-menu".into())
-            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
+            .with_menu(move |menu, _, cx| {
                 let this = page.read(cx);
                 let files = match &this.selection {
                     Some(selection) => selection.groups().to_vec(),
@@ -351,7 +347,7 @@ impl InstalledContentPage {
 
 /// The name of the entry that turns packs on or off, and what the locales call
 /// it.
-pub(super) fn switch_entry(on: bool) -> (&'static str, &'static str) {
+fn switch_entry(on: bool) -> (&'static str, &'static str) {
     match on {
         true => ("turn-on", "turnOn"),
         false => ("turn-off", "turnOff"),

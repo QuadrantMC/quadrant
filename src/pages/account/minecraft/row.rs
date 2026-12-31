@@ -2,11 +2,11 @@
 //! what it needs, and what can be done to it.
 
 use gpui::{
-    Anchor, App, Context, Div, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    App, Context, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px, rems,
 };
-use gpui_component::{Icon, h_flex, menu::DropdownMenu as _, v_flex};
+use gpui_component::{Icon, h_flex, v_flex};
 use quadrant_core::account::minecraft::{Connection, Protection};
 
 use super::{
@@ -317,7 +317,7 @@ impl MinecraftSection {
         .debug_selector(move || selector);
         let again = Reason::again(&connection, cx);
         let section = cx.weak_entity();
-        button.dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+        button.with_menu(move |menu, _, _| {
             let connect = |name, label, icon, reason: Reason| {
                 let section = section.clone();
                 let press = move |window: &mut Window, cx: &mut App| {

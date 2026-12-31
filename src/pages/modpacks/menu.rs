@@ -3,14 +3,14 @@
 use std::sync::Arc;
 
 use gpui::{
-    Anchor, App, Context, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    Styled as _, Window, div, prelude::FluentBuilder as _, rems,
+    App, Context, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _,
+    Window, div, prelude::FluentBuilder as _, rems,
 };
 #[cfg(feature = "launcher")]
 use gpui::{Entity, SharedString};
 use gpui_component::{
     Icon,
-    menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
+    menu::{PopupMenu, PopupMenuItem},
     v_flex,
 };
 use quadrant_core::models::LocalModpack;
@@ -183,7 +183,7 @@ impl Cards {
         let list = cx.entity();
         let modpack = modpack.clone();
         let syncs = !first_sync && self.cloud.read(cx).account().is_some();
-        button.dropdown_menu_with_anchor(Anchor::TopRight, move |menu, window, cx| {
+        button.with_menu(move |menu, window, cx| {
             let broken = !changeable(&modpack);
             let of = Of::Pack(modpack.clone());
             let menu = fits(menu, window).when(is_row, |menu| {
@@ -262,7 +262,7 @@ impl Cards {
             .debug_selector(move || format!("more-{place}"));
         let list = cx.entity();
         let pack = pack.clone();
-        button.dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+        button.with_menu(move |menu, _, _| {
             let record = pack.record.clone();
             menu.when_some(pack.manifest.as_ref().ok(), |menu, modpack| {
                 let (list, link) = (list.clone(), record.link());
@@ -297,7 +297,7 @@ impl Cards {
 /// The menu of what else there is to make than a modpack.
 #[cfg(feature = "launcher")]
 pub(super) fn new_entry(button: Button) -> impl IntoElement + use<> {
-    button.dropdown_menu_with_anchor(Anchor::TopRight, |menu, _, _| {
+    button.with_menu(|menu, _, _| {
         let modpack = described(
             "new-modpack",
             "newEntryModpack",
@@ -521,7 +521,7 @@ pub(super) fn instance_menu(
     let button =
         button(id, at.quiet(), Some(name), busy, cx).debug_selector(move || format!("more-{at}"));
     let info = info.clone();
-    button.dropdown_menu_with_anchor(Anchor::TopRight, move |menu, window, cx| {
+    button.with_menu(move |menu, window, cx| {
         let shown = Shown::Own(info.instance.id().to_string());
         let menu = fits(menu, window).when(matches!(at, At::Row(_)), |menu| {
             let opened = (shown.clone(), Tab::Worlds);
