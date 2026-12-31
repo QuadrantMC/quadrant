@@ -64,7 +64,7 @@ const MORE: Point<Pixels> = point(px(102.), px(485.));
 
 /// How far the list is scrolled for the menus of the entries, which the
 /// smallest window doesn't show otherwise.
-const SCROLLED: f32 = 200.;
+const SCROLLED: f32 = 100.;
 
 pub async fn page(stage: &Stage, camera: &Camera) -> Result<()> {
     camera.take(stage, "play-new.png").await?;
