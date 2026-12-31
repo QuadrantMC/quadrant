@@ -10,7 +10,7 @@ use crate::{
     backend::Backend,
     instances::{self, Op, play},
     ops::InFlight,
-    pages::modpacks::menu::{button as menu_button, danger_entry, entry},
+    pages::modpacks::menu::{button as menu_button, danger_entry_unless, entry},
     theme::Tone,
 };
 
@@ -129,10 +129,9 @@ pub fn delete_entry(info: &InstanceInfo, pack: Option<&str>, cx: &mut App) -> Po
         None => ("menu-delete", "delete"),
     };
     let (deleted, pack) = (info.clone(), pack.map(str::to_string));
-    danger_entry(name, label, move |window, cx| {
+    danger_entry_unless(!is_idle(info, cx), name, label, move |window, cx| {
         dialogs::delete(&deleted, pack.clone(), window, cx)
     })
-    .disabled(!is_idle(info, cx))
 }
 
 /// Shows the folder the game runs in, which is there from the start.

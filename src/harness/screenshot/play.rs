@@ -59,14 +59,17 @@ const SMALLEST: Size<Pixels> = size(px(800.), px(500.));
 /// The button in the list's toolbar that makes something new, from the right.
 const NEW: Point<Pixels> = point(px(151.), px(129.));
 
+/// Between the rail and the list, where a press only closes a menu.
+const BESIDE: Point<Pixels> = point(px(93.), px(250.));
+
 /// The menu of the entry on top, from the left.
 const MORE_ON_TOP: Point<Pixels> = point(px(411.), px(376.));
 
 /// The menu of the entry after it, from the right.
 const MORE: Point<Pixels> = point(px(102.), px(525.));
 
-/// How far the list is scrolled for that menu, which the smallest window cuts
-/// off otherwise.
+/// How far the list is scrolled for the menus of the entries, which the
+/// smallest window doesn't show otherwise.
 const SCROLLED: f32 = 200.;
 
 pub async fn page(stage: &Stage, camera: &Camera) -> Result<()> {
@@ -112,20 +115,23 @@ async fn list(stage: &Stage, camera: &Camera, made: &InstanceInfos, suffix: &str
     stage.press(MORE_ON_TOP, 1)?;
     stage.draw()?;
     camera.take(stage, &picture("-more-top")).await?;
-    stage.press(MORE_ON_TOP, 1)?;
+    stage.press(BESIDE, 1)?;
+    stage.settle_frames().await?;
     stage.wheel(-SCROLLED)?;
+    stage.settle_frames().await?;
     let more = point(width - MORE.x, MORE.y - px(SCROLLED));
     stage.press(more, 1)?;
     stage.draw()?;
     camera.take(stage, &picture("-more")).await?;
-    stage.press(more, 1)?;
-    stage.wheel(SCROLLED)?;
-    for (pack, name) in [(ALPHA_PACK, "-where-top"), (BETA_PACK, "-where")] {
+    stage.press(BESIDE, 1)?;
+    for (pack, name) in [(ALPHA_PACK, "-where-applied"), (BETA_PACK, "-where")] {
         stage.modpacks(|page, _, cx| page.preview_prism_menu(Some(pack), cx))?;
         stage.draw()?;
         camera.take(stage, &picture(name)).await?;
     }
     stage.modpacks(|page, _, cx| page.preview_prism_menu(None, cx))?;
+    stage.settle_frames().await?;
+    stage.wheel(SCROLLED)?;
     for (search, name) in [("co", "-found"), ("nothing like it", "-no-match")] {
         stage.modpacks(|page, window, cx| page.preview_search(search, window, cx))?;
         camera.take(stage, &picture(name)).await?;

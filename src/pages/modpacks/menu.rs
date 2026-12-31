@@ -94,6 +94,17 @@ pub fn danger_entry(
     item(name, label, MdIcon::Delete, true, press)
 }
 
+/// [`danger_entry`], which looks like any other that can't be pressed while it
+/// is `off`.
+pub fn danger_entry_unless(
+    off: bool,
+    name: &'static str,
+    label: &'static str,
+    press: impl Fn(&mut Window, &mut App) + 'static,
+) -> PopupMenuItem {
+    item(name, label, MdIcon::Delete, !off, press).disabled(off)
+}
+
 /// [`entry`] with what it is about under it.
 #[cfg(feature = "launcher")]
 fn described(
@@ -224,10 +235,10 @@ impl Cards {
                 })
                 .item({
                     let name = modpack.name.clone();
-                    danger_entry("menu-delete", "deleteFromComputer", move |window, cx| {
-                        delete(name.clone(), window, cx)
-                    })
-                    .disabled(is_playing(&modpack.name, cx))
+                    let off = is_playing(&name, cx);
+                    let press =
+                        move |window: &mut Window, cx: &mut App| delete(name.clone(), window, cx);
+                    danger_entry_unless(off, "menu-delete", "deleteFromComputer", press)
                 })
         })
     }
