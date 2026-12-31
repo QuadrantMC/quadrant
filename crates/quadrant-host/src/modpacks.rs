@@ -78,8 +78,7 @@ impl QuadrantHost {
         #[cfg(feature = "launcher")]
         if modpack != modpack_source && self.is_gone(&modpack_source)? {
             let launcher = &self.inner.launcher;
-            launcher.follow_modpack(&instances, Some(&modpack));
-            launcher.follow_binding(&modpack_source, Some(&modpack));
+            launcher.follow_modpack(&instances, &modpack_source, Some(&modpack));
         }
         updated?;
         self.inner.pushes.push_change(&modpack).await;
@@ -95,10 +94,7 @@ impl QuadrantHost {
             &name,
         )?;
         #[cfg(feature = "launcher")]
-        {
-            self.inner.launcher.follow_modpack(&instances, None);
-            self.inner.launcher.follow_binding(&name, None);
-        }
+        self.inner.launcher.follow_modpack(&instances, &name, None);
         Ok(())
     }
 
