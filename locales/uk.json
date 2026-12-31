@@ -670,7 +670,7 @@
   "preLaunchCommandHint": "Гра запуститься лише після її завершення, а в разі помилки не запуститься.",
   "postExitCommand": "Після гри",
   "postExitCommandHint": "Виконується після завершення гри, хай яким воно було. Також знає INST_EXIT_CODE і, у секундах, INST_PLAYED.",
-  "commandsHint": "Команди виконуються в теці гри й можуть використовувати INST_NAME, INST_ID, INST_DIR, INST_MC_DIR та INST_JAVA.",
+  "commandsHint": "Команди виконуються в теці гри й можуть використовувати INST_NAME, INST_ID, INST_DIR, INST_MC_DIR, INST_JAVA та INST_JAVA_ARGS.",
   "windowDefault": "Як вирішить гра",
   "windowSize": "Власний розмір",
   "windowFullscreen": "На весь екран",

@@ -650,7 +650,7 @@
   "preLaunchCommandHint": "Oyun ancak bu bitince başlar, başarısız olursa başlamaz.",
   "postExitCommand": "Oyundan sonra",
   "postExitCommandHint": "Oyun nasıl biterse bitsin, bittikten sonra çalışır. INST_EXIT_CODE ve saniye olarak INST_PLAYED değerlerini de bilir.",
-  "commandsHint": "Komutlar oyun klasöründe çalışır ve INST_NAME, INST_ID, INST_DIR, INST_MC_DIR ile INST_JAVA değişkenlerini kullanabilir.",
+  "commandsHint": "Komutlar oyun klasöründe çalışır ve INST_NAME, INST_ID, INST_DIR, INST_MC_DIR, INST_JAVA ile INST_JAVA_ARGS değişkenlerini kullanabilir.",
   "windowDefault": "Oyunun belirlediği gibi",
   "windowSize": "Kendi boyutunuz",
   "windowFullscreen": "Tam ekran",

@@ -650,7 +650,7 @@
   "preLaunchCommandHint": "The game only starts once this has ended, and doesn't if it fails.",
   "postExitCommand": "After the game",
   "postExitCommandHint": "Runs after the game ended, however it did. It also knows INST_EXIT_CODE and, in seconds, INST_PLAYED.",
-  "commandsHint": "Commands run in the game folder and can use INST_NAME, INST_ID, INST_DIR, INST_MC_DIR and INST_JAVA.",
+  "commandsHint": "Commands run in the game folder and can use INST_NAME, INST_ID, INST_DIR, INST_MC_DIR, INST_JAVA and INST_JAVA_ARGS.",
   "windowDefault": "As the game decides",
   "windowSize": "A size of your own",
   "windowFullscreen": "Fullscreen",
