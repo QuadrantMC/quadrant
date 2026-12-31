@@ -118,7 +118,8 @@ fn a_game_has_one_window_which_closes_alone_and_comes_back_where_it_was(cx: &mut
     let bounds = log.update(|window, _| window.window_bounds().get_bounds());
     assert_eq!(bounds.size, size(px(700.), px(420.)));
     log.update(|window, _| window.activate_window());
-    press_keys("ctrl-w", &mut log);
+    // It is gone before the key is up.
+    log.simulate_keystrokes("ctrl-w");
     assert_eq!(desk.handle(), None);
     // Pressed in the main window, it closes nothing.
     desk.open();
