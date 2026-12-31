@@ -97,6 +97,22 @@ fn a_modpack_changes_its_worlds_on_its_page(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_page_outlives_the_worlds_of_its_modpack(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.has_pack("Pack");
+    app.go("pack-0");
+    app.try_playing_open();
+    app.click("tabLog");
+    app.wait_shown("log");
+    app.click("more-open");
+    app.click("menu-delete-worlds");
+    app.click("confirm");
+    app.wait("them to go", |app| app.tabs() == TABS[..2]);
+    assert_eq!(app.title(), Some("Pack".into()));
+    assert!(!app.shows("log"));
+}
+
+#[gpui::test]
 fn what_only_runs_a_modpacks_mods_gets_its_own_back(cx: &mut TestAppContext) {
     let mut app = App::open(cx);
     app.has_pack("Pack");
