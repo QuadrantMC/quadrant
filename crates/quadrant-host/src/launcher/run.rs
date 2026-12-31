@@ -8,7 +8,11 @@ use std::{
 
 use quadrant_core::{
     events::{GameEnd, InstanceChange},
-    launcher::{command::GameCommand, options::StartOptions},
+    launcher::{
+        command::GameCommand,
+        logs::{self, RunKind},
+        options::StartOptions,
+    },
     models::LogLevel,
 };
 use tokio::{process::Child, sync::watch, task::JoinHandle};
@@ -155,54 +159,26 @@ async fn wait(
 /// that itself crashed. Users show these to others, so Java's, which has the
 /// whole command line, loses the access token first.
 pub(super) fn crash_report(game_folder: &Path, since: SystemTime) -> Option<PathBuf> {
-    let files = |folder: PathBuf| std::fs::read_dir(folder).into_iter().flatten().flatten();
-    let reports = files(game_folder.join("crash-reports"));
-    let of_java = files(game_folder.to_path_buf()).filter(|file| {
-        let name = file.file_name();
-        let name = name.to_string_lossy();
-        name.starts_with("hs_err_pid") && name.ends_with(".log")
-    });
-    let written = reports.chain(of_java).filter_map(|file| {
-        let written = file.metadata().ok()?.modified().ok()?;
-        (written >= since).then(|| (written, file.path()))
-    });
-    let (_, path) = written.max()?;
-    let is_javas = path.parent() == Some(game_folder);
-    let hidden = if is_javas {
-        forget_token(&path)
-    } else {
-        Ok(())
+    let report = logs::newest_report(game_folder, since.into())?;
+    let hidden = match report.kind {
+        RunKind::JavaCrash => forget_token(&report.path),
+        _ => Ok(()),
     };
     match hidden {
-        Ok(()) => Some(path),
+        Ok(()) => Some(report.path),
         Err(error) => {
-            log::warn!("Not offering {}: {error}", path.display());
+            log::warn!("Not offering {}: {error}", report.path.display());
             None
         }
     }
 }
 
-/// What the token comes after in a command line: the option since 1.6, and what
-/// older versions have in its place.
-const BEFORE_TOKEN: [&str; 2] = ["--accessToken ", "token:"];
-const HIDDEN: &str = "********";
-
 fn forget_token(report: &Path) -> std::io::Result<()> {
     let written = std::fs::read(report)?;
     let text = String::from_utf8_lossy(&written);
-    let without = BEFORE_TOKEN.iter().fold(text.to_string(), |text, before| {
-        let mut parts = text.split(before);
-        let mut without = parts.next().unwrap_or_default().to_string();
-        for part in parts {
-            let end = part.find(|c: char| c.is_whitespace() || c == ':');
-            without.push_str(before);
-            without.push_str(HIDDEN);
-            without.push_str(&part[end.unwrap_or(part.len())..]);
-        }
-        without
-    });
+    let without = logs::without_tokens(&text);
     if without == text {
         return Ok(());
     }
-    quadrant_core::fs::write_file_atomically(report, without)
+    quadrant_core::fs::write_file_atomically(report, without.as_bytes())
 }

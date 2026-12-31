@@ -17,12 +17,14 @@
 
 mod gate;
 mod hooks;
+mod logs;
 mod others;
 mod output;
 mod play;
 mod process;
 mod record;
 mod run;
+mod shared_logs;
 mod slot;
 #[cfg(all(test, unix))]
 mod tests;
@@ -55,7 +57,9 @@ use serde::Serialize;
 
 use crate::{config_store::ConfigStore, events::Events, minecraft::Minecraft};
 
+pub use logs::LAST_RUN;
 pub use play::{PlayError, PlayOptions};
+pub use shared_logs::SharedLog;
 pub use slot::Stop;
 
 use output::Output;
@@ -356,7 +360,8 @@ impl Launcher {
         Ok(worlds::worlds(&self.game_folder(id)?))
     }
 
-    /// The newest report of a crash there is, however old.
+    /// The newest report of a crash there is, however old. [`Self::runs`] has
+    /// all of them.
     pub fn crash_report(&self, id: &str) -> Result<Option<PathBuf>> {
         let folder = self.game_folder(id)?;
         Ok(run::crash_report(&folder, SystemTime::UNIX_EPOCH))

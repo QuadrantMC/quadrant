@@ -316,6 +316,8 @@
   "errorInstanceMissing": "Цього інстансу більше не існує.",
   "errorInstanceRunning": "Цей інстанс запущено або встановлюється. Спочатку зупиніть його.",
   "errorInstanceModpackMissing": "Модпака цього інстансу більше не існує. Дайте інстансу інший або поверніть йому власні моди.",
+  "errorLogMissing": "Цього журналу чи звіту про збій більше немає.",
+  "errorLogShareRefused": "mclo.gs не прийняв запит. Спробуйте пізніше.",
   "errorInstanceUnreadable": "Не вдалося прочитати налаштування цього інстансу. Можливо, вони пошкоджені або створені новішою версією Quadrant.",
   "errorInvalidInstanceName": "Інстансу потрібна назва до 100 символів.",
   "errorGameVersionMissing": "У Minecraft немає версії з такою назвою.",

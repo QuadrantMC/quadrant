@@ -306,6 +306,8 @@
   "errorInstanceMissing": "This instance no longer exists.",
   "errorInstanceRunning": "This instance is running or being installed. Stop it first.",
   "errorInstanceModpackMissing": "This instance's modpack no longer exists. Give the instance another one, or its own mods back.",
+  "errorLogMissing": "This log or crash report no longer exists.",
+  "errorLogShareRefused": "mclo.gs didn't accept this. Try again later.",
   "errorInstanceUnreadable": "This instance's settings can't be read. They may be damaged or from a newer Quadrant.",
   "errorInvalidInstanceName": "An instance needs a name of up to 100 characters.",
   "errorGameVersionMissing": "Minecraft has no version with this name.",

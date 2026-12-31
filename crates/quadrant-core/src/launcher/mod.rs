@@ -13,6 +13,7 @@
 
 pub mod assets;
 pub mod command;
+pub mod crash;
 pub mod files;
 pub mod graphics;
 pub mod install;
@@ -21,12 +22,14 @@ pub mod java;
 pub mod library;
 pub mod loaders;
 pub mod log_config;
+pub mod logs;
 pub mod manifest;
 pub mod natives;
 pub mod options;
 mod paths;
 pub mod platform;
 pub mod rules;
+pub mod share;
 pub mod shared;
 pub mod sources;
 pub mod version;

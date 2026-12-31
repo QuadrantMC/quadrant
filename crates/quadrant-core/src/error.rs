@@ -74,10 +74,13 @@ pub enum ErrorCode {
     InstanceRunning,
     /// The modpack an instance plays with is gone.
     InstanceModpackMissing,
+    LogMissing,
+    /// The site for logs didn't take one, or didn't delete it.
+    LogShareRefused,
 }
 
 impl ErrorCode {
-    pub const ALL: [ErrorCode; 65] = [
+    pub const ALL: [ErrorCode; 67] = [
         Self::ThirdPartyDownloadDisabled,
         Self::DownloadRefused,
         Self::InvalidRequest,
@@ -143,6 +146,8 @@ impl ErrorCode {
         Self::InvalidArguments,
         Self::InstanceRunning,
         Self::InstanceModpackMissing,
+        Self::LogMissing,
+        Self::LogShareRefused,
     ];
 
     pub const fn key(self) -> &'static str {
@@ -212,6 +217,8 @@ impl ErrorCode {
             Self::InvalidArguments => "errorInvalidArguments",
             Self::InstanceRunning => "errorInstanceRunning",
             Self::InstanceModpackMissing => "errorInstanceModpackMissing",
+            Self::LogMissing => "errorLogMissing",
+            Self::LogShareRefused => "errorLogShareRefused",
         }
     }
 

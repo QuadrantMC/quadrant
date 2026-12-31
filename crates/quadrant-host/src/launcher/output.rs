@@ -3,17 +3,18 @@
 
 use std::{
     collections::VecDeque,
-    fs::File,
+    fs::{File, Metadata},
     io::Write as _,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
 };
 
+use chrono::{DateTime, Utc};
 use quadrant_core::{
     Result,
     events::InstanceChange,
-    launcher::{command::GameCommand, log_config},
+    launcher::{command::GameCommand, log_config, logs},
     models::{LogLevel, LogLine},
 };
 use tokio::{
@@ -60,7 +61,10 @@ impl Output {
     /// Replaces what an earlier start left.
     pub(super) fn create(run_folder: &Path) -> Result<Self> {
         std::fs::create_dir_all(run_folder)?;
-        let _ = std::fs::remove_file(old_path(run_folder));
+        // The new file's age says when this start began.
+        for old in [old_path(run_folder), path(run_folder)] {
+            let _ = std::fs::remove_file(old);
+        }
         Ok(Self {
             kept: Mutex::new(Kept {
                 lines: VecDeque::new(),
@@ -103,15 +107,27 @@ impl Output {
     }
 }
 
+/// All of what the last start left in its files.
+pub(super) fn read_all(run_folder: &Path) -> Result<Vec<LogLine>> {
+    // This one is only there after 8 MB.
+    let mut lines = logs::read(&old_path(run_folder)).unwrap_or_default();
+    lines.extend(logs::read(&path(run_folder))?);
+    Ok(lines)
+}
+
+/// When the last start began to print, where the file system knows it, and how
+/// much it printed.
+pub(super) fn begun_and_size(run_folder: &Path) -> (Option<DateTime<Utc>>, u64) {
+    let files = [old_path(run_folder), path(run_folder)].map(|path| path.metadata().ok());
+    let created = |file: &Metadata| file.created().ok().map(DateTime::from);
+    let begun = files.iter().flatten().next().and_then(created);
+    let size = files.iter().flatten().map(Metadata::len).sum();
+    (begun, size)
+}
+
 /// The end of what the last start left in its files.
 pub(super) fn read_kept(run_folder: &Path) -> Vec<LogLine> {
-    let mut lines = Vec::new();
-    for path in [old_path(run_folder), path(run_folder)] {
-        if let Ok(text) = std::fs::read(path) {
-            let text = String::from_utf8_lossy(&text);
-            lines.extend(text.lines().map(log_config::kept));
-        }
-    }
+    let mut lines = read_all(run_folder).unwrap_or_default();
     let extra = lines.len().saturating_sub(KEPT);
     lines.drain(..extra);
     lines
@@ -138,6 +154,8 @@ impl Lines {
                 launcher.tell(&id, InstanceChange::Printed(printed));
                 tokio::time::sleep(EVERY).await;
             }
+            // Windows doesn't let the next start replace an open file.
+            lock(&output.kept).file = None;
         });
         (Self(send), following)
     }

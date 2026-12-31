@@ -306,6 +306,8 @@
   "errorInstanceMissing": "Bu instance artık mevcut değil.",
   "errorInstanceRunning": "Bu instance çalışıyor ya da kuruluyor. Önce onu durdurun.",
   "errorInstanceModpackMissing": "Bu instance'ın modpacki artık mevcut değil. Instance'a başka bir modpack verin ya da kendi modlarını geri verin.",
+  "errorLogMissing": "Bu günlük ya da çökme raporu artık yok.",
+  "errorLogShareRefused": "mclo.gs isteği kabul etmedi. Daha sonra tekrar deneyin.",
   "errorInstanceUnreadable": "Bu instance'ın ayarları okunamıyor. Bozulmuş ya da daha yeni bir Quadrant sürümünden kalmış olabilir.",
   "errorInvalidInstanceName": "Bir instance'ın en fazla 100 karakterlik bir adı olmalı.",
   "errorGameVersionMissing": "Bu adda bir Minecraft sürümü yok.",
