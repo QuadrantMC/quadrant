@@ -592,6 +592,7 @@ mod tests {
             mod_loader: ModLoader::Fabric,
             mods: Vec::new(),
             unknown_mods: false,
+            unlisted: Vec::new(),
             is_applied,
             last_synced: 0,
             modpack_id: None,

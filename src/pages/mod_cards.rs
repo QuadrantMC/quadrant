@@ -66,7 +66,7 @@ pub struct Query {
 }
 
 impl Query {
-    fn new(text: SharedString) -> Self {
+    pub fn new(text: SharedString) -> Self {
         let words = text.split_whitespace().map(str::to_lowercase).collect();
         Self { text, words }
     }

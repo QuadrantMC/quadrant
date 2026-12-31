@@ -4,8 +4,8 @@ use crate::{
     Result,
     game_dir::GameDir,
     models::{
-        InstalledMod, LocalModpack, ModLoader, ModSource, NO_VERSION, UnreadableManifest,
-        pack_matches,
+        InstalledMod, LocalModpack, ModLoader, ModSource, NO_VERSION, UnlistedJar,
+        UnreadableManifest, pack_matches,
     },
     modpacks::{
         enrich::{enrich_unnamed_mods, record_names},
@@ -127,10 +127,12 @@ async fn list_modpack(pack: &PackDir) -> Result<Option<LocalModpack>> {
         last_synced: 0,
         modpack_id: None,
         unknown_mods: !jars.is_empty(),
+        unlisted: Vec::new(),
         manifest_error: None,
         mod_states: Vec::new(),
     };
     let Some(manifest) = pack.manifest().transpose() else {
+        listed.unlisted = unlisted_jars(jars, &[]).await?;
         return Ok(Some(listed));
     };
     if let Some(sync_info) = pack.sync_info() {
@@ -163,7 +165,8 @@ async fn list_modpack(pack: &PackDir) -> Result<Option<LocalModpack>> {
         );
     }
 
-    listed.unknown_mods = has_unknown_mods(jars, &manifest.mods).await?;
+    listed.unlisted = unlisted_jars(jars, &manifest.mods).await?;
+    listed.unknown_mods = !listed.unlisted.is_empty();
     listed.mod_states = mod_states(pack, &manifest.mods);
     listed.version = manifest.version;
     listed.mod_loader = manifest.mod_loader;
@@ -171,15 +174,21 @@ async fn list_modpack(pack: &PackDir) -> Result<Option<LocalModpack>> {
     Ok(Some(listed))
 }
 
-/// Whether any of `jars` is an unknown mod. Uploaded jars are hashed for it, on
+/// The unknown mods among `jars`, by name. Uploaded jars are hashed for it, on
 /// a blocking thread.
-async fn has_unknown_mods(jars: Vec<PackJar>, mods: &[InstalledMod]) -> Result<bool> {
-    if mods.iter().all(|mod_| mod_.source != ModSource::Quadrant) {
-        return Ok(!unlisted(jars, mods).is_empty());
-    }
-    let mods = mods.to_vec();
-    let check = move || !unlisted(jars, &mods).is_empty();
-    Ok(tokio::task::spawn_blocking(check).await?)
+async fn unlisted_jars(jars: Vec<PackJar>, mods: &[InstalledMod]) -> Result<Vec<UnlistedJar>> {
+    let mut found = if mods.iter().all(|mod_| mod_.source != ModSource::Quadrant) {
+        unlisted(jars, mods)
+    } else {
+        let mods = mods.to_vec();
+        tokio::task::spawn_blocking(move || unlisted(jars, &mods)).await?
+    };
+    found.sort_by_cached_key(|jar| jar.name.to_lowercase());
+    let named = found.into_iter().map(|jar| UnlistedJar {
+        name: jar.name,
+        is_off: !jar.is_on,
+    });
+    Ok(named.collect())
 }
 
 /// Applies the named modpack by making `<mcFolder>/mods` point at it.
@@ -446,6 +455,7 @@ mod tests {
             mod_loader: ModLoader::Fabric,
             mods: Vec::new(),
             unknown_mods: false,
+            unlisted: Vec::new(),
             is_applied,
             last_synced,
             modpack_id: None,

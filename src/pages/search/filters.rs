@@ -68,6 +68,8 @@ pub struct FiltersPanel {
     scroll: ScrollHandle,
     loading_categories: Task<()>,
     boot: Boot,
+    /// The modpack to search mods for once the saved filters are restored.
+    wanted: Option<String>,
 }
 
 impl EventEmitter<FiltersChanged> for FiltersPanel {}
@@ -129,6 +131,7 @@ impl FiltersPanel {
             scroll: ScrollHandle::new(),
             loading_categories: Task::ready(()),
             boot: Boot::Reading,
+            wanted: None,
         };
         panel.offer_targets(window, cx);
         panel.offer_versions(window, cx);
@@ -186,6 +189,21 @@ impl FiltersPanel {
         self.sync_pickers(window, cx);
         self.load_categories(cx);
         cx.emit(FiltersChanged);
+        if let Some(modpack) = self.wanted.take() {
+            self.pick_mods_for(modpack, window, cx);
+        }
+    }
+
+    /// Has mods searched for that go into `modpack`.
+    pub fn pick_mods_for(&mut self, modpack: String, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.booted() {
+            self.wanted = Some(modpack);
+            return;
+        }
+        if self.filters.content != ContentType::Mods {
+            self.select_content(ContentType::Mods, window, cx);
+        }
+        self.pick_target(Some(modpack), window, cx);
     }
 
     /// Fills the target picker with the modpacks as they are now.
@@ -475,6 +493,41 @@ pub mod tests {
             cx.executor()
                 .advance_clock(std::time::Duration::from_millis(50));
             pick(cx).is_some()
+        });
+    }
+
+    #[gpui::test]
+    fn mods_for_a_modpack_are_searched_for_as_soon_as_that_is_possible(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["Alpha", "Beta"] {
+            let folder = dir.path().join("mc/modpacks").join(name);
+            std::fs::create_dir_all(&folder).unwrap();
+            let manifest = format!(
+                r#"{{"modConfigVersion":"2","name":"{name}","version":"1.21.1","modLoader":"Fabric","mods":[]}}"#
+            );
+            std::fs::write(folder.join("modConfigV2.json"), manifest).unwrap();
+        }
+        let (panel, mut cx) = test_app::open(dir.path(), cx, |window, cx| {
+            let mut panel = FiltersPanel::new(window, cx);
+            // The saved filters aren't read yet.
+            panel.pick_mods_for("Alpha".into(), window, cx);
+            panel
+        });
+        let target = |cx: &gpui::VisualTestContext| {
+            panel.read_with(cx, |panel, _| panel.filters.target.clone())
+        };
+        wait_until_booted(&panel, &mut cx);
+        assert_eq!(target(&cx).as_deref(), Some("Alpha"));
+
+        panel.update_in(&mut cx, |panel, window, cx| {
+            panel.select_content(ContentType::Shaders, window, cx);
+            panel.pick_mods_for("Beta".into(), window, cx);
+        });
+        assert_eq!(target(&cx).as_deref(), Some("Beta"));
+        panel.read_with(&cx, |panel, _| {
+            assert_eq!(panel.filters.content, ContentType::Mods)
         });
     }
 

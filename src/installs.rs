@@ -213,8 +213,8 @@ impl Op for ModOp {
                     Self::Delete { .. } => "modDeleted",
                     Self::Register { .. } => "modIdentified",
                 };
-                match brought.as_ref().map(Brought::of) {
-                    Some(brought) => brought.message(),
+                match brought {
+                    Some(plan) => installed(plan, t(done)),
                     None => (SnackbarKind::Success, t(done)),
                 }
             }
@@ -222,6 +222,11 @@ impl Op for ModOp {
         };
         snackbar::show(cx, kind, text);
     }
+}
+
+/// How to say that the installs of `plan` are `done`, with what else it did.
+pub fn installed(plan: &InstallPlan, done: SharedString) -> (SnackbarKind, SharedString) {
+    Brought::of(plan).message(done)
 }
 
 /// What an install did besides what was asked for, by name.
@@ -246,8 +251,8 @@ impl Brought {
         }
     }
 
-    fn message(&self) -> (SnackbarKind, SharedString) {
-        let mut says = vec![t("downloadSuccess").to_string()];
+    fn message(&self, done: SharedString) -> (SnackbarKind, SharedString) {
+        let mut says = vec![done.to_string()];
         let mut say = |key, values: &[(&str, &str)]| says.push(t_with(key, values).to_string());
         match self.came.as_slice() {
             [] => {}
@@ -411,7 +416,7 @@ mod tests {
     #[test]
     fn an_install_says_what_came_along() {
         let mut brought = Brought::default();
-        let says = |brought: &Brought| brought.message().1.to_string();
+        let says = |brought: &Brought| brought.message(t("downloadSuccess")).1.to_string();
         assert_eq!(says(&brought), "Mod(s) installed successfully");
         brought.came.push(("Sodium".into(), "Iris".into()));
         assert_eq!(
@@ -420,7 +425,7 @@ mod tests {
         );
         brought.came.push(("Fabric API".into(), "Sodium".into()));
         brought.missing.push("Lib".into());
-        let (kind, text) = brought.message();
+        let (kind, text) = brought.message(t("downloadSuccess"));
         assert_eq!(kind, SnackbarKind::Warning);
         assert!(text.contains("Sodium, Fabric API"), "{text}");
         assert!(text.contains("Lib"), "{text}");

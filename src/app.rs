@@ -96,10 +96,24 @@ pub fn open_window(
 }
 
 /// The app in `window`.
-#[cfg(any(feature = "launcher", feature = "screenshot", feature = "perf"))]
 pub fn in_window(window: &Window, cx: &App) -> Option<Entity<QuadrantApp>> {
     let root = window.root::<Root>()??;
     root.read(cx).view().clone().downcast::<QuadrantApp>().ok()
+}
+
+/// Opens Search for mods that go into `modpack`.
+pub fn add_mods(modpack: String, window: &mut Window, cx: &mut App) {
+    window.defer(cx, move |window, cx| {
+        let Some(app) = in_window(window, cx) else {
+            return;
+        };
+        app.update(cx, |app, cx| {
+            app.navigate(Route::Search, window, cx);
+            if let Page::Search(page) = app.page(Route::Search, window, cx) {
+                page.update(cx, |page, cx| page.search_mods_for(modpack, window, cx));
+            }
+        });
+    });
 }
 
 /// Opens `route`, once what is under way with the window is done.

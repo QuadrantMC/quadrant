@@ -104,7 +104,7 @@ curseforge = ["quadrant-host/curseforge"]
 # accounts the server gives them to (DEVELOP.md, "Rollouts").
 launcher = ["quadrant-host/launcher"]
 # Adds `--screenshot <dir>`, which renders the window to PNGs for visual checks.
-screenshot = ["gpui/test-support", "gpui_platform/test-support"]
+screenshot = ["gpui/test-support", "gpui_platform/test-support", "dep:zip"]
 # Adds `--perf <scenario|all>`, which drives the window and records its frame times.
 perf = []
 # The self-updater: follows the shared `channel` setting on Quadrant's update
@@ -148,6 +148,8 @@ tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-threa
 url = "2"
 # Launch at login: registers the app with the system's login items.
 auto-launch = "0.6"
+# Makes the jars of the pictures.
+zip = { workspace = true, optional = true }
 
 [target.'cfg(windows)'.dependencies]
 # Already in the tree through gpui. The tray hides and shows the window by

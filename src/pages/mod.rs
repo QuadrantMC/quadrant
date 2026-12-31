@@ -2,6 +2,9 @@ use gpui::{AnyView, App, AppContext as _, Entity, SharedString, Window};
 
 mod account;
 mod current_modpack;
+// The entry's page takes its tabs from here once both have landed.
+#[allow(dead_code)]
+pub mod entry_tabs;
 mod install_location;
 mod installed_content;
 #[cfg(feature = "launcher")]

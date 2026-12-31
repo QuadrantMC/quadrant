@@ -4,7 +4,11 @@
 //! deleted, and what has to come along when one is turned on. The providers
 //! can't tell, since a jar may come from anywhere, or carry what it needs.
 
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use serde::Serialize;
 
@@ -50,11 +54,21 @@ pub struct Lacking {
     pub missing: Vec<MissingNeed>,
 }
 
+/// A mod of the pack as its jar has it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct JarOfMod<'a> {
+    pub name: &'a str,
+    /// `None` where the jar doesn't say.
+    pub version: Option<&'a str>,
+    pub path: &'a Path,
+}
+
 struct PackMod {
     /// Both, for an uploaded jar that was rebuilt: its entry and its file.
     items: Vec<PackItem>,
     name: String,
     is_on: bool,
+    path: PathBuf,
     jar: Arc<JarMod>,
 }
 
@@ -89,6 +103,7 @@ impl PackNeeds {
                     items: vec![PackItem::of(entry)],
                     name: jar.name_or(&entry.name, &entry.id),
                     is_on: file.is_on,
+                    path: file.path,
                     jar,
                 })
             })
@@ -103,6 +118,7 @@ impl PackNeeds {
                 name: jar.name_or("", &file.name),
                 items: vec![PackItem::File(file.name)],
                 is_on: file.is_on,
+                path: file.path,
                 jar,
             });
         }
@@ -115,6 +131,17 @@ impl PackNeeds {
         let is_it = |id: &String| id.replace('_', "-") == slug.to_lowercase().replace('_', "-");
         let mut on = self.mods.iter().filter(|it| it.is_on);
         on.any(|it| it.jar.brings.iter().any(is_it))
+    }
+
+    /// What `item` has for a jar, on or off. `None` for a mod whose file isn't
+    /// there.
+    pub fn jar_of(&self, item: &PackItem) -> Option<JarOfMod<'_>> {
+        let it = self.mods.iter().find(|it| it.items.contains(item))?;
+        Some(JarOfMod {
+            name: &it.name,
+            version: it.jar.version.as_deref(),
+            path: &it.path,
+        })
     }
 
     /// The mods that are on and don't work without `items`: what needs one of
@@ -249,7 +276,6 @@ mod tests {
         modpacks::items::switch_mods,
         test_support::{online_mod, seed_pack, setup_mc_folder, zip_of},
     };
-    use std::path::Path;
 
     /// An entry without a name goes by the one in its jar.
     fn entry(id: &str) -> InstalledMod {
@@ -332,6 +358,27 @@ mod tests {
         let needs = PackNeeds::read(&pack).await.unwrap();
         assert!(needs.needing(&[item("fabric-api")]).is_empty());
         assert!(needs.needing(&[item("sodium")]).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_jar_says_what_it_is_unless_it_is_not_there() {
+        let (_dir, mc_folder) = setup_mc_folder();
+        let pack = pack(&mc_folder);
+        put(
+            &mc_folder,
+            "lithium.jar",
+            r#"{"id":"lithium","version":"0.13.1"}"#,
+        );
+        switch_mods(&pack, &[item("lithium")], false).unwrap();
+        std::fs::remove_file(pack.path().join("iris.jar")).unwrap();
+        let needs = PackNeeds::read(&pack).await.unwrap();
+        let jar = |item: PackItem| needs.jar_of(&item).map(|jar| (jar.name, jar.version));
+        assert_eq!(jar(item("lithium")), Some(("lithium", Some("0.13.1"))));
+        let mine = PackItem::File("mine.jar".into());
+        assert_eq!(jar(mine), Some(("Mine", None)));
+        assert_eq!(jar(item("iris")), None);
+        let lithium = needs.jar_of(&item("lithium")).unwrap();
+        assert!(lithium.path.ends_with("lithium.jar.disabled"));
     }
 
     #[tokio::test]
