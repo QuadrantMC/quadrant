@@ -295,7 +295,7 @@ What was decided about single mods, no updates or betas always or never, is in `
 
 Which file is installed is one rule for installs, updates and the CLI: the newest release for the version and loader. Betas and alphas count too when the setting `modPrereleases` or the mod's own choice says so, or while there is no release, and are marked. An update is only a file its provider published after the installed one.
 
-Installing a mod plans first. What its file needs comes along without a question, also from the other provider, as far as the modpack doesn't have it; what the modpack has turned off is turned on. The install page shows this, with what goes well with the mod to tick and what it doesn't work with. Before a mod is turned off or deleted, the modpack's jars say which others need it.
+Installing a mod plans first. What its file needs comes along without a question, also from the other provider, as far as the modpack doesn't have it; what the modpack has turned off is turned on. The install page shows this, with what goes well with the mod to tick and what it doesn't work with. Of several updates, those that can't be had are left out and named, and the others are installed. Before a mod is turned off or deleted, the modpack's jars say which others need it.
 
 ## What was deleted
 

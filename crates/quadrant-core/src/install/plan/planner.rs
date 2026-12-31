@@ -10,6 +10,7 @@ use super::{
         choose::{Chosen, newest_of_either, wants_prereleases},
     },
     Clash, InstallPlan, LOOKUPS_AT_ONCE, PlannedFile, Unavailable,
+    rest::Held,
 };
 use crate::{
     Result,
@@ -64,17 +65,18 @@ impl<'a> Planner<'a> {
             known: HashMap::new(),
             plan: InstallPlan {
                 files: asked,
-                present: Vec::new(),
-                turned_on: Vec::new(),
-                optional: Vec::new(),
-                clashes: Vec::new(),
-                missing: Vec::new(),
+                ..InstallPlan::default()
             },
         })
     }
 
-    /// Adds what the files need, and what those need, to the end.
-    pub async fn follow_all(&mut self, settings: &impl SettingsStore) -> Result<()> {
+    pub fn files(&self) -> &[PlannedFile] {
+        &self.plan.files
+    }
+
+    /// Adds what the files need, and what those need, to the end. Stops at what
+    /// can't be asked for now.
+    pub async fn follow_all(&mut self, settings: &impl SettingsStore) -> Result<(), Held> {
         let mut done = 0;
         while done < self.plan.files.len() {
             let level = done..self.plan.files.len();
@@ -95,7 +97,11 @@ impl<'a> Planner<'a> {
     }
 
     /// Adds what the files in `level` need.
-    async fn follow(&mut self, level: Range<usize>, settings: &impl SettingsStore) -> Result<()> {
+    async fn follow(
+        &mut self,
+        level: Range<usize>,
+        settings: &impl SettingsStore,
+    ) -> Result<(), Held> {
         self.look_up(level.clone()).await?;
         let mut wanted: Vec<Wanted> = Vec::new();
         for place in level {
@@ -151,7 +157,10 @@ impl<'a> Planner<'a> {
                     chosen,
                     is_off: false,
                 }),
-                Err(error) if is_temporary(&error) => return Err(error),
+                Err(error) if is_temporary(&error) => {
+                    let mods = wanted.needed_by;
+                    return Err(Held { mods, error });
+                }
                 Err(error) => {
                     let Project { name, url, .. } = wanted.details;
                     self.miss(name, url, wanted.needed_by, error);
@@ -162,9 +171,9 @@ impl<'a> Planner<'a> {
     }
 
     /// Reads the records of everything the files in `level` name.
-    async fn look_up(&mut self, level: Range<usize>) -> Result<()> {
+    async fn look_up(&mut self, level: Range<usize>) -> Result<(), Held> {
         let mut ids: HashMap<Provider, Vec<String>> = HashMap::new();
-        for file in &self.plan.files[level] {
+        for file in &self.plan.files[level.clone()] {
             let provider = file.chosen.project.provider;
             for dependency in file.follows() {
                 let id = &dependency.project_id;
@@ -175,7 +184,14 @@ impl<'a> Planner<'a> {
             }
         }
         for (provider, ids) in ids {
-            let projects = provider.projects(&ids).await?;
+            let projects = provider.projects(&ids).await.map_err(|error| {
+                let files = self.plan.files[level.clone()].iter();
+                let waiting = files.filter(|file| {
+                    file.chosen.project.provider == provider && !file.follows().is_empty()
+                });
+                let mods = waiting.map(|file| file.details.name.clone()).collect();
+                Held { mods, error }
+            })?;
             let projects = projects.into_iter();
             self.known
                 .extend(projects.map(|project| ((provider, project.id.clone()), project)));

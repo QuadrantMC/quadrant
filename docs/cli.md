@@ -116,6 +116,8 @@ quadrantmc mod categories [--source S] [--type T]
 
 The newest file is the newest release for the version and loader. Betas and alphas count too while the setting `modPrereleases` is on, or while there is no release at all. `prereleases` decides it for single mods of a modpack, and `lock` keeps updates of a mod from being offered at all. Both only count on this computer.
 
+`update` and `modpack updates --apply` bring along what the new files need. An update that can't be had, itself or something it needs, doesn't stop the others; the command names it, the modpack keeps the file it has, and the exit status is 1.
+
 `off` keeps a mod's file under a name that ends in `.disabled`, which the game doesn't load. It only counts on this computer, and Sync keeps the mod for the others. An update of a mod that is off stays off. `off` and `remove` name the mods that need what goes, and with `--with-dependents` include them; `on` does the same with what is needed. `needs` only looks. All of these read the jars, so they also know mods from links and uploads. A modpack that is being played can't be changed this way.
 
 `changelog` prints what a file changes, or with `--modpack` everything between the file the modpack has and the one it can be updated to.

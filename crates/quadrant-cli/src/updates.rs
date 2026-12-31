@@ -88,10 +88,12 @@ pub async fn updates(
         )
     });
 
+    let mut left_out = Vec::new();
     if apply && !newer.is_empty() {
         let _progress = ctx.out.track_progress(host);
         let plan = host.install_with_needed(&modpack.name, &newer).await?;
         failure = failure.or(explain_installed(ctx, &plan));
+        left_out.extend(plan.failed.into_iter().map(|update| update.id));
     }
 
     let rows: Vec<_> = shown
@@ -101,7 +103,7 @@ pub async fn updates(
             [
                 project.name.clone(),
                 file_name(&entry.download_url),
-                offer_text(entry, offer, apply),
+                offer_text(entry, offer, apply && !left_out.contains(&entry.id)),
             ]
         })
         .collect();

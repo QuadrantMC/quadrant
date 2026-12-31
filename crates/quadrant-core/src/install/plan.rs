@@ -1,24 +1,26 @@
 //! Installing mods with what they need: a plan first, which can be shown, and
 //! then all of it at once.
 
-use futures::{StreamExt as _, TryStreamExt as _, stream};
 use serde::Serialize;
 
-use super::{Chosen, Download, FileChoice, ProgressOf, ProjectRef, choose, count_installed};
+use super::{Chosen, FileChoice, ProjectRef, choose};
 use crate::{
     Result,
     error::ErrorCode,
     models::{InstalledMod, InstalledModpack, ModLoader, ModSource, ModType, NO_VERSION},
-    modpacks::{items::switch_mods, needs::RelatedMod},
+    modpacks::needs::RelatedMod,
     on_off::entry_file,
     pack_dir::PackDir,
-    ports::{EventSink, SettingsStore},
+    ports::SettingsStore,
     providers::{FileTarget, Project, ProjectFile},
 };
 
+mod carry_out;
 mod planner;
+mod rest;
 
-use planner::Planner;
+pub use carry_out::install_with_needed;
+use rest::Rest;
 
 /// A mod someone asked for.
 #[derive(Debug, Clone, PartialEq)]
@@ -27,8 +29,14 @@ pub struct Wish {
     pub file: FileChoice,
 }
 
+impl Wish {
+    fn is_update(&self) -> bool {
+        matches!(self.file, FileChoice::Resolved(_))
+    }
+}
+
 /// What an install does, and what stands in its way.
-#[derive(Serialize)]
+#[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstallPlan {
     /// The files that come into the pack, what the others need first.
@@ -42,6 +50,8 @@ pub struct InstallPlan {
     pub clashes: Vec<Clash>,
     /// What they need and nobody has a file of. The rest is installed.
     pub missing: Vec<Unavailable>,
+    /// The updates that can't be had, or whose needs can't. They are left out.
+    pub failed: Vec<FailedUpdate>,
 }
 
 #[derive(Serialize)]
@@ -82,6 +92,16 @@ pub struct Unavailable {
     pub reason: String,
 }
 
+/// An update that isn't installed. The pack keeps the file it has.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FailedUpdate {
+    /// As in its [`Wish`].
+    pub id: String,
+    pub name: String,
+    /// The key of an [`ErrorCode`], or the error's own words.
+    pub reason: String,
+}
+
 impl InstallPlan {
     /// The files nobody asked for.
     pub fn came_along(&self) -> impl Iterator<Item = &PlannedFile> {
@@ -90,31 +110,17 @@ impl InstallPlan {
 }
 
 const LOOKUPS_AT_ONCE: usize = 8;
-const DOWNLOADS_AT_ONCE: usize = 6;
 
 /// Finds the files of `wishes` and of everything those need that `pack` doesn't
 /// have from either provider. An error when a file that was asked for can't be
-/// installed, or when the providers can't be reached.
+/// installed, or when the providers can't be reached. Of several updates only
+/// those are left out that this is true of.
 pub async fn plan_install(
     wishes: &[Wish],
     pack: &PackDir,
     settings: &impl SettingsStore,
 ) -> Result<InstallPlan> {
-    let manifest = pack.manifest_or_empty()?;
-    let lookups: Vec<_> = wishes
-        .iter()
-        .map(|wish| ask(wish, &manifest.mods, pack, settings))
-        .collect();
-    let asked: Vec<_> = stream::iter(lookups)
-        .buffered(LOOKUPS_AT_ONCE)
-        .try_collect()
-        .await?;
-    let target = needed_target(wishes, &manifest, &asked);
-    let mut planner = Planner::new(pack, manifest.mods, target, asked, settings).await?;
-    planner.follow_all(settings).await?;
-    let mut plan = planner.finish();
-    plan.files.reverse();
-    Ok(plan)
+    Rest::of(wishes, pack)?.plan(settings).await
 }
 
 /// The file `wish` means. An update that was found earlier is looked up again,
@@ -194,51 +200,6 @@ fn needed_target(
     }
 }
 
-/// Does what the plan says. Everything is downloaded before the first file goes
-/// into the pack, so one that can't be had leaves the pack as it was. Done
-/// again after an interruption, it does what is left. `may_change` is asked in
-/// between, as the downloads can take long.
-pub async fn install_planned(
-    plan: &InstallPlan,
-    pack: &PackDir,
-    settings: &impl SettingsStore,
-    events: &impl EventSink,
-    may_change: impl FnOnce() -> Result<()>,
-) -> Result<()> {
-    let progress: Vec<_> = plan
-        .files
-        .iter()
-        .map(|file| ProgressOf {
-            mod_id: file.progress_id.clone(),
-            modpack: Some(pack.name().to_string()),
-            events,
-        })
-        .collect();
-    let files = plan.files.iter().zip(&progress);
-    let downloads: Vec<_> = files
-        .map(|(file, progress)| Download::start(&file.chosen, progress))
-        .collect();
-    let downloads: Vec<_> = stream::iter(downloads)
-        .buffered(DOWNLOADS_AT_ONCE)
-        .try_collect()
-        .await?;
-    may_change()?;
-    let mut counted = Vec::new();
-    for ((file, download), progress) in plan.files.iter().zip(downloads).zip(&progress) {
-        download.put_in_pack(pack.clone(), progress).await?;
-        if !file.chosen.is_update {
-            counted.push(file.chosen.project.provider);
-        }
-    }
-    count_installed(settings, &counted);
-    if !plan.turned_on.is_empty() {
-        let items: Vec<_> = plan.turned_on.iter().map(|it| it.item.clone()).collect();
-        let pack = pack.clone();
-        tokio::task::spawn_blocking(move || switch_mods(&pack, &items, true)).await??;
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::{Value, json};
@@ -247,6 +208,7 @@ mod tests {
     use crate::{
         cache::file_hash,
         fs::sha512_hex,
+        models::UniversalModFile,
         modpacks::items::{PackItem, switch_mods},
         providers::Provider,
         settings,
@@ -258,7 +220,8 @@ mod tests {
     use std::path::Path;
 
     /// Modrinth with these mods, each with one file of one version called
-    /// `<id>-file`, and what that says about others.
+    /// `<id>-file`, and what that says about others. The files of those called
+    /// `lost` something are gone.
     async fn modrinth(mods: &[(&str, Value)]) -> ProviderServer {
         let server = ProviderServer::start().await;
         let project = |id: &str| {
@@ -294,7 +257,8 @@ mod tests {
             });
             server.mock(|when, then| {
                 when.path(format!("/data/{id}/versions/{id}-file/{id}.jar"));
-                then.status(200).body(bytes);
+                let is_lost = id.starts_with("lost");
+                then.status(if is_lost { 404 } else { 200 }).body(bytes);
             });
         }
         let known: Vec<String> = mods.iter().map(|(id, _)| id.to_string()).collect();
@@ -358,11 +322,43 @@ mod tests {
         }
     }
 
+    /// `id` before its update.
+    fn old_entry(id: &str) -> InstalledMod {
+        InstalledMod {
+            download_url: format!("https://cdn.modrinth.com/data/{id}/versions/old/{id}-old.jar"),
+            ..entry(id)
+        }
+    }
+
+    /// What a check for updates leads to.
+    async fn update(id: &str) -> Wish {
+        let target = FileTarget {
+            minecraft: Some("1.20.1".into()),
+            loader: ModLoader::Fabric,
+            mod_type: ModType::Mod,
+            prereleases: false,
+        };
+        let newest = Provider::Modrinth.newest(id, &target).await.unwrap();
+        Wish {
+            file: FileChoice::Resolved(newest.file),
+            ..wish(id)
+        }
+    }
+
     async fn plan(mc_folder: &Path, id: &str) -> InstallPlan {
         let pack = PackDir::open(mc_folder, "alpha").unwrap();
         plan_install(&[wish(id)], &pack, &MemorySettings::default())
             .await
             .unwrap()
+    }
+
+    async fn install(
+        pack: &PackDir,
+        settings: &MemorySettings,
+        wishes: &[Wish],
+    ) -> Result<InstallPlan> {
+        let events = CollectingEvents::default();
+        install_with_needed(wishes, pack, settings, &events, |_| Ok(())).await
     }
 
     fn files(plan: &InstallPlan) -> Vec<(&str, String)> {
@@ -419,15 +415,7 @@ mod tests {
 
         let pack = PackDir::open(&mc_folder, "alpha").unwrap();
         let store = MemorySettings::default();
-        install_planned(
-            &plan,
-            &pack,
-            &store,
-            &CollectingEvents::default(),
-            || Ok(()),
-        )
-        .await
-        .unwrap();
+        install(&pack, &store, &[wish("iris")]).await.unwrap();
         let ids: Vec<_> = read_manifest(&mc_folder, "alpha")
             .mods
             .into_iter()
@@ -508,15 +496,7 @@ mod tests {
         );
 
         let settings = MemorySettings::default();
-        install_planned(
-            &plan,
-            &pack,
-            &settings,
-            &CollectingEvents::default(),
-            || Ok(()),
-        )
-        .await
-        .unwrap();
+        install(&pack, &settings, &[wish("iris")]).await.unwrap();
         for name in ["iris.jar", "sodium.jar", "api.jar"] {
             assert!(pack.path().join(name).is_file(), "{name}");
         }
@@ -527,38 +507,17 @@ mod tests {
         let _guard = set_cache_dir();
         let _server = modrinth(&[("iris", needs("sodium")), ("sodium", needs(""))]).await;
         let (_dir, mc_folder) = setup_mc_folder();
-        let old = InstalledMod {
-            download_url: "https://cdn.modrinth.com/data/iris/versions/old/iris-old.jar".into(),
-            ..entry("iris")
-        };
+        let old = old_entry("iris");
         for (file, expected) in [("iris-old.jar", 2), ("iris-old.jar.disabled", 1)] {
             let folder = mc_folder.join("modpacks/alpha");
             let _ = std::fs::remove_dir_all(&folder);
             seed_pack(&mc_folder, vec![old.clone()], &[(file, "old")]);
             let pack = PackDir::open(&mc_folder, "alpha").unwrap();
             let settings = MemorySettings::default();
-            let target = FileTarget {
-                minecraft: Some("1.20.1".into()),
-                loader: ModLoader::Fabric,
-                mod_type: ModType::Mod,
-                prereleases: false,
-            };
-            let newest = Provider::Modrinth.newest("iris", &target).await.unwrap();
-            let update = Wish {
-                file: FileChoice::Resolved(newest.file),
-                ..wish("iris")
-            };
-            let plan = plan_install(&[update], &pack, &settings).await.unwrap();
+            let plan = install(&pack, &settings, &[update("iris").await])
+                .await
+                .unwrap();
             assert_eq!(plan.files.len(), expected, "{file}");
-            install_planned(
-                &plan,
-                &pack,
-                &settings,
-                &CollectingEvents::default(),
-                || Ok(()),
-            )
-            .await
-            .unwrap();
             assert_eq!(
                 pack.path().join("iris.jar").exists(),
                 file == "iris-old.jar"
@@ -572,31 +531,98 @@ mod tests {
     #[tokio::test]
     async fn an_install_that_cannot_go_on_leaves_the_pack_as_it_was() {
         let _guard = set_cache_dir();
-        let mods = [("iris", needs("sodium")), ("sodium", needs(""))];
-        let server = modrinth(&mods).await;
+        let _server = modrinth(&[
+            ("iris", needs("lost")),
+            ("lost", needs("")),
+            ("fine", needs("")),
+        ])
+        .await;
         let (_dir, mc_folder) = setup_mc_folder();
-        let before = seed_pack(&mc_folder, Vec::new(), &[]);
+        let before = seed_pack(&mc_folder, vec![old_entry("lost")], &[]);
         let pack = PackDir::open(&mc_folder, "alpha").unwrap();
-        let mut plan = plan(&mc_folder, "iris").await;
-        plan.files[0].chosen.file.download_url = server.url("/nowhere/sodium.jar");
 
         let settings = MemorySettings::default();
-        let events = CollectingEvents::default();
-        assert!(
-            install_planned(&plan, &pack, &settings, &events, || Ok(()))
-                .await
-                .is_err()
-        );
+        // One of these isn't an update, and the other has nothing beside it.
+        for wishes in [vec![wish("lost"), wish("fine")], vec![update("lost").await]] {
+            assert!(install(&pack, &settings, &wishes).await.is_err());
+        }
         // Nor does one that mustn't change anything by the time it could.
-        let plan = super::tests::plan(&mc_folder, "iris").await;
-        let refused = || Err(ErrorCode::InstanceRunning.into());
-        assert!(
-            install_planned(&plan, &pack, &settings, &events, refused)
-                .await
-                .is_err()
-        );
+        let asked = std::cell::Cell::new(0);
+        let refused = |_: &InstallPlan| {
+            asked.set(asked.get() + 1);
+            match asked.get() {
+                1 => Ok(()),
+                _ => Err(ErrorCode::InstanceRunning.into()),
+            }
+        };
+        let (wishes, events) = ([wish("fine")], CollectingEvents::default());
+        let install = install_with_needed(&wishes, &pack, &settings, &events, refused);
+        assert!(install.await.is_err());
         let manifest = std::fs::read_to_string(pack.path().join("modConfigV2.json")).unwrap();
         assert_eq!(manifest, before);
-        assert!(!pack.path().join("iris.jar").exists());
+        assert!(!pack.path().join("fine.jar").exists());
+    }
+
+    #[tokio::test]
+    async fn an_update_that_cannot_be_had_does_not_hold_back_the_others() {
+        let _guard = set_cache_dir();
+        let server = modrinth(&[
+            ("iris", needs("sodium api")),
+            ("sodium", needs("")),
+            ("api", needs("")),
+            ("lost", needs("menu")),
+            ("menu", needs("")),
+            ("needy", needs("api between")),
+            ("between", needs("lostlib")),
+            ("lostlib", needs("")),
+        ])
+        .await;
+        let (_dir, mc_folder) = setup_mc_folder();
+        let names = ["iris", "lost", "needy", "unlisted"];
+        let jars: Vec<_> = names.iter().map(|name| format!("{name}-old.jar")).collect();
+        let jars: Vec<_> = jars.iter().map(|jar| (jar.as_str(), "old")).collect();
+        seed_pack(&mc_folder, names.map(old_entry).to_vec(), &jars);
+        let pack = PackDir::open(&mc_folder, "alpha").unwrap();
+        let mut wishes = Vec::new();
+        for name in ["iris", "lost", "needy"] {
+            wishes.push(update(name).await);
+        }
+        // Its provider doesn't know it any more.
+        wishes.push(match update("api").await.file {
+            FileChoice::Resolved(file) => Wish {
+                file: FileChoice::Resolved(UniversalModFile {
+                    download_url: server.url("/data/unlisted/versions/gone/unlisted.jar"),
+                    ..file
+                }),
+                ..wish("unlisted")
+            },
+            _ => unreachable!(),
+        });
+
+        let done = install(&pack, &MemorySettings::default(), &wishes).await;
+        let done = done.unwrap();
+        let needed_by_iris = "IRIS".to_string();
+        assert_eq!(
+            files(&done),
+            [
+                ("api", needed_by_iris.clone()),
+                ("sodium", needed_by_iris),
+                ("iris", String::new()),
+            ]
+        );
+        let mut failed: Vec<_> = done.failed.iter().map(|it| it.name.as_str()).collect();
+        failed.sort();
+        assert_eq!(failed, ["LOST", "NEEDY", "UNLISTED"]);
+        for (jar, is_there) in [
+            ("iris.jar", true),
+            ("sodium.jar", true),
+            ("lost-old.jar", true),
+            ("needy-old.jar", true),
+            ("menu.jar", false),
+            ("between.jar", false),
+            ("iris-old.jar", false),
+        ] {
+            assert_eq!(pack.path().join(jar).is_file(), is_there, "{jar}");
+        }
     }
 }

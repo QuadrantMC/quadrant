@@ -5,7 +5,7 @@ use quadrant_core::{
     error::ErrorCode,
     install::{
         FileChoice, ProjectRef,
-        plan::{InstallPlan, Unavailable, Wish},
+        plan::{FailedUpdate, InstallPlan, Unavailable, Wish},
     },
     install_defaults::{InstallChoices, InstallDefaults, install_defaults},
     models::{LocalModpack, ModLoader, ModSource, ModType, stated_version},
@@ -22,7 +22,7 @@ use crate::{
     changelog::{self, ChangelogArgs},
     content::check_location,
     i18n,
-    modpack::find_modpack,
+    modpack::{find_modpack, mod_count},
     output::{Report, table},
     pack_mods::{self, PackModCommand},
     updates::release_mark,
@@ -604,13 +604,21 @@ fn warn_if_installed(ctx: &Ctx, mod_: &Project, modpack: &LocalModpack) {
 }
 
 /// Says what an install did besides what was asked for. Returns the failure to
-/// end with when something that is needed couldn't be installed.
+/// end with when an update or something that is needed couldn't be installed.
 pub fn explain_installed(ctx: &Ctx, plan: &InstallPlan) -> Option<anyhow::Error> {
     for line in notes(plan) {
         ctx.out.note(line);
     }
     for missing in &plan.missing {
         ctx.out.warn(missing_text(missing));
+    }
+    for update in &plan.failed {
+        ctx.out.warn(failed_text(update));
+    }
+    if !plan.failed.is_empty() {
+        let names: Vec<_> = plan.failed.iter().map(|it| it.name.as_str()).collect();
+        let count = mod_count(names.len());
+        return Some(anyhow!("couldn't update {count}: {}", names.join(", ")));
     }
     let missing: Vec<_> = plan.missing.iter().map(|it| it.name.as_str()).collect();
     (!missing.is_empty()).then(|| {
@@ -655,6 +663,14 @@ fn missing_text(missing: &Unavailable) -> String {
         missing.name,
         missing.needed_by.join(", "),
         i18n::describe(anyhow!(missing.reason.clone()))
+    )
+}
+
+fn failed_text(update: &FailedUpdate) -> String {
+    format!(
+        "Couldn't update {}: {}",
+        update.name,
+        i18n::describe(anyhow!(update.reason.clone()))
     )
 }
 

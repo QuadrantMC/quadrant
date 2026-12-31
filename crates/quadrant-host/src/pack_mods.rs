@@ -7,7 +7,7 @@ use quadrant_core::{
     Result,
     install::{
         FileChoice, ProjectRef,
-        plan::{InstallPlan, Wish, install_planned, plan_install},
+        plan::{self, InstallPlan, Wish, plan_install},
     },
     models::{InstalledMod, LocalModpack},
     modpacks::{
@@ -113,29 +113,29 @@ impl QuadrantHost {
 
     /// Installs `wishes`, new mods and updates, into the pack with everything
     /// they need that it doesn't have, and returns what it did. A mod that is
-    /// off stays off.
+    /// off stays off. Of several updates those that can't be had are
+    /// [left out](InstallPlan::failed).
     pub async fn install_with_needed(&self, modpack: &str, wishes: &[Wish]) -> Result<InstallPlan> {
-        let plan = self.plan_install(modpack, wishes).await?;
         let pack = self.pack_dir(modpack)?;
         let mods = pack.manifest()?.map_or_else(Vec::new, |pack| pack.mods);
-        let replaces = plan
-            .files
-            .iter()
-            .any(|file| file.details.installed_in(&mods).is_some());
-        let may_change = || {
+        let may_change = |plan: &InstallPlan| {
+            let mut files = plan.files.iter();
+            let replaces = files.any(|file| file.details.installed_in(&mods).is_some());
             if replaces || !plan.turned_on.is_empty() {
                 self.require_stopped(modpack)?;
             }
             Ok(())
         };
-        may_change()?;
         let (settings, events) = (&self.inner.config_store, &self.inner.events);
-        let installed = install_planned(&plan, &pack, settings, events, may_change).await;
+        let installed =
+            plan::install_with_needed(wishes, &pack, settings, events, may_change).await;
         // One that failed halfway changed the pack too.
-        if installed.is_ok() || pack.changed_since_sync().unwrap_or(false) {
+        if installed.as_ref().is_ok_and(|plan| !plan.files.is_empty())
+            || pack.changed_since_sync().unwrap_or(false)
+        {
             self.inner.pushes.push_change(modpack).await;
         }
-        installed.map(|()| plan)
+        installed
     }
 
     /// Looks for updates of those of the pack's mods that are `items`, or of

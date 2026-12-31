@@ -484,17 +484,6 @@ mod tests {
         }
     }
 
-    fn plan() -> InstallPlan {
-        InstallPlan {
-            files: Vec::new(),
-            present: Vec::new(),
-            turned_on: Vec::new(),
-            optional: Vec::new(),
-            clashes: Vec::new(),
-            missing: Vec::new(),
-        }
-    }
-
     #[test]
     fn a_needed_mod_says_how_it_gets_there() {
         let (sodium, api) = (mod_named("Sodium"), mod_named("Fabric API"));
@@ -523,7 +512,7 @@ mod tests {
                 needed_by: vec!["Iris".into()],
                 reason: "noVersion".into(),
             }],
-            ..plan()
+            ..InstallPlan::default()
         });
         let rows: Vec<_> = shown
             .rows
