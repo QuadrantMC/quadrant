@@ -76,7 +76,7 @@
   "fontOfTheme": "From the theme",
   "fontOfThemeNamed": "From the theme ({{font}})",
   "fontMissing": "not installed",
-  "fontLacksLetters": "{{font}} lacks some letters of this language. Inter stands in for them.",
+  "fontLacksLetters": "{{font}} lacks some letters of this language. They are shown in another font.",
   "logFont": "Log font",
   "logFontSystem": "System",
   "logFontSystemNamed": "System ({{font}})",

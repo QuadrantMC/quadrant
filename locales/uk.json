@@ -76,7 +76,7 @@
   "fontOfTheme": "Як у темі",
   "fontOfThemeNamed": "Як у темі ({{font}})",
   "fontMissing": "не встановлено",
-  "fontLacksLetters": "У шрифті {{font}} бракує деяких українських літер. Їх показано шрифтом Inter.",
+  "fontLacksLetters": "У шрифті {{font}} бракує деяких українських літер. Їх показано іншим шрифтом.",
   "logFont": "Шрифт журналу",
   "logFontSystem": "Системний",
   "logFontSystemNamed": "Системний ({{font}})",

@@ -10,10 +10,9 @@ use gpui_component::v_flex;
 use super::{hint, setting};
 use crate::{
     color_theme::Themes,
-    fonts::{self, FontSet},
+    fonts,
     i18n::{t, t_with},
     prefs::Prefs,
-    theme,
     widgets::{Choice, Picker},
 };
 
@@ -94,6 +93,16 @@ impl Fonts {
         cx.notify();
     }
 
+    /// Says so when the `chosen` font can't write the language in use. The list
+    /// says it of one that isn't installed.
+    fn lacking(&self, chosen: &Family, cx: &App) -> Option<SharedString> {
+        let font = chosen.as_ref()?;
+        let is_installed = self.families.as_ref()?.contains(font);
+        let locale = Prefs::global(cx).locale;
+        (is_installed && fonts::lacks_letters(font, locale, cx))
+            .then(|| t_with("fontLacksLetters", &[("font", font)]))
+    }
+
     /// `first`, which stands for no choice, then every family. A `chosen` one
     /// that isn't installed stays in the list.
     fn choices(&self, first: SharedString, chosen: &Family) -> Vec<Choice<Family>> {
@@ -121,26 +130,21 @@ fn named(key: &'static str, with_font: &'static str, font: Option<SharedString>)
     }
 }
 
-/// Says so when the chosen font can't write the language in use.
-fn lacking(cx: &App) -> Option<SharedString> {
-    let prefs = Prefs::global(cx);
-    prefs.font.as_ref()?;
-    let font: &'static FontSet = theme::look().fonts.text;
-    fonts::lacks_letters(font.family(), prefs.locale, cx)
-        .then(|| t_with("fontLacksLetters", &[("font", font.family())]))
-}
-
 impl Render for Fonts {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let field = v_flex()
-            .gap_2()
-            .child(self.font.field().debug_selector(|| "font".into()))
-            .children(lacking(cx).map(hint));
-        v_flex().child(setting(t("font"), field)).map(|this| {
+        let prefs = Prefs::global(cx);
+        let field = |name: &'static str, picker: &Picker<Family>, chosen| {
+            v_flex()
+                .gap_2()
+                .child(picker.field().debug_selector(move || name.into()))
+                .children(self.lacking(chosen, cx).map(hint))
+        };
+        let font = field("font", &self.font, &prefs.font);
+        v_flex().child(setting(t("font"), font)).map(|this| {
             #[cfg(feature = "launcher")]
             if crate::launcher::is_shown(cx) {
-                let field = self.log_font.field().debug_selector(|| "log-font".into());
-                return this.child(setting(t("logFont"), field));
+                let font = field("log-font", &self.log_font, &prefs.log_font);
+                return this.child(setting(t("logFont"), font));
             }
             this
         })
@@ -177,6 +181,30 @@ mod tests {
         let gone = list(Some(&["A"]), Some("B"), &mut cx);
         assert_eq!(gone, ["First", "B (not installed)", "A"]);
         assert_eq!(list(None, Some("B"), &mut cx), ["First", "B"]);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_font_without_letters_says_so() {
+        let mut cx = test_app::with_real_text();
+        let dir = tempfile::tempdir().unwrap();
+        let (fonts, mut cx) = test_app::open(dir.path(), &mut cx, Fonts::new);
+        let mut says = |listed: Option<&[&str]>, chosen: Option<&str>| {
+            let listed = listed.map(|all| all.iter().map(ToString::to_string).collect());
+            fonts.update(&mut cx, |fonts, cx| {
+                fonts.families = listed;
+                let hint = fonts.lacking(&chosen.map(Into::into), cx);
+                hint.map(|hint| hint.to_string())
+            })
+        };
+        let all: &[&str] = &["Inter", "Only Symbols"];
+        assert_eq!(says(Some(all), None), None);
+        assert_eq!(says(Some(all), Some("Inter")), None);
+        let hint = says(Some(all), Some("Only Symbols")).expect("a hint");
+        assert!(hint.starts_with("Only Symbols lacks"), "{hint}");
+        // The list says it of that one.
+        assert_eq!(says(Some(all), Some("Gone")), None);
+        assert_eq!(says(None, Some("Only Symbols")), None);
     }
 
     #[gpui::test]

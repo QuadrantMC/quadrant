@@ -76,7 +76,7 @@
   "fontOfTheme": "Temadaki gibi",
   "fontOfThemeNamed": "Temadaki gibi ({{font}})",
   "fontMissing": "yüklü değil",
-  "fontLacksLetters": "{{font}} yazı tipinde bazı Türkçe harfler yok. Onlar Inter ile gösterilir.",
+  "fontLacksLetters": "{{font}} yazı tipinde bazı Türkçe harfler yok. Bu harfler başka bir yazı tipiyle gösterilir.",
   "logFont": "Günlük yazı tipi",
   "logFontSystem": "Sistem",
   "logFontSystemNamed": "Sistem ({{font}})",

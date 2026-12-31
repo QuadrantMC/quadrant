@@ -395,12 +395,14 @@ fn first_installed<'a>(wanted: &'a [String], cx: &App) -> Option<&'a str> {
     first.map(String::as_str)
 }
 
-/// The family the user picked, or `None` when it isn't installed.
+/// The family the user picked, or `None` when it isn't installed or has no
+/// letters. It is asked for with every change of a setting, so it doesn't list
+/// all the fonts for that.
 pub fn chosen(family: &str, cx: &App) -> Option<&'static FontSet> {
     if family == INTER.family {
         return Some(&INTER);
     }
-    first_installed(&[family.to_string()], cx).map(|family| named(family.into(), Vec::new()))
+    is_found(family, cx.text_system()).then(|| named(family.to_string().into(), Vec::new()))
 }
 
 /// Every family to choose from, in alphabetical order. It takes a moment with
@@ -420,22 +422,33 @@ fn is_own_name(family: &str) -> bool {
         .is_some_and(|hash| hash.len() == 16 && hash.bytes().all(|it| it.is_ascii_hexdigit()))
 }
 
-/// Whether `family` lacks letters that `locale` is written with. Inter fills in
-/// for it.
-pub fn lacks_letters(family: &'static str, locale: Locale, cx: &App) -> bool {
-    let letters = match locale {
+/// Whether `family` lacks letters that `locale` is written with. Those are drawn
+/// in another font.
+pub fn lacks_letters(family: &str, locale: Locale, cx: &App) -> bool {
+    let of_locale = match locale {
         Locale::English => "",
         Locale::Ukrainian => "АаБбВвГгҐґЄєЖжИиІіЇїЙйЩщЬьЮюЯя",
         Locale::Turkish => "ÇçĞğIıİiÖöŞşÜü",
     };
     let text = cx.text_system();
-    let id = text.resolve_font(&gpui::font(family));
-    let has = |letter| text.advance(id, px(16.), letter).is_ok();
-    !letters.chars().all(has)
+    if !is_found(family, text) {
+        return true;
+    }
+    let id = text.resolve_font(&gpui::font(family.to_string()));
+    let drawn = |char| {
+        let width = text.advance(id, px(16.), char).ok()?;
+        Some((width, text.typographic_bounds(id, px(16.), char).ok()?))
+    };
+    // Windows answers the box it would draw, as for what is no character.
+    let missing = drawn('\u{10ffff}');
+    let has = |letter| drawn(letter).is_some_and(|it| Some(it) != missing);
+    !"AaMmZz09".chars().chain(of_locale.chars()).all(has)
 }
 
 /// Inter in place of the letters a family lacks. For the root of a window: what
-/// is in it takes this over with whatever family it has.
+/// is in it takes this over with whatever family it has. Windows and macOS look
+/// only among the installed fonts, so there it is one of the system's, unless
+/// the user has Inter too.
 pub fn fill_in() -> FontFallbacks {
     FontFallbacks::from_fonts(vec![INTER.family.to_string()])
 }
@@ -851,6 +864,8 @@ mod tests {
                 assert!(!lacks_letters("Inter", locale, cx), "{locale:?}");
                 let lacks = lacks_letters(odd, locale, cx);
                 assert_eq!(lacks, locale != Locale::English, "{locale:?}");
+                // One of only symbols counts as none here.
+                assert!(lacks_letters("Only Symbols", locale, cx));
             }
 
             // Inter draws them, and not whatever else is installed.

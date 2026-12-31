@@ -44,9 +44,8 @@ impl LogFont {
     fn change(cx: &mut App, change: impl FnOnce(&mut Self)) {
         let mut log = cx.try_global::<Self>().cloned().unwrap_or_default();
         change(&mut log);
-        let is_here =
-            |family: &&String| first_installed(std::slice::from_ref(*family), cx).is_some();
-        let chosen = log.chosen.as_ref().filter(is_here);
+        let chosen = log.chosen.as_ref();
+        let chosen = chosen.filter(|family| super::chosen(family, cx).is_some());
         let family = chosen.map(SharedString::from).or(log.system.clone());
         log.font = family.map(|family| Font {
             // Letters drawn as one can't be selected one by one.
