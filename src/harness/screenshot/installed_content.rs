@@ -340,7 +340,10 @@ fn games() -> Vec<ContentLocation> {
             [
                 vec![
                     fresh(),
-                    file("Faithful 32x - 1.21.zip", 14_200_000),
+                    ContentFile {
+                        is_of_modpack: true,
+                        ..file("Faithful 32x - 1.21.zip", 14_200_000)
+                    },
                     file(
                         "my-own-tweaks-with-a-very-long-name-that-goes-on-and-on-until-it-no-longer-fits-in-its-row.zip",
                         88_000,
@@ -354,16 +357,7 @@ fn games() -> Vec<ContentLocation> {
             ContentLocationKind::Minecraft,
             "",
             Some(ModLoader::Fabric),
-            [
-                vec![
-                    fresh(),
-                    ContentFile {
-                        is_of_modpack: true,
-                        ..file("Faithful 32x - 1.21.zip", 14_200_000)
-                    },
-                ],
-                vec![complementary()],
-            ],
+            [vec![fresh()], vec![complementary()]],
         ),
         game(
             "prism:survival",
