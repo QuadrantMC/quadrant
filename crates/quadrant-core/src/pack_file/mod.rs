@@ -20,6 +20,8 @@ use crate::{
     identify::{CURSEFORGE_MANIFEST, FileKind, MODRINTH_INDEX, QUADRANT_MANIFESTS, identify},
     jar::has_jar_extension,
     models::{InstalledMod, InstalledModpack, ModLoader, ModSource, stated_version},
+    on_off::read_name,
+    pack_dir::is_own_file,
 };
 
 /// What a modpack's file says of itself.
@@ -90,16 +92,23 @@ impl PackFile {
     }
 
     fn count_unlisted(&self, archive: &mut Archive) -> Result<usize> {
+        // What is in the folder of the mods, as an import finds it.
+        let in_mods = |path: &str| {
+            let path = self.overrides.iter().find_map(|it| path.strip_prefix(it))?;
+            let (folder, name) = path.split_once('/')?;
+            folder
+                .eq_ignore_ascii_case("mods")
+                .then(|| name.to_string())
+        };
         let mut count = 0;
         for entry in archive.entries().to_vec() {
-            let is_mod = match &self.files {
-                PackFiles::Quadrant(_) => !entry.path.contains('/'),
-                _ => {
-                    let mut folders = self.overrides.iter();
-                    folders.any(|folder| entry.path.starts_with(&format!("{folder}mods/")))
-                }
+            let name = match &self.files {
+                PackFiles::Quadrant(_) => Some(entry.path.clone()).filter(|it| !it.contains('/')),
+                _ => in_mods(&entry.path),
             };
-            if !is_mod || !has_jar_extension(&entry.path) {
+            let name = name.unwrap_or_default();
+            let (name, _) = read_name(&name);
+            if !has_jar_extension(name) || is_own_file(name) {
                 continue;
             }
             let mut listed = match &self.files {
@@ -107,9 +116,7 @@ impl PackFile {
                 _ => &[],
             }
             .iter()
-            .filter(|listed| {
-                download_file_name(&listed.download_url).as_deref() == Some(&*entry.path)
-            })
+            .filter(|listed| download_file_name(&listed.download_url).as_deref() == Some(name))
             .peekable();
             if listed.peek().is_some() {
                 let sha512 = archive.sha512(&entry)?;
@@ -355,6 +362,24 @@ mod tests {
         manifest["overrides"] = json!("../..");
         let error = pack(CURSEFORGE_MANIFEST, &manifest).unwrap_err();
         assert_eq!(ErrorCode::classify(&error), Some(ErrorCode::UnsafeArchive));
+    }
+
+    #[test]
+    fn jars_that_come_inside_are_counted_wherever_an_import_finds_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pack.mrpack");
+        let index = index().to_string();
+        let files = [
+            (MODRINTH_INDEX, index.as_bytes()),
+            ("overrides/mods/a.jar", b"a"),
+            ("overrides/Mods/b.jar", b"b"),
+            ("client-overrides/mods/c.jar.disabled", b"c"),
+            ("overrides/mods/.hidden.jar", b"d"),
+            ("overrides/mods/notes.txt", b"e"),
+            ("overrides/config/f.jar", b"f"),
+        ];
+        std::fs::write(&path, zip_of(&files)).unwrap();
+        assert_eq!(PackFile::read(&path).unwrap().unlisted, 3);
     }
 
     #[test]
