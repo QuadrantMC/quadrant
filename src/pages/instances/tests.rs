@@ -434,15 +434,14 @@ while [ -e "$0" ]; do sleep 0.05; done
         app.show(&id, Tab::Log);
         app.wait("its lines", |app| log(app).contains("ready"));
         assert!(log(&mut app).contains("--demo"));
-        app.click("log-menu");
-        app.click("menu-copy-log");
+        app.click("copy-log");
         let copied = app.cx.read_from_clipboard().unwrap().text().unwrap();
         assert!(copied.contains("ready"), "{copied}");
         app.click("stop-pack-open");
         app.wait_shown("play-pack-open");
         assert!(log(&mut app).contains("saved"));
         assert!(app.shown(&id).unwrap().last_played.is_some());
-        assert_eq!(app.told(), Some(t("logCopied")), "it is no crash");
+        assert_eq!(app.told(), None, "it is no crash");
     }
 
     #[gpui::test]

@@ -1,0 +1,261 @@
+//! A game's log in a window of its own, to keep beside the game or on another
+//! screen. It is the Log tab in the frame that the main window has too.
+//!
+//! There is one for each game, which [`open`] brings back to the front. It lives
+//! as long as Quadrant does: the main window can wait in the tray meanwhile, and
+//! closing this one closes nothing else. It goes when its game is deleted, when
+//! the launcher is hidden and when the user signs out. What needs a page of
+//! Quadrant opens it in the main window (`app::go_to` and its like).
+
+use std::collections::{HashMap, HashSet};
+
+use gpui::{
+    App, AppContext as _, Context, Entity, FontWeight, Global, InteractiveElement as _,
+    IntoElement, KeyBinding, ParentElement as _, Pixels, Render, SharedString, Size, Styled as _,
+    Window, WindowBounds, WindowHandle, actions, div, prelude::FluentBuilder as _, px, size,
+};
+use gpui_component::{Root, h_flex, v_flex};
+
+use crate::{
+    app::{
+        self,
+        frame::{self, Frame},
+    },
+    i18n::t,
+    instances::Instances,
+    launcher,
+    pages::entry_tabs::LogTab,
+    prefs::Prefs,
+    snackbar::{self, Snackbar},
+    theme, tray, widgets,
+};
+
+const SIZE: Size<Pixels> = size(px(960.), px(600.));
+/// The bar of the log is in two rows then, with some lines under it.
+pub const MIN_SIZE: Size<Pixels> = size(px(480.), px(320.));
+/// How far a window is from the one opened before it.
+const STEP: Pixels = px(32.);
+
+/// The windows by the instance whose log they show.
+#[derive(Default)]
+struct LogWindows {
+    open: HashMap<String, WindowHandle<Root>>,
+    opening: HashSet<String>,
+    /// Where they were last, for as long as Quadrant runs.
+    places: HashMap<String, WindowBounds>,
+}
+
+impl Global for LogWindows {}
+
+actions!(quadrant, [CloseWindow]);
+
+/// Has Ctrl+W, and Cmd+W on macOS, close the window it is pressed in, if it is a log's.
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys([KeyBinding::new("ctrl-w", CloseWindow, None)]);
+    #[cfg(target_os = "macos")]
+    cx.bind_keys([KeyBinding::new("cmd-w", CloseWindow, None)]);
+    cx.on_action(|_: &CloseWindow, cx| app::in_active_window(cx, LogWindow::close));
+}
+
+/// Shows the log of the instance `id` in its own window, in front of the others.
+pub fn open(id: String, cx: &mut App) {
+    // The window may be what is updated now.
+    cx.defer(move |cx| {
+        if !launcher::is_shown(cx) {
+            return;
+        }
+        let windows = cx.default_global::<LogWindows>();
+        if windows.opening.contains(&id) {
+            return;
+        }
+        if let Some(window) = windows.open.get(&id).copied()
+            && window
+                .update(cx, |_, window, cx| tray::raise(window, cx))
+                .is_ok()
+        {
+            return;
+        }
+        open_new(id, cx);
+    });
+}
+
+fn open_new(id: String, cx: &mut App) {
+    let title = title(&id, cx);
+    let mut options = frame::window_options(title, SIZE, MIN_SIZE, cx);
+    let windows = cx.global::<LogWindows>();
+    let (place, others) = (windows.places.get(&id).copied(), windows.open.len());
+    match place.filter(|place| is_on_a_screen(place, cx)) {
+        Some(place) => options.window_bounds = Some(place),
+        None => {
+            if let Some(WindowBounds::Windowed(bounds)) = &mut options.window_bounds {
+                bounds.origin.x += STEP * others;
+                bounds.origin.y += STEP * others;
+            }
+        }
+    }
+    cx.global_mut::<LogWindows>().opening.insert(id.clone());
+    let opened = cx.open_window(options, {
+        let id = id.clone();
+        move |window, cx| {
+            let view = cx.new(|cx| LogWindow::new(id, window, cx));
+            frame::root(view, window, cx)
+        }
+    });
+    cx.spawn(async move |cx| {
+        let opened = opened.await;
+        cx.update(|cx| {
+            let windows = cx.global_mut::<LogWindows>();
+            windows.opening.remove(&id);
+            match opened {
+                Ok(window) => {
+                    windows.open.insert(id, window);
+                    let _ = window.update(cx, |_, window, cx| tray::raise(window, cx));
+                }
+                Err(error) => log::error!("Failed to open the window of a log: {error:#}"),
+            }
+        });
+    })
+    .detach();
+}
+
+/// Whether any of it can be seen: its screen may be unplugged by now.
+fn is_on_a_screen(place: &WindowBounds, cx: &App) -> bool {
+    let bounds = place.get_bounds();
+    let mut screens = cx.displays().into_iter().peekable();
+    screens.peek().is_none() || screens.any(|screen| screen.bounds().intersects(&bounds))
+}
+
+/// The game's name and what it is of it.
+fn title(id: &str, cx: &mut App) -> SharedString {
+    let name = Instances::global(cx).read(cx).name_of(id);
+    let name = name.unwrap_or_else(|| id.to_string());
+    format!("{name} · {}", t("tabLog")).into()
+}
+
+pub struct LogWindow {
+    id: String,
+    title: SharedString,
+    frame: Frame,
+    tab: Entity<LogTab>,
+    snackbar: Entity<Snackbar>,
+    /// The instance was in the list, so it is deleted once it isn't.
+    was_listed: bool,
+    /// Somebody could play, so they signed out once nobody can.
+    could_play: bool,
+}
+
+impl LogWindow {
+    fn new(id: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let instances = Instances::global(cx);
+        cx.observe_in(&instances, window, |this, _, window, cx| {
+            this.follow(window, cx)
+        })
+        .detach();
+        launcher::observe_in(window, cx, Self::follow);
+        // The language is one of them.
+        cx.observe_global_in::<Prefs>(window, |this, window, cx| {
+            this.name(window, cx);
+        })
+        .detach();
+        cx.observe_window_bounds(window, |this, window, cx| {
+            let place = window.window_bounds();
+            let windows = cx.global_mut::<LogWindows>();
+            windows.places.insert(this.id.clone(), place);
+        })
+        .detach();
+        cx.on_release(|this, cx| {
+            cx.global_mut::<LogWindows>().open.remove(&this.id);
+        })
+        .detach();
+        let tab = cx.new(|cx| LogTab::new(id.clone(), window, cx).for_window());
+        Self {
+            title: title(&id, cx),
+            frame: Frame::new(cx),
+            tab,
+            snackbar: snackbar::beside(window, cx),
+            was_listed: instances.read(cx).get(&id).is_some(),
+            could_play: launcher::can_play(cx),
+            id,
+        }
+    }
+
+    /// Closes the window when there is nothing for it to show anymore, and
+    /// keeps its title right until then.
+    fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let instances = Instances::global(cx);
+        let instances = instances.read(cx);
+        let is_listed = instances.get(&self.id).is_some();
+        let is_deleted = self.was_listed && !is_listed && instances.is_known();
+        self.was_listed |= is_listed;
+        let can_play = launcher::can_play(cx);
+        let is_signed_out = self.could_play && !can_play;
+        self.could_play |= can_play;
+        if is_deleted || is_signed_out || !launcher::is_shown(cx) {
+            return self.close(window, cx);
+        }
+        if is_listed {
+            self.name(window, cx);
+        }
+    }
+
+    fn name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let title = title(&self.id, cx);
+        if title != self.title {
+            window.set_window_title(&title);
+            self.title = title;
+            cx.notify();
+        }
+    }
+
+    /// For Ctrl+F.
+    pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.tab.update(cx, |tab, cx| tab.focus_search(window, cx));
+    }
+
+    pub fn close(&mut self, window: &mut Window, _: &mut Context<Self>) {
+        window.remove_window();
+    }
+
+    fn render_title_bar(&self, window: &Window, cx: &App) -> impl IntoElement + use<> {
+        let title = widgets::heading(self.title.clone())
+            .debug_selector(|| "log-window-title".into())
+            .text_lg()
+            .font_weight(FontWeight::EXTRA_BOLD)
+            .truncate();
+        let pill = div()
+            .min_w_0()
+            .px_4()
+            .py_1p5()
+            .rounded(theme::radius_pill())
+            .bg(theme::palette().title_fill)
+            .child(title);
+        let buttons = self.frame.with_window_buttons(
+            h_flex().flex_shrink_0(),
+            |window, _| window.remove_window(),
+            window,
+            cx,
+        );
+        self.frame
+            .title_bar(h_flex())
+            // Beside macOS's buttons, which no rail makes room for here.
+            .when(self.frame.is_under_controls(), |bar| bar.pl(px(84.)))
+            .child(pill)
+            .child(buttons)
+    }
+}
+
+impl Render for LogWindow {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        v_flex()
+            .id("log-window")
+            .size_full()
+            .text_color(theme::palette().text)
+            .child(self.render_title_bar(window, cx))
+            .child(div().flex_1().min_h_0().p_4().child(self.tab.clone()))
+            .child(self.snackbar.clone())
+            .child(frame::zoom_wheel())
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -165,6 +165,17 @@ impl LogText {
         cx.notify();
     }
 
+    /// Whether something is selected.
+    pub fn has_selection(&self) -> bool {
+        self.lines.selected().is_some()
+    }
+
+    /// Copies what is selected, or every line on show.
+    pub fn copy_shown(&self, cx: &mut App) {
+        let selected = self.lines.selected_text();
+        copy(selected.unwrap_or_else(|| self.lines.whole_text()), cx);
+    }
+
     /// Copies every line on show and says so.
     pub fn copy_all(&self, cx: &mut Context<Self>) {
         copy(self.lines.whole_text(), cx);

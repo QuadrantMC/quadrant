@@ -14,8 +14,8 @@ use quadrant_core::{
 use quadrant_host::launcher::AppMeanwhile;
 
 use crate::{
-    app, backend::Backend, dialog::Ask, i18n::t, instances::Op, ops::InFlight, pages::EntryTab,
-    taskbar, theme::Tone, tray, widgets,
+    backend::Backend, dialog::Ask, i18n::t, instances::Op, log_window, ops::InFlight, taskbar,
+    theme::Tone, tray, widgets,
 };
 
 #[derive(Default)]
@@ -68,15 +68,13 @@ fn started(id: String, cx: &mut App) {
 
 fn make_room(id: String, wanted: AppMeanwhile, cx: &mut App) {
     if wanted.open_log {
-        app::show_instance(id.clone(), EntryTab::Log, cx);
+        log_window::open(id.clone(), cx);
     }
     match wanted.app {
         WhilePlaying::Stay => {}
-        WhilePlaying::Tray => {
-            if tray::hide_window(cx) {
-                cx.global_mut::<Games>().waits_in_tray = true;
-            }
-        }
+        WhilePlaying::Tray => wait_in_tray(cx),
+        // The log would close with it.
+        WhilePlaying::Quit if wanted.open_log => wait_in_tray(cx),
         WhilePlaying::Quit if is_flatpak() => {}
         WhilePlaying::Quit => {
             let is_only_one = cx.global::<Games>().running.len() == 1;
@@ -89,6 +87,12 @@ fn make_room(id: String, wanted: AppMeanwhile, cx: &mut App) {
                 log::info!("Not quitting for the game, since something else goes on");
             }
         }
+    }
+}
+
+fn wait_in_tray(cx: &mut App) {
+    if tray::hide_window(cx) {
+        cx.global_mut::<Games>().waits_in_tray = true;
     }
 }
 

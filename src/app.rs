@@ -1,4 +1,4 @@
-//! The window: the page rail (`rail`), the title bar with its `title`, and the
+//! The main window: the page rail (`rail`), the title bar with its `title`, and the
 //! open page, which comes in from below or, up the rail, from above.
 
 use std::collections::HashMap;
@@ -6,12 +6,10 @@ use std::collections::HashMap;
 use anyhow::Result;
 use futures::{StreamExt as _, channel::mpsc::UnboundedReceiver};
 use gpui::{
-    AnyElement, AnyView, App, AppContext as _, AsyncApp, Bounds, Context, Decorations,
-    DispatchPhase, DragMoveEvent, Entity, ExternalPaths, InteractiveElement as _, IntoElement,
-    KeyBinding, MouseButton, NavigationDirection, ParentElement as _, Render, ScrollDelta,
-    ScrollEvent, Styled as _, Task, TitlebarOptions, Window, WindowBounds, WindowControlArea,
-    WindowHandle, WindowOptions, actions, canvas, div, point, prelude::FluentBuilder as _, px,
-    size,
+    AnyElement, AnyView, App, AppContext as _, AsyncApp, Context, DragMoveEvent, Entity,
+    ExternalPaths, InteractiveElement as _, IntoElement, KeyBinding, MouseButton,
+    NavigationDirection, ParentElement as _, Render, Styled as _, Task, Window, WindowHandle,
+    WindowOptions, actions, div, point, px, size,
 };
 use gpui_component::{Root, WindowExt as _, h_flex, v_flex};
 #[cfg(feature = "launcher")]
@@ -19,12 +17,9 @@ use quadrant_core::links::ModLink;
 use quadrant_core::{links::Link, settings};
 use quadrant_host::{QuadrantHost, single_instance::Message};
 
-#[cfg(feature = "launcher")]
-use crate::pages::EntryTab;
 use crate::{
-    assets::MdIcon,
     backend::Backend,
-    deep_link, fonts,
+    deep_link,
     i18n::t,
     motion::{self, PAGE},
     notifications::panel::NotificationsPanel,
@@ -33,19 +28,20 @@ use crate::{
         add_files::{self, AddFiles},
         search::logic::ContentType,
     },
-    platform::backdrop,
     prefs::{self, Prefs},
     route::{History, Route},
     sign_in,
     snackbar::{self, Snackbar, SnackbarKind},
-    theme::{self, Tone},
-    tray,
-    widgets::{self, Round},
+    theme, tray,
 };
+#[cfg(feature = "launcher")]
+use crate::{log_window::LogWindow, pages::EntryTab};
 
+pub mod frame;
 mod rail;
 mod title;
 
+use frame::{Frame, clickable, zoom_wheel};
 use title::Title;
 
 /// The page last picked in the rail, for a window to open on; Apply when
@@ -69,24 +65,8 @@ fn remember_page(route: Route, cx: &App) {
 
 /// The main window as the user gets it.
 pub fn window_options(cx: &App) -> WindowOptions {
-    let bounds = Bounds::centered(None, size(px(1150.), px(720.)), cx);
-    // With `nativeDecorations` the OS draws the title bar; macOS keeps its
-    // traffic lights either way. Only Linux can change this later.
-    let native = Prefs::global(cx).native_decorations;
-    WindowOptions {
-        // Unless the OS draws it, the title bar is drawn by the app; the
-        // title still names the window for the taskbar and window switchers.
-        titlebar: Some(TitlebarOptions {
-            title: Some(crate::PRODUCT_NAME.into()),
-            appears_transparent: !native,
-            traffic_light_position: (!native).then(|| point(px(12.), px(12.))),
-        }),
-        window_decorations: Some(prefs::window_decorations(Prefs::global(cx))),
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
-        window_min_size: Some(size(px(800.), px(500.))),
-        app_id: Some(crate::desktop_id()),
-        ..Default::default()
-    }
+    let (wanted, least) = (size(px(1150.), px(720.)), size(px(800.), px(500.)));
+    frame::window_options(crate::PRODUCT_NAME.into(), wanted, least, cx)
 }
 
 /// Opens a window with the app in it, on the `start` page.
@@ -97,17 +77,7 @@ pub fn open_window(
 ) -> Task<Result<WindowHandle<Root>>> {
     cx.open_window(options, move |window, cx| {
         let view = cx.new(|cx| QuadrantApp::new(start, window, cx));
-        root(view, window, cx)
-    })
-}
-
-/// What stands around the view of every window.
-pub fn root(view: impl Into<AnyView>, window: &mut Window, cx: &mut App) -> Entity<Root> {
-    cx.new(|cx| {
-        backdrop::follow_theme(window, cx);
-        let mut root = Root::new(view, window, cx);
-        root.text_style().font_fallbacks = Some(fonts::fill_in());
-        root
+        frame::root(view, window, cx)
     })
 }
 
@@ -127,11 +97,48 @@ pub fn add_mods(modpack: String, window: &mut Window, cx: &mut App) {
 /// Opens `route`, once what is under way with the window is done.
 #[cfg(feature = "launcher")]
 pub fn go_to(route: Route, window: &mut Window, cx: &mut App) {
-    window.defer(cx, move |window, cx| {
-        if let Some(app) = in_window(window, cx) {
-            app.update(cx, |app, cx| app.navigate(route, window, cx));
-        }
+    in_app(window, cx, move |app, window, cx| {
+        app.navigate(route, window, cx)
     });
+}
+
+/// Does something with the app in `window`, once what is under way there is
+/// done. For a window of something else, the main one comes to the front.
+fn in_app(
+    window: &mut Window,
+    cx: &mut App,
+    act: impl FnOnce(&mut QuadrantApp, &mut Window, &mut Context<QuadrantApp>) + 'static,
+) {
+    window.defer(cx, |window, cx| {
+        if let Some(app) = in_window(window, cx) {
+            return app.update(cx, |app, cx| act(app, window, cx));
+        }
+        let main = main_window(cx);
+        cx.spawn(async move |cx: &mut AsyncApp| {
+            let Some(main) = tray::bring_forward(main, cx).await else {
+                return;
+            };
+            cx.update(|cx| {
+                let _ = main.update(cx, |root, window, cx| {
+                    if let Ok(app) = root.view().clone().downcast::<QuadrantApp>() {
+                        app.update(cx, |app, cx| act(app, window, cx));
+                    }
+                });
+            });
+        })
+        .detach();
+    });
+}
+
+/// The window with the app in it, if it is open and not being updated.
+fn main_window(cx: &App) -> Option<WindowHandle<Root>> {
+    let windows = cx.windows().into_iter();
+    windows
+        .filter_map(|window| window.downcast::<Root>())
+        .find(|window| {
+            let root = window.read(cx);
+            root.is_ok_and(|root| root.view().clone().downcast::<QuadrantApp>().is_ok())
+        })
 }
 
 /// Opens Search for content of this kind.
@@ -202,16 +209,11 @@ fn on_search(
     cx: &mut App,
     then: impl FnOnce(&mut SearchPage, &mut Window, &mut Context<SearchPage>) + 'static,
 ) {
-    window.defer(cx, |window, cx| {
-        let Some(app) = in_window(window, cx) else {
-            return;
-        };
-        app.update(cx, |app, cx| {
-            app.navigate(Route::Search, window, cx);
-            if let Page::Search(page) = app.page(Route::Search, window, cx) {
-                page.update(cx, |page, cx| then(page, window, cx));
-            }
-        });
+    in_app(window, cx, |app, window, cx| {
+        app.navigate(Route::Search, window, cx);
+        if let Page::Search(page) = app.page(Route::Search, window, cx) {
+            page.update(cx, |page, cx| then(page, window, cx));
+        }
     });
 }
 
@@ -273,7 +275,7 @@ actions!(
 
 /// Binds the zoom shortcuts: Ctrl (or Cmd) with `+`, `-` and `0`, plus
 /// `Ctrl/Cmd+F` to focus the active modpack search box and `Ctrl/Cmd+O` to pick
-/// files to add. Ctrl with the wheel is [`QuadrantApp::zoom_wheel`].
+/// files to add. Ctrl with the wheel is [`zoom_wheel`].
 pub fn bind_zoom_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("ctrl-=", ZoomIn, None),
@@ -297,23 +299,29 @@ pub fn bind_zoom_keys(cx: &mut App) {
     cx.on_action(|_: &ZoomIn, cx| Prefs::zoom(1, cx));
     cx.on_action(|_: &ZoomOut, cx| Prefs::zoom(-1, cx));
     cx.on_action(|_: &ResetZoom, cx| Prefs::set_ui_scale(prefs::DEFAULT_UI_SCALE.into(), cx));
-    cx.on_action(|_: &FocusSearch, cx| in_active_window(cx, QuadrantApp::focus_search));
+    cx.on_action(|_: &FocusSearch, cx| {
+        in_active_window(cx, QuadrantApp::focus_search);
+        #[cfg(feature = "launcher")]
+        in_active_window(cx, LogWindow::focus_search);
+    });
     cx.on_action(|_: &PickFiles, cx| in_active_window(cx, QuadrantApp::pick_files));
+    #[cfg(feature = "launcher")]
+    crate::log_window::bind_keys(cx);
 }
 
-/// Does what a key asks of the window it was pressed in.
-fn in_active_window(
+/// Does what a key asks of the window it was pressed in, if that shows a `V`.
+pub fn in_active_window<V: Render>(
     cx: &mut App,
-    act: impl FnOnce(&mut QuadrantApp, &mut Window, &mut Context<QuadrantApp>) + 'static,
+    act: impl FnOnce(&mut V, &mut Window, &mut Context<V>) + 'static,
 ) {
     // The window is being updated while it dispatches the key.
     cx.defer(|cx| {
         if let Some(window) = cx.active_window() {
             let _ = window.update(cx, |root, window, cx| {
                 if let Ok(root) = root.downcast::<Root>()
-                    && let Ok(app) = root.read(cx).view().clone().downcast::<QuadrantApp>()
+                    && let Ok(view) = root.read(cx).view().clone().downcast::<V>()
                 {
-                    app.update(cx, |app, cx| act(app, window, cx));
+                    view.update(cx, |view, cx| act(view, window, cx));
                 }
             });
         }
@@ -326,9 +334,7 @@ pub struct QuadrantApp {
     /// Pages built so far. A page is built on first visit and kept, so its
     /// state survives navigating away and back.
     pages: HashMap<Route, Page>,
-    /// Set by a press on the title bar, so the next mouse move drags the
-    /// window on platforms without a native drag region.
-    pressed_title_bar: bool,
+    frame: Frame,
     snackbar: Entity<Snackbar>,
     add_files: Entity<AddFiles>,
     notifications: Entity<NotificationsPanel>,
@@ -338,9 +344,6 @@ pub struct QuadrantApp {
     /// so comes from above.
     from_above: bool,
     title: Title,
-    /// Whether the window opened with the OS title bar. Outside Linux it
-    /// keeps what it opened with.
-    native_decorations: bool,
 }
 
 impl QuadrantApp {
@@ -348,8 +351,7 @@ impl QuadrantApp {
         // The first page has another name and icon while it is shown.
         #[cfg(feature = "launcher")]
         crate::launcher::observe_in(window, cx, |_, _, cx| cx.notify());
-        #[cfg(not(feature = "launcher"))]
-        let _ = window;
+        snackbar::speak_in_main(window, cx);
         #[cfg(feature = "updater")]
         if let Some(updater) = crate::updater::Updater::global(cx) {
             cx.observe(&updater, |_, _, cx| cx.notify()).detach();
@@ -357,14 +359,13 @@ impl QuadrantApp {
         Self {
             history: History::new(start),
             pages: HashMap::new(),
-            pressed_title_bar: false,
+            frame: Frame::new(cx),
             snackbar: snackbar::view(cx),
             add_files: add_files::view(cx),
             notifications: cx.new(NotificationsPanel::new),
             entrances: 0,
             from_above: false,
             title: Title::new((start, false)),
-            native_decorations: Prefs::global(cx).native_decorations,
         }
     }
 
@@ -524,46 +525,6 @@ impl QuadrantApp {
         )
     }
 
-    /// Whether the app draws the window buttons, which it doesn't where the
-    /// OS draws them: always on macOS, with `nativeDecorations` elsewhere,
-    /// unless a Wayland compositor won't draw them.
-    fn draws_window_buttons(&self, window: &Window) -> bool {
-        if cfg!(target_os = "macos") {
-            false
-        } else if cfg!(target_os = "linux") {
-            matches!(window.window_decorations(), Decorations::Client { .. })
-        } else {
-            !self.native_decorations
-        }
-    }
-
-    /// Ctrl with the wheel zooms, a step per event. Registered for the capture
-    /// phase, so the page under the pointer doesn't scroll as well.
-    fn zoom_wheel() -> impl IntoElement {
-        canvas(
-            |_, _, _| {},
-            |_, _, window, _| {
-                window.on_mouse_event(|event: &ScrollEvent, phase, _, cx| {
-                    if phase != DispatchPhase::Capture || !event.modifiers.control {
-                        return;
-                    }
-                    cx.stop_propagation();
-                    let y = match event.delta {
-                        ScrollDelta::Pixels(delta) => f32::from(delta.y),
-                        ScrollDelta::Lines(delta) => delta.y,
-                    };
-                    // gpui's positive y is the wheel turned away, which
-                    // zooms in.
-                    if y != 0. {
-                        Prefs::zoom(if y > 0. { 1 } else { -1 }, cx);
-                    }
-                });
-            },
-        )
-        .absolute()
-        .size_full()
-    }
-
     fn render_title_bar(
         &mut self,
         page: &Page,
@@ -575,99 +536,21 @@ impl QuadrantApp {
         let place = (route, opened.is_some());
         let title = opened.unwrap_or_else(|| route.label(cx));
         let title = self.title.render(title, place, window, cx);
-        watched(h_flex(), "bar")
-            .id("title-bar")
-            .w_full()
-            .min_w_0()
-            .flex_shrink_0()
-            .justify_between()
-            .items_center()
-            .gap_3()
-            .px_4()
-            .py_2()
-            .bg(theme::palette().title_bar)
-            .border_b(px(theme::look().divider_width))
-            .border_color(theme::palette().divider)
-            .window_control_area(WindowControlArea::Drag)
-            .when(!cfg!(target_os = "windows"), |this| {
-                this.on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, event: &gpui::MouseDownEvent, window, _| {
-                        if event.click_count == 2 {
-                            this.pressed_title_bar = false;
-                            window.zoom_window();
-                        } else {
-                            this.pressed_title_bar = true;
-                        }
-                    }),
-                )
-                .on_mouse_up(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, _| this.pressed_title_bar = false),
-                )
-                .on_mouse_move(cx.listener(|this, _, window, _| {
-                    if std::mem::take(&mut this.pressed_title_bar) {
-                        window.start_window_move();
-                    }
-                }))
-            })
+        let buttons = watched(h_flex(), "controls").child(self.notifications.clone());
+        let buttons = self
+            .frame
+            .with_window_buttons(buttons, tray::close, window, cx);
+        self.frame
+            .title_bar(watched(h_flex(), "bar"))
             .child(title)
             .child(
                 watched(h_flex(), "cluster")
                     .flex_shrink_0()
                     .gap_4()
                     .children(update_button(cx).map(|button| clickable(div().child(button))))
-                    .child(self.render_window_controls(window, cx)),
+                    .child(buttons),
             )
     }
-
-    fn render_window_controls(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        clickable(watched(h_flex(), "controls"))
-            .p_2()
-            .gap_2()
-            .child(self.notifications.clone())
-            // Where the OS draws the window buttons the bell stands alone,
-            // without the buttons' rounded container.
-            .when(self.draws_window_buttons(window), |this| {
-                this.rounded(theme::radius_pill())
-                    .bg(theme::palette().surface)
-                    .child(
-                        widgets::round_button(
-                            "minimize",
-                            Tone::Control,
-                            MdIcon::Minimize,
-                            Round::Window,
-                            cx,
-                        )
-                        .accessibility_label("Minimize")
-                        .on_click(|_, window, _| window.minimize_window()),
-                    )
-                    .child(
-                        widgets::round_button(
-                            "close",
-                            Tone::Control,
-                            MdIcon::Close,
-                            Round::Window,
-                            cx,
-                        )
-                        .accessibility_label("Close")
-                        .on_click(|_, window, cx| tray::close(window, cx)),
-                    )
-            })
-    }
-}
-
-/// Takes `element` out of the title bar's drag region, so a press on it
-/// reaches its buttons instead of moving the window.
-///
-/// The whole title bar is a `WindowControlArea::Drag`, and gpui reports the
-/// window's control area from every hitbox under the pointer, not only the
-/// topmost. Over a button inside the bar, Windows would hear `HTCAPTION`
-/// and start a window move that swallows the click; on macOS and Wayland
-/// the bar's own press handler would start a move at the first jitter.
-/// Blocking the hitboxes behind `element` leaves the bar out of both.
-fn clickable(element: gpui::Div) -> gpui::Div {
-    element.occlude()
 }
 
 /// Lets screenshot mode see where `row`, a row of the title bar, puts its
@@ -698,7 +581,7 @@ impl Render for QuadrantApp {
         let page = self.page(self.history.current(), window, cx);
         // macOS draws its window buttons over the rail, which reaches them in a
         // low window or at a large UI scale.
-        let below_controls = cfg!(target_os = "macos") && !self.native_decorations;
+        let below_controls = self.frame.is_under_controls();
         let root = h_flex()
             .id("quadrant")
             .size_full()
@@ -749,7 +632,7 @@ impl Render for QuadrantApp {
             }))
             .child(self.snackbar.clone())
             .child(self.add_files.clone())
-            .child(Self::zoom_wheel());
+            .child(zoom_wheel());
         #[cfg(feature = "perf")]
         let root = root.child(crate::harness::perf::paint_marker());
         root

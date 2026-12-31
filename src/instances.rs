@@ -363,7 +363,7 @@ impl Instances {
 
     /// What the user knows the instance by: the modpack it is played for, or
     /// its own name.
-    fn name_of(&self, id: &str) -> Option<String> {
+    pub fn name_of(&self, id: &str) -> Option<String> {
         let info = self.get(id)?;
         let pack = info.modpack.as_deref().filter(|pack| {
             let plays = self.played_with(pack);

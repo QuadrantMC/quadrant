@@ -2,13 +2,16 @@
 //! next and hidden after a timeout or by its clear button. It leaves as it
 //! came, and the next one comes in once it is gone, so that the words of two
 //! are never over each other.
+//!
+//! A game's log has a window of its own, with a snackbar of its own ([`beside`]).
+//! What is said goes to whichever of Quadrant's windows was used last.
 
 use std::{rc::Rc, time::Duration};
 
 use gpui::{
     App, AppContext as _, Context, Entity, FontWeight, Global, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, Rgba, SharedString, Styled as _, Window, div,
-    prelude::FluentBuilder as _, rems,
+    IntoElement, ParentElement as _, Render, Rgba, SharedString, Styled as _, WeakEntity, Window,
+    div, prelude::FluentBuilder as _, rems,
 };
 use gpui_component::{Icon, h_flex};
 
@@ -339,19 +342,53 @@ impl Shown {
     }
 }
 
-struct GlobalSnackbar(Entity<Snackbar>);
+struct GlobalSnackbar {
+    /// The main window's, which remembers what every other one said too.
+    main: Entity<Snackbar>,
+    /// That of another window, while it was used last.
+    beside: Option<WeakEntity<Snackbar>>,
+}
 
 impl Global for GlobalSnackbar {}
 
 /// Creates the app's snackbar. Call once at startup, before `show` or `view`.
 pub fn install(cx: &mut App) {
     let snackbar = cx.new(|_| Snackbar::new());
-    cx.set_global(GlobalSnackbar(snackbar));
+    cx.set_global(GlobalSnackbar {
+        main: snackbar,
+        beside: None,
+    });
 }
 
 /// The snackbar view, for the root to draw over the page.
 pub fn view(cx: &App) -> Entity<Snackbar> {
-    cx.global::<GlobalSnackbar>().0.clone()
+    cx.global::<GlobalSnackbar>().main.clone()
+}
+
+/// The snackbar of a window beside the main one. It has what is said from the
+/// time the window is used until the main one is ([`speak_in_main`]), or
+/// another.
+#[cfg(feature = "launcher")]
+pub fn beside<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> Entity<Snackbar> {
+    let snackbar = cx.new(|_| Snackbar::new());
+    let speaker = snackbar.downgrade();
+    cx.observe_window_activation(window, move |_, window, cx| {
+        if window.is_window_active() {
+            cx.global_mut::<GlobalSnackbar>().beside = Some(speaker.clone());
+        }
+    })
+    .detach();
+    snackbar
+}
+
+/// Has the main window say what there is to say again, once it is used.
+pub fn speak_in_main<V: 'static>(window: &mut Window, cx: &mut Context<V>) {
+    cx.observe_window_activation(window, |_, window, cx| {
+        if window.is_window_active() {
+            cx.global_mut::<GlobalSnackbar>().beside = None;
+        }
+    })
+    .detach();
 }
 
 /// What the snackbar that is up says.
@@ -417,11 +454,20 @@ pub fn put_up(cx: &mut App, snack: Snack, actions: Vec<Action>) {
         timeout,
         remember,
     } = snack;
-    let snackbar = view(cx);
-    let generation = snackbar.update(cx, |snackbar, cx| {
-        if remember {
+    let main = view(cx);
+    if remember {
+        main.update(cx, |snackbar, cx| {
             snackbar.history.record(kind, message.clone());
-        }
+            cx.notify();
+        });
+    }
+    let beside = cx.global::<GlobalSnackbar>().beside.clone();
+    let snackbar = match message {
+        // It is told of again and again, and one window is to follow it.
+        Message::Export { .. } => main,
+        Message::Text(_) => beside.and_then(|it| it.upgrade()).unwrap_or(main),
+    };
+    let generation = snackbar.update(cx, |snackbar, cx| {
         cx.notify();
         let is_unwanted = snackbar.is_unwanted(kind, &message);
         let is_new = !snackbar.update_export(kind, &message) && !is_unwanted;
