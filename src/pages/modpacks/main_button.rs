@@ -199,11 +199,13 @@ pub fn split(subject: &Subject, at: At, prism: &Entity<PrismMenus>, cx: &mut App
         }
         _ => None,
     };
-    // What only Quadrant plays has nowhere else to go while it does.
-    let goes = !matches!(
-        (&main, subject),
-        (Main::Cancel(_) | Main::Stop(_), Subject::Own(_))
-    );
+    // What only Quadrant plays has nowhere else to go while it does. An open
+    // menu stays, since it would come back by itself with its arrow.
+    let goes = prism.read(cx).is_open(&subject.shown())
+        || !matches!(
+            (&main, subject),
+            (Main::Cancel(_) | Main::Stop(_), Subject::Own(_))
+        );
     let button: Button = button
         .when(goes, |button| button.pr_3().rounded_r(px(0.)))
         .map(widgets::disabled_when(off == Some(Off::Unable)))

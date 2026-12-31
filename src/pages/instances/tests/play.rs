@@ -402,6 +402,17 @@ fn what_only_quadrant_plays_has_nowhere_else_to_go_while_it_runs(cx: &mut TestAp
     assert!(app.shows("where-0"));
     app.report(&id, InstanceChange::Installing(assets()));
     assert!(app.shows("cancel-pack-0") && !app.shows("where-0"));
+    app.report(&id, InstanceChange::NotInstalling);
+
+    // An open menu stays until it is closed, and doesn't come back by itself.
+    app.click("where-0");
+    app.wait_shown("place-quadrant");
+    app.report(&id, InstanceChange::Installing(assets()));
+    assert!(app.shows("place-quadrant"));
+    app.press("escape");
+    assert!(!app.shows("place-quadrant") && !app.shows("where-0"));
+    app.report(&id, InstanceChange::NotInstalling);
+    assert!(app.shows("where-0") && !app.shows("place-quadrant"));
 }
 
 #[gpui::test]
