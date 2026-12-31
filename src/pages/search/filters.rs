@@ -68,6 +68,8 @@ pub struct FiltersPanel {
     scroll: ScrollHandle,
     loading_categories: Task<()>,
     boot: Boot,
+    /// The modpack to search mods for once the saved filters are restored.
+    wanted: Option<String>,
 }
 
 impl EventEmitter<FiltersChanged> for FiltersPanel {}
@@ -129,6 +131,7 @@ impl FiltersPanel {
             scroll: ScrollHandle::new(),
             loading_categories: Task::ready(()),
             boot: Boot::Reading,
+            wanted: None,
         };
         panel.offer_targets(window, cx);
         panel.offer_versions(window, cx);
@@ -186,6 +189,21 @@ impl FiltersPanel {
         self.sync_pickers(window, cx);
         self.load_categories(cx);
         cx.emit(FiltersChanged);
+        if let Some(modpack) = self.wanted.take() {
+            self.pick_mods_for(modpack, window, cx);
+        }
+    }
+
+    /// Has mods searched for that go into `modpack`.
+    pub fn pick_mods_for(&mut self, modpack: String, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.booted() {
+            self.wanted = Some(modpack);
+            return;
+        }
+        if self.filters.content != ContentType::Mods {
+            self.select_content(ContentType::Mods, window, cx);
+        }
+        self.pick_target(Some(modpack), window, cx);
     }
 
     /// Fills the target picker with the modpacks as they are now.

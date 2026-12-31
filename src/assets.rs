@@ -80,6 +80,10 @@ md_icons! {
     // Prism Launcher menu
     ViewList => "view-list",
     MoreHoriz => "more-horiz",
+    // A modpack's mods
+    History => "history",
+    Lock => "lock",
+    Science => "science",
     // Instances
     #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
     SportsEsports => "sports-esports",

@@ -1,0 +1,599 @@
+//! The list of mods: which rows there are and how one is drawn.
+
+use std::{cmp::Reverse, path::PathBuf};
+
+use gpui::{
+    AnyElement, App, Context, Div, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    accesskit::{Role, Toggled},
+    div,
+    prelude::FluentBuilder as _,
+    px, rems,
+};
+use gpui_component::{Icon, h_flex, v_flex};
+use quadrant_core::{
+    models::{InstalledMod, LocalModpack, ModState, PrereleaseChoice},
+    modpacks::{items::PackItem, needs::PackNeeds},
+};
+
+use super::{ModsTab, New, Shown, menu};
+use crate::{
+    assets::MdIcon,
+    i18n::{t, t_count, t_with},
+    mod_catalog::ModCatalog,
+    motion,
+    pages::{
+        mod_cards::Query,
+        mod_ui::{ModCard, Offer, mod_icon, source_label},
+        pack_ui,
+    },
+    prefs::Prefs,
+    theme::{self, Colors, Tone},
+    widgets,
+};
+
+/// A mod of the modpack as its row shows it.
+pub struct ModRow {
+    pub item: PackItem,
+    /// What tells its parts from those of the other rows.
+    pub key: SharedString,
+    /// None for a jar that nobody listed.
+    pub listed: Option<Listed>,
+    pub name: SharedString,
+    pub state: State,
+    /// What its jar says, unless that wasn't read yet.
+    pub jar: Option<Jar>,
+}
+
+pub struct Listed {
+    pub entry: InstalledMod,
+    /// The mod as its provider knows it, once that answered.
+    pub card: ModCard,
+}
+
+#[derive(Clone, Copy)]
+pub struct State {
+    pub is_off: bool,
+    pub locked: bool,
+    pub prereleases: PrereleaseChoice,
+}
+
+#[derive(Clone)]
+pub enum Jar {
+    /// Its file isn't in the folder.
+    Missing,
+    There {
+        version: Option<SharedString>,
+        path: PathBuf,
+    },
+}
+
+impl ModRow {
+    pub fn file(&self) -> Option<&PathBuf> {
+        match &self.jar {
+            Some(Jar::There { path, .. }) => Some(path),
+            Some(Jar::Missing) | None => None,
+        }
+    }
+
+    pub fn is_missing(&self) -> bool {
+        matches!(self.jar, Some(Jar::Missing))
+    }
+
+    fn is_found_by(&self, query: &Query) -> bool {
+        let file = match &self.item {
+            PackItem::File(name) => format!("{}\n{name}", self.name),
+            PackItem::Mod { .. } => String::new(),
+        };
+        query.finds(&file, self.listed.as_ref().map(|listed| &listed.card))
+    }
+
+    /// "0.6.13 · Modrinth", or nothing before the jar was read, so that no
+    /// part of it moves another.
+    fn facts(&self) -> SharedString {
+        let version = match &self.jar {
+            None => return SharedString::default(),
+            Some(Jar::Missing) => None,
+            Some(Jar::There { version, .. }) => version.clone(),
+        };
+        let source = match &self.listed {
+            Some(listed) => source_label(&listed.entry.source),
+            None => t("onlyHere"),
+        };
+        let facts = [version.unwrap_or_default(), source];
+        let facts: Vec<_> = facts.iter().filter(|fact| !fact.is_empty()).collect();
+        let facts: Vec<&str> = facts.into_iter().map(|fact| fact.as_ref()).collect();
+        facts.join(" · ").into()
+    }
+}
+
+/// A part of the list, from the top.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Part {
+    Unreadable,
+    Frozen,
+    Missing(usize),
+    Sync,
+    /// The row at this place.
+    Mod(usize),
+    /// Over the jars that nobody listed.
+    UnlistedHead,
+    Nothing,
+    NoMatch,
+    /// Of the updates.
+    Update(super::updates::Part),
+}
+
+/// Whether `pack` still has `item`.
+pub fn has(pack: &LocalModpack, item: &PackItem) -> bool {
+    match item {
+        PackItem::Mod { .. } => pack.mods.iter().any(|entry| PackItem::of(entry) == *item),
+        PackItem::File(name) => pack.unlisted.iter().any(|jar| jar.name == *name),
+    }
+}
+
+/// The rows of `pack`: the mods it lists, the most downloaded first, as the
+/// modpack has it written down, and then the other jars by name.
+pub fn rows(pack: Option<&LocalModpack>, needs: Option<&PackNeeds>, cx: &mut App) -> Vec<ModRow> {
+    let Some(pack) = pack else {
+        return Vec::new();
+    };
+    let catalog = ModCatalog::global(cx);
+    let catalog = catalog.read(cx);
+    let jar = |item: &PackItem| {
+        let needs = needs?;
+        Some(match needs.jar_of(item) {
+            None => Jar::Missing,
+            Some(jar) => Jar::There {
+                version: jar.version.map(|version| version.to_string().into()),
+                path: jar.path.to_path_buf(),
+            },
+        })
+    };
+    let mut entries: Vec<_> = pack.mods.iter().collect();
+    entries.sort_by_key(|entry| Reverse(entry.download_count));
+    let listed = entries.into_iter().map(|entry| {
+        let mut card = ModCard::installed(entry, Offer::Nothing);
+        card.project = catalog.record(&card.project).clone();
+        let ModState {
+            is_off,
+            locked,
+            prereleases,
+            ..
+        } = pack.state_of(entry);
+        let item = PackItem::of(entry);
+        let jar = jar(&item);
+        let named = |name: &str| (!name.trim().is_empty()).then(|| name.to_string());
+        let name = named(&card.project.name)
+            .or_else(|| Some(needs?.jar_of(&item)?.name.to_string()))
+            .unwrap_or_else(|| entry.id.clone());
+        ModRow {
+            key: format!("{:?}-{}", entry.source, entry.id).into(),
+            name: name.into(),
+            state: State {
+                is_off,
+                locked,
+                prereleases,
+            },
+            jar,
+            item,
+            listed: Some(Listed {
+                entry: entry.clone(),
+                card,
+            }),
+        }
+    });
+    let unlisted = pack.unlisted.iter().map(|file| {
+        let item = PackItem::File(file.name.clone());
+        ModRow {
+            key: file.name.clone().into(),
+            name: file.name.clone().into(),
+            state: State {
+                is_off: file.is_off,
+                locked: false,
+                prereleases: PrereleaseChoice::default(),
+            },
+            // One that was added since the jars were read isn't missing.
+            jar: jar(&item).filter(|jar| matches!(jar, Jar::There { .. })),
+            item,
+            listed: None,
+        }
+    });
+    listed.chain(unlisted).collect()
+}
+
+impl ModsTab {
+    pub(super) fn query(&self, cx: &App) -> Query {
+        Query::new(self.search.read(cx).value())
+    }
+
+    /// The places of the rows the search finds.
+    pub(super) fn found(&self, cx: &App) -> Vec<usize> {
+        let query = self.query(cx);
+        let rows = self.rows.iter().enumerate();
+        rows.filter(|(_, row)| row.is_found_by(&query))
+            .map(|(place, _)| place)
+            .collect()
+    }
+
+    pub(super) fn mod_parts(&self, cx: &App) -> Vec<Part> {
+        let Some(pack) = &self.pack else {
+            return Vec::new();
+        };
+        let mut parts = Vec::new();
+        if !pack_ui::changeable(pack) {
+            parts.push(Part::Unreadable);
+        }
+        if self.is_played(cx) {
+            parts.push(Part::Frozen);
+        }
+        if self.missing > 0 {
+            parts.push(Part::Missing(self.missing));
+        }
+        if self.sync_panel.is_some() {
+            parts.push(Part::Sync);
+        }
+        let found = self.found(cx);
+        match (self.rows.is_empty(), found.is_empty()) {
+            // The notice says why there are none.
+            (true, _) if !pack_ui::changeable(pack) => {}
+            (true, _) => parts.push(Part::Nothing),
+            (false, true) => parts.push(Part::NoMatch),
+            (false, false) => {
+                // The unlisted ones are last.
+                let is_listed = |place: &usize| self.rows[*place].listed.is_some();
+                let listed = found.partition_point(is_listed);
+                parts.extend(found[..listed].iter().map(|&place| Part::Mod(place)));
+                if listed < found.len() {
+                    parts.push(Part::UnlistedHead);
+                }
+                parts.extend(found[listed..].iter().map(|&place| Part::Mod(place)));
+            }
+        }
+        parts
+    }
+
+    /// The part of the list at `ix`, in its slice of the panel that the rows
+    /// sit on.
+    pub(super) fn render_part(
+        &mut self,
+        ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(part) = self.parts.get(ix).copied() else {
+            return div().into_any_element();
+        };
+        let before = ix.checked_sub(1).and_then(|ix| self.parts.get(ix));
+        let after = self.parts.get(ix + 1);
+        let content = match part {
+            Part::Mod(place) => self.render_mod(place, window, cx),
+            Part::UnlistedHead => self.render_unlisted_head(cx),
+            Part::Update(part) => {
+                let slice = self.render_update_part(part, window, cx);
+                let slice = in_panel(slice, before, part.panel(), after);
+                return self.come(slice, New::Updates);
+            }
+            Part::Unreadable => {
+                let pack = self.pack.as_deref();
+                let notice = pack.and_then(pack_ui::unreadable_notice);
+                return above(div().children(notice));
+            }
+            Part::Frozen => return above(widgets::warning_note(t("modsWhilePlaying"))),
+            Part::Missing(count) => return above(self.render_missing(count, cx)),
+            Part::Sync => return above(div().children(self.sync_panel.clone())),
+            Part::Nothing => {
+                let empty =
+                    widgets::empty_state(MdIcon::Extension, t("noModsYet"), t("noModsYetHint"));
+                return self.come(div().px_4().child(empty), New::Mods);
+            }
+            Part::NoMatch => return above(self.render_no_match(cx)),
+        };
+        self.come(in_panel(content, before, Some(0), after), New::Mods)
+    }
+
+    fn come(&self, part: Div, new: New) -> AnyElement {
+        let placed = self.coming.place(part, |came| *came == new);
+        placed.into_any_element()
+    }
+
+    /// Says that files are missing, with the button that gets them.
+    fn render_missing(&self, count: usize, cx: &mut Context<Self>) -> Div {
+        let get = widgets::small_pill_button("get-missing", Tone::Control, t("getThem"), None, cx)
+            .debug_selector(|| "get-missing".into())
+            .on_click(cx.listener(|this, _, window, cx| this.get_missing(window, cx)));
+        warning(t_count("modsMissingFiles", count, &[]), get)
+            .debug_selector(|| "missing-files".into())
+    }
+
+    fn render_no_match(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let query = self.search.read(cx).value();
+        v_flex()
+            .debug_selector(|| "no-matching-mods".into())
+            .items_center()
+            .px_5()
+            .py_12()
+            .gap_4()
+            .rounded(theme::radius_card())
+            .bg(theme::palette().surface)
+            .text_color(theme::palette().text_soft)
+            .font_weight(FontWeight::EXTRA_BOLD)
+            .child(t_with("noMatchingMods", &[("query", query.trim())]))
+            .child(
+                widgets::pill_button("clear-search", Tone::Control, t("clearSearch"), None, cx)
+                    .on_click(cx.listener(|this, _, window, cx| this.clear_search(window, cx))),
+            )
+    }
+
+    fn render_mod(&self, place: usize, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let row = &self.rows[place];
+        let selecting = self.selection.as_ref();
+        let is_selected = selecting.is_some_and(|selection| selection.contains(&row.item));
+        let tick = selecting.is_some().then(|| {
+            let item = row.item.clone();
+            widgets::checkbox(id("tick", row), is_selected)
+                .debug_selector({
+                    let name = row.name.clone();
+                    move || format!("tick-{name}")
+                })
+                .role(Role::CheckBox)
+                .aria_label(row.name.clone())
+                .aria_toggled(Toggled::from(is_selected))
+                .tab_index(0)
+                .focus_visible(|this| this.bg(theme::palette().primary))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.toggle(item.clone(), cx);
+                }))
+        });
+        let line = self
+            .proposed_name(row)
+            .map(|name| t_with("jarIs", &[("name", &name)]));
+        let card = row_card(row, is_selected)
+            .when(selecting.is_some(), |this| {
+                let item = row.item.clone();
+                this.cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle(item.clone(), cx)))
+            })
+            .children(tick)
+            .child(self.render_about(row, self.is_on(row), self.badges(row, cx), line, cx))
+            .children(self.render_proposals(row, cx))
+            .child(self.render_switch(row, cx))
+            .child(menu::button(self, row, window, cx));
+        div().child(card)
+    }
+
+    /// The icon, the name with `badges`, and under it what is known of the
+    /// file or `line`. Fainter for what is off.
+    pub(super) fn render_about(
+        &self,
+        row: &ModRow,
+        is_on: bool,
+        badges: Vec<Div>,
+        line: Option<SharedString>,
+        cx: &App,
+    ) -> impl IntoElement + use<> {
+        let p = theme::palette();
+        let url = row
+            .listed
+            .as_ref()
+            .map(|it| it.card.project.mod_icon_url.as_str());
+        let icon = mod_icon(
+            url.unwrap_or_default(),
+            &row.name,
+            rems(2.75),
+            Prefs::global(cx).clip_icons,
+        );
+        let about = h_flex()
+            .flex_1()
+            .min_w_0()
+            .gap_3()
+            .child(div().flex_none().child(icon))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .font_weight(FontWeight::EXTRA_BOLD)
+                                    .child(row.name.clone()),
+                            )
+                            .children(badges.into_iter().map(|badge| badge.flex_none())),
+                    )
+                    .child(
+                        div()
+                            .min_h_5()
+                            .truncate()
+                            .text_sm()
+                            .text_color(p.text_muted)
+                            .child(line.unwrap_or_else(|| row.facts())),
+                    ),
+            );
+        motion::gliding(about, id("about", row), f32::from(is_on), |about, on| {
+            about.opacity(0.55 + 0.45 * on.clamp(0., 1.))
+        })
+    }
+
+    /// How far a new file of `item` is.
+    pub(super) fn download_badge(&self, item: &PackItem, cx: &App) -> Option<Div> {
+        let p = theme::palette();
+        let percent = self.download(item, cx)?;
+        Some(widgets::badge(
+            format!("{percent}%"),
+            Some(MdIcon::FileDownload),
+            p.uploaded_pill_fill,
+            p.uploaded_pill_text,
+        ))
+    }
+
+    fn badges(&self, row: &ModRow, cx: &App) -> Vec<Div> {
+        let p = theme::palette();
+        let mut badges = Vec::new();
+        if let Some(download) = self.download_badge(&row.item, cx) {
+            badges.push(download);
+        } else if row.is_missing() {
+            badges.push(widgets::badge(
+                t("fileMissing"),
+                None,
+                p.warning_fill,
+                p.warning_text,
+            ));
+        } else if self.updates.offers(&row.item) {
+            badges.push(widgets::badge(
+                t("update"),
+                None,
+                p.uploaded_pill_fill,
+                p.uploaded_pill_text,
+            ));
+        }
+        if row.state.locked {
+            badges.push(locked_badge());
+        }
+        if !self.is_on(row) {
+            badges.push(widgets::badge(t("modIsOff"), None, p.control, p.text_soft));
+        }
+        badges
+    }
+
+    fn render_switch(&self, row: &ModRow, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let is_on = self.is_on(row);
+        let still = row.is_missing() || self.is_frozen(cx) || self.is_busy(&row.item, cx);
+        let turning = self.switching.goes(&row.item).is_some();
+        let p = theme::palette();
+        let name = row.name.clone();
+        let item = row.item.clone();
+        div()
+            .id(id("switch", row))
+            .debug_selector(move || format!("switch-{name}"))
+            .role(Role::Switch)
+            .aria_label(row.name.clone())
+            .aria_toggled(Toggled::from(is_on))
+            .flex_none()
+            .p(px(3.))
+            .rounded(theme::radius_pill())
+            .when(!still, |this| {
+                this.tab_index(0)
+                    .focus_visible(|this| this.bg(p.primary))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.switch(vec![item.clone()], !is_on, window, cx);
+                    }))
+            })
+            .child(
+                widgets::setting_switch(id("track", row), is_on)
+                    .when(still && !turning, |this| this.opacity(0.5).cursor_default()),
+            )
+    }
+
+    pub(super) fn toggle(&mut self, item: PackItem, cx: &mut Context<Self>) {
+        if let Some(selection) = &mut self.selection {
+            match selection.iter().position(|it| *it == item) {
+                Some(place) => drop(selection.remove(place)),
+                None => selection.push(item),
+            }
+            cx.notify();
+        }
+    }
+
+    /// Whether the list shows and has something to select.
+    pub(super) fn is_selectable(&self) -> bool {
+        matches!(self.shown, Shown::Mods) && !self.rows.is_empty()
+    }
+}
+
+/// "No updates", with a lock.
+pub(super) fn locked_badge() -> Div {
+    let p = theme::palette();
+    widgets::badge(t("noUpdates"), Some(MdIcon::Lock), p.control, p.text_soft)
+}
+
+/// The id of a `part` of `row`.
+pub(super) fn id(part: &str, row: &ModRow) -> gpui::ElementId {
+    gpui::ElementId::Name(format!("{part}-{}", row.key).into())
+}
+
+/// The box of a row, which lights up under the pointer where a press on it does
+/// something.
+pub(super) fn row_card(row: &ModRow, is_selected: bool) -> widgets::Glow {
+    let p = theme::palette();
+    let name = row.name.clone();
+    let card = h_flex()
+        .id(id("row", row))
+        .debug_selector(move || format!("mod-{name}"))
+        .w_full()
+        .min_w_0()
+        .gap_3()
+        .pl_3()
+        .pr_2()
+        .py_2()
+        .rounded(theme::radius_tile())
+        .border_2()
+        .border_color(match is_selected {
+            true => p.primary.into(),
+            false => gpui::transparent_black(),
+        })
+        .map(theme::card);
+    widgets::glow(card, Colors::new(p.card, p.card, p.text)).around_buttons()
+}
+
+/// A warning with the button that does something about it.
+pub(super) fn warning(text: SharedString, action: widgets::Button) -> Div {
+    let p = theme::palette();
+    h_flex()
+        .flex_wrap()
+        .gap_x_4()
+        .gap_y_2()
+        .px_4()
+        .py_3()
+        .rounded(theme::radius_card())
+        .border_1()
+        .border_color(p.warning_border)
+        .bg(p.warning_fill)
+        .text_color(p.warning_text)
+        .child(Icon::new(MdIcon::Warning).size_5().flex_none())
+        .child(div().flex_1().flex_basis(rems(14.)).min_w_0().child(text))
+        .child(action)
+}
+
+/// What stands above the rows, or in their place.
+fn above(content: impl IntoElement) -> AnyElement {
+    div().px_4().pb_4().child(content).into_any_element()
+}
+
+/// The panel `part` belongs to, by number.
+fn panel_of(part: &Part) -> Option<usize> {
+    match part {
+        Part::Mod(_) | Part::UnlistedHead => Some(0),
+        Part::Update(part) => part.panel(),
+        _ => None,
+    }
+}
+
+/// `content` in its slice of `panel`, with the panel's top where it is the first
+/// in it and the bottom where it is the last.
+fn in_panel(
+    content: Div,
+    before: Option<&Part>,
+    panel: Option<usize>,
+    after: Option<&Part>,
+) -> Div {
+    if panel.is_none() {
+        return div().px_4().pb_4().child(content);
+    }
+    let is_first = before.and_then(panel_of) != panel;
+    let is_last = after.and_then(panel_of) != panel;
+    let slice = div()
+        .px_3()
+        .pb_2()
+        .bg(theme::palette().surface)
+        .when(is_first, |this| this.pt_3().rounded_t(theme::radius_card()))
+        .when(is_last, |this| this.pb_3().rounded_b(theme::radius_card()))
+        .child(content);
+    div().px_4().when(is_last, |this| this.pb_4()).child(slice)
+}

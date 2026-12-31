@@ -94,6 +94,13 @@ impl SearchPage {
             .update(cx, |pages, cx| pages.drop_closing(cx));
     }
 
+    /// Shows what there is for the modpack `target`, with no install page open.
+    pub fn search_mods_for(&mut self, target: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.back(cx);
+        self.filters
+            .update(cx, |filters, cx| filters.pick_mods_for(target, window, cx));
+    }
+
     /// Opens the install page of `card`'s mod, for the picked modpack and
     /// location.
     pub fn open_details(

@@ -1,0 +1,677 @@
+//! The mods of a modpack, a row each: turning them on and off, updating,
+//! deleting, and what else there is to do with one.
+//!
+//! The view shows its modpack as [`LocalPacks`] has it. A press on a switch
+//! first asks the host what the mods need of each other, and meanwhile the row
+//! already shows where it goes ([`Switching`]).
+
+use std::{collections::HashMap, rc::Rc, sync::Arc};
+
+use gpui::{
+    AnyElement, AnyView, App, AppContext as _, Context, Entity, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div, list, prelude::FluentBuilder as _, px,
+};
+use gpui_component::{
+    input::{InputEvent, InputState},
+    scroll::ScrollableElement as _,
+    v_flex,
+};
+use quadrant_core::{
+    events::{HostEvent, ModStage},
+    models::LocalModpack,
+    modpacks::{
+        items::{PackItem, RulesChange},
+        needs::PackNeeds,
+    },
+};
+
+use crate::{
+    backend::Backend,
+    events::HostEvents,
+    i18n::{describe, t},
+    installs::{Installs, ModOp},
+    loadable::Reload,
+    local_packs::{LocalPacks, Watch},
+    mod_catalog::ModCatalog,
+    motion::{self, Coming, PART},
+    ops::{Ended, InFlight},
+    pages::{is_installing, mod_grid::HintedList, mod_uploads::UnknownModUploads, pack_ui},
+    prefs::Prefs,
+    session::Session,
+    snackbar::{self, SnackbarKind},
+};
+
+mod ask;
+mod changelog;
+mod from_disk;
+mod menu;
+mod op;
+#[cfg(feature = "screenshot")]
+mod preview;
+mod rows;
+mod text;
+mod toolbar;
+mod unlisted;
+mod updates;
+mod versions;
+
+#[cfg(test)]
+mod tests;
+
+use op::{Change, PackOp};
+use rows::{ModRow, Part};
+use unlisted::Unlisted;
+use updates::Updates;
+
+/// About one row, for the scrollbar until rows are measured.
+const ROW_HINT: gpui::Pixels = px(76.);
+
+/// What the tab shows.
+enum Shown {
+    Mods,
+    Updates,
+    /// The unlisted jars, to upload them to Quadrant.
+    Uploads,
+}
+
+/// What last came into the list.
+#[derive(Clone, Copy, PartialEq)]
+enum New {
+    Mods,
+    Updates,
+}
+
+/// The switches that were pressed, until the modpack says the same.
+#[derive(Default)]
+struct Switching(Vec<Turn>);
+
+struct Turn {
+    items: Vec<PackItem>,
+    on: bool,
+    /// Whether it was done. The modpack is read again then.
+    is_done: bool,
+}
+
+impl Switching {
+    fn goes(&self, item: &PackItem) -> Option<bool> {
+        let mut turns = self.0.iter().rev();
+        turns
+            .find(|turn| turn.items.contains(item))
+            .map(|turn| turn.on)
+    }
+
+    fn drop_turn(&mut self, items: &[PackItem]) {
+        self.0.retain(|turn| turn.items != items);
+    }
+}
+
+pub struct ModsTab {
+    /// The modpack's name.
+    name: String,
+    /// None before the modpacks are read, and once this one is gone.
+    pack: Option<Arc<LocalModpack>>,
+    shown: Shown,
+    rows: Vec<ModRow>,
+    /// The modpack or what is known of its mods changed since `rows` were made.
+    stale: bool,
+    /// What the jars say, once they are read.
+    needs: Option<Rc<PackNeeds>>,
+    reading_needs: Reload,
+    /// How many files the modpack asks for that only its player can download.
+    missing: usize,
+    reading_missing: Reload,
+    /// What can be done with the modpack's copy in Quadrant Sync.
+    sync_panel: Option<AnyView>,
+    search: Entity<InputState>,
+    /// What is ticked, while several are being selected.
+    selection: Option<Vec<PackItem>>,
+    switching: Switching,
+    updates: Updates,
+    unlisted: Unlisted,
+    uploads: Option<Entity<UnknownModUploads>>,
+    ops: Entity<InFlight<PackOp>>,
+    installs: Entity<Installs>,
+    session: Entity<Session>,
+    #[cfg(feature = "launcher")]
+    instances: Entity<crate::instances::Instances>,
+    /// How far the updates among [`PackOp`]s are, in percent, by project id.
+    progress: HashMap<String, u8>,
+    list: HintedList,
+    parts: Vec<Part>,
+    coming: Coming<New>,
+    _watch: Watch,
+}
+
+impl ModsTab {
+    /// The mods of the modpack `name`, for as long as it has that name.
+    pub fn new(name: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let search = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(t("findMod"))
+                .clean_on_escape()
+        });
+        cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        })
+        .detach();
+        cx.observe_global_in::<Prefs>(window, |this, window, cx| {
+            this.search.update(cx, |search, cx| {
+                search.set_placeholder(t("findMod"), window, cx);
+            });
+        })
+        .detach();
+        let packs = LocalPacks::global(cx);
+        cx.observe(&packs, |this, _, cx| this.take_pack(cx))
+            .detach();
+        let catalog = ModCatalog::global(cx);
+        cx.observe(&catalog, |this, _, cx| {
+            this.stale = true;
+            cx.notify();
+        })
+        .detach();
+        let ops = InFlight::<PackOp>::follow(cx);
+        cx.subscribe(&ops, Self::pack_op_ended).detach();
+        let mod_ops = InFlight::<ModOp>::follow(cx);
+        cx.subscribe(&mod_ops, |this, _, ended: &Ended<ModOp>, cx| {
+            if ended.op.modpack() == Some(&this.name) && ended.result.is_ok() {
+                this.unlisted.settle(&ended.op);
+                this.count_missing(cx);
+            }
+        })
+        .detach();
+        let installs = Installs::global(cx);
+        cx.observe(&installs, |_, _, cx| cx.notify()).detach();
+        let session = Session::global(cx);
+        cx.observe(&session, |_, _, cx| cx.notify()).detach();
+        #[cfg(feature = "launcher")]
+        let instances = crate::instances::Instances::global(cx);
+        #[cfg(feature = "launcher")]
+        cx.observe(&instances, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&HostEvents::global(cx), |this, _, event, cx| {
+            let HostEvent::ModProgress(progress) = event else {
+                return;
+            };
+            if progress.modpack.as_ref() == Some(&this.name) && progress.stage == ModStage::Download
+            {
+                let percent = progress.progress.percent();
+                let before = this.progress.insert(progress.mod_id.clone(), percent);
+                if before != Some(percent) && this.ops.read(cx).any(|op| op.modpack == this.name) {
+                    cx.notify();
+                }
+            }
+        })
+        .detach();
+        let mut coming = Coming::default();
+        coming.come(New::Mods, PART);
+        let mut tab = Self {
+            pack: None,
+            shown: Shown::Mods,
+            rows: Vec::new(),
+            stale: true,
+            needs: None,
+            reading_needs: Reload::default(),
+            missing: 0,
+            reading_missing: Reload::default(),
+            sync_panel: None,
+            search,
+            selection: None,
+            switching: Switching::default(),
+            updates: Updates::new(cx),
+            unlisted: Unlisted::default(),
+            uploads: None,
+            ops,
+            installs,
+            session,
+            #[cfg(feature = "launcher")]
+            instances,
+            progress: HashMap::new(),
+            list: HintedList::new(ROW_HINT),
+            parts: Vec::new(),
+            coming,
+            _watch: LocalPacks::watch(cx),
+            name,
+        };
+        tab.take_pack(cx);
+        tab.read_update_settings(cx);
+        tab
+    }
+
+    /// Takes the modpack as it is now.
+    fn take_pack(&mut self, cx: &mut Context<Self>) {
+        let packs = LocalPacks::global(cx);
+        let pack = packs.read(cx).named(&self.name).cloned();
+        let same = match (&pack, &self.pack) {
+            (Some(new), Some(old)) => Arc::ptr_eq(new, old),
+            (None, None) => true,
+            _ => false,
+        };
+        if same {
+            return;
+        }
+        self.switching.0.retain(|turn| !turn.is_done);
+        self.pack = pack;
+        self.stale = true;
+        if let Some(pack) = &self.pack {
+            if let Some(selection) = &mut self.selection {
+                selection.retain(|item| rows::has(pack, item));
+            }
+            self.updates.keep_due(pack);
+            self.unlisted.keep_there(pack);
+            let entries = pack.mods.iter();
+            let projects: Vec<_> = entries
+                .map(quadrant_core::providers::Project::from)
+                .collect();
+            ModCatalog::global(cx).update(cx, |catalog, cx| catalog.want(&projects, cx));
+        }
+        if matches!(self.shown, Shown::Updates) && self.updates.is_through() {
+            self.show(Shown::Mods, cx);
+        }
+        self.read_needs(cx);
+        self.count_missing(cx);
+        cx.notify();
+    }
+
+    /// Reads what the jars say, for their versions.
+    fn read_needs(&mut self, cx: &mut Context<Self>) {
+        if self.pack.is_none() || !self.reading_needs.ask() {
+            return;
+        }
+        let name = self.name.clone();
+        let task = Backend::global(cx).run(cx, |host| async move { host.mod_needs(&name).await });
+        self.reading_needs.start(cx.spawn(async move |this, cx| {
+            let read = task.await;
+            let _ = this.update(cx, |this, cx| {
+                match read {
+                    Ok(needs) => {
+                        this.needs = Some(Rc::new(needs));
+                        this.stale = true;
+                        cx.notify();
+                    }
+                    Err(error) => log::warn!("Couldn't read the jars of a modpack: {error:#}"),
+                }
+                if this.reading_needs.landed() {
+                    this.read_needs(cx);
+                }
+            });
+        }));
+    }
+
+    fn count_missing(&mut self, cx: &mut Context<Self>) {
+        if self.pack.is_none() || !self.reading_missing.ask() {
+            return;
+        }
+        let name = self.name.clone();
+        let task =
+            Backend::global(cx).run(cx, |host| async move { host.count_missing_files(&name) });
+        self.reading_missing.start(cx.spawn(async move |this, cx| {
+            let count = task.await;
+            let _ = this.update(cx, |this, cx| {
+                match count {
+                    Ok(count) if count != this.missing => {
+                        this.missing = count;
+                        cx.notify();
+                    }
+                    Ok(_) => {}
+                    Err(error) => log::warn!("Couldn't count the missing files: {error:#}"),
+                }
+                if this.reading_missing.landed() {
+                    this.count_missing(cx);
+                }
+            });
+        }));
+    }
+
+    fn pack_op_ended(
+        &mut self,
+        _: Entity<InFlight<PackOp>>,
+        ended: &Ended<PackOp>,
+        cx: &mut Context<Self>,
+    ) {
+        if ended.op.modpack != self.name {
+            return;
+        }
+        match (&ended.op.change, &ended.result) {
+            (Change::Switch(_), Ok(_)) => {
+                for turn in &mut self.switching.0 {
+                    turn.is_done |= turn.items == ended.op.items;
+                }
+            }
+            (Change::Switch(_), Err(_)) => self.switching.drop_turn(&ended.op.items),
+            (Change::Update(_), result) => {
+                self.progress.clear();
+                if result.is_ok() {
+                    self.updates.installed();
+                }
+            }
+            // What is offered depends on them.
+            (Change::Rules(_), Ok(_)) if self.updates.were_checked() => {
+                self.check_again(ended.op.items.clone(), cx);
+            }
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    /// Shows what can be done with the modpack's copy in Quadrant Sync, above
+    /// the mods.
+    pub fn show_sync_panel(&mut self, panel: Option<AnyView>, cx: &mut Context<Self>) {
+        if self.sync_panel != panel {
+            self.sync_panel = panel;
+            cx.notify();
+        }
+    }
+
+    /// Whether it shows something that is more than the list of mods, with a
+    /// way back of its own.
+    pub fn is_inside(&self) -> bool {
+        !matches!(self.shown, Shown::Mods)
+    }
+
+    /// Leaves the updates, the uploads or the selection. Answers whether there
+    /// was something to leave.
+    pub fn back(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.is_inside() {
+            self.show(Shown::Mods, cx);
+            return true;
+        }
+        let selecting = self.selection.take().is_some();
+        if selecting {
+            cx.notify();
+        }
+        selecting
+    }
+
+    /// Once the tab is hidden: an open upload panel stops after the file it is
+    /// at.
+    pub fn hidden(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.shown, Shown::Uploads) {
+            self.show(Shown::Mods, cx);
+        }
+    }
+
+    pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_inside() && !self.rows.is_empty() {
+            self.selection = None;
+            self.search
+                .update(cx, |search, cx| search.focus(window, cx));
+            cx.notify();
+        }
+    }
+
+    fn show(&mut self, shown: Shown, cx: &mut Context<Self>) {
+        if let (Shown::Uploads, Some(panel)) = (&self.shown, &self.uploads) {
+            panel.update(cx, |panel, cx| panel.close(cx));
+        }
+        self.selection = None;
+        let new = match shown {
+            Shown::Mods => New::Mods,
+            Shown::Updates | Shown::Uploads => New::Updates,
+        };
+        self.shown = shown;
+        self.coming.come(new, PART);
+        cx.notify();
+    }
+
+    fn open_uploads(&mut self, cx: &mut Context<Self>) {
+        match &self.uploads {
+            Some(panel) => panel.update(cx, |panel, cx| panel.reopen(cx)),
+            None => {
+                let name = self.name.clone();
+                self.uploads = Some(cx.new(|cx| UnknownModUploads::new(name, cx)));
+            }
+        }
+        self.show(Shown::Uploads, cx);
+    }
+
+    /// Whether an instance runs with the modpack now, which has its files open.
+    fn is_played(&self, _cx: &App) -> bool {
+        #[cfg(feature = "launcher")]
+        return self.instances.read(_cx).playing(&self.name).is_some();
+        #[cfg(not(feature = "launcher"))]
+        false
+    }
+
+    /// Whether the files of the modpack can't be changed now.
+    fn is_frozen(&self, cx: &App) -> bool {
+        self.is_played(cx) || is_installing(&self.name, cx)
+    }
+
+    /// Whether something changes `item` now.
+    fn is_busy(&self, item: &PackItem, cx: &App) -> bool {
+        self.ops.read(cx).any(|op| op.changes(&self.name, item))
+            || self.download(item, cx).is_some()
+    }
+
+    /// How far the download of a file for `item` is, in percent.
+    fn download(&self, item: &PackItem, cx: &App) -> Option<u8> {
+        let PackItem::Mod { id, .. } = item else {
+            return None;
+        };
+        let updates = self
+            .ops
+            .read(cx)
+            .any(|op| matches!(op.change, Change::Update(_)) && op.changes(&self.name, item));
+        if updates {
+            return Some(self.progress.get(id).copied().unwrap_or_default());
+        }
+        let installs = self.installs.read(cx);
+        let progress = installs.download(id, Some(&self.name), cx)?;
+        Some(progress.download.clamp(0, 100) as u8)
+    }
+
+    fn start(&self, items: Vec<PackItem>, change: Change, cx: &mut App) -> bool {
+        let op = PackOp {
+            modpack: self.name.clone(),
+            items,
+            change,
+        };
+        InFlight::start(op, cx)
+    }
+
+    fn set_rules(&self, items: Vec<PackItem>, rules: RulesChange, cx: &mut App) {
+        self.start(items, Change::Rules(rules), cx);
+    }
+
+    /// Whether `item` is on, or goes there.
+    fn is_on(&self, row: &ModRow) -> bool {
+        self.switching.goes(&row.item).unwrap_or(!row.state.is_off)
+    }
+
+    /// Turns `items` on or off. Asks first if that breaks others, or if they
+    /// need others that are off.
+    fn switch(
+        &mut self,
+        items: Vec<PackItem>,
+        on: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.switching.0.push(Turn {
+            items: items.clone(),
+            on,
+            is_done: false,
+        });
+        self.with_needs(window, cx, move |this, needs, window, cx| {
+            let Some(needs) = needs else {
+                return this.switch_now(items, Vec::new(), on, cx);
+            };
+            if on {
+                let lacking = needs.lacking(&items);
+                ask::turn_on(this, items, lacking, window, cx);
+            } else {
+                let needing = needs.needing(&items);
+                ask::turn_off(this, items, needing, window, cx);
+            }
+        });
+        cx.notify();
+    }
+
+    /// Runs `then` with what the mods need of each other as they are now, or
+    /// without it if the jars can't be read.
+    fn with_needs(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, Option<PackNeeds>, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let name = self.name.clone();
+        let task = Backend::global(cx).run(cx, |host| async move { host.mod_needs(&name).await });
+        cx.spawn_in(window, async move |this, cx| {
+            let needs = task.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if let Err(error) = &needs {
+                    log::warn!("Couldn't read what the mods need: {error:#}");
+                }
+                then(this, needs.ok(), window, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Turns `items` and `others`, which have to do with them, on or off.
+    fn switch_now(
+        &mut self,
+        items: Vec<PackItem>,
+        others: Vec<PackItem>,
+        on: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.switching.drop_turn(&items);
+        let items: Vec<_> = items.into_iter().chain(others).collect();
+        if self.start(items.clone(), Change::Switch(on), cx) {
+            self.switching.0.push(Turn {
+                items,
+                on,
+                is_done: false,
+            });
+        }
+        cx.notify();
+    }
+
+    /// The switches of `items` go back, as they aren't turned after all.
+    fn keep(&mut self, items: &[PackItem], cx: &mut Context<Self>) {
+        self.switching.drop_turn(items);
+        cx.notify();
+    }
+
+    fn delete(&mut self, items: Vec<PackItem>, window: &mut Window, cx: &mut Context<Self>) {
+        self.with_needs(window, cx, move |this, needs, window, cx| {
+            let needing = needs.map_or_else(Vec::new, |needs| needs.needing(&items));
+            ask::delete(this, items, needing, window, cx);
+        });
+    }
+
+    fn delete_now(&mut self, items: Vec<PackItem>, cx: &mut Context<Self>) {
+        self.selection = None;
+        self.start(items, Change::Delete, cx);
+        cx.notify();
+    }
+
+    /// The row of `item`.
+    fn row(&self, item: &PackItem) -> Option<&ModRow> {
+        self.rows.iter().find(|row| row.item == *item)
+    }
+
+    /// What `items` are called.
+    fn names(&self, items: &[PackItem]) -> Vec<SharedString> {
+        items
+            .iter()
+            .filter_map(|item| Some(self.row(item)?.name.clone()))
+            .collect()
+    }
+
+    /// Opens the dialog for the files that only the player can download.
+    fn get_missing(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = self.name.clone();
+        let task =
+            Backend::global(cx).run(cx, |host| async move { host.missing_files(&name).await });
+        cx.spawn_in(window, async move |this, cx| {
+            let files = task.await;
+            let _ = this.update_in(cx, |this, window, cx| match files {
+                Ok(files) => {
+                    let name = this.name.clone();
+                    crate::pages::mod_install::missing::open(name, files, window, cx);
+                }
+                Err(error) => snackbar::show(cx, SnackbarKind::Error, describe(error)),
+            });
+        })
+        .detach();
+    }
+
+    /// Whether the account may upload the jars nobody listed.
+    fn offers_uploads(&self, cx: &App) -> bool {
+        let account = self.session.read(cx).signed_in();
+        account.is_some_and(|account| account.can_upload_mods)
+    }
+
+    /// Whether the modpack's list of mods can be changed at all.
+    fn is_changeable(&self) -> bool {
+        self.pack
+            .as_ref()
+            .is_some_and(|pack| pack_ui::changeable(pack))
+    }
+}
+
+impl Render for ModsTab {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.coming.frame(window, cx);
+        if std::mem::take(&mut self.stale) {
+            self.rows = rows::rows(self.pack.as_deref(), self.needs.as_deref(), cx);
+        }
+        let parts = match self.shown {
+            Shown::Mods => self.mod_parts(cx),
+            Shown::Updates => self.update_parts(cx),
+            Shown::Uploads => Vec::new(),
+        };
+        let (bar, body): (AnyElement, AnyElement) = match (&self.shown, &self.uploads) {
+            (Shown::Uploads, Some(panel)) => {
+                let body = div()
+                    .id("uploads")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .px_4()
+                    .pb_4()
+                    .child(panel.clone());
+                (self.uploads_bar(cx), body.into_any_element())
+            }
+            _ => {
+                self.list.show(&mut self.parts, parts);
+                let rows = list(
+                    self.list.state.clone(),
+                    cx.processor(|this, ix, window, cx| this.render_part(ix, window, cx)),
+                );
+                let bar = match self.shown {
+                    Shown::Updates => self.updates_bar(cx),
+                    _ => self.toolbar(cx),
+                };
+                let body = div()
+                    .size_full()
+                    .relative()
+                    .child(rows.size_full())
+                    .child(self.list.probe(cx.entity_id()))
+                    .vertical_scrollbar(&self.list.state);
+                (bar, body.into_any_element())
+            }
+        };
+        let is_inside = self.is_inside();
+        v_flex()
+            .size_full()
+            .min_h_0()
+            .key_context("ModsTab")
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" && this.back(cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .child(motion::entering(
+                div().w_full().child(bar),
+                ("mods-bar", usize::from(is_inside)),
+                PART,
+            ))
+            .child(div().flex_1().min_h_0().w_full().child(body))
+            .when(cfg!(test), |this| this.debug_selector(|| "mods-tab".into()))
+    }
+}

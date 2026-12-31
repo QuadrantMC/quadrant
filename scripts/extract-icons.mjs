@@ -65,6 +65,10 @@ const icons = {
   "more-horiz": "MdMoreHoriz",
   // Prism Launcher menu
   "view-list": "MdViewList",
+  // A modpack's mods
+  history: "MdHistory",
+  lock: "MdLock",
+  science: "MdScience",
   // Instances
   "sports-esports": "MdSportsEsports",
   "play-arrow": "MdPlayArrow",
