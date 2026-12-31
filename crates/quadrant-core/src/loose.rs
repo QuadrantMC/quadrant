@@ -73,7 +73,7 @@ pub struct LooseFile {
     pub file_name: String,
     /// What was looked up, to notice when the file is another one by then.
     #[serde(skip)]
-    pub(crate) sha512: String,
+    pub sha512: String,
     /// `None` if no provider has exactly this file.
     pub project: Option<LooseProject>,
     /// What the installed file is among those of the project.

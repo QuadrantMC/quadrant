@@ -14,6 +14,7 @@ mod mod_uploads;
 mod modpack_view;
 mod modpacks;
 mod pack_ui;
+pub mod recently_deleted;
 pub mod search;
 mod settings;
 
@@ -64,7 +65,9 @@ impl Page {
                 Self::CurrentModpack(cx.new(|cx| CurrentModpackPage::new(window, cx)))
             }
             Route::Search => Self::Search(cx.new(|cx| SearchPage::new(window, cx))),
-            Route::InstalledContent => Self::InstalledContent(cx.new(InstalledContentPage::new)),
+            Route::InstalledContent => {
+                Self::InstalledContent(cx.new(|cx| InstalledContentPage::new(window, cx)))
+            }
             Route::Account => Self::Account(cx.new(AccountPage::new)),
             Route::Settings => Self::Settings(cx.new(|cx| SettingsPage::new(window, cx))),
         }
@@ -105,11 +108,12 @@ impl Page {
             Self::Modpacks(page) => page.update(cx, |page, cx| page.back(cx)),
             Self::Search(page) => page.update(cx, |page, cx| page.back(cx)),
             Self::Account(page) => page.update(cx, |page, cx| page.back(cx)),
-            Self::CurrentModpack(_) | Self::InstalledContent(_) | Self::Settings(_) => false,
+            Self::InstalledContent(page) => page.update(cx, |page, cx| page.back(cx)),
+            Self::CurrentModpack(_) | Self::Settings(_) => false,
         }
     }
 
-    /// Focuses the page's modpack search box, when it has one
+    /// Focuses the box that searches what the page lists, when it has one
     /// (`Ctrl/Cmd+F`).
     pub fn focus_search(&self, window: &mut Window, cx: &mut App) {
         match self {
@@ -117,7 +121,10 @@ impl Page {
             Self::Instances(_) => {}
             Self::Modpacks(page) => page.update(cx, |page, cx| page.focus_search(window, cx)),
             Self::CurrentModpack(page) => page.update(cx, |page, cx| page.focus_search(window, cx)),
-            Self::Search(_) | Self::InstalledContent(_) | Self::Account(_) | Self::Settings(_) => {}
+            Self::InstalledContent(page) => {
+                page.update(cx, |page, cx| page.focus_search(window, cx))
+            }
+            Self::Search(_) | Self::Account(_) | Self::Settings(_) => {}
         }
     }
 

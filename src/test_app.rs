@@ -42,6 +42,9 @@ static STAND_IN: LazyLock<MockServer> = LazyLock::new(|| {
     ] {
         unsafe { std::env::set_var(base, server.base_url()) };
     }
+    // What a test downloads isn't kept with what the user did.
+    let cache = std::env::temp_dir().join("quadrant-app-tests");
+    unsafe { std::env::set_var("QUADRANT_TEST_CACHE_DIR", cache) };
     server
 });
 
@@ -53,7 +56,6 @@ thread_local! {
 /// The stand-in, for a test that has it answer more. Every test shares it, so
 /// a mock should match something only its own test sends, such as the token of
 /// [`test_support::sign_in`].
-#[cfg(feature = "launcher")]
 pub fn stand_in() -> &'static MockServer {
     &STAND_IN
 }
@@ -204,7 +206,6 @@ pub fn wait_for(
 }
 
 /// Clicks `part` once it is there and at rest.
-#[cfg(feature = "launcher")]
 #[track_caller]
 pub fn click(cx: &mut VisualTestContext, part: &'static str) {
     let mut bounds = None;
