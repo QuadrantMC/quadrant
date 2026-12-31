@@ -14,7 +14,6 @@ use super::{
 };
 use crate::{
     i18n::{t, t_count, t_with},
-    loadable::Loadable,
     ops::{self, op_button},
     pages::muted,
     theme::Tone,
@@ -50,7 +49,8 @@ impl SkinsPage {
                 self.cloud = Cloud::Keeps { count, limit };
                 self.sync_failed = synced.failed.clone();
                 if let Some(file) = op.skin() {
-                    self.mark(file, matches!(op, Op::StartSyncing(_)));
+                    let is_synced = matches!(op, Op::StartSyncing(_));
+                    self.note(file, |skin| skin.is_synced = is_synced);
                 }
             }
             Err(NotSynced::Unavailable) => {
@@ -68,19 +68,6 @@ impl SkinsPage {
             }
             // It was told as it ended.
             Err(NotSynced::Failed(_)) => {}
-        }
-    }
-
-    /// Shows what became of the skin in `file` before the library is read again.
-    fn mark(&mut self, file: &str, is_synced: bool) {
-        let library = match &mut self.library {
-            Loadable::Ready(library) => library.as_mut_slice(),
-            _ => &mut [],
-        };
-        let library = library.iter_mut().map(|kept| &mut kept.skin);
-        let shown = self.figures.as_mut().map(|figures| &mut figures.skin);
-        for skin in library.chain(shown).filter(|skin| skin.file == file) {
-            skin.is_synced = is_synced;
         }
     }
 

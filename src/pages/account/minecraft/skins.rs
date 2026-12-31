@@ -303,6 +303,7 @@ impl SkinsPage {
             Ok(Ok(Did::Library { file: now, .. })) => {
                 if let (Op::Change { file, .. }, Some(now)) = (op, now) {
                     self.follow_name(file, now);
+                    self.note(file, |skin| skin.file = now.clone());
                 }
                 if self.picked.as_deref() == op.skin() {
                     self.picked = now.clone();
@@ -338,6 +339,19 @@ impl SkinsPage {
         }
         self.list(cx);
         self.draw(cx);
+    }
+
+    /// Notes what became of the skin in `file`, so that what is pressed before
+    /// the library is read again is about the skin as it is now.
+    fn note(&mut self, file: &str, change: impl Fn(&mut Skin)) {
+        let library = match &mut self.library {
+            Loadable::Ready(library) => library.as_mut_slice(),
+            _ => &mut [],
+        };
+        let library = library.iter_mut().map(|kept| &mut kept.skin);
+        let shown = self.figures.as_mut().map(|figures| &mut figures.skin);
+        let skins = library.chain(shown).filter(|skin| skin.file == file);
+        skins.for_each(change);
     }
 
     /// The skin that is worn may have another name now.
