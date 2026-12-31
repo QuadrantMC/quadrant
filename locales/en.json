@@ -526,6 +526,8 @@
   "installsPrerelease": "This is a beta or alpha version, so expect bugs.",
   "downloadMods_one": "Download {{count}} mod",
   "downloadMods_other": "Download {{count}} mods",
+  "downloadFiles_one": "Download {{count}} file",
+  "downloadFiles_other": "Download {{count}} files",
   "cameAlongOne": "{{name}} was installed too, because {{needer}} needs it.",
   "cameAlong": "Also installed, because they're needed: {{names}}.",
   "turnedOnToo": "Turned on, because it's needed: {{names}}.",

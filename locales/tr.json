@@ -526,6 +526,8 @@
   "installsPrerelease": "Bu bir beta veya alfa sürümü, hatalar olabilir.",
   "downloadMods_one": "{{count}} mod indir",
   "downloadMods_other": "{{count}} mod indir",
+  "downloadFiles_one": "{{count}} dosya indir",
+  "downloadFiles_other": "{{count}} dosya indir",
   "cameAlongOne": "{{name}} de yüklendi, çünkü {{needer}} için gerekli.",
   "cameAlong": "Gerekli oldukları için bunlar da yüklendi: {{names}}.",
   "turnedOnToo": "Gerekli olduğu için açıldı: {{names}}.",

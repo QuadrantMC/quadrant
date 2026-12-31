@@ -349,7 +349,7 @@ pub(super) mod tests {
         view.offer(window, cx);
     }
 
-    fn pick(
+    pub fn pick(
         view: &mut ModInstallView,
         place: Place,
         window: &mut Window,

@@ -128,7 +128,8 @@ impl ModInstallView {
                     match self.needed.downloads() {
                         0 | 1 if reinstall => t("reinstall"),
                         0 | 1 => t("download"),
-                        mods => t_count("downloadMods", mods, &[]),
+                        mods if is_mod => t_count("downloadMods", mods, &[]),
+                        files => t_count("downloadFiles", files, &[]),
                     },
                     MdIcon::Download,
                     cx,
