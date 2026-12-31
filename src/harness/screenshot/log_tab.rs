@@ -439,7 +439,11 @@ async fn states(
 
 /// The last game's crash where the instance stands in a list.
 fn in_list(stage: &Stage, id: &str) -> Result<()> {
-    let note = stage.update(|_, cx| CrashNote::new(CrashId::last(id), Place::List, cx))?;
+    let note = stage.update(|window, cx| {
+        // It was on something that the picture before had.
+        window.blur(cx);
+        CrashNote::new(CrashId::last(id), Place::List, cx)
+    })?;
     stand(stage, note.into(), true)
 }
 
