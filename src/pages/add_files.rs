@@ -108,7 +108,12 @@ pub fn add(paths: Vec<PathBuf>, target: Option<Target>, window: &mut Window, cx:
 
 impl AddFiles {
     /// Files are dragged over the window, which shows `target`.
-    pub fn hover(&mut self, paths: &[PathBuf], target: Option<Target>, cx: &mut Context<Self>) {
+    pub fn dragged_over(
+        &mut self,
+        paths: &[PathBuf],
+        target: Option<Target>,
+        cx: &mut Context<Self>,
+    ) {
         if self.looking.is_some() {
             return;
         }

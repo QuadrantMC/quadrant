@@ -336,6 +336,39 @@ fn a_modpack_that_fails_leaves_the_dialog_to_try_again(cx: &mut TestAppContext) 
     assert!(app.dialog_open());
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn everything_stays_in_the_smallest_window() {
+    test_app::at_every_size(|locale, _| {
+        let mut cx = test_app::with_real_text();
+        let mut app = App::open(&[], &mut cx);
+        app.cx.simulate_resize(size(px(800.), px(500.)));
+        let mut files = vec![app.jar("Made for another loader.jar", "quilt.mod.json")];
+        files.extend((0..12).map(|ix| {
+            let assets = [("pack.mcmeta", "{}"), ("assets/a.png", "")];
+            app.file(&format!("Pack {ix} {}.zip", "very ".repeat(20)), &assets)
+        }));
+        app.cx.update(|window, cx| add(files, None, window, cx));
+        app.wait_shown("file-0");
+        let mut bounds = |part| {
+            test_app::at_rest(&mut app.cx);
+            app.cx.debug_bounds(part).expect(part)
+        };
+        let (files, confirm) = (bounds("files"), bounds("confirm"));
+        assert!(
+            files.size.height > px(80.)
+                && files.bottom() <= confirm.top()
+                && confirm.bottom() <= px(500.),
+            "{locale:?}: {confirm:?} under {files:?}"
+        );
+        let row = bounds("file-0");
+        assert!(
+            files.left() <= row.left() && row.right() <= files.right(),
+            "{locale:?}: {row:?} leaves {files:?}"
+        );
+    });
+}
+
 #[gpui::test]
 fn only_the_rows_in_view_are_drawn_of_many(cx: &mut TestAppContext) {
     let mut app = App::open(&[], cx);

@@ -117,7 +117,7 @@ async fn veil(stage: &Stage, camera: &Camera, samples: &Samples, look: &str) -> 
         stage.update(|_, cx| {
             let target = target.then(|| Target::of_modpack(ALPHA_PACK, cx));
             let paths = &samples.mixed;
-            add_files::view(cx).update(cx, |view, cx| view.hover(paths, target, cx));
+            add_files::view(cx).update(cx, |view, cx| view.dragged_over(paths, target, cx));
         })
     };
     for (name, target) in [("drop", true), ("drop-anywhere", false)] {

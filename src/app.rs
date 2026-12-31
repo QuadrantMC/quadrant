@@ -694,7 +694,7 @@ impl Render for QuadrantApp {
                     if !window.has_active_dialog(cx) {
                         let (paths, target) = (drag.drag(cx).paths().to_vec(), this.target(cx));
                         this.add_files
-                            .update(cx, |files, cx| files.hover(&paths, target, cx));
+                            .update(cx, |files, cx| files.dragged_over(&paths, target, cx));
                     }
                 }),
             )
