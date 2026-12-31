@@ -239,6 +239,12 @@ settings! {
     COLOR_THEME: Option<String> = Setting::new("colorTheme", || None)
         .synced()
         .accepting(is_short);
+    /// The family everything is written in instead of the color theme's fonts.
+    /// Only for this computer: another may not have it.
+    FONT: Option<String> = Setting::new("font", || None);
+    /// The family logs are written in instead of the system's monospace one.
+    #[cfg(feature = "launcher")]
+    LOG_FONT: Option<String> = Setting::new("logFont", || None);
     EXPERIMENTAL_FEATURES: bool = Setting::new("experimentalFeatures", || false).synced();
     /// Whether Prism Launcher's instances are listed and can be changed.
     PRISM_LAUNCHER: bool = Setting::new("prismLauncher", || true).synced();

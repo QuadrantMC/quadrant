@@ -9,6 +9,18 @@
 //! same name can't be drawn in its place, nor another theme's, and a file that
 //! was edited shows without a restart. The system gets a set only when a theme
 //! that uses it is shown ([`load`]). Sets are kept until the app ends.
+//!
+//! The user can have another family than the theme's ([`chosen`]), and logs are
+//! in a font of their own (`monospace`).
+
+#[cfg(feature = "launcher")]
+mod monospace;
+
+#[cfg(feature = "launcher")]
+pub use monospace::{
+    LogFont, choose as choose_log_font, find as find_log_font, in_log_font,
+    system as system_log_font,
+};
 
 use std::{
     borrow::Cow,
@@ -20,7 +32,7 @@ use std::{
     sync::{Mutex, PoisonError},
 };
 
-use gpui::{App, Global};
+use gpui::{App, FontFallbacks, Global, TextSystem, px};
 use skrifa::{
     GlyphId, MetadataProvider as _,
     instance::{LocationRef, Size},
@@ -28,6 +40,11 @@ use skrifa::{
     outline::{DrawSettings, pen::ControlBoundsPen},
 };
 use ttf_parser::{Face, RawFace, Tag};
+
+use crate::i18n::Locale;
+
+/// What the names of a theme's own fonts start with.
+const OWN_NAME: &str = "Quadrant ";
 
 /// The largest font file a theme may bring, in megabytes.
 const MAX_SIZE: u64 = 10;
@@ -59,6 +76,11 @@ pub static INTER: FontSet = FontSet {
 impl FontSet {
     pub fn family(&'static self) -> &'static str {
         &self.family
+    }
+
+    /// What people call it. A theme's own files have no name they would know.
+    pub fn name(&'static self) -> Option<&'static str> {
+        (!is_own_name(&self.family)).then_some(self.family())
     }
 
     /// Whether every weight has all the characters of `text`. Inter is the
@@ -105,7 +127,7 @@ pub fn set(files: Vec<(String, Vec<u8>)>) -> Result<&'static FontSet, String> {
     for (_, bytes) in &files {
         bytes.hash(&mut hasher);
     }
-    let family = format!("Quadrant {:016x}", hasher.finish());
+    let family = format!("{OWN_NAME}{:016x}", hasher.finish());
     let mut made = MADE.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(set) = made.iter().find(|set| set.family == family) {
         return Ok(set);
@@ -354,40 +376,97 @@ impl Loaded {
     }
 }
 
-/// The first of `wanted` that `has` knows, or Inter.
-fn pick(wanted: &[String], has: impl Fn(&str) -> bool) -> &'static FontSet {
-    wanted
-        .iter()
-        .find(|family| has(family))
-        .map_or(&INTER, |family| named(family.clone(), Vec::new()))
+/// Whether text can be written in `family`: gpui falls back to another when it
+/// isn't here, and on Linux when it has no letters, as one for emoji.
+fn is_found(family: &str, text: &TextSystem) -> bool {
+    let id = text.resolve_font(&gpui::font(family.to_string()));
+    let found = text.get_font_for_id(id);
+    found.is_some_and(|font| font.family == family)
+}
+
+/// The first of `wanted` that the system has.
+fn first_installed<'a>(wanted: &'a [String], cx: &App) -> Option<&'a str> {
+    // Windows lists a font by its name in the user's language only, but finds
+    // it by any.
+    let names = (!cfg!(windows)).then(|| cx.text_system().all_font_names());
+    let is_listed = |family: &String| names.as_ref().is_none_or(|names| names.contains(family));
+    let mut wanted = wanted.iter();
+    let first = wanted.find(|family| is_listed(family) && is_found(family, cx.text_system()));
+    first.map(String::as_str)
+}
+
+/// The family the user picked, or `None` when it isn't installed or has no
+/// letters. It is asked for with every change of a setting, so it doesn't list
+/// all the fonts for that.
+pub fn chosen(family: &str, cx: &App) -> Option<&'static FontSet> {
+    if family == INTER.family {
+        return Some(&INTER);
+    }
+    is_found(family, cx.text_system()).then(|| named(family.to_string(), Vec::new()))
+}
+
+/// Every family to choose from, in alphabetical order. It takes a moment with
+/// many of them.
+pub fn families(text: &TextSystem) -> Vec<String> {
+    let mut names = text.all_font_names();
+    // A theme's own files, and what systems keep to themselves.
+    names.retain(|name| !is_own_name(name) && !name.starts_with(['.', '@']));
+    names.sort_by_cached_key(|name| name.to_lowercase());
+    names
+}
+
+/// Whether [`set`] made this name.
+fn is_own_name(family: &str) -> bool {
+    family
+        .strip_prefix(OWN_NAME)
+        .is_some_and(|hash| hash.len() == 16 && hash.bytes().all(|it| it.is_ascii_hexdigit()))
+}
+
+/// Whether `family` lacks letters that `locale` is written with. Those are drawn
+/// in another font.
+pub fn lacks_letters(family: &str, locale: Locale, cx: &App) -> bool {
+    let of_locale = match locale {
+        Locale::English => "",
+        Locale::Ukrainian => "АаБбВвГгҐґЄєЖжИиІіЇїЙйЩщЬьЮюЯя",
+        Locale::Turkish => "ÇçĞğIıİiÖöŞşÜü",
+    };
+    let text = cx.text_system();
+    if !is_found(family, text) {
+        return true;
+    }
+    let id = text.resolve_font(&gpui::font(family.to_string()));
+    let drawn = |char| {
+        let width = text.advance(id, px(16.), char).ok()?;
+        Some((width, text.typographic_bounds(id, px(16.), char).ok()?))
+    };
+    // Windows answers the box it would draw, as for what is no character.
+    let missing = drawn('\u{10ffff}');
+    let has = |letter| drawn(letter).is_some_and(|it| Some(it) != missing);
+    !"AaMmZz09".chars().chain(of_locale.chars()).all(has)
+}
+
+/// Inter in place of the letters a family lacks. For the root of a window: what
+/// is in it takes this over with whatever family it has. Windows and macOS look
+/// only among the installed fonts, so there it is one of the system's, unless
+/// the user has Inter too.
+pub fn fill_in() -> FontFallbacks {
+    FontFallbacks::from_fonts(vec![INTER.family.to_string()])
 }
 
 /// Makes `set` ready to draw with, or answers Inter when the system refuses it
 /// or lacks it.
 pub fn load(set: &'static FontSet, cx: &mut App) -> &'static FontSet {
-    let text = cx.text_system().clone();
-    let found = |family: &str| {
-        let id = text.resolve_font(&gpui::font(family.to_string()));
-        let found = text.get_font_for_id(id);
-        found.is_some_and(|font| font.family == family)
-    };
     if !set.wanted.is_empty() {
-        // Windows lists a font by its name in the user's language only, but
-        // finds it by any.
-        if cfg!(windows) {
-            return pick(&set.wanted, found);
-        }
-        let names = text.all_font_names();
-        return pick(&set.wanted, |family| {
-            names.iter().any(|name| name == family)
-        });
+        return first_installed(&set.wanted, cx)
+            .map_or(&INTER, |family| named(family.into(), Vec::new()));
     }
+    let text = cx.text_system().clone();
     cx.default_global::<Loaded>().take(
         set,
         |font| text.add_fonts(vec![Cow::Borrowed(font)]),
         // Linux says nothing when it can't read a file, and gpui would draw in
         // whichever font it finds.
-        || found(set.family()),
+        || is_found(set.family(), &text),
     )
 }
 
@@ -426,7 +505,12 @@ fn inter_fonts() -> Vec<Cow<'static, [u8]>> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "linux")]
+    use gpui::SharedString;
+
     use super::*;
+    #[cfg(target_os = "linux")]
+    use crate::test_app::with_real_text;
 
     const TINY5: &str = "QuadrantTiny5-Regular.ttf";
 
@@ -467,11 +551,14 @@ mod tests {
         assert_ne!(set, installed(vec!["Best".into()]));
         assert!(set.covers("Ґ漢"));
 
-        assert_eq!(pick(&set.wanted, |_| true).family(), "Best");
-        let next = pick(&set.wanted, |family| family == "Next");
-        assert_eq!(next.family(), "Next");
-        assert!(next.wanted.is_empty(), "it is what gets drawn with");
-        assert_eq!(pick(&set.wanted, |_| false), &INTER);
+        #[cfg(target_os = "linux")]
+        with_real_text().update(|cx| {
+            assert_eq!(load(set, cx), &INTER, "neither is here");
+            load_inter(cx);
+            let next = load(installed(vec!["Best".into(), "Inter".into()]), cx);
+            assert_eq!(next.family(), "Inter");
+            assert!(next.wanted.is_empty(), "it is what gets drawn with");
+        });
     }
 
     #[test]
@@ -742,6 +829,87 @@ mod tests {
         }
         let inter = Loaded::default().take(&INTER, |_| unreachable!(), || unreachable!());
         assert_eq!(*inter, INTER);
+    }
+
+    /// Noto Sans as "ASCII Sans", with only the letters of English.
+    #[cfg(target_os = "linux")]
+    fn ascii_sans() -> Vec<u8> {
+        let words = |words: &[u16]| words.iter().flat_map(|word| word.to_be_bytes()).collect();
+        // For Unicode on Windows, one run of characters, whose glyphs follow
+        // each other too: glyph 1 is the space.
+        let table = [0, 1, 3, 1, 0, 12];
+        let head = [4, 32, 0, 4, 4, 1, 0];
+        let (end, start) = ([0x7e, 0xffff, 0], [0x20, 0xffff]);
+        let (delta, offset) = ([1u16.wrapping_sub(0x20), 1], [0, 0]);
+        let letters: Vec<u8> = words(&[&table[..], &head, &end, &start, &delta, &offset].concat());
+        let font = bundled("QuadrantNotoSans-Regular.ttf").unwrap();
+        renamed(
+            &with_table(&font, b"cmap", letters).unwrap(),
+            "ASCII Sans",
+            0,
+        )
+        .unwrap()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_font_without_a_languages_letters_is_known() {
+        with_real_text().update(|cx| {
+            load_inter(cx);
+            cx.text_system()
+                .add_fonts(vec![Cow::Owned(ascii_sans())])
+                .unwrap();
+            let odd = chosen("ASCII Sans", cx).unwrap().family();
+            for locale in Locale::ALL {
+                assert!(!lacks_letters("Inter", locale, cx), "{locale:?}");
+                let lacks = lacks_letters(odd, locale, cx);
+                assert_eq!(lacks, locale != Locale::English, "{locale:?}");
+                // One of only symbols counts as none here.
+                assert!(lacks_letters("Only Symbols", locale, cx));
+            }
+
+            // Inter draws them, and not whatever else is installed.
+            let shaped = |text: &str, fallbacks: Option<FontFallbacks>| {
+                let run = gpui::TextRun {
+                    len: text.len(),
+                    font: gpui::Font {
+                        fallbacks,
+                        ..gpui::font(odd)
+                    },
+                    color: gpui::black(),
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                };
+                let text = SharedString::from(text.to_string());
+                let system = gpui::WindowTextSystem::new(cx.text_system().clone());
+                let line = system.shape_line(text, px(16.), &[run], None);
+                let fonts = line.runs.iter().map(|run| run.font_id);
+                fonts.collect::<Vec<_>>()
+            };
+            let filled = shaped("її", Some(fill_in()));
+            assert_eq!(filled.len(), 1);
+            let i = cx.text_system().advance(filled[0], px(16.), 'ї').unwrap();
+            let inter = cx.text_system().resolve_font(&gpui::font("Inter"));
+            assert_eq!(i, cx.text_system().advance(inter, px(16.), 'ї').unwrap());
+        });
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_families_to_choose_from_are_without_a_themes_own_files() {
+        with_real_text().update(|cx| {
+            load_inter(cx);
+            let file = ("a.ttf".to_string(), bundled(TINY5).unwrap());
+            let own = load(set(vec![file]).unwrap(), cx).family();
+            assert!(is_own_name(own));
+            let families = families(cx.text_system());
+            assert!(families.contains(&"Inter".to_string()));
+            assert!(!families.contains(&own.to_string()));
+            assert!(families.is_sorted_by_key(|family| family.to_lowercase()));
+        });
+        assert!(!is_own_name("Quadrant Sans"));
+        assert_eq!(INTER.name(), Some("Inter"));
     }
 
     /// Linux reads the letters of this font from a table of letters without an

@@ -225,8 +225,13 @@ fn the_lines_of_a_game_come_as_it_prints_them(cx: &mut TestAppContext) {
     leave_game(&host, ID, "a\nb", None);
     app.prints("a\nb");
     app.wait("the first lines", |app| app.log() == "a\nb");
+    // It is read once more when it gets listed, from a file without the next
+    // line.
+    app.wait("the log to be listed", |app| {
+        let is_read = |tab: &LogTab| tab.shown_run().is_some() && tab.meanwhile.is_none();
+        app.tab.read_with(&app.cx, |tab, _| is_read(tab))
+    });
     app.prints("c");
-    // The log may still be read once more, now that it is listed.
     app.wait("the next line", |app| app.log() == "a\nb\nc");
     assert!(!app.shows("no-log"));
 
@@ -399,6 +404,31 @@ fn the_message_of_a_shared_log_takes_it_back(cx: &mut TestAppContext) {
         .update(|_, cx| InFlight::start(op::Op::Unshare("def".to_string()), cx));
     assert!(asked);
     app.wait("the site to be asked", |_| deleted.calls() == 1);
+}
+
+#[gpui::test]
+fn the_button_copies_what_is_selected_or_else_the_log(cx: &mut TestAppContext) {
+    let mut app = App::open(cx, |host| {
+        leave_game(host, ID, LOG, None);
+    });
+    let log = LOG.replace('\t', "    ");
+    let says_so =
+        |app: &mut App| -> bool { app.tab.read_with(&app.cx, |tab, _| tab.copied.is_some()) };
+    app.click("copy-log");
+    assert_eq!(app.copied(), log);
+    assert!(says_so(&mut app));
+    app.cx.executor().advance_clock(COPIED);
+    app.cx.run_until_parked();
+    assert!(!says_so(&mut app));
+
+    // Under the lines, so at the end of the last one.
+    app.click("log-lines");
+    press_keys("shift-home", &mut app.cx);
+    app.click("copy-log");
+    assert_eq!(app.copied(), LOG.lines().last().unwrap());
+    press_keys("escape", &mut app.cx);
+    app.click("copy-log");
+    assert_eq!(app.copied(), log);
 }
 
 #[gpui::test]

@@ -14,8 +14,8 @@ use quadrant_core::{
 use quadrant_host::launcher::AppMeanwhile;
 
 use crate::{
-    app, backend::Backend, dialog::Ask, i18n::t, instances::Op, ops::InFlight, pages::EntryTab,
-    taskbar, theme::Tone, tray, widgets,
+    backend::Backend, dialog::Ask, i18n::t, instances::Op, log_window, ops::InFlight, taskbar,
+    theme::Tone, tray, widgets,
 };
 
 #[derive(Default)]
@@ -68,15 +68,11 @@ fn started(id: String, cx: &mut App) {
 
 fn make_room(id: String, wanted: AppMeanwhile, cx: &mut App) {
     if wanted.open_log {
-        app::show_instance(id.clone(), EntryTab::Log, cx);
+        log_window::open(id.clone(), cx);
     }
-    match wanted.app {
+    match with_its_log(&id, wanted.app, cx) {
         WhilePlaying::Stay => {}
-        WhilePlaying::Tray => {
-            if tray::hide_window(cx) {
-                cx.global_mut::<Games>().waits_in_tray = true;
-            }
-        }
+        WhilePlaying::Tray => wait_in_tray(cx),
         WhilePlaying::Quit if is_flatpak() => {}
         WhilePlaying::Quit => {
             if cx.global::<Games>().running.len() == 1 {
@@ -96,6 +92,21 @@ fn quit_unless_busy(id: &str, cx: &mut App) {
         log::info!("Not quitting for the game, since something else goes on");
     } else {
         cx.quit();
+    }
+}
+
+/// What the app does for a game whose log may have a window, which would close
+/// if the app quit.
+fn with_its_log(id: &str, wanted: WhilePlaying, cx: &App) -> WhilePlaying {
+    match wanted {
+        WhilePlaying::Quit if log_window::is_open(id, cx) => WhilePlaying::Tray,
+        wanted => wanted,
+    }
+}
+
+fn wait_in_tray(cx: &mut App) {
+    if tray::hide_window(cx) {
+        cx.global_mut::<Games>().waits_in_tray = true;
     }
 }
 
@@ -282,5 +293,22 @@ mod tests {
             open_log: true,
         };
         assert_eq!(wanted, expected);
+    }
+
+    #[gpui::test]
+    fn the_app_stays_for_a_log_that_has_a_window(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cx = open(dir.path(), cx);
+        let meanwhile = |wanted, cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|_, cx| with_its_log("isles", wanted, cx))
+        };
+        let quit = WhilePlaying::Quit;
+        assert_eq!(meanwhile(quit, &mut cx), WhilePlaying::Quit);
+        cx.update(|_, cx| log_window::open("another".into(), cx));
+        assert_eq!(meanwhile(quit, &mut cx), WhilePlaying::Quit);
+        cx.update(|_, cx| log_window::open("isles".into(), cx));
+        assert_eq!(meanwhile(quit, &mut cx), WhilePlaying::Tray);
+        assert_eq!(meanwhile(WhilePlaying::Stay, &mut cx), WhilePlaying::Stay);
     }
 }

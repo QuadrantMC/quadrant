@@ -453,7 +453,7 @@ impl Instances {
 
     /// What the user knows the instance by: the modpack it is played for, or
     /// its own name.
-    fn name_of(&self, id: &str) -> Option<String> {
+    pub fn name_of(&self, id: &str) -> Option<String> {
         let info = self.get(id)?;
         let name = self.plays(id).unwrap_or(&info.instance.name);
         Some(name.to_string())

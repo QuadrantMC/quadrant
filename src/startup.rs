@@ -150,6 +150,8 @@ fn reports_usage(args: &Args) -> bool {
 /// of Minecraft versions, the mods' file hash backfill and the mod cache's
 /// pruning.
 pub fn start_background_jobs(args: &Args, cx: &mut App) {
+    #[cfg(feature = "launcher")]
+    crate::fonts::find_log_font(cx);
     MinecraftVersions::refresh(cx);
     let backend = Backend::global(cx);
     if reports_usage(args) {

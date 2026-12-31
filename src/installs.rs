@@ -227,8 +227,8 @@ impl Op for ModOp {
             return snackbar::show(cx, kind, text);
         };
         let name = modpack.clone();
-        let mut actions = vec![Action::new("seeMods", move |_, cx| {
-            app::show_modpack(name.clone(), cx)
+        let mut actions = vec![Action::new("seeMods", move |window, cx| {
+            app::go_to_modpack(name.clone(), window, cx)
         })];
         if let Some(install) = plan.undo() {
             let undo = UndoInstall {
