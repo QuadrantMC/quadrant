@@ -31,7 +31,7 @@ pub async fn misfit(
     choice: &JavaChoice,
 ) -> Result<Option<WrongJava>> {
     let chosen = match choice {
-        JavaChoice::Automatic => return Ok(None),
+        JavaChoice::Automatic { .. } => return Ok(None),
         JavaChoice::Managed { major, .. } => *major,
         JavaChoice::Path { path } => check(Path::new(path)).await?.major,
     };

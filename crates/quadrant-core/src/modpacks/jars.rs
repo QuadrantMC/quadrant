@@ -113,6 +113,7 @@ fn cached_sha512(file: &Path) -> std::io::Result<String> {
 mod tests {
     use super::*;
     use crate::{
+        models::UnlistedJar,
         modpacks::get_modpack,
         test_support::{hashed, online_mod, seed_pack, setup_mc_folder},
     };
@@ -140,17 +141,13 @@ mod tests {
         std::fs::write(folder.join("notes.txt.disabled"), "notes").unwrap();
         let listed = get_modpack(&mc_folder, "alpha").await.unwrap().unwrap();
         assert!(listed.unknown_mods);
-        let mut names: Vec<_> = unlisted(pack_jars(&folder).unwrap(), &listed.mods)
-            .into_iter()
-            .map(|jar| (jar.name, jar.is_on))
-            .collect();
-        names.sort();
+        let named = |name: &str| UnlistedJar {
+            name: name.into(),
+            is_off: true,
+        };
         assert_eq!(
-            names,
-            [
-                ("mine.jar".into(), false),
-                ("on.jar.disabled".into(), false)
-            ]
+            listed.unlisted,
+            [named("mine.jar"), named("on.jar.disabled")]
         );
     }
 

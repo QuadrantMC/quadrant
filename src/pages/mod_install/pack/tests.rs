@@ -18,6 +18,7 @@ fn version(id: &str, release_type: ReleaseType) -> ProjectFile {
     ProjectFile {
         id: id.to_string(),
         name: id.to_string(),
+        version: id.to_string(),
         file_name: format!("{id}.mrpack"),
         minecraft_versions: vec!["1.21.1".to_string()],
         loaders: vec![ModLoader::Fabric],

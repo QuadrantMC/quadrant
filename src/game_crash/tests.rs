@@ -274,3 +274,26 @@ fn the_next_crash_is_read_anew(cx: &mut TestAppContext) {
     });
     assert_eq!(app.headline(), "The game ran out of memory");
 }
+
+#[gpui::test]
+fn to_play_again_needs_a_quadrant_id_once_everybody_has_the_launcher(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let who = "crash-note";
+    let (_, mut cx, _of_all) = test_app::open_to_everybody(who, dir.path(), cx, |_, cx| {
+        let host = Backend::global(cx).host();
+        test_app::make_survival(&host);
+        leave_game(&host, "Survival", LOG, Some(NAMES_IRIS));
+        Page {
+            note: CrashNote::new(CrashId::last("Survival"), Place::List, cx),
+        }
+    });
+    cx.update(|_, cx| Instances::changed(cx));
+    wait_for(&mut cx, "the button", |cx| {
+        cx.debug_bounds("start-again").is_some()
+    });
+    assert!(cx.debug_bounds("play-again").is_none());
+    let _account = test_app::sign_in("crash-token", &["launcher"], &mut cx);
+    wait_for(&mut cx, "the sign-in", |cx| {
+        cx.debug_bounds("play-again").is_some()
+    });
+}

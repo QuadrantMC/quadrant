@@ -36,8 +36,14 @@ struct Javas {
 
 pub struct JavaFields {
     javas: Loadable<Javas>,
-    choice: Picker<JavaChoice>,
+    version: Picker<Version>,
+    vendor: Picker<Option<JavaVendor>>,
     path: Entity<InputState>,
+    /// The vendor that was picked. Another stands in for a version it doesn't
+    /// build, and a path has none.
+    preferred: Option<JavaVendor>,
+    /// What was chosen here last, which `preferred` is about.
+    chosen: Option<JavaChoice>,
     /// A path of one's own is wanted, though none may be typed yet.
     by_path: bool,
     /// What came of trying the Java at the path.
@@ -45,21 +51,53 @@ pub struct JavaFields {
     _events: Subscription,
 }
 
-/// Stands for any path in the picker, which has a field of its own.
-fn own_path() -> JavaChoice {
-    JavaChoice::Path {
-        path: String::new(),
+/// What is picked first. Who builds it is a choice of its own.
+#[derive(Clone, Copy, PartialEq)]
+enum Version {
+    Automatic,
+    Major(u32),
+    /// A path, which has a field of its own.
+    Own,
+}
+
+impl Javas {
+    /// Every major version there is, the newest first.
+    fn majors(&self) -> Vec<u32> {
+        let majors = self.available.iter().flat_map(|(_, majors)| majors);
+        let mut majors: Vec<_> = majors.copied().collect();
+        majors.sort_unstable_by(|a, b| b.cmp(a));
+        majors.dedup();
+        majors
+    }
+
+    /// Who builds this one.
+    fn vendors_of(&self, major: u32) -> Vec<JavaVendor> {
+        let builds = self.available.iter();
+        builds
+            .filter(|(_, majors)| majors.contains(&major))
+            .map(|(vendor, _)| *vendor)
+            .collect()
     }
 }
 
 impl JavaFields {
     pub fn new(window: &mut Window, cx: &mut Context<OptionsForm>) -> Self {
         let form = cx.weak_entity();
-        let choice = Picker::new(
+        let version = Picker::new(
             Vec::new(),
-            &JavaChoice::Automatic,
-            move |java, cx| {
-                let _ = form.update(cx, |form, cx| form.java_picked(java, cx));
+            &Version::Automatic,
+            move |version, cx| {
+                let _ = form.update(cx, |form, cx| form.java_version_picked(version, cx));
+            },
+            window,
+            cx,
+        );
+        let form = cx.weak_entity();
+        let vendor = Picker::new(
+            Vec::new(),
+            &None,
+            move |vendor, cx| {
+                let _ = form.update(cx, |form, cx| form.java_vendor_picked(vendor, cx));
             },
             window,
             cx,
@@ -67,12 +105,32 @@ impl JavaFields {
         let (path, _events) = input(OptionsForm::java_path_edited, window, cx);
         Self {
             javas: Loadable::Idle,
-            choice,
+            version,
+            vendor,
             path,
+            preferred: None,
+            chosen: None,
             by_path: false,
             checked: Loadable::Idle,
             _events,
         }
+    }
+}
+
+/// "Automatic, Azul Zulu"
+pub(super) fn automatic(vendor: Option<JavaVendor>) -> SharedString {
+    let automatic = t("javaAutomatic");
+    match vendor {
+        Some(vendor) => format!("{automatic}, {}", vendor.name()).into(),
+        None => automatic,
+    }
+}
+
+/// Temurin's project is the better known of the two names.
+fn provider(vendor: JavaVendor) -> &'static str {
+    match vendor {
+        JavaVendor::Temurin => "Eclipse Adoptium (Temurin)",
+        _ => vendor.name(),
     }
 }
 
@@ -92,6 +150,10 @@ fn described(java: &Java) -> SharedString {
 
 impl OptionsForm {
     pub(super) fn fill_java(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.own.java != self.java.chosen {
+            self.java.preferred = self.own.java.as_ref().and_then(JavaChoice::vendor);
+            self.java.chosen.clone_from(&self.own.java);
+        }
         self.java.by_path = false;
         if let Some(JavaChoice::Path { path }) = &self.own.java {
             show(&self.java.path, path, window, cx);
@@ -125,15 +187,55 @@ impl OptionsForm {
         .detach();
     }
 
-    fn java_picked(&mut self, java: JavaChoice, cx: &mut Context<Self>) {
+    fn java_version_picked(&mut self, version: Version, cx: &mut Context<Self>) {
         self.java.checked = Loadable::Idle;
-        self.java.by_path = matches!(java, JavaChoice::Path { .. });
-        if java == own_path() {
+        self.java.by_path = version == Version::Own;
+        let java = match version {
+            Version::Automatic => JavaChoice::Automatic {
+                vendor: self.java.preferred,
+            },
+            Version::Major(major) => match &self.own.java {
+                // It may be from a vendor that isn't listed for it.
+                Some(java @ JavaChoice::Managed { major: same, .. }) if *same == major => {
+                    java.clone()
+                }
+                _ => {
+                    let vendor = self.vendor_for(major);
+                    JavaChoice::Managed { vendor, major }
+                }
+            },
             // What was typed before is chosen again.
-            self.java_path_edited(cx);
-        } else {
-            self.change(Group::Java, |options| options.java = Some(java), cx);
-        }
+            Version::Own => return self.java_path_edited(cx),
+        };
+        self.choose_java(java, cx);
+    }
+
+    /// The preferred vendor if it builds this version, or else one that does.
+    fn vendor_for(&self, major: u32) -> JavaVendor {
+        let vendors = match &self.java.javas {
+            Loadable::Ready(javas) => javas.vendors_of(major),
+            _ => Vec::new(),
+        };
+        let preferred = self.java.preferred;
+        let preferred = preferred.filter(|vendor| vendors.contains(vendor));
+        preferred.or(vendors.first().copied()).unwrap_or_default()
+    }
+
+    fn java_vendor_picked(&mut self, picked: Option<JavaVendor>, cx: &mut Context<Self>) {
+        self.java.preferred = picked;
+        let java = match (&self.own.java, picked) {
+            (Some(JavaChoice::Managed { major, .. }), Some(vendor)) => {
+                let major = *major;
+                JavaChoice::Managed { vendor, major }
+            }
+            _ => JavaChoice::Automatic { vendor: picked },
+        };
+        self.choose_java(java, cx);
+    }
+
+    fn choose_java(&mut self, java: JavaChoice, cx: &mut Context<Self>) {
+        self.java.chosen = Some(java.clone());
+        self.change(Group::Java, |options| options.java = Some(java), cx);
     }
 
     fn java_path_edited(&mut self, cx: &mut Context<Self>) {
@@ -141,8 +243,7 @@ impl OptionsForm {
         self.java.checked = Loadable::Idle;
         let path = self.java.path.read(cx).value().trim().to_string();
         if self.java.by_path && self.has_own(Group::Java) && !path.is_empty() {
-            let java = Some(JavaChoice::Path { path });
-            self.change(Group::Java, |options| options.java = java, cx);
+            self.choose_java(JavaChoice::Path { path }, cx);
         }
     }
 
@@ -191,45 +292,86 @@ impl OptionsForm {
     pub(super) fn render_java(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         self.find_javas(cx);
         let own = self.own.java.clone().unwrap_or_default();
-        let mut choices = vec![Choice::translated("javaAutomatic", JavaChoice::Automatic)];
-        let mut builds = Vec::new();
-        if let Loadable::Ready(javas) = &self.java.javas {
-            for (vendor, majors) in &javas.available {
-                builds.extend(majors.iter().map(|major| (*vendor, *major)));
-            }
-        }
-        if let JavaChoice::Managed { vendor, major } = own
-            && !builds.contains(&(vendor, major))
-        {
-            builds.push((vendor, major));
-        }
-        choices.extend(builds.into_iter().map(|(vendor, major)| {
-            Choice::new(
-                managed(vendor, major),
-                JavaChoice::Managed { vendor, major },
-            )
-        }));
-        choices.push(Choice::translated("javaOwnPath", own_path()));
-        let shown = if self.java.by_path { own_path() } else { own };
-        self.java.choice.offer(choices, &shown, window, cx);
-
-        let picker = self.java.choice.field();
-        let hint = match (&shown, self.java.by_path) {
-            (_, true) => "javaOwnPathHint",
-            (JavaChoice::Automatic, _) => "javaAutomaticHint",
-            (
-                JavaChoice::Managed {
-                    vendor: JavaVendor::Semeru,
-                    ..
-                },
-                _,
-            ) => "javaSemeruHint",
-            _ => "javaManagedHint",
+        let shown = match own {
+            _ if self.java.by_path => Version::Own,
+            JavaChoice::Managed { major, .. } => Version::Major(major),
+            _ => Version::Automatic,
         };
+        let vendor = own.vendor();
+        let javas = match &self.java.javas {
+            Loadable::Ready(javas) => Some(javas),
+            _ => None,
+        };
+        let mut majors = javas.map(Javas::majors).unwrap_or_default();
+        let mut vendors: Vec<Option<JavaVendor>> = match shown {
+            Version::Major(major) => {
+                let vendors = javas.map(|javas| javas.vendors_of(major));
+                vendors.into_iter().flatten().map(Some).collect()
+            }
+            _ => {
+                let vendors = java::vendors(Platform::current());
+                [None]
+                    .into_iter()
+                    .chain(vendors.into_iter().map(Some))
+                    .collect()
+            }
+        };
+        // What is chosen is always there to see, whatever could be listed.
+        if let Version::Major(major) = shown
+            && !majors.contains(&major)
+        {
+            majors.push(major);
+        }
+        if shown != Version::Own && !vendors.contains(&vendor) {
+            vendors.push(vendor);
+        }
+
+        let mut versions = vec![Choice::translated("javaAutomatic", Version::Automatic)];
+        let named = |major: u32| Choice::new(format!("Java {major}"), Version::Major(major));
+        versions.extend(majors.into_iter().map(named));
+        versions.push(Choice::translated("javaOwnPath", Version::Own));
+        self.java.version.offer(versions, &shown, window, cx);
+        let vendors = vendors.into_iter().map(|vendor| match vendor {
+            Some(it) => Choice::new(provider(it), vendor),
+            None => Choice::translated("javaAnyProvider", vendor),
+        });
+        self.java
+            .vendor
+            .offer(vendors.collect(), &vendor, window, cx);
+
+        let mut hints = match shown {
+            Version::Own => vec![t("javaOwnPathHint")],
+            Version::Major(_) => vec![t("javaManagedHint")],
+            Version::Automatic => {
+                let from = vendor.map_or("Eclipse Adoptium", JavaVendor::name);
+                vec![t_with("javaAutomaticHint", &[("provider", from)])]
+            }
+        };
+        if shown != Version::Own && vendor == Some(JavaVendor::Semeru) {
+            hints.push(t("javaSemeruHint"));
+        }
+        if shown == Version::Automatic && vendor.is_some_and(|it| it != JavaVendor::Mojang) {
+            hints.push(t("javaOldForgeHint"));
+        }
+        let is_listed = matches!(self.java.javas, Loadable::Ready(_));
+        let version = self.java.version.field();
+        let provider = self.java.vendor.field();
         v_flex()
+            .when(is_listed, |this| {
+                this.debug_selector(|| "java-listed".into())
+            })
             .gap_4()
-            .child(picker.debug_selector(|| "java-choice".into()))
-            .child(ui::hint(t(hint)))
+            .child(ui::field(
+                t("javaVersion"),
+                version.debug_selector(|| "java-choice".into()),
+            ))
+            .when(shown != Version::Own, |this| {
+                this.child(ui::field(
+                    t("javaProvider"),
+                    provider.debug_selector(|| "java-provider".into()),
+                ))
+            })
+            .child(ui::hint(hints.join(" ")))
             .when(self.java.by_path, |this| this.child(self.render_path(cx)))
     }
 

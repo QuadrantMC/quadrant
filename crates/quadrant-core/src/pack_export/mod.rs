@@ -12,7 +12,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub use write::write;
 
@@ -33,7 +33,7 @@ use crate::{
 };
 
 /// Whose launchers and website the file is for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ExportFormat {
     /// A `.mrpack`.
@@ -59,7 +59,7 @@ impl ExportFormat {
 }
 
 /// How a file gets into the export.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Way {
     /// By its address. The file isn't copied.
@@ -73,7 +73,7 @@ pub enum Way {
 }
 
 /// A mod, a resource pack or a shader of the export.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlannedFile {
     pub name: String,
@@ -103,8 +103,9 @@ enum Link {
     CurseForge(FileRef),
 }
 
-/// What an export would be made of.
-#[derive(Debug, Clone, Serialize)]
+/// What an export would be made of. One read back from JSON doesn't say where
+/// the files are, so it can be shown and not written.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportPlan {
     pub format: ExportFormat,

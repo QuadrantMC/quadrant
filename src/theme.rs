@@ -704,7 +704,8 @@ pub enum Tone {
     Inset,
     /// slate-800 that turns red-700 on hover: delete.
     Destructive,
-    /// red-700: confirming a deletion.
+    /// red-700: stopping a game.
+    #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
     Danger,
     /// slate-700 round toolbar and window buttons.
     Control,

@@ -58,6 +58,7 @@ fn local(name: &str, id: Option<&str>) -> Arc<LocalModpack> {
         mod_loader: ModLoader::Fabric,
         mods: Vec::new(),
         unknown_mods: false,
+        unlisted: Vec::new(),
         is_applied: false,
         last_synced: 0,
         modpack_id: id.map(Into::into),

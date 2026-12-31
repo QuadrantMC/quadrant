@@ -25,6 +25,7 @@ const MAX_DEPTH: usize = 3;
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct JarMod {
     name: Option<String>,
+    pub version: Option<String>,
     /// Lowercase ids, those of the jars inside it too.
     pub brings: Vec<String>,
     pub needs: Vec<Need>,
@@ -87,6 +88,7 @@ impl From<About> for JarMod {
         Self {
             brings: ids.map(|id| id.to_lowercase()).collect(),
             name: about.mods.first().and_then(|it| it.name.clone()),
+            version: about.mods.first().and_then(|it| it.version.clone()),
             needs: about.needs.into_iter().filter_map(Need::new).collect(),
         }
     }

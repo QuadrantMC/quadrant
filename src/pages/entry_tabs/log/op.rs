@@ -1,6 +1,6 @@
 //! What is done to a log or a recording.
 
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{path::PathBuf, sync::Arc};
 
 use gpui::{App, ClipboardItem, SharedString};
 use quadrant_core::launcher::share::Preview;
@@ -9,12 +9,9 @@ use quadrant_host::{QuadrantHost, launcher::SharedLog};
 use crate::{
     i18n::{t, t_with},
     ops::{self, InFlight},
-    snackbar::{self, Message, Offer, Snack, SnackbarKind},
+    snackbar::{self, Action, SnackbarKind},
     web,
 };
-
-/// How long the link stays up to be opened or taken back.
-const LINK_STAYS: Duration = Duration::from_secs(20);
 
 #[derive(Clone, Debug)]
 pub enum Op {
@@ -77,20 +74,15 @@ impl ops::Op for Op {
 /// Copies the link of a log that was shared just now and says so.
 pub(super) fn hand_over(url: &str, id: &str, cx: &mut App) {
     cx.write_to_clipboard(ClipboardItem::new_string(url.to_string()));
-    let snack = Snack {
-        kind: SnackbarKind::Success,
-        message: Message::Text(t_with("logLinkCopied", &[("link", &short(url))])),
-        timeout: LINK_STAYS,
-        remember: true,
-    };
+    let text = t_with("logLinkCopied", &[("link", &short(url))]);
     let (url, id) = (url.to_string(), id.to_string());
-    let offers = vec![
-        Offer::new(t("openLink"), move |_, cx| web::open_external(&url, cx)),
-        Offer::new(t("deleteFromSite"), move |_, cx| {
+    let actions = vec![
+        Action::new("openLink", move |_, cx| web::open_external(&url, cx)),
+        Action::new("deleteFromSite", move |_, cx| {
             InFlight::start(Op::Unshare(id.clone()), cx);
         }),
     ];
-    snackbar::offer(cx, snack, offers);
+    snackbar::offer(cx, SnackbarKind::Success, text, actions);
 }
 
 /// "mclo.gs/AbC123"

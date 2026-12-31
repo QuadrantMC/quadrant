@@ -45,7 +45,7 @@ pub(super) fn warning(
             "Minecraft {minecraft} is made for Java {made_for} and may not work with Java {major}"
         ));
     }
-    let is_newer = major > made_for && *choice != JavaChoice::Automatic;
+    let is_newer = major > made_for && !matches!(choice, JavaChoice::Automatic { .. });
     is_newer.then(|| {
         format!(
             "Minecraft {minecraft} is made for Java {made_for}. It runs with Java {major} too, \
@@ -71,7 +71,7 @@ mod tests {
         let said = |needs, java, major| warning("1.20.1", &needed(needs), &java, major);
         assert_eq!(said(17, chosen(17), 17), None);
         assert!(said(17, chosen(25), 25).unwrap().contains("some mods"));
-        assert_eq!(said(16, JavaChoice::Automatic, 17), None);
+        assert_eq!(said(16, JavaChoice::default(), 17), None);
         assert!(said(17, chosen(8), 8).unwrap().contains("may not work"));
     }
 }

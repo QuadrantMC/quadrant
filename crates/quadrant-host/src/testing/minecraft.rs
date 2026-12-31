@@ -79,6 +79,8 @@ pub(crate) struct Cloud {
     pub(crate) api_down: bool,
     /// Whether names can't be stored.
     pub(crate) profile_down: bool,
+    /// Whether they are stored, but nobody hears of it.
+    pub(crate) profile_unheard: bool,
     /// Whether Minecraft knows none of the players any more.
     pub(crate) has_no_profiles: bool,
     /// Xbox Live's refusal of the account.
@@ -119,6 +121,7 @@ impl FakeMinecraft {
             microsoft_down: false,
             api_down: false,
             profile_down: false,
+            profile_unheard: false,
             has_no_profiles: false,
             xbox_error: None,
             meddle: None,
@@ -465,10 +468,13 @@ impl Cloud {
         };
         if let Some(older) = self.rows.iter().position(is_same) {
             let newer = self.rows.iter().position(|row| row.id == id).unwrap();
-            self.rows.swap(older, newer);
-            self.rows.remove(newer);
+            self.rows[older] = self.rows[newer].clone();
+            self.rows.remove(older.max(newer));
         }
         self.change(id, |row| row.profile = Some(profile));
+        if self.profile_unheard {
+            return refusal(503, "");
+        }
         self.connection(id)
     }
 

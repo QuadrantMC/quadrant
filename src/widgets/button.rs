@@ -368,7 +368,7 @@ pub fn pill_button(
     pill(id, tone, icon_last(label, icon), cx)
 }
 
-/// [`pill_button`] with a `text-sm` label, as on the Installed content page.
+/// [`pill_button`] with a `text-sm` label, as in the bar over a list.
 pub fn small_pill_button(
     id: impl Into<ElementId>,
     tone: Tone,

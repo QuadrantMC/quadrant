@@ -667,7 +667,7 @@ pub mod tests {
         installs::Running,
         pages::{
             SearchPage,
-            installed_content::model::{Control, SectionFiles},
+            installed_content::model::SectionFiles,
             mod_install::ModInstallView,
             mod_ui::Offer,
             search::{
@@ -864,14 +864,11 @@ pub mod tests {
             page.results
                 .update(cx, |results, cx| results.retire(&done, cx));
             assert!(first_card(page, cx).finished);
-            let delete = ContentOp::Delete {
-                control: Control::Selection,
-                groups: vec![SectionFiles::of(
-                    "minecraft",
-                    ModType::ShaderPack,
-                    &["Complementary.zip"],
-                )],
-            };
+            let delete = ContentOp::Delete(vec![SectionFiles::of(
+                "minecraft",
+                ModType::ShaderPack,
+                &["Complementary.zip"],
+            )]);
             InFlight::start(delete, cx);
         });
         test_app::wait_for(&mut cx, "the download button", |cx| {

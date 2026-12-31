@@ -18,7 +18,7 @@ use crate::{
 };
 
 /// One of the mods in a pack's folder.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PackItem {
     /// The mod the manifest lists with this id from this provider.

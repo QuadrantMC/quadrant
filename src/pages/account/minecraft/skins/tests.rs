@@ -167,6 +167,14 @@ fn on_page<R>(app: &mut App, read: impl FnOnce(&SkinsPage) -> R) -> R {
     page.read_with(&app.cx, |page, _| read(page))
 }
 
+impl App {
+    /// Has the open page take the skin off.
+    pub fn take_off_skin(&mut self) {
+        let id = on_page(self, |page| page.id);
+        self.cx.update(|_, cx| InFlight::start(Op::TakeOff(id), cx));
+    }
+}
+
 #[gpui::test]
 fn what_worked_of_an_outfit_is_shown_as_worn(cx: &mut TestAppContext) {
     let mut profile = serve_minecraft("half");

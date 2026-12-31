@@ -221,6 +221,9 @@ pub struct IdentifiedMod {
     /// When the provider got the file.
     #[serde(skip)]
     pub published: Option<DateTime<Utc>>,
+    /// What the provider calls this version.
+    #[serde(skip)]
+    pub version: Option<String>,
 }
 
 /// Checks a provider project or file id before it goes into a request path.

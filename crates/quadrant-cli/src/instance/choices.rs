@@ -100,8 +100,9 @@ pub enum Named {
 #[derive(Debug, Args, Default)]
 #[command(next_help_heading = "How it starts [default: what the settings say]")]
 pub struct Choices {
-    /// auto, a major version such as 21, one of a vendor such as zulu-21,
-    /// semeru-21, temurin-21 or mojang-21, or the path of a Java
+    /// auto, or zulu-auto to prefer a vendor, a major version such as 21, one
+    /// of a vendor such as zulu-21, semeru-21, temurin-21 or mojang-21, or the
+    /// path of a Java
     #[arg(long, value_name = "JAVA")]
     java: Option<String>,
     /// In MB.
@@ -181,8 +182,9 @@ fn graphics_card(raw: &str) -> Result<GraphicsCard, String> {
 }
 
 fn java(raw: &str) -> Result<JavaChoice> {
-    if matches!(raw, "auto" | "automatic") {
-        return Ok(JavaChoice::Automatic);
+    let is_automatic = |raw| matches!(raw, "auto" | "automatic");
+    if is_automatic(raw) {
+        return Ok(JavaChoice::default());
     }
     let (vendor, major) = match raw.split_once('-') {
         Some((id, major)) => {
@@ -191,6 +193,9 @@ fn java(raw: &str) -> Result<JavaChoice> {
         }
         None => (Some(JavaVendor::default()), raw),
     };
+    if vendor.is_some() && is_automatic(major) {
+        return Ok(JavaChoice::Automatic { vendor });
+    }
     if let Some((vendor, major)) = vendor.zip(major.parse().ok()) {
         return Ok(JavaChoice::Managed { vendor, major });
     }
@@ -284,9 +289,12 @@ mod tests {
         for vendor in JavaVendor::ALL {
             let raw = format!("{}-17", vendor.id());
             assert_eq!(java(&raw).unwrap(), managed(vendor, 17));
+            let vendor = Some(vendor);
+            let raw = raw.replace("17", "auto");
+            assert_eq!(java(&raw).unwrap(), JavaChoice::Automatic { vendor });
         }
-        assert_eq!(java("auto").unwrap(), JavaChoice::Automatic);
-        for raw in ["oracle-21", "zulu", "zulu-x"] {
+        assert_eq!(java("auto").unwrap(), JavaChoice::default());
+        for raw in ["oracle-21", "oracle-auto", "zulu", "zulu-x"] {
             assert!(java(raw).is_err(), "{raw}");
         }
     }

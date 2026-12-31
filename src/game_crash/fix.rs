@@ -13,7 +13,7 @@ use quadrant_core::{
         platform::{suggested_memory, total_memory},
     },
     links::ModLink,
-    models::JavaChoice,
+    models::{JavaChoice, JavaVendor},
     modpacks::{items::PackItem, needs::RelatedMod},
 };
 use quadrant_host::{QuadrantHost, launcher::InstanceInfo};
@@ -70,10 +70,13 @@ pub async fn find(host: QuadrantHost, id: CrashId) -> anyhow::Result<Found> {
     let explanation = launcher.explain_crash(&id.instance, &id.run).await?;
     let info = launcher.get(&id.instance)?;
     let defaults = InstanceOptions::defaults(&host.config_values()?);
-    let max_memory = info.instance.options.max_memory.or(defaults.max_memory);
+    let options = info.instance.options.clone().or(&defaults);
     let can = Can {
         info: &info,
-        max_memory: max_memory.unwrap_or_else(|| suggested_memory(total_memory())),
+        vendor: options.java.and_then(|java| java.vendor()),
+        max_memory: options
+            .max_memory
+            .unwrap_or_else(|| suggested_memory(total_memory())),
         total_memory: total_memory(),
         // Of a modpack that can't be read, no mod is known.
         listed: |file: &str| {
@@ -93,6 +96,8 @@ pub async fn find(host: QuadrantHost, id: CrashId) -> anyhow::Result<Found> {
 /// What there is to change.
 struct Can<'a, F> {
     info: &'a InstanceInfo,
+    /// Whose Java it has now.
+    vendor: Option<JavaVendor>,
     /// In MB, as the game has it now.
     max_memory: u64,
     total_memory: Option<u64>,
@@ -135,10 +140,12 @@ impl<F: Fn(&str) -> Option<(String, Option<ModLink>)>> Can<'_, F> {
         let fix = match (&cause.next_step, &cause.kind) {
             (NextStep::ChangeJava { major }, _) => Some(Fix::Java(match *major {
                 Some(major) => JavaChoice::Managed {
-                    vendor: Default::default(),
+                    vendor: self.vendor.unwrap_or_default(),
                     major,
                 },
-                None => JavaChoice::Automatic,
+                None => JavaChoice::Automatic {
+                    vendor: self.vendor,
+                },
             })),
             (NextStep::InstallMod { .. }, CauseKind::MissingMod { name, .. }) => find(name),
             (NextStep::InstallMod { id }, _) => find(id),

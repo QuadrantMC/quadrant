@@ -15,7 +15,9 @@ use crate::{
     assets::MdIcon,
     i18n::{t, t_with},
     instances::{self, Instances, play},
+    launcher,
     ops::InFlight,
+    sign_in::{self, SignIn},
     theme::{self, Tone},
     widgets::{self, Button},
 };
@@ -48,6 +50,10 @@ impl CrashNote {
             let instances = Instances::global(cx);
             cx.observe(&crashes, |_, _, cx| cx.notify()).detach();
             cx.observe(&instances, |_, _, cx| cx.notify()).detach();
+            // To play may need a Quadrant ID.
+            let sign_in = SignIn::global(cx);
+            cx.observe(&sign_in, |_, _, cx| cx.notify()).detach();
+            launcher::observe(cx, |_: &mut Self, cx| cx.notify());
             InFlight::<Op>::follow(cx);
             InFlight::<instances::Op>::follow(cx);
             crashes.update(cx, |crashes, cx| drop(crashes.look(&id, cx)));
@@ -141,7 +147,10 @@ impl CrashNote {
             .on_click(move |_, window, cx| fix.press(&info, window, cx))
     }
 
-    fn render_play(&self, info: &InstanceInfo, cx: &App) -> Button {
+    fn render_play(&self, info: &InstanceInfo, cx: &mut App) -> Button {
+        if launcher::needs_sign_in(cx) {
+            return sign_in::to_play("again", cx);
+        }
         let id = self.id.instance.clone();
         let starts = InFlight::<instances::Op>::is_any(cx, |op| {
             matches!(op, instances::Op::Play { .. }) && op.instance() == Some(&id)

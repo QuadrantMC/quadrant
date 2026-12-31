@@ -14,8 +14,10 @@
 mod account;
 mod actions;
 mod camera;
+mod files;
 #[cfg(windows)]
 mod hit_test;
+mod installed_content;
 #[cfg(feature = "launcher")]
 mod instances;
 #[cfg(feature = "launcher")]
@@ -26,9 +28,12 @@ mod log_text;
 mod minecraft;
 mod modpacks;
 mod mods;
+mod mods_tab;
 mod motion;
 mod samples;
 mod settings;
+#[cfg(feature = "launcher")]
+mod sign_in;
 mod store;
 mod title_bar;
 
@@ -65,6 +70,8 @@ enum Scene {
     Snackbars,
     /// Search, an install page and the update check of Current modpack.
     Mods,
+    /// The mods of a modpack with everything that is done to them.
+    ModsTab,
     /// Search for modpacks, the page of one, and the files only the player can
     /// download.
     Packs,
@@ -83,6 +90,8 @@ enum Scene {
     Prefs,
     Themes,
     InstalledContent,
+    /// Files dropped on the window, what they are, and the export dialog.
+    Files,
     Account,
     /// The Instances page, with instances made for it.
     #[cfg(feature = "launcher")]
@@ -93,6 +102,10 @@ enum Scene {
     /// The Log tab, its dialogs, and a crash wherever it is told of.
     #[cfg(feature = "launcher")]
     LogTab,
+    /// What asks the signed-out for a Quadrant ID, once everybody has the
+    /// launcher.
+    #[cfg(feature = "launcher")]
+    SignIn,
     /// Quadrant Sync and Quadrant Share on the list of modpacks.
     Cloud,
     /// Frames from the page transitions.
@@ -118,6 +131,7 @@ impl Scene {
         Scene::Modpacks,
         Scene::Snackbars,
         Scene::Mods,
+        Scene::ModsTab,
         Scene::Packs,
         Scene::Widths,
         Scene::Busy,
@@ -128,6 +142,7 @@ impl Scene {
         Scene::Prefs,
         Scene::Themes,
         Scene::InstalledContent,
+        Scene::Files,
         Scene::Account,
         #[cfg(feature = "launcher")]
         Scene::Instances,
@@ -135,6 +150,8 @@ impl Scene {
         Scene::Log,
         #[cfg(feature = "launcher")]
         Scene::LogTab,
+        #[cfg(feature = "launcher")]
+        Scene::SignIn,
         Scene::Cloud,
         Scene::Motion,
         Scene::Buttons,
@@ -152,6 +169,7 @@ impl Scene {
             Scene::Modpacks => "modpacks",
             Scene::Snackbars => "snackbars",
             Scene::Mods => "mods",
+            Scene::ModsTab => "mods-tab",
             Scene::Packs => "packs",
             Scene::Widths => "widths",
             Scene::Busy => "busy",
@@ -162,6 +180,7 @@ impl Scene {
             Scene::Prefs => "prefs",
             Scene::Themes => "themes",
             Scene::InstalledContent => "installed-content",
+            Scene::Files => "files",
             Scene::Account => "account",
             #[cfg(feature = "launcher")]
             Scene::Instances => "instances",
@@ -169,6 +188,8 @@ impl Scene {
             Scene::Log => "log",
             #[cfg(feature = "launcher")]
             Scene::LogTab => "log-tab",
+            #[cfg(feature = "launcher")]
+            Scene::SignIn => "sign-in",
             Scene::Cloud => "cloud",
             Scene::Motion => "motion",
             Scene::Buttons => "buttons",
@@ -183,7 +204,10 @@ impl Scene {
 
     fn needs_launcher(self) -> bool {
         #[cfg(feature = "launcher")]
-        return matches!(self, Scene::Instances | Scene::Log | Scene::LogTab);
+        return matches!(
+            self,
+            Scene::Instances | Scene::Log | Scene::LogTab | Scene::SignIn
+        );
         #[cfg(not(feature = "launcher"))]
         false
     }
@@ -213,6 +237,7 @@ impl Scene {
             Scene::Modpacks => modpacks::list(stage, camera).await,
             Scene::Snackbars => title_bar::snackbars(stage, camera).await,
             Scene::Mods => mods::pages(stage, camera).await,
+            Scene::ModsTab => mods_tab::tab(stage, camera).await,
             Scene::Packs => mods::packs(stage, camera).await,
             Scene::Widths => mods::widths(stage, camera).await,
             Scene::Busy => mods::busy(stage, camera).await,
@@ -222,7 +247,8 @@ impl Scene {
             Scene::Settings => settings::page(stage, camera).await,
             Scene::Prefs => settings::prefs(stage, camera).await,
             Scene::Themes => settings::themes(stage, camera).await,
-            Scene::InstalledContent => mods::installed_content(stage, camera).await,
+            Scene::InstalledContent => installed_content::page(stage, camera).await,
+            Scene::Files => files::page(stage, camera).await,
             Scene::Account => account::page(stage, camera).await,
             #[cfg(feature = "launcher")]
             Scene::Instances => instances::page(stage, camera).await,
@@ -230,6 +256,8 @@ impl Scene {
             Scene::Log => log_text::log(stage, camera).await,
             #[cfg(feature = "launcher")]
             Scene::LogTab => log_tab::tab(stage, camera).await,
+            #[cfg(feature = "launcher")]
+            Scene::SignIn => sign_in::to_play(stage, camera).await,
             Scene::Cloud => account::cloud(stage, camera).await,
             Scene::Motion => motion::transitions(stage, camera).await,
             Scene::Buttons => motion::buttons(stage, camera).await,

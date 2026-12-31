@@ -17,7 +17,7 @@ use crate::{
     error::ErrorCode,
     fs::{is_single_path_component, write_atomically},
     game_dir::{ContentKind, GameDir},
-    models::ModType,
+    models::{ModLoader, ModType},
     on_off::{DiskFile, find_file, read_name},
     recently_deleted::{DeletedFrom, DeletedItem, DeletedKind},
 };
@@ -81,6 +81,10 @@ pub struct ContentLocation {
     /// Display name, empty for the Minecraft folder so a frontend localizes it.
     pub name: String,
     pub path: String,
+    /// What the game there is, where that is known. [`content_location`] leaves
+    /// both to whoever knows it.
+    pub minecraft_version: Option<String>,
+    pub mod_loader: Option<ModLoader>,
     pub sections: Vec<ContentSection>,
 }
 
@@ -219,6 +223,8 @@ fn location(
         kind,
         name: name.to_string(),
         path: game_dir.root().to_string_lossy().into_owned(),
+        minecraft_version: None,
+        mod_loader: None,
         sections: ContentKind::ALL
             .into_iter()
             .map(|kind| ContentSection {

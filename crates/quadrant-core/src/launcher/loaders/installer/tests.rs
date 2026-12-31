@@ -64,7 +64,7 @@ async fn an_old_installer_holds_the_loader_itself() {
     }
     let copy = std::fs::read(&game.client_jar).unwrap();
     std::fs::write(&game.client_jar, vec![0; copy.len()]).unwrap();
-    install(&shared, "1.5.2", Some(&forge), Check::Full, &|_| {})
+    install(&shared, "1.5.2", Some(&forge), None, Check::Full, &|_| {})
         .await
         .unwrap();
     assert!(std::fs::read(&game.client_jar).unwrap() == copy);

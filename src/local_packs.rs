@@ -14,11 +14,12 @@ use std::{
     sync::Arc,
 };
 
-use gpui::{App, AppContext as _, Context, Entity, Global, Task};
-use quadrant_core::{models::LocalModpack, modpacks::FREE_MODPACK};
+use gpui::{App, AppContext as _, Context, Entity, Global, SharedString, Task};
+use quadrant_core::{models::LocalModpack, modpacks::FREE_MODPACK, pack_dir::clean_name};
 
 use crate::{
     backend::Backend,
+    i18n::t,
     loadable::{Loadable, Reload},
 };
 
@@ -102,6 +103,16 @@ impl LocalPacks {
 
     pub fn named(&self, name: &str) -> Option<&Arc<LocalModpack>> {
         self.all().iter().find(|pack| pack.name == name)
+    }
+
+    /// `typed` as the name of a new modpack, or why it can't be one.
+    pub fn name_for_new(&self, typed: &str) -> Result<String, SharedString> {
+        let name = clean_name(typed).ok_or_else(|| t("modpackNameRequired"))?;
+        let folder = name.to_lowercase();
+        if self.listed().any(|pack| pack.name.to_lowercase() == folder) {
+            return Err(t("errorModpackExists"));
+        }
+        Ok(name)
     }
 
     pub fn applied(&self) -> Option<&Arc<LocalModpack>> {

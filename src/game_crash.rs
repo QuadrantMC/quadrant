@@ -32,9 +32,9 @@ use crate::{
     app,
     backend::Backend,
     events::HostEvents,
-    i18n::{t, t_with},
+    i18n::t_with,
     instances::Instances,
-    snackbar::{self, Offer},
+    snackbar::{self, Action},
 };
 
 /// How long the message of a crash waits for the reason.
@@ -182,8 +182,8 @@ pub fn tell(id: String, name: String, cx: &mut App) {
                 Some(why) => t_with("instanceCrashedWhy", &[("name", &name), ("why", &why)]),
                 None => t_with("instanceCrashed", &[("name", &name)]),
             };
-            let open = Offer::new(t("openTheLog"), move |_, cx| open_log(&id, cx));
-            snackbar::offer(cx, snackbar::warning(text), vec![open]);
+            let open = Action::new("openTheLog", move |_, cx| open_log(&id, cx));
+            snackbar::put_up(cx, snackbar::warning(text), vec![open]);
         });
     })
     .detach();

@@ -211,12 +211,14 @@ impl HintedList {
     }
 
     /// Points the list at `rows` in place of `shown`, keeping the scroll
-    /// position past the rows that changed, and hints them again when gpui
-    /// dropped their heights.
+    /// position past the rows that changed, or at the very top, and hints them
+    /// again when gpui dropped their heights.
     pub fn show<T: PartialEq>(&mut self, shown: &mut Vec<T>, rows: Vec<T>) {
         if rows == *shown && !self.stale() {
             return;
         }
+        let before = self.state.logical_scroll_top();
+        let was_at_top = before.item_ix == 0 && before.offset_in_item <= px(0.);
         if rows != *shown {
             let same_start = rows
                 .iter()
@@ -235,7 +237,10 @@ impl HintedList {
                 rows.len() - same_start - same_end,
             );
         }
-        let top = self.state.logical_scroll_top();
+        let top = match was_at_top {
+            true => before,
+            false => self.state.logical_scroll_top(),
+        };
         self.reset(rows.len(), top);
         *shown = rows;
     }

@@ -4,7 +4,7 @@ Quadrant is built with [GPUI](https://www.gpui.rs) and [gpui-component](https://
 
 Its backend is the `quadrant-host` crate. It has taken over the Tauri app's identity: the data folder (`<data dir>/dev.mrquantumoff.mcmodpackmanager`), the bundle identifier, the binary name, the installers and the update feed. So it installs over the Tauri app and keeps its settings, modpacks and account.
 
-Every page works: Apply (with Quadrant Share, and Quadrant Sync once signed in), Current modpack, Search and mod install, Installed content, Account and Settings. The title bar's bell opens the notifications panel, and closing the window hides it in the tray (see "Tray").
+Every page works: Apply (with Quadrant Share, and Quadrant Sync once signed in), Current modpack, Search and mod install, Resource packs and shaders, Account and Settings. The title bar's bell opens the notifications panel, and closing the window hides it in the tray (see "Tray").
 
 On the Current modpack page, Update looks for newer versions of the pack's mods and lists the ones that have one. Each can be updated on its own. Update all opens one dialog with a tick for each mod, then updates the ticked ones four at a time. It goes on when one fails, and says at the end how many were updated, or which weren't and why. An updated mod leaves the list, and after the last one the page shows all the mods again, as Back to the mods does at any time.
 
@@ -143,19 +143,20 @@ To try it from a build, put both files under a scratch folder's `krunner/dbusplu
 
 ## Rollouts
 
-A release can contain a feature that only some accounts see. The first is `launcher`: the Instances page, Play, the Minecraft accounts, their settings and `quadrantmc`'s `minecraft`, `instance`, `world`, `server`, `screenshot` and `datapack`. Who has it is set on Quadrant ID's admin page, through groups, and the account that the API answers with names it in `features`. Names that a build doesn't know are ignored. This decides what Quadrant shows and is no security barrier: anybody can build Quadrant with it shown.
+A release can contain a feature that only some accounts see. The first is `launcher`: the Instances page, Play, the Minecraft accounts, their settings and `quadrantmc`'s `minecraft`, `instance`, `world`, `server`, `screenshot` and `datapack`. Who has it is set on Quadrant ID's admin page, through groups and for a share of everybody, and the account that the API answers with names it in `features`. What everybody has, `GET /api/v3/features` says without a sign-in. Names that a build doesn't know are ignored. This decides what Quadrant shows and is no security barrier: anybody can build Quadrant with it shown.
 
-`crates/quadrant-host/src/launcher/gate.rs` decides whether the launcher is shown, for the app (`src/launcher.rs`), `quadrantmc` and the host itself:
+`crates/quadrant-host/src/launcher/gate.rs` decides what there is of the launcher (`LauncherAccess`: `Hidden`, `NeedsQuadrantId` or `Shown`), for the app (`src/launcher.rs`), `quadrantmc` and the host itself:
 
-- It is shown to an account that has it, and while a game or an install of an instance is under way, whichever Quadrant process started it. So taking it back hides it at once, except from somebody who plays: then it goes when the game ends. When another process is done, the app notices within seconds, also while signed out. Whether one has started something it looks every 5 minutes, while somebody is signed in.
-- Signed out, or before a server said anything, it is hidden.
+- It is shown to an account that has it, and while a game or an install of an instance is under way, whichever Quadrant process started it. So taking it back hides it at once, except from somebody who plays: then it goes when the game ends. When another process is done, the app notices within seconds, also while signed out. Whether one has started something it looks every 5 minutes.
+- Signed out, it is hidden until everybody has it. Then it is there but needs a Quadrant ID: the host refuses to play, install and make instances, a demo too (`ErrorCode::QuadrantIdNeeded`), and the app asks people to sign in where Play would be. What people already have stays theirs: worlds, folders, logs, export, delete and stopping a game work. Once somebody signs in, only what their account has counts, and giving it to fewer than everybody hides it from the signed-out again.
+- Before a server said anything, it is hidden.
 - Hidden, Quadrant looks and acts as a build without the feature. It contacts none of the launcher's servers and doesn't ask for `minecraft:access` when signing in. Instances stay on the disk, and are back when it is shown again. A modpack that is renamed or deleted still takes them along.
 
-The last answer is in `config.json` (`accountFeatures`) with the sign-in it was for, and is never synced. A start begins with it, also without a network, and signing out or another sign-in forgets it.
+The last answer is in `config.json` with the sign-in it was for, and is never synced: `accountFeatures` for the account, `featuresOfAll` for everybody. A start begins with it, also without a network. Signing out or another sign-in forgets the account's.
 
-A change arrives without a restart, within an hour while Quadrant runs. The app asks for the account when it starts, after each sign-in, whenever the Account page is opened and each time the access token is renewed, which is every 45 minutes with the tokens of today. The host asks by itself when the last answer is 55 minutes old, and looks at that every 5 minutes. To see a change at once, open the Account page. `quadrantmc` asks before a command of the launcher if the last answer is that old or said no.
+A change arrives without a restart, within an hour while Quadrant runs. The app asks for the account when it starts, after each sign-in, whenever the Account page is opened and each time the access token is renewed, which is every 45 minutes with the tokens of today. The host asks by itself when the last answer is 55 minutes old, and looks at that every 5 minutes. Signed out, the host asks what everybody has when the app starts, when somebody signs out, and as often as for an account. To see a change at once, open the Account page. `quadrantmc` asks before a command of the launcher if the last answer is that old or said no.
 
-A debug build shows a feature whatever the server says with its name in `QUADRANT_FEATURES`, which takes several separated by commas: `QUADRANT_FEATURES=launcher cargo run -- --data-dir ...`. A release build ignores it. Tests set `QuadrantHostOptions::features` instead. `scripts/screenshots-linux.sh` takes the pictures of what a release shows at first, and with `QUADRANT_FEATURES=launcher` those with the launcher.
+A debug build shows a feature whatever the server says with its name in `QUADRANT_FEATURES`, which takes several separated by commas: `QUADRANT_FEATURES=launcher cargo run -- --data-dir ...`. A release build ignores it. Tests set `QuadrantHostOptions::features` instead. `scripts/screenshots-linux.sh` takes the pictures of what a release shows at first, and with `QUADRANT_FEATURES=launcher` those with the launcher. What the signed-out see once everybody has it is the scene `sign-in` among them, and `test_app::open_to_everybody` in a test.
 
 ### Before the launcher is opened to anybody
 
@@ -166,7 +167,7 @@ With it shown, the app asks Quadrant ID for the scope `minecraft:access`, and th
 3. Deploy the website, whose admin pages offer the scope and the rollouts only from then on.
 4. As an administrator, add `minecraft:access` to the allowed scopes of the Quadrant client. An account that gets the launcher before this step stays signed in, but the sign-in that connecting Minecraft needs is refused.
 
-Whoever was signed in when they got it has a token without the scope, and so has everyone after their first sign-in, since Quadrant only learns from it that they have the launcher. Everything else works for them, and the card of the Minecraft accounts asks them to sign in once more (`MinecraftError::SignInAgain`).
+Whoever was signed in when they got it has a token without the scope, and so has everyone after their first sign-in, since Quadrant only learns from it that they have the launcher, unless everybody has it. Everything else works for them, and the card of the Minecraft accounts asks them to sign in once more (`MinecraftError::SignInAgain`).
 
 ## Minecraft accounts
 
@@ -178,11 +179,16 @@ Each connected account has a row with the player's head and name and whether a p
 
 - Check renews the sign-in with Microsoft and Minecraft, even while a session is good. Where the password is asked for every time, it takes the password. It is the row's "Try again" while the player's name is unknown.
 - A computer that doesn't have the key yet offers Unlock, and so does one whose key is from before another computer changed the password. The dialog stays open after a wrong password or a lost connection.
-- "Add a password" and "Connect again" both go through Microsoft again, for the same connection. Connecting again is also the way out of a forgotten password, and says so when the new connection would lose the password it had. With a password, the sign-in has to be to the same Minecraft account. Without one the API stores it before Quadrant learns whose it is, so another account takes the place of the old one. The dialog says so beforehand, and afterwards the app says who was replaced by whom. If the new account has no Minecraft, the connection is gone, and the app says that too.
+- "Add a password" and "Connect again" both go through Microsoft again. Connecting again is also the way out of a forgotten password, and says so when the new connection would lose the password it had. The sign-in has to be to the same Minecraft account. Otherwise it is refused, the old one stays as it was, and its row says that nothing was changed. Only an account that nobody knows the player of can't be compared: without a password the new sign-in replaces the old one at once, whoever it is, and one without Minecraft leaves neither.
+  - With a password, Quadrant sees whose the sign-in is before it stores it under the same connection.
+  - Without one the API stores it before that, so it becomes a second connection for a moment. Another player's is disconnected again. Once the API is told that it is the same player's, it deletes the older one and gives the new one its place in the list and the default. If only this computer knew whose the old one is, it tells the API that before the browser opens. If the API has yet another connection of that player, telling it would delete that one, so it waits for the new sign-in.
+  - The new connection has another id. What was opened with the old one, such as the player's skins or the question whether to disconnect, finds the new one by it, also when another computer connected the account again.
+  - If Quadrant ends in between, or the API can't be told, both are there. The new one has no name yet, and its "Try again" does the rest.
+  - With 10 connections there is no room for the second one. The app then says to disconnect the account and to add it again.
 - Changing the password and turning it off take the current one, whether or not this computer is unlocked.
 - Disconnect asks first, because it is for all computers, and waits while something else is done to the account.
 
-A failure is told in a snackbar. One that needs something from the user, such as making an Xbox profile, also stays in the row until something works or another computer changes the connection. When Microsoft no longer accepts the sign-in, only connecting again and disconnecting are left. Only a renewal finds that out: a check, unlocking, or a new session. The server remembers it for the other computers, except for a connection with a password, where it can't know.
+A failure is told in a snackbar. One that needs something from the user, such as making an Xbox profile, also stays in the row until something works or another computer changes the connection. Why an account couldn't be connected stays as long, or until the next try. When Microsoft no longer accepts the sign-in, only connecting again and disconnecting are left. Only a renewal finds that out: a check, unlocking, or a new session. The server remembers it for the other computers, except for a connection with a password, where it can't know.
 
 What the server and the app each keep is in quadrant-core's `account::minecraft` and quadrant-host's `minecraft`. The scene `account` takes the pictures of the card and of the skins, with made-up accounts.
 
@@ -293,7 +299,7 @@ These loaders that Quadrant knows from mod sites can't be chosen for an instance
 
 ### Java
 
-"Automatic" takes the major version that the Minecraft version asks for: Adoptium's Temurin, or else Mojang's build, or else Azul's Zulu. Forge for Minecraft 1.13 to 1.16.5 gets Mojang's first, since most of its versions break on Java 8u321 and later. One can also choose a vendor and a major version: Temurin, Zulu, IBM's Semeru or Mojang's. Those come from that vendor only. A path is used as it is.
+"Automatic" takes the major version that the Minecraft version asks for: Adoptium's Temurin, or else Mojang's build, or else Azul's Zulu. Forge for Minecraft 1.13 to 1.16.5 gets Mojang's first, since most of its versions break on Java 8u321 and later. A preferred vendor is asked before the others, after Mojang for those versions of Forge, and its Java runs the installers of loaders too. One can also choose a vendor and a major version: Temurin, Zulu, IBM's Semeru or Mojang's. Those come from that vendor only. A path is used as it is.
 
 Which versions are offered for each system is a table in `launcher/java/mod.rs`, except for Mojang's, which are listed. A version that isn't in it can still be named with `quadrantmc instance set --java zulu-20`.
 
@@ -313,15 +319,35 @@ Which file is installed is one rule for installs, updates and the CLI: the newes
 
 Installing a mod plans first. What its file needs comes along without a question, also from the other provider, as far as the modpack doesn't have it; what the modpack has turned off is turned on. The install page shows this, with what goes well with the mod to tick and what it doesn't work with. Of several updates, those that can't be had are left out and named, and the others are installed. Before a mod is turned off or deleted, the modpack's jars say which others need it.
 
+### Files from this computer
+
+Files can be dropped anywhere on the window or picked with `Ctrl+O` (`Cmd+O` on a Mac). They go to the modpack or instance whose page is open, and where none is, the user picks one. `src/pages/add_files.rs` asks and `local_files` in quadrant-core adds.
+
+- What a file is comes from what is in it (`identify`). Its name says nothing: a world, a resource pack and a modpack are all `.zip`.
+- One mod that Modrinth or CurseForge has and that fits is added at once. Everything else is listed first, with what each file becomes. One that doesn't fit the modpack, or that would be there twice, starts unticked.
+- A modpack and an instance exported from Prism Launcher become a new one, whatever page is open.
+- Worlds and data packs need an instance that isn't running. While the launcher is hidden they are only named.
+- An open dialog keeps files out, except for the one that lists what an imported modpack misses, which takes them itself.
+
+### Exports
+
+`src/pages/export.rs` asks what a modpack or an instance is exported for. For Modrinth and CurseForge, `pack_export::plan` in quadrant-core says beforehand which files can be links. A file that only the other site has can't be one, and whoever publishes a copy needs its author's permission, so it stays out unless the user puts it in. A site that doesn't answer fails the plan, since the export would have copies of what could be links.
+
+There is one export at a time. What was at the place it writes to stays until the new file is whole.
+
 ## What was deleted
 
 A deleted modpack, resource pack, shader, instance, world, screenshot or data pack is moved into `.quadrant-deleted`, which is in the Minecraft folder, in Prism Launcher's folder of instances, and in `instances` in the data folder. That is always the same drive, so it takes a moment however large it is. `<id>.json` says what it was and where, and the folder `<id>` has it. `crates/quadrant-core/src/recently_deleted.rs` does this, and the host's `recently_deleted.rs` looks through all of them.
 
 When the app starts it deletes for good what was there for 30 days, and with less than 2 GB free on the drive also the oldest of the rest, except for the last hour's. What was in an instance goes with the instance. Mods in a modpack and files replaced by an update aren't kept.
 
+The app lists all of it in a dialog, which `pages::recently_deleted::open` shows over any page. Whoever moves something there says so with `recently_deleted::offer_undo`, a snackbar with an Undo button. Views that list what can come back follow `InFlight<recently_deleted::Op>`.
+
 ## Loose packs
 
 No manifest lists resource packs, shaders and data packs. `loose.rs` in quadrant-core finds out by their hashes what they are, when somebody asks, and looks for newer files with the rule that mods have: a release before any prerelease, and never something older. What was decided about one, a lock or its prereleases, is in `.quadrantPack.json` beside the packs, in the form that modpacks have for their mods (`rules.rs`). A pack that is off has the ending `.disabled`, and of an unzipped one its `pack.mcmeta` or `shaders` has it, because the game takes any folder for a pack. After an update, `content/game_settings.rs` writes the new name into `options.txt` and into the settings of Iris, Oculus and OptiFine.
+
+The page Resource packs and shaders asks the websites only when the user checks for updates, because every file is hashed for that. It keeps the answers until the app closes, each for as long as its file has the same size and time (`pages/installed_content/known.rs`).
 
 ## Taskbar progress
 

@@ -201,6 +201,8 @@ mod tests {
             kind,
             name: name.into(),
             path: String::new(),
+            minecraft_version: None,
+            mod_loader: None,
             sections: Vec::new(),
         }
     }

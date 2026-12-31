@@ -22,7 +22,7 @@ use tokio::io::AsyncWriteExt;
 /// shared or synced pack can not dress up another server as one of them.
 fn is_trusted_download_url(source: &ModSource, url: &reqwest::Url) -> bool {
     let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
-    let test_server = cfg!(test) && host == "127.0.0.1";
+    let test_server = cfg!(any(test, feature = "test-support")) && host == "127.0.0.1";
     let host_trusted = match source {
         ModSource::Modrinth => host == "cdn.modrinth.com",
         ModSource::CurseForge => {

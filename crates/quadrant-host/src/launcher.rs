@@ -19,7 +19,7 @@
 mod copying;
 mod data_packs;
 mod from_prism;
-mod gate;
+pub(crate) mod gate;
 mod hooks;
 mod importing;
 mod logs;
@@ -53,7 +53,7 @@ use std::{
 use quadrant_core::{
     Result,
     error::ErrorCode,
-    events::{InstanceChange, InstanceEvent, RunningGame},
+    events::{InstanceChange, InstanceEvent, LauncherAccess, RunningGame},
     game_dir::StrayMods,
     launcher::{
         graphics_cards,
@@ -166,10 +166,10 @@ struct Inner {
     thumbnails: Arc<Semaphore>,
     /// Whether what is left of deleted instances was looked for.
     cleaned: Once,
-    /// Whether [`Self::shown`] doesn't depend on the account.
+    /// Whether [`Self::access`] doesn't depend on the account.
     always_shown: bool,
     /// What [`Launcher::decide`] last decided.
-    shown: Mutex<bool>,
+    access: Mutex<LauncherAccess>,
     /// Whether it is about to decide again.
     decides_again: AtomicBool,
 }
@@ -201,7 +201,7 @@ impl Launcher {
                 thumbnails: Arc::new(Semaphore::new(THUMBNAILS_AT_ONCE)),
                 cleaned: Once::new(),
                 always_shown: gate::names_it(development_features),
-                shown: Mutex::default(),
+                access: Mutex::default(),
                 decides_again: AtomicBool::default(),
             }),
         };
@@ -260,6 +260,7 @@ impl Launcher {
     }
 
     pub fn create(&self, new: NewInstance) -> Result<Instance> {
+        self.require_quadrant_id()?;
         self.inner.instances.create(new)
     }
 
@@ -271,6 +272,7 @@ impl Launcher {
 
     /// See [`Instances::duplicate`].
     pub async fn duplicate(&self, id: &str, name: String) -> Result<Instance> {
+        self.require_quadrant_id()?;
         let slot = self.claim(id).await?;
         let instances = self.inner.instances.clone();
         let from = id.to_string();

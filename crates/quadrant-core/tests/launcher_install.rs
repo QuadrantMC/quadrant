@@ -46,7 +46,7 @@ async fn install(shared: &Shared, id: &str, check: Check) -> Result<(Installed, 
     let installed = install_version(shared, id, check, &report).await?;
     let java = install_java(
         shared,
-        &JavaChoice::Automatic,
+        &JavaChoice::default(),
         &installed.version.java,
         &installed.platform,
         check,
@@ -172,7 +172,7 @@ async fn temurin_fills_the_gaps() {
         };
         let java = install_java(
             &shared,
-            &JavaChoice::Automatic,
+            &JavaChoice::default(),
             &required,
             &arm,
             Check::Quick,

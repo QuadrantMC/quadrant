@@ -1,11 +1,16 @@
 use gpui::{AnyView, App, AppContext as _, Entity, SharedString, Window};
 
 mod account;
+pub mod add_files;
 mod current_modpack;
-// The entry's page shows them once there is one.
-#[cfg(feature = "launcher")]
-#[cfg_attr(not(feature = "screenshot"), allow(dead_code))]
-mod entry_tabs;
+// The entry's page takes its tabs from here once both have landed.
+#[allow(dead_code)]
+pub mod entry_tabs;
+#[cfg_attr(
+    not(any(test, feature = "screenshot")),
+    allow(dead_code, reason = "no page opens it yet")
+)]
+pub mod export;
 mod install_location;
 mod installed_content;
 #[cfg(feature = "launcher")]
@@ -18,8 +23,10 @@ mod mod_uploads;
 mod modpack_view;
 mod modpacks;
 mod pack_ui;
+pub mod recently_deleted;
 pub mod search;
 mod settings;
+mod target;
 
 pub use account::AccountPage;
 #[cfg(feature = "launcher")]
@@ -27,9 +34,6 @@ pub use account::minecraft;
 #[cfg(all(feature = "launcher", feature = "screenshot"))]
 pub use account::minecraft::{MinecraftSection, Preview as MinecraftPreview};
 pub use current_modpack::{ChooseModpack, CurrentModpackPage};
-#[cfg(feature = "launcher")]
-#[cfg_attr(not(feature = "screenshot"), allow(unused_imports))]
-pub use entry_tabs::LogTab;
 pub use install_location::is_pack;
 pub use installed_content::InstalledContentPage;
 #[cfg(feature = "launcher")]
@@ -43,8 +47,9 @@ pub use modpacks::{ModpacksPage, is_installing};
 pub use pack_ui::muted;
 pub use search::SearchPage;
 pub use settings::SettingsPage;
+pub use target::Target;
 
-use crate::route::Route;
+use crate::{local_packs::LocalPacks, route::Route};
 
 /// A built page, one variant per [`Route`]. The app asks each page the
 /// questions below, and every one answers all of them.
@@ -71,7 +76,9 @@ impl Page {
                 Self::CurrentModpack(cx.new(|cx| CurrentModpackPage::new(window, cx)))
             }
             Route::Search => Self::Search(cx.new(|cx| SearchPage::new(window, cx))),
-            Route::InstalledContent => Self::InstalledContent(cx.new(InstalledContentPage::new)),
+            Route::InstalledContent => {
+                Self::InstalledContent(cx.new(|cx| InstalledContentPage::new(window, cx)))
+            }
             Route::Account => Self::Account(cx.new(AccountPage::new)),
             Route::Settings => Self::Settings(cx.new(|cx| SettingsPage::new(window, cx))),
         }
@@ -103,6 +110,27 @@ impl Page {
         }
     }
 
+    /// What files that are dropped on the page are for.
+    pub fn target(&self, cx: &mut App) -> Option<Target> {
+        match self {
+            #[cfg(feature = "launcher")]
+            Self::Instances(page) => {
+                let name = page.read(cx).title(cx)?;
+                Target::of_instance_named(&name, cx)
+            }
+            Self::Modpacks(page) => {
+                let name = page.read(cx).title(cx)?;
+                let packs = LocalPacks::global(cx);
+                let is_here = packs.read(cx).named(&name).is_some();
+                is_here.then(|| Target::of_modpack(&name, cx))
+            }
+            Self::CurrentModpack(_) => Target::applied(cx),
+            Self::Search(_) | Self::InstalledContent(_) | Self::Account(_) | Self::Settings(_) => {
+                None
+            }
+        }
+    }
+
     /// Closes the content the page shows of its own, which back does before it
     /// leaves the page; false when there is none.
     pub fn back(&self, cx: &mut App) -> bool {
@@ -112,11 +140,12 @@ impl Page {
             Self::Modpacks(page) => page.update(cx, |page, cx| page.back(cx)),
             Self::Search(page) => page.update(cx, |page, cx| page.back(cx)),
             Self::Account(page) => page.update(cx, |page, cx| page.back(cx)),
-            Self::CurrentModpack(_) | Self::InstalledContent(_) | Self::Settings(_) => false,
+            Self::InstalledContent(page) => page.update(cx, |page, cx| page.back(cx)),
+            Self::CurrentModpack(_) | Self::Settings(_) => false,
         }
     }
 
-    /// Focuses the page's modpack search box, when it has one
+    /// Focuses the box that searches what the page lists, when it has one
     /// (`Ctrl/Cmd+F`).
     pub fn focus_search(&self, window: &mut Window, cx: &mut App) {
         match self {
@@ -124,7 +153,10 @@ impl Page {
             Self::Instances(_) => {}
             Self::Modpacks(page) => page.update(cx, |page, cx| page.focus_search(window, cx)),
             Self::CurrentModpack(page) => page.update(cx, |page, cx| page.focus_search(window, cx)),
-            Self::Search(_) | Self::InstalledContent(_) | Self::Account(_) | Self::Settings(_) => {}
+            Self::InstalledContent(page) => {
+                page.update(cx, |page, cx| page.focus_search(window, cx))
+            }
+            Self::Search(_) | Self::Account(_) | Self::Settings(_) => {}
         }
     }
 

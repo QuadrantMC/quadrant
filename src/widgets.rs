@@ -36,6 +36,4 @@ pub use log_text::LogText;
 pub use panel::{fold_arrow, panel, warning_box, warning_note};
 pub use picker::{Choice, Picker};
 pub use progress::{circular_progress, progress_bar, spinner};
-#[cfg(feature = "launcher")]
-pub use toggle::radio;
-pub use toggle::{checkbox, setting_switch, tick, tick_row};
+pub use toggle::{checkbox, radio, setting_switch, tick, tick_row};
