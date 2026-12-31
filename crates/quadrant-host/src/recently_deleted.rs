@@ -40,7 +40,8 @@ impl QuadrantHost {
     /// Puts something back where it was and returns what it is called there: an
     /// instance's id, a modpack's name or the name of a file or folder. If that
     /// is taken meanwhile, it got a number. A modpack is applied again to the
-    /// games that had it and have none now, except for Prism's.
+    /// games that had it, except for Prism's, for those that have other mods now and
+    /// for those of Quadrant's own that run.
     pub async fn restore_deleted(&self, id: &str) -> Result<String> {
         let (root, kind, folder) = self.find_deleted(id)?;
         #[cfg(feature = "launcher")]
@@ -57,6 +58,8 @@ impl QuadrantHost {
         let mc_folder = self.get_minecraft_folder()?;
         let config = self.inner.config_store.clone();
         let id = id.to_string();
+        #[cfg(feature = "launcher")]
+        let runtime = tokio::runtime::Handle::current();
         let restored = tokio::task::spawn_blocking(move || {
             #[cfg(feature = "launcher")]
             let _slot = slot;
@@ -64,10 +67,12 @@ impl QuadrantHost {
                 #[cfg(feature = "launcher")]
                 DeletedKind::Instance => launcher.restore(&id),
                 DeletedKind::Modpack => {
-                    let (name, places) = restore_modpack(&mc_folder, &id)?;
+                    let (name, places, deleted) = restore_modpack(&mc_folder, &id)?;
+                    #[cfg(not(feature = "launcher"))]
+                    let _ = deleted;
                     entries::give(&config, &EntryKey::pack(&name), &places.entry);
                     #[cfg(feature = "launcher")]
-                    launcher.give_back_modpack(&name, &places);
+                    runtime.block_on(launcher.give_back_modpack(&name, &places, deleted));
                     Ok(name)
                 }
                 _ => {

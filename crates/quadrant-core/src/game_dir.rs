@@ -9,6 +9,8 @@ use crate::{
     pack_dir::{PackDir, PacksLock},
 };
 use std::path::{Path, PathBuf};
+#[cfg(feature = "launcher")]
+use std::time::SystemTime;
 
 /// Name prefix of the folder a real `mods` directory is set aside under.
 const MODS_BACKUP_PREFIX: &str = "mods-backup-";
@@ -148,6 +150,14 @@ impl GameDir {
     pub(crate) fn has_mods(&self) -> bool {
         let mods = std::fs::read_dir(self.mods());
         mods.is_ok_and(|mut mods| self.is_linked() || mods.next().is_some())
+    }
+
+    /// Whether somebody has put mods into the game's own folder since `when`.
+    /// What came back when a modpack left is from before.
+    #[cfg(feature = "launcher")]
+    pub fn has_mods_since(&self, when: chrono::DateTime<chrono::Utc>) -> bool {
+        let changed = self.mods().metadata().and_then(|mods| mods.modified());
+        self.has_mods() && changed.map_or(true, |changed| changed > SystemTime::from(when))
     }
 
     /// Makes `mods` a link to the pack. A real folder there is set aside, and

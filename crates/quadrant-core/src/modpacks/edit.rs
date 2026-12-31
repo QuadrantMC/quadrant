@@ -16,6 +16,7 @@ use crate::{
     prism,
     recently_deleted::{DeletedItem, DeletedKind, Deletion, ModpackPlaces, RecentlyDeleted},
 };
+use chrono::{DateTime, Utc};
 use std::path::{Path, PathBuf};
 
 /// Creates a new modpack folder and manifest.
@@ -190,8 +191,12 @@ impl RunningGames {
 
 /// Puts a deleted modpack back and returns its name, which may have got a
 /// number, with the places the caller applies it to again. The Minecraft
-/// folder runs it again unless it has other mods by now.
-pub fn restore_modpack(mc_folder: &Path, id: &str) -> Result<(String, ModpackPlaces)> {
+/// folder runs it again unless it has other mods by now. Says when it was
+/// deleted, too.
+pub fn restore_modpack(
+    mc_folder: &Path,
+    id: &str,
+) -> Result<(String, ModpackPlaces, DateTime<Utc>)> {
     let lock = lock_packs(mc_folder)?;
     let restored = RecentlyDeleted::of(mc_folder).restore(id)?;
     let name = restored.path.file_name().unwrap_or_default();
@@ -211,7 +216,7 @@ pub fn restore_modpack(mc_folder: &Path, id: &str) -> Result<(String, ModpackPla
     if places.minecraft && !minecraft.has_mods() {
         minecraft.link(&lock, &pack)?;
     }
-    Ok((pack.name().to_string(), places))
+    Ok((pack.name().to_string(), places, restored.deleted))
 }
 
 /// Registers a mod entry inside the target modpack manifest.
@@ -916,7 +921,7 @@ mod tests {
 
         let deleted = delete();
         assert!(PackDir::all(&mc_folder).unwrap().is_empty());
-        let (name, back) = restore_modpack(&mc_folder, &deleted.id).unwrap();
+        let (name, back, _) = restore_modpack(&mc_folder, &deleted.id).unwrap();
         assert_eq!(name, "alpha");
         assert_eq!(back.instances, places.instances);
         assert!(runs("alpha"));
@@ -926,7 +931,7 @@ mod tests {
         create_modpack(&mc_folder, "alpha", "1.21", ModLoader::Fabric).unwrap();
         set_modpack_sync_date(&mc_folder, 43, "alpha", Some("cloud")).unwrap();
         apply_modpack(&mc_folder, "alpha").unwrap();
-        let (name, _) = restore_modpack(&mc_folder, &deleted.id).unwrap();
+        let (name, ..) = restore_modpack(&mc_folder, &deleted.id).unwrap();
         assert_eq!(name, "alpha (2)");
         assert!(runs("alpha"), "another one took its place");
         assert!(cloud_copy("alpha (2)").is_none());

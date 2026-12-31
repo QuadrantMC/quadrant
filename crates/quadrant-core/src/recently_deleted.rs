@@ -133,6 +133,7 @@ pub struct Restored {
     pub kind: DeletedKind,
     /// Its name may have got a number.
     pub path: PathBuf,
+    pub deleted: DateTime<Utc>,
     pub places: Option<ModpackPlaces>,
 }
 
@@ -288,6 +289,7 @@ impl RecentlyDeleted {
         Ok(Restored {
             kind: record.kind,
             path,
+            deleted: record.deleted,
             places: record.places,
         })
     }
