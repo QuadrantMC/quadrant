@@ -3,13 +3,13 @@
 use httpmock::Mock;
 
 use super::*;
-use crate::{app::last_page, session::Session};
+use crate::session::Session;
 
-/// A release's window on the modpacks, with one of them and an instance from
-/// when the launcher was shown.
+/// A release's window that was last on the instances, with a modpack and an
+/// instance from when the launcher was shown.
 fn release(cx: &mut TestAppContext) -> App<QuadrantApp> {
     let mut app = App::showing(&[], cx, |window, cx| {
-        QuadrantApp::new(Route::Modpacks, window, cx)
+        QuadrantApp::new(Route::Instances, window, cx)
     });
     app.has_pack("Pack");
     let instance = NewInstance {
@@ -51,6 +51,7 @@ fn route(app: &App<QuadrantApp>) -> Route {
 #[gpui::test]
 fn a_release_shows_nothing_of_the_launcher(cx: &mut TestAppContext) {
     let mut app = release(cx);
+    assert_eq!(route(&app), Route::Modpacks);
     app.wait_shown("more-0");
     assert!(app.shows("rail-apply") && !app.shows("rail-instances"));
     assert!(!app.shows("play-pack-0"));
@@ -75,19 +76,12 @@ fn the_launcher_comes_and_goes_as_the_server_says(cx: &mut TestAppContext) {
     let token = "rollout";
     let mut app = release(cx);
     let host = app.host();
-    let picked = |route| {
-        host.set_config_value("lastPageName", "instances".into())
-            .unwrap();
-        assert_eq!(last_page(&host), route);
-    };
-    picked(Route::Modpacks);
     serve(token, GET, "/account/minecraft", 200, on(json!(null)));
     go(&mut app, Route::Account);
 
     let mut account = sign_in(&mut app, token, &["launcher"]);
     app.wait_shown("rail-instances");
     app.wait_shown("minecraft-section");
-    picked(Route::Instances);
     go(&mut app, Route::Modpacks);
     app.wait_shown("play-pack-0");
     go(&mut app, Route::Settings);
@@ -102,7 +96,6 @@ fn the_launcher_comes_and_goes_as_the_server_says(cx: &mut TestAppContext) {
     app.wait("the end of it", |app| !app.shows("rail-instances"));
     assert_eq!(route(&app), Route::Modpacks);
     assert!(!app.dialog_open() && !app.shows("play-pack-0"));
-    picked(Route::Modpacks);
     go(&mut app, Route::Settings);
     assert!(!app.shows("launcher-defaults"));
     go(&mut app, Route::Account);

@@ -48,7 +48,6 @@ pub fn last_page(host: &QuadrantHost) -> Route {
         .ok()
         .flatten()
         .and_then(|name| Route::from_name(&name))
-        .filter(|route| host.shows_launcher() || !route.needs_launcher())
         .unwrap_or(Route::Modpacks)
 }
 
@@ -208,6 +207,8 @@ pub struct QuadrantApp {
 }
 
 impl QuadrantApp {
+    /// Opens `start`, or the first page if that isn't there. A window can open
+    /// long after the app chose its page, out of the tray.
     pub fn new(start: Route, window: &mut Window, cx: &mut Context<Self>) -> Self {
         #[cfg(feature = "launcher")]
         crate::launcher::observe_in(window, cx, Self::follow_launcher);
@@ -217,6 +218,11 @@ impl QuadrantApp {
         if let Some(updater) = crate::updater::Updater::global(cx) {
             cx.observe(&updater, |_, _, cx| cx.notify()).detach();
         }
+        let start = if Route::listed(cx).contains(&start) {
+            start
+        } else {
+            Route::Modpacks
+        };
         Self {
             history: History::new(start),
             pages: HashMap::new(),
