@@ -402,7 +402,7 @@ pub fn chosen(family: &str, cx: &App) -> Option<&'static FontSet> {
     if family == INTER.family {
         return Some(&INTER);
     }
-    is_found(family, cx.text_system()).then(|| named(family.to_string().into(), Vec::new()))
+    is_found(family, cx.text_system()).then(|| named(family.to_string(), Vec::new()))
 }
 
 /// Every family to choose from, in alphabetical order. It takes a moment with
