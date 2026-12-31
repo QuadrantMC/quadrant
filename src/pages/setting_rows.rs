@@ -14,8 +14,8 @@ use gpui_component::{h_flex, tooltip::Tooltip, v_flex};
 
 use crate::{
     assets::MdIcon,
-    theme::{self, Colors, Tone},
-    widgets::{self, Button, Glow, Picker, Round},
+    theme::{self, Tone},
+    widgets::{self, Button, Picker, Round},
 };
 
 /// How wide a picker or a slider is, so that they line up.
@@ -210,7 +210,12 @@ pub fn folder(
 
 /// A row that folds more of itself out below, or back in.
 #[cfg(feature = "launcher")]
-pub fn fold(id: &'static str, title: SharedString, hint: SharedString, is_open: bool) -> Glow {
+pub fn fold(
+    id: &'static str,
+    title: SharedString,
+    hint: SharedString,
+    is_open: bool,
+) -> widgets::Glow {
     let p = theme::palette();
     let row = h_flex()
         .id(id)
@@ -228,11 +233,11 @@ pub fn fold(id: &'static str, title: SharedString, hint: SharedString, is_open: 
         .cursor_pointer();
     let arrow = widgets::fold_arrow("fold", is_open, rems(1.25));
     let hint = (!hint.is_empty()).then(|| self::hint(hint));
-    widgets::glow(row, Colors::new(p.control.alpha(0.), p.control, p.text)).child(self::row(
-        title,
-        hint,
-        div().flex_none().child(arrow),
-    ))
+    widgets::glow(
+        row,
+        theme::Colors::new(p.control.alpha(0.), p.control, p.text),
+    )
+    .child(self::row(title, hint, div().flex_none().child(arrow)))
 }
 
 #[cfg(test)]

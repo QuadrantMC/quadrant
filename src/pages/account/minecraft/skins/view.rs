@@ -2,13 +2,11 @@
 //! to it, beside the library and the player's capes.
 
 use gpui::{
-    Anchor, Context, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, Rgba, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    accesskit::Role, div, prelude::FluentBuilder as _, rems,
+    Context, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    Rgba, SharedString, StatefulInteractiveElement as _, Styled as _, Window, accesskit::Role, div,
+    prelude::FluentBuilder as _, rems,
 };
-use gpui_component::{
-    Icon, h_flex, menu::DropdownMenu as _, scroll::ScrollableElement as _, v_flex,
-};
+use gpui_component::{Icon, h_flex, scroll::ScrollableElement as _, v_flex};
 use quadrant_core::account::minecraft::{
     skin_image::{FIGURE, SkinModel},
     skins::SkinChange,
@@ -79,7 +77,7 @@ impl SkinsPage {
         let takes_off = InFlight::<Op>::is_any(cx, |op| matches!(op, Op::TakeOff(_)));
         let more = menu_button("skins-more", Tone::Control, None, takes_off, cx)
             .debug_selector(|| "skins-more".into())
-            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+            .with_menu(move |menu, _, _| {
                 menu.when(knows, |menu| {
                     let press = move |_: &mut Window, cx: &mut gpui::App| {
                         InFlight::start(Op::TakeOff(id), cx);
@@ -143,7 +141,7 @@ impl SkinsPage {
             .child(arms("skin-slim", "skinSlim", SkinModel::Slim));
         let more = menu_button("skin-more", Tone::Control, Some(skin.name()), is_busy, cx)
             .debug_selector(|| "skin-more".into())
-            .dropdown_menu_with_anchor(Anchor::TopRight, {
+            .with_menu({
                 let (skin, page) = (skin.clone(), cx.entity());
                 move |menu, _, _| {
                     let (renamed, deleted) = (skin.clone(), skin.clone());

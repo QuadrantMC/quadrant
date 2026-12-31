@@ -1632,7 +1632,8 @@ mod tests {
             for path in entries.map(|entry| entry.unwrap().path()) {
                 if path.is_file() && !path.ends_with(crate::pack_dir::MANIFEST) {
                     let name = path.strip_prefix(folder).unwrap().to_string_lossy();
-                    found.push((name.into_owned(), std::fs::read_to_string(&path).unwrap()));
+                    let name = name.replace('\\', "/");
+                    found.push((name, std::fs::read_to_string(&path).unwrap()));
                 }
             }
         }

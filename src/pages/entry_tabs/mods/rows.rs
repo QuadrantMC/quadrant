@@ -124,6 +124,10 @@ impl ModRow {
 /// A part of the list, from the top.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Part {
+    /// The head of the page.
+    Top,
+    /// The search and the buttons, or what stands in their place.
+    Bar,
     Frozen,
     Missing(usize),
     /// What the game at this place of `absent` doesn't have.
@@ -294,6 +298,12 @@ impl ModsTab {
         let before = ix.checked_sub(1).and_then(|ix| self.parts.get(ix));
         let after = self.parts.get(ix + 1);
         let content = match part {
+            Part::Top => return div().children(self.top.clone()).into_any_element(),
+            // It is at the top of the screen, and here is its place.
+            Part::Bar if self.bar_is_held => {
+                return div().h(self.bar_height.get()).into_any_element();
+            }
+            Part::Bar => return self.bar(cx),
             Part::Mod(place) => self.render_mod(place, cx),
             Part::Head(kind, count) => render_head(kind, count),
             Part::UnlistedHead => self.render_unlisted_head(cx),
@@ -600,7 +610,7 @@ fn panel_of(part: &Part) -> Option<usize> {
         Part::Mod(_) | Part::Head(..) | Part::UnlistedHead | Part::NoMatch => Some(0),
         Part::Frozen | Part::Missing(_) | Part::Absent(_) => Some(0),
         Part::Update(part) => part.panel(),
-        Part::Sync | Part::Nothing => None,
+        Part::Top | Part::Bar | Part::Sync | Part::Nothing => None,
     }
 }
 

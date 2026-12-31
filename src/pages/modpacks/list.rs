@@ -12,14 +12,13 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui::{
-    Anchor, AnyElement, App, AppContext as _, Context, Div, Entity, EventEmitter, FontWeight,
+    AnyElement, App, AppContext as _, Context, Div, Entity, EventEmitter, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
     Styled as _, Window, div, list, prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{
     GlobalState, Icon, h_flex,
     input::{Input, InputEvent, InputState},
-    menu::DropdownMenu as _,
     scroll::ScrollableElement as _,
     v_flex,
 };
@@ -56,7 +55,7 @@ use crate::{
     minecraft_versions::MinecraftVersions,
     motion::{CARD, CardId, Coming, PART},
     ops::InFlight,
-    pages::{mod_grid::HintedList, modpack_view::Elsewhere},
+    pages::{entry_icon, mod_grid::HintedList, modpack_view::Elsewhere},
     prefs::Prefs,
     theme::{self, Tone},
     widgets::{self, Joins},
@@ -234,6 +233,7 @@ impl ModpackList {
         let arrangement = Arrangement::global(cx);
         cx.observe(&arrangement, |this, _, cx| this.relist(cx))
             .detach();
+        entry_icon::follow(cx);
         let cloud = cx.new(CloudList::new);
         cx.observe(&cloud, |this, _, cx| this.relist(cx)).detach();
         #[cfg(feature = "launcher")]
@@ -806,7 +806,7 @@ impl ModpackList {
         let clears = self.local.read(cx).applied().is_none() && !launcher::is_only(cx);
         let more = menu::button("list-menu", Tone::Control, None, false, cx)
             .debug_selector(|| "list-menu".into())
-            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+            .with_menu(move |menu, _, _| {
                 let list = list.clone();
                 menu.item(menu::entry(
                     "menu-open-folder",

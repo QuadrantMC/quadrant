@@ -23,7 +23,16 @@ pub fn rename(game_folder: &Path, folder: &str, name: &str) -> Result<()> {
     let _session = SessionLock::take(&world)?;
     let mut level = Level::open(&world)?;
     level.rename(name);
-    level.save(&world)
+    // It wasn't played now.
+    let saved = world.join(LEVEL).metadata()?.modified()?;
+    level.save(&world)?;
+    let file = std::fs::File::options()
+        .write(true)
+        .open(world.join(LEVEL))?;
+    if let Err(error) = file.set_modified(saved) {
+        log::warn!("Can't keep the time of the world {folder:?}: {error}");
+    }
+    Ok(())
 }
 
 fn checked_name(name: &str) -> Result<&str> {
@@ -146,7 +155,13 @@ mod tests {
         let game = tempdir().unwrap();
         let world = make_world(game.path(), "Hill", "Hill", "1.21.1");
         let before = Level::open(&world).unwrap();
+        let saved = || world.join(LEVEL).metadata().unwrap().modified().unwrap();
+        let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(900);
+        let level = std::fs::File::options().write(true).open(world.join(LEVEL));
+        level.unwrap().set_modified(long_ago).unwrap();
+        let was_saved = saved();
         rename(game.path(), "Hill", " Мій світ 🌍 ").unwrap();
+        assert_eq!(saved(), was_saved, "it wasn't played now");
         let mut after = Level::open(&world).unwrap();
         assert_eq!(after.name().as_deref(), Some("Мій світ 🌍"));
         assert_eq!(list(game.path())[0].folder, "Hill");

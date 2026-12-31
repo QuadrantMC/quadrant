@@ -19,6 +19,7 @@ mod empty;
 mod heading;
 #[cfg(feature = "launcher")]
 mod log_text;
+mod menu;
 mod notice;
 mod panel;
 mod picker;

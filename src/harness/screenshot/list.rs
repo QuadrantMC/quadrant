@@ -20,9 +20,19 @@ use quadrant_host::QuadrantHost;
 
 use super::{Camera, NETWORK_SETTLE, Stage, WINDOW, samples::ALPHA_PACK, settings::apply};
 use crate::{
-    arrangement::Arrangement, backend::Backend, color_theme, harness::stage::BETA_PACK,
-    i18n::Locale, instances::Instances, launcher, local_packs::LocalPacks,
-    pages::ListDialog as Dialog, prefs::Prefs,
+    arrangement::Arrangement,
+    backend::Backend,
+    color_theme,
+    harness::stage::BETA_PACK,
+    i18n::Locale,
+    instances::Instances,
+    launcher,
+    local_packs::LocalPacks,
+    pages::{
+        ListDialog as Dialog,
+        entry_tabs::samples::{Level, draw, make_world},
+    },
+    prefs::Prefs,
 };
 
 /// The smallest window there can be.
@@ -203,11 +213,32 @@ fn write(host: &QuadrantHost, name: &str, version: &str, loader: &str) -> Result
     Ok(())
 }
 
+/// Gives the modpack mods whose icons are on Modrinth.
+fn give_mods(host: &QuadrantHost, name: &str) -> Result<()> {
+    let manifest = folder(host)?.join(name).join("modConfigV2.json");
+    let mut written: serde_json::Value = serde_json::from_slice(&std::fs::read(&manifest)?)?;
+    let mods = [
+        ("AANobbMI", "sodium"),
+        ("gvQqBUqZ", "lithium"),
+        ("YL57xq9U", "iris"),
+        ("P7dR8mSH", "fabric-api"),
+    ];
+    let mods = mods.into_iter().map(|(id, slug)| {
+        serde_json::json!({
+            "id": id, "name": slug, "slug": slug, "source": "ModSource.modRinth",
+            "downloadUrl": format!("https://cdn.modrinth.com/data/{id}/{slug}.jar"),
+        })
+    });
+    written["mods"] = mods.collect();
+    Ok(std::fs::write(manifest, written.to_string())?)
+}
+
 /// Makes everything and returns the id of the Minecraft that plays Alpha Pack.
 async fn make(host: &QuadrantHost) -> Result<String> {
     for (name, version, loader) in PACKS {
         write(host, name, version, loader)?;
     }
+    give_mods(host, LONG)?;
     let launcher = host.launcher();
     let made = launcher.create(NewInstance {
         name: ALPHA_PACK.into(),
@@ -220,6 +251,16 @@ async fn make(host: &QuadrantHost) -> Result<String> {
     launcher.edit(&made, |instance| instance.played(now, 40 * 3600))?;
     launcher.apply_modpack(&made, ALPHA_PACK, false).await?;
     launcher.bind_modpack(ALPHA_PACK, Some(&made))?;
+    let level = Level {
+        name: "Hilltop",
+        mode: 0,
+        difficulty: 2,
+        hardcore: false,
+        played: now,
+        version: "1.21.1",
+    };
+    let world = make_world(&launcher.game_folder(&made)?, "hilltop", &level)?;
+    draw(&world.join("icon.png"), (64, 64), 0)?;
 
     let picture = host.pictures().with_extension("example.png");
     let colors = |x: u32, y: u32| image::Rgb([90 + (x / 4) as u8, 70, 200 - (y / 4) as u8]);

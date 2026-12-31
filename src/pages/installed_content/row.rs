@@ -2,13 +2,13 @@
 
 use gpui::accesskit::{Role, Toggled};
 use gpui::{
-    Anchor, AnyElement, App, ClickEvent, Context, Div, ElementId, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, rems,
+    AnyElement, App, ClickEvent, Context, Div, ElementId, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, Window, div, prelude::FluentBuilder as _, rems,
 };
 use gpui_component::{
     h_flex,
-    menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
+    menu::{PopupMenu, PopupMenuItem},
     v_flex,
 };
 use quadrant_core::{
@@ -110,7 +110,7 @@ impl InstalledContentPage {
         )
         .size_8()
         .debug_selector(|| format!("game-menu-{id}"))
-        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+        .with_menu(move |menu, _, _| {
             let folder = |menu: PopupMenu, mod_type, name, label| {
                 let section = SectionRef {
                     location: id.clone(),
@@ -206,9 +206,11 @@ impl InstalledContentPage {
             Some(is_chosen) => self.choosable(row, about, is_chosen, name, section, file, cx),
             None => {
                 let main = self.main_button(&section, file, known, is_roomy, cx);
+                let switch = Self::render_switch(&section, file, name.clone(), cx);
                 let menu = self.pack_menu(&section, file, &name, cx);
                 row.child(about)
                     .children(main)
+                    .child(switch)
                     .child(menu)
                     .into_any_element()
             }
@@ -313,6 +315,40 @@ impl InstalledContentPage {
         Some(button)
     }
 
+    fn render_switch(
+        section: &SectionRef,
+        file: &ContentFile,
+        name: String,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let file_name = &file.file_name;
+        // It goes over at once and comes back if that fails.
+        let running = InFlight::<Op>::global(cx);
+        let goes = running.read(cx).iter().find_map(|op| match op {
+            Op::Switch { on, .. } if op.is_about(section, file_name) => Some(*on),
+            _ => None,
+        });
+        let is_on = goes.unwrap_or(file.is_on);
+        let held = goes.is_some() || Self::is_held(&section.location, cx);
+        let op = Op::Switch {
+            files: vec![SectionFiles::one(section, file_name)],
+            on: !is_on,
+        };
+        let SectionRef { location, mod_type } = section;
+        let id = format!("switch:{location}|{mod_type:?}|{file_name}");
+        widgets::setting_switch(ElementId::Name(id.into()), is_on)
+            .debug_selector(|| format!("switch-{file_name}"))
+            .role(Role::Switch)
+            .aria_label(name)
+            .aria_toggled(is_on.into())
+            .when(!held, |this| {
+                this.tab_index(0).on_click(move |_, _, cx| {
+                    InFlight::start(op.clone(), cx);
+                })
+            })
+            .when(held, |this| this.cursor_default().opacity(0.6))
+    }
+
     fn pack_menu(
         &self,
         section: &SectionRef,
@@ -321,9 +357,9 @@ impl InstalledContentPage {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let ops = InFlight::<Op>::global(cx);
-        // The main button shows the others.
+        // The main button and the switch show the others.
         let is_busy = ops.read(cx).any(|op| {
-            let is_its = matches!(op, Op::Switch { .. } | Op::Rule { .. } | Op::Delete(_));
+            let is_its = matches!(op, Op::Rule { .. } | Op::Delete(_));
             is_its && op.is_about(section, &file.file_name)
         });
         let id = format!(
@@ -339,7 +375,7 @@ impl InstalledContentPage {
             cx,
         )
         .debug_selector(|| format!("menu-{}", file.file_name))
-        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
+        .with_menu(move |menu, _, cx| {
             let held = Self::is_held(&section.location, cx);
             let entries = page.update(cx, |this, cx| {
                 this.pack_entries(&section, &file, held, cx.entity())
@@ -375,14 +411,13 @@ impl InstalledContentPage {
                 InFlight::start(op.clone(), cx);
             })
         };
-        let files = vec![SectionFiles::one(section, &file.file_name)];
         let known = self.known.of(section, &file.file_name);
         let known = known.and_then(|known| Some((known, known.project.as_ref()?)));
         // Otherwise the button beside it does this.
         let has_update = known.is_some_and(|(known, _)| known.update.is_some());
         let has_update = has_update && !file.is_of_modpack;
         if has_update && self.listed().len() > 1 {
-            let files = files.clone();
+            let files = vec![SectionFiles::one(section, &file.file_name)];
             let copy = move |window: &mut Window, cx: &mut App| {
                 page.update(cx, |this, cx| this.copy(files.clone(), window, cx));
             };
@@ -424,12 +459,6 @@ impl InstalledContentPage {
                 );
             }
         }
-        let (name, label) = super::bar::switch_entry(!file.is_on);
-        let switch = Op::Switch {
-            files,
-            on: !file.is_on,
-        };
-        add(name, label, MdIcon::PowerSettingsNew, held, start(switch));
         if let Some((known, _)) = known.filter(|_| !file.is_of_modpack) {
             let rule = |change| {
                 let files = vec![(section.clone(), known.clone())];
