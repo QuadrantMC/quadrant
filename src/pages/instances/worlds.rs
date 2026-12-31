@@ -102,8 +102,8 @@ impl Worlds {
                 }))
             }
         };
-        let card = ui::section(t("worlds")).child(list);
-        Some(card.into_any_element())
+        // The tab says what they are.
+        Some(ui::card().child(list).into_any_element())
     }
 
     /// Whose the worlds and settings are, and how to choose others.

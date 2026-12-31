@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, prelude::FluentBuilder as _,
+    IntoElement, ParentElement as _, Rems, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div, prelude::FluentBuilder as _, rems,
 };
 use gpui_component::{h_flex, v_flex};
 use quadrant_core::models::LocalModpack;
@@ -37,6 +37,9 @@ use crate::{
     theme::Tone,
     widgets,
 };
+
+/// What a tab gets of a low window. The header scrolls away for it.
+const MIN_BODY: Rems = rems(16.);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tab {
@@ -398,13 +401,7 @@ impl EntryPage {
                 .debug_selector(move || name.into())
                 .on_click(cx.listener(move |this, _, window, cx| this.show_tab(tab, window, cx)))
         });
-        h_flex()
-            .ml_2()
-            .mr_4()
-            .pb_2()
-            .flex_wrap()
-            .gap_2()
-            .children(tabs)
+        h_flex().ml_2().mr_4().flex_wrap().gap_2().children(tabs)
     }
 
     /// What is on `tab`.
@@ -415,7 +412,7 @@ impl EntryPage {
             Tab::GameSettings => self.settings.clone()?.into_any_element(),
             Tab::Log => div()
                 .size_full()
-                .pt_2()
+                .pt_4()
                 .pl_6()
                 .pr_8()
                 .pb_4()
@@ -434,7 +431,7 @@ impl Render for EntryPage {
         let notes = notes
             .into_iter()
             .map(|note| div().ml_2().mr_4().mb_4().child(note));
-        let body = div().flex_1().min_h_0().children(self.body(self.tab));
+        let body = div().flex_1().min_h(MIN_BODY).children(self.body(self.tab));
         let body = match self.changed_tab {
             true => {
                 motion::entering(body, ("tab", self.tab as usize), motion::PART).into_any_element()
@@ -442,8 +439,9 @@ impl Render for EntryPage {
             false => body.into_any_element(),
         };
         v_flex()
+            .id("entry-page")
             .size_full()
-            .min_h_0()
+            .overflow_y_scroll()
             .child(
                 v_flex()
                     .flex_none()

@@ -25,7 +25,7 @@ pub fn cards(name: &'static str, cards: impl IntoIterator<Item = AnyElement>) ->
     // As far from the edges as a modpack's mods, which are a tab too.
     let cards = v_flex()
         .debug_selector(move || name.into())
-        .pt_2()
+        .pt_4()
         .pl_6()
         .pr_8()
         .pb_6()
@@ -40,8 +40,7 @@ pub fn cards(name: &'static str, cards: impl IntoIterator<Item = AnyElement>) ->
     )
 }
 
-/// A card with a heading, on which one part of an instance stands.
-pub fn section(title: SharedString) -> Div {
+pub fn card() -> Div {
     v_flex()
         .w_full()
         .p_5()
@@ -49,11 +48,15 @@ pub fn section(title: SharedString) -> Div {
         .rounded(theme::radius_card())
         .map(theme::card)
         .bg(theme::palette().surface)
-        .child(
-            widgets::heading(title)
-                .text_lg()
-                .font_weight(FontWeight::EXTRA_BOLD),
-        )
+}
+
+/// A card with a heading, on which one part of an instance stands.
+pub fn section(title: SharedString) -> Div {
+    card().child(
+        widgets::heading(title)
+            .text_lg()
+            .font_weight(FontWeight::EXTRA_BOLD),
+    )
 }
 
 pub fn hint(text: impl Into<SharedString>) -> Div {
