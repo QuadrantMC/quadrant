@@ -342,7 +342,6 @@ mod tests {
         fs::sha512_hex,
         models::{InstalledMod, ModLoader, ModSource},
         ports::SecretStore as _,
-        settings,
     };
     use serde_json::{Value, json};
     use tokio::sync::broadcast;
