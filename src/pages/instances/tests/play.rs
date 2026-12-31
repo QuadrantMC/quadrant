@@ -8,7 +8,7 @@ const MS: Duration = Duration::from_millis(1);
 
 impl App {
     /// The instances that `pack` is always played with.
-    fn bound(&mut self, pack: &str) -> Vec<String> {
+    pub(super) fn bound(&mut self, pack: &str) -> Vec<String> {
         let list = self.host().launcher().list().unwrap();
         let mut ids = Vec::new();
         for info in list.instances {
@@ -34,6 +34,11 @@ impl App {
     fn change_worlds(&mut self, more: &'static str, down: usize) {
         self.click(more);
         self.click("menu-worlds");
+        self.choose_worlds(down);
+    }
+
+    #[track_caller]
+    pub(super) fn choose_worlds(&mut self, down: usize) {
         self.pick("choose-worlds", down);
         self.click("confirm");
         self.wait("the dialog to close", |app| !app.dialog_open());
@@ -41,7 +46,7 @@ impl App {
 }
 
 /// Every folder in which a game could have its worlds.
-fn folders(app: &App) -> Vec<String> {
+pub(super) fn folders(app: &App) -> Vec<String> {
     let folders = std::fs::read_dir(app.dir.path().join("data/instances")).unwrap();
     let names = folders.map(|folder| folder.unwrap().file_name().into_string().unwrap());
     let mut names: Vec<_> = names.filter(|name| !name.starts_with('.')).collect();
@@ -64,7 +69,7 @@ fn minecraft_without_mods_is_made_and_opened(cx: &mut TestAppContext) {
         if let Some(confirm) = app.cx.debug_bounds("confirm") {
             app.cx.simulate_click(confirm.center(), Default::default());
         }
-        app.shows("play-open")
+        app.shows("play-pack-open")
     });
     // The name is the one that was suggested.
     let made = app.shown("Minecraft-1.21.1").unwrap();
@@ -162,13 +167,8 @@ fn worlds_a_modpack_only_runs_stay_with_it_when_another_joins(cx: &mut TestAppCo
     app.has_pack("Alpha");
     app.has_pack("Beta");
     let id = app.make("Survival", InstanceOptions::default());
-    let apply = Op::ApplyModpack {
-        id: id.clone(),
-        pack: "Alpha".into(),
-        take_game: true,
-    };
-    app.cx.update(|_, cx| InFlight::start(apply, cx));
-    app.wait("its modpack", |app| !app.shows("entry-2"));
+    app.apply(&id, "Alpha", true);
+    assert!(!app.shows("entry-2"));
     assert!(app.bound("Alpha").is_empty());
     app.change_worlds("more-1", 1);
     app.wait("the share", |app| app.bound("Beta") == [id.clone()]);
@@ -182,16 +182,7 @@ fn what_runs_a_modpacks_mods_is_played_without_taking_its_worlds(cx: &mut TestAp
     app.has_pack("Pack");
     for name in ["First", "Second"] {
         let id = app.make(name, InstanceOptions::default());
-        let apply = Op::ApplyModpack {
-            id: id.clone(),
-            pack: "Pack".into(),
-            take_game: name == "Second",
-        };
-        app.cx.update(|_, cx| InFlight::start(apply, cx));
-        app.wait("its modpack", |app| {
-            let info = app.host().launcher().get(&id).unwrap();
-            info.modpack.is_some() && app.cx.update(|_, cx| !InFlight::<Op>::is_any(cx, |_| true))
-        });
+        app.apply(&id, "Pack", name == "Second");
     }
     app.wait("both", |app| app.shows("entry-1") && !app.shows("entry-2"));
     app.try_playing("play-pack-1");
@@ -238,12 +229,12 @@ fn a_modpacks_worlds_are_deleted_without_it(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn an_instance_that_goes_takes_its_page_along(cx: &mut TestAppContext) {
-    let (mut app, _) = App::details(InstanceOptions::default(), Tab::Overview, cx);
+    let (mut app, _) = App::details(InstanceOptions::default(), Tab::Worlds, cx);
     app.click("more-open");
     app.click("menu-delete");
     app.click("confirm");
     app.wait_shown("no-entries");
-    assert!(!app.shows("play-open"));
+    assert!(!app.shows("play-pack-open"));
 }
 
 /// A game may run that only the list can end.
@@ -304,7 +295,7 @@ fn an_instance_grows_out_of_its_row_and_goes_back_into_it(cx: &mut TestAppContex
     let page = app.page.clone();
     page.update(&mut app.cx, |page, cx| assert!(page.back(cx)));
     at_rest(&mut app.cx);
-    assert_eq!(app.cx.debug_bounds("play-open"), None);
+    assert_eq!(app.cx.debug_bounds("play-pack-open"), None);
     assert_eq!(app.cx.debug_bounds(ROW), Some(row), "it is the row again");
 }
 
@@ -320,8 +311,9 @@ fn a_new_entry_a_tab_and_an_install_come_in(cx: &mut TestAppContext) {
 
     app.report("Vanilla", InstanceChange::Installing(assets()));
     comes_in("filled", &mut app.cx);
-    app.show("Vanilla", Tab::Overview);
-    let page = app.page.clone();
-    page.update(&mut app.cx, |page, cx| page.preview_tab(Tab::Java, cx));
-    comes_in("follow-memory", &mut app.cx);
+    app.show("Vanilla", Tab::Worlds);
+    let chip = app.cx.debug_bounds("tabGameSettings").unwrap();
+    app.cx.simulate_click(chip.center(), Default::default());
+    app.cx.run_until_parked();
+    comes_in("game-settings", &mut app.cx);
 }

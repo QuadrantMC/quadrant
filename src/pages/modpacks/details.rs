@@ -156,19 +156,23 @@ impl PackView for SharedPack {
             );
         });
         let tally = self.cards.tally();
-        let header = header_bar(Some(back_button(cx)), about, [download, report])
-            .debug_selector(|| "shared-header".into())
-            .when(tally.pending > 0, |this| {
-                this.child(loading_status(tally.found, tally.asked))
-            })
-            .when(!self.review.is_empty(), |this| {
-                this.child(
-                    div()
-                        .mt_4()
-                        .font_weight(FontWeight::NORMAL)
-                        .child(review::warnings("shared-review", &self.review)),
-                )
-            });
+        let header = header_bar(
+            Some(back_button("backToModpacks", cx)),
+            about,
+            [download, report],
+        )
+        .debug_selector(|| "shared-header".into())
+        .when(tally.pending > 0, |this| {
+            this.child(loading_status(tally.found, tally.asked))
+        })
+        .when(!self.review.is_empty(), |this| {
+            this.child(
+                div()
+                    .mt_4()
+                    .font_weight(FontWeight::NORMAL)
+                    .child(review::warnings("shared-review", &self.review)),
+            )
+        });
         let below = v_flex()
             .w_full()
             .children(self.sync_panel.clone())

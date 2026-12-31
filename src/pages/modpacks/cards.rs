@@ -5,7 +5,7 @@
 //! What a card has only while the launcher is shown is in `entry_cards`, with
 //! the cards of what has no modpack.
 
-use std::{cell::RefCell, collections::HashSet, rc::Rc, sync::Arc};
+use std::{cell::RefCell, collections::HashSet, fmt, rc::Rc, sync::Arc};
 
 use gpui::accesskit::Role;
 use gpui::{
@@ -29,6 +29,8 @@ use super::{
     prism::PrismMenus,
     sync_panel::unreadable_cloud,
 };
+#[cfg(feature = "launcher")]
+use super::{entry::Tab, list::Shown};
 use crate::{
     assets::MdIcon,
     i18n::{t, t_with},
@@ -39,13 +41,34 @@ use crate::{
     widgets::{self, Button, Glow},
 };
 
-/// A pack's Details, or how an instance is played, were asked for.
+/// What a press on the list opens: a pack's mods, or a tab of an entry's page.
 pub enum OpenMods {
     Local(Arc<LocalModpack>),
     Cloud(Rc<InstalledModpack>, CloudLink),
-    /// The instance with this id.
     #[cfg(feature = "launcher")]
-    Instance(String),
+    Entry(Shown, Tab),
+}
+
+/// Where the buttons of an entry are, which the tests call them after.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum At {
+    /// In the row of the entry at this place in the list.
+    Row(usize),
+    /// On the large card.
+    OnTop(usize),
+    /// On the entry's own page.
+    #[cfg(feature = "launcher")]
+    Page,
+}
+
+impl fmt::Display for At {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Self::Row(place) | Self::OnTop(place) => place.fmt(f),
+            #[cfg(feature = "launcher")]
+            Self::Page => f.write_str("open"),
+        }
+    }
 }
 
 /// What the card of a modpack says and does that depends on whether the
@@ -154,7 +177,8 @@ impl Cards {
         cloud: Option<&CloudPack>,
         cx: &mut Context<ModpackList>,
     ) -> AnyElement {
-        let parts = self.parts(place, modpack, true, cx);
+        let at = At::OnTop(place);
+        let parts = self.parts(at, modpack, cx);
         let is_shown = parts.main.is_some();
         let mods = {
             let modpack = modpack.clone();
@@ -211,32 +235,30 @@ impl Cards {
                     .children(runs_in)
                     .child(share)
                     .children(stop)
-                    .child(self.local_menu(place, modpack, cloud, true, cx)),
+                    .child(self.local_menu(at, modpack, cloud, cx)),
             );
         outlined(if is_shown { "on-top" } else { "applied-pack" }, card)
     }
 
-    fn parts(
-        &self,
-        place: usize,
-        modpack: &Arc<LocalModpack>,
-        large: bool,
-        cx: &mut Context<ModpackList>,
-    ) -> Parts {
+    fn parts(&self, at: At, modpack: &Arc<LocalModpack>, cx: &mut Context<ModpackList>) -> Parts {
         #[cfg(feature = "launcher")]
         if crate::launcher::is_shown(cx) {
-            return self.shown_parts(place, modpack, large, cx);
+            return self.shown_parts(at, modpack, cx);
         }
+        let row = match at {
+            At::Row(place) => Some(place),
+            _ => None,
+        };
         let prism = self.prism.read(cx);
         let line = match prism.running(&modpack.name) {
-            Some(instances) if large => Some(t_with(
+            Some(instances) if row.is_none() => Some(t_with(
                 "runsInMinecraftAndPrism",
                 &[("instances", &instances)],
             )),
-            None if large => Some(t("runsInMinecraft")),
+            None if row.is_none() => Some(t("runsInMinecraft")),
             _ => prism.applied_line(&modpack.name),
         };
-        let main = (!large).then(|| self.apply(place, modpack, cx).into_any_element());
+        let main = row.map(|place| self.apply(place, modpack, cx).into_any_element());
         Parts {
             facts: local_facts(modpack),
             lines: line.into_iter().collect(),
@@ -257,12 +279,13 @@ impl Cards {
         {
             return self.arriving(place, modpack, cloud, download, cx);
         }
-        let parts = self.parts(place, modpack, false, cx);
+        let at = At::Row(place);
+        let parts = self.parts(at, modpack, cx);
         let buttons = buttons()
             .children(self.newer_copy(place, modpack, cloud, cx))
             .children(self.first_sync(place, modpack, cloud, cx))
             .children(parts.main)
-            .child(self.local_menu(place, modpack, cloud, false, cx));
+            .child(self.local_menu(at, modpack, cloud, cx));
         let badge = cloud.map(|cloud| sync_badge(modpack, cloud));
         let about =
             about(&modpack.name, badge, parts.facts).children(parts.lines.into_iter().map(muted));
@@ -537,7 +560,7 @@ fn is_newer(cloud: &CloudPack, modpack: &LocalModpack) -> bool {
     synced.is_some_and(|synced| cloud.record.synced_at().timestamp() > synced.timestamp())
 }
 
-fn sync_badge(modpack: &LocalModpack, cloud: &CloudPack) -> Div {
+pub(super) fn sync_badge(modpack: &LocalModpack, cloud: &CloudPack) -> Div {
     if !is_newer(cloud, modpack) {
         return widgets::synced_badge(t("badgeSynced"));
     }

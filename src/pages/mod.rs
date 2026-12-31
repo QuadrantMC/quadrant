@@ -28,7 +28,7 @@ pub use installed_content::InstalledContentPage;
 #[cfg(feature = "launcher")]
 pub use instances::last_played;
 #[cfg(all(feature = "launcher", feature = "screenshot"))]
-pub use instances::{Tab as InstanceTab, prism_import::PrismImport};
+pub use instances::prism_import::PrismImport;
 #[cfg(feature = "screenshot")]
 pub use mod_install::OpenedFrom;
 pub use modpacks::{ModpacksPage, is_installing};

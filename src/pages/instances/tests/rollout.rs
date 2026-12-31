@@ -195,33 +195,58 @@ fn a_question_of_the_launcher_goes_with_it(cx: &mut TestAppContext) {
 fn an_open_page_follows_the_launcher(cx: &mut TestAppContext) {
     let token = "rollout-open";
     let mut app = release(cx);
-    let title = |app: &mut App<QuadrantApp>| {
+    app.has_pack_with("Pack", json!([sodium()]));
+    let page = |app: &mut App<QuadrantApp>| {
         let page = app.page.clone();
         app.cx.update(|window, cx| {
             let page = page.update(cx, |app, cx| app.page(Route::Modpacks, window, cx));
             let Page::Modpacks(page) = page else {
                 panic!("another page")
             };
-            page.read(cx).title(cx)
+            page.clone()
         })
     };
-    app.click("pack-0");
+    let title = |app: &mut App<QuadrantApp>| {
+        let page = page(app);
+        page.read_with(&app.cx, |page, cx| page.title(cx))
+    };
+    app.go("pack-0");
     assert_eq!(title(&mut app), Some("Pack".into()));
+    let modpacks = page(&mut app);
+    modpacks.update_in(&mut app.cx, |page, window, cx| {
+        page.focus_search(window, cx)
+    });
+    app.cx.simulate_input("nothing");
+    app.wait_shown("no-matching-mods");
+    assert!(app.shows("pack-header"));
+
     let mut account = sign_in(&mut app, token, &["launcher"]);
     wait_until(true, &mut app);
     assert_eq!(title(&mut app), Some("Pack".into()));
-    app.click("back");
+    assert!(app.shows("tabMods") && !app.shows("pack-header"));
+    assert!(app.shows("no-matching-mods"), "what is typed stays");
+    app.click("tabWorlds");
+    account.delete();
+    account = sign_in(&mut app, token, &[]);
+    wait_until(false, &mut app);
+    assert_eq!(title(&mut app), Some("Pack".into()));
+    assert!(app.shows("pack-header") && !app.shows("tabMods"));
+    assert!(app.shows("no-matching-mods"));
+    account.delete();
+    account = sign_in(&mut app, token, &["launcher"]);
+    wait_until(true, &mut app);
+    app.go("back");
     app.wait_shown("play-pack-1");
 
     app.click("entry-1");
     test_app::at_rest(&mut app.cx);
-    assert!(app.shows("play-open"));
+    assert!(app.shows("play-pack-open"));
     assert_eq!(title(&mut app), Some("Survival".into()));
     account.delete();
     account = sign_in(&mut app, token, &[]);
     wait_until(false, &mut app);
     assert_eq!(title(&mut app), None);
-    assert!(app.shows("pack-0") && !app.shows("play-open"));
+    assert!(app.shows("pack-0") && !app.shows("play-pack-open"));
 
     account.delete();
     account = sign_in(&mut app, token, &["launcher"]);

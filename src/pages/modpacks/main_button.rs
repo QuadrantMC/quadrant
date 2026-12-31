@@ -13,6 +13,7 @@ use quadrant_core::{launcher::places::Place, models::LocalModpack};
 use quadrant_host::launcher::InstanceInfo;
 
 use super::{
+    cards::At,
     list::Shown,
     op::Op,
     places,
@@ -157,18 +158,16 @@ pub fn does(
     (main, off)
 }
 
-/// The two buttons, whose parts are called after the entry's `place` in the
-/// list.
-pub fn split(
-    subject: &Subject,
-    place: usize,
-    prism: &Entity<PrismMenus>,
-    anchor: Anchor,
-    cx: &mut App,
-) -> Div {
+/// The two buttons.
+pub fn split(subject: &Subject, at: At, prism: &Entity<PrismMenus>, cx: &mut App) -> Div {
+    // From there the menu reaches farthest into the window.
+    let anchor = match at {
+        At::OnTop(_) => Anchor::TopLeft,
+        At::Row(_) | At::Page => Anchor::TopRight,
+    };
     let (main, off) = prism.update(cx, |menus, cx| does(subject, None, menus, cx));
     let is_busy = off == Some(Off::Busy);
-    let name = format!("pack-{place}");
+    let name = format!("pack-{at}");
     let game = |face: Face, tone: Tone, cx: &App| (play::face(&name, face, is_busy, cx), tone);
     let (button, tone) = match &main {
         Main::Play { .. } | Main::Taken | Main::Unknown => game(Face::Play, Tone::Positive, cx),
@@ -178,7 +177,7 @@ pub fn split(
             let tone = Tone::Positive;
             let id = SharedString::from(format!("apply:{}", subject.name()));
             let button = widgets::pill_button(id, tone, t("apply"), None, cx)
-                .debug_selector(move || format!("apply-{place}"))
+                .debug_selector(move || format!("apply-{at}"))
                 .loading(is_busy);
             (button, tone)
         }
@@ -187,7 +186,7 @@ pub fn split(
             let id = SharedString::from(format!("applied:{}", subject.name()));
             let icon = Some(MdIcon::Check);
             let button = widgets::pill_button(id, tone, t("applied"), icon, cx)
-                .debug_selector(move || format!("applied-{place}"))
+                .debug_selector(move || format!("applied-{at}"))
                 .loading(is_busy);
             (button, tone)
         }
@@ -207,7 +206,7 @@ pub fn split(
         tone,
         cx,
     )
-    .debug_selector(move || format!("where-{place}"))
+    .debug_selector(move || format!("where-{at}"))
     .h_10()
     .px_2()
     .rounded_l(px(0.))

@@ -20,7 +20,7 @@ use crate::{
     i18n::t,
     instances::{Op, Outcome},
     ops::InFlight,
-    pages::modpacks::in_page,
+    pages::modpacks::{Tab, in_page},
 };
 
 pub struct CreateForm {
@@ -115,7 +115,7 @@ fn open_with(form: Entity<CreateForm>, window: &mut Window, cx: &mut App) {
             if let Outcome::Made(id) = outcome {
                 let id = id.clone();
                 in_page(window, cx, |page, window, cx| {
-                    page.open_instance(id, window, cx)
+                    page.open_instance(id, Tab::Worlds, window, cx)
                 });
             }
         });

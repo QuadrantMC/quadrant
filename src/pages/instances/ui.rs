@@ -1,15 +1,16 @@
-//! What the parts of an instance's page are drawn with, and how they say when
-//! it was played.
+//! What the parts of an entry that are about its game are drawn with, and how
+//! they say when it was played.
 
 use chrono::{DateTime, Local, Utc};
 use gpui::{
-    Div, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    AnyElement, Div, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, StatefulInteractiveElement as _, Styled as _, accesskit::Role, div,
     prelude::FluentBuilder as _, rems,
 };
 use gpui_component::{
     h_flex,
     input::{Input, InputState},
+    scroll::ScrollableElement as _,
     v_flex,
 };
 
@@ -18,6 +19,26 @@ use crate::{
     theme::{self, Colors},
     widgets::{self, Glow},
 };
+
+/// The `cards` of a tab, which scroll together.
+pub fn cards(name: &'static str, cards: impl IntoIterator<Item = AnyElement>) -> impl IntoElement {
+    // As far from the edges as a modpack's mods, which are a tab too.
+    let cards = v_flex()
+        .debug_selector(move || name.into())
+        .pt_2()
+        .pl_6()
+        .pr_8()
+        .pb_6()
+        .gap_4()
+        .children(cards);
+    div().relative().size_full().child(
+        div()
+            .id(name)
+            .size_full()
+            .overflow_y_scrollbar()
+            .child(cards),
+    )
+}
 
 /// A card with a heading, on which one part of an instance stands.
 pub fn section(title: SharedString) -> Div {
@@ -86,7 +107,7 @@ pub fn text_field(name: &'static str, label: &str, state: &Entity<InputState>) -
     field(label.clone(), text(name, label, state))
 }
 
-/// The card that folds a part of the Settings page out, or back in.
+/// The card that folds a part of a page out, or back in.
 pub fn fold(id: &'static str, title: SharedString, hint: SharedString, is_open: bool) -> Glow {
     let p = theme::palette();
     let label = v_flex()

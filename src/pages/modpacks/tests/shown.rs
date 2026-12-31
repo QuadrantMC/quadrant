@@ -12,6 +12,7 @@ use quadrant_core::launcher::{
 use super::*;
 use crate::{
     app::QuadrantApp,
+    instances::Instances,
     test_app::{at_rest, open_showing, wait_for},
 };
 
@@ -197,6 +198,34 @@ fn what_was_used_last_is_on_top_and_a_search_looks_everywhere(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn an_open_page_stays_as_its_modpack_is_renamed(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (page, mut cx) = open(dir.path(), cx);
+    make("Plain", &mut cx);
+    let host = cx.update(|_, cx| Backend::global(cx).host());
+    host.launcher().bind_modpack("Pack", Some("Plain")).unwrap();
+    cx.update(|_, cx| Instances::changed(cx));
+    wait_for(&mut cx, "the worlds", |cx| !is_shown("entry-2", cx));
+    press("pack-0", &mut cx);
+    at_rest(&mut cx);
+    wait_shown(&mut cx, "tabGameSettings");
+    press("tabWorlds", &mut cx);
+    let title = |cx: &mut VisualTestContext| page.read_with(cx, |page, cx| page.title(cx));
+    let rename = Op::Update {
+        from: "Pack".into(),
+        to: form::NewModpack::parse("Other", "1.21.1", Some(ModLoader::Fabric), false).unwrap(),
+    };
+    cx.update(|_, cx| InFlight::start(rename, cx));
+    wait_for(&mut cx, "the new name", |cx| {
+        assert!(title(cx).is_some(), "it stays open");
+        title(cx) == Some("Other".into())
+    });
+    wait_for(&mut cx, "its worlds", |cx| {
+        is_shown("tabGameSettings", cx) && is_shown("worlds", cx)
+    });
+}
+
+#[gpui::test]
 fn an_exported_modpack_is_imported_under_a_free_name(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     write_packs(dir.path());
@@ -235,7 +264,7 @@ fn an_exported_modpack_is_imported_under_a_free_name(cx: &mut TestAppContext) {
     wait_for(&mut cx, "the import", |_| imported.exists());
     wait_for(&mut cx, "its mods", |cx| {
         at_rest(cx);
-        is_shown("pack-header", cx)
+        is_shown("entry-header", cx)
     });
     assert!(!asks(&mut cx));
 }

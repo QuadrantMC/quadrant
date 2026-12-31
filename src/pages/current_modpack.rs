@@ -15,7 +15,11 @@ use crate::{
     loadable::Loadable,
     local_packs::{LocalPacks, Watch},
     motion::{PART, arriving},
-    pages::{mod_ui::waiting, modpack_view::ModpackView, modpacks},
+    pages::{
+        mod_ui::waiting,
+        modpack_view::{Head, ModpackView},
+        modpacks,
+    },
     theme::Tone,
     widgets,
 };
@@ -82,7 +86,8 @@ impl CurrentModpackPage {
             }
             shown.update(cx, |view, cx| view.close_uploads(cx));
         }
-        self.view = applied.map(|modpack| cx.new(|cx| ModpackView::new(modpack, None, window, cx)));
+        self.view =
+            applied.map(|modpack| cx.new(|cx| ModpackView::new(modpack, Head::Alone, window, cx)));
         cx.notify();
     }
 

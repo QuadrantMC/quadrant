@@ -180,6 +180,14 @@ impl Instances {
         })
     }
 
+    /// The entry that the instance is in, once it is in the list.
+    pub fn entry_with(&self, id: &str) -> Option<&Entry> {
+        self.entries.iter().find(|entry| match entry {
+            Entry::Own(own) => own == id,
+            Entry::Pack(entry) => entry.owns && entry.plays.as_deref() == Some(id),
+        })
+    }
+
     /// The entry that is shown before the others, which can be the one of the
     /// modpack `applied` in the Minecraft folder.
     pub fn on_top(&self, applied: Option<&str>) -> Option<&Entry> {

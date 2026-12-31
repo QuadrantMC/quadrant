@@ -17,15 +17,16 @@ use crate::{
     widgets::{self, Button},
 };
 
-/// The button back from a pack's mods was pressed.
+/// The button back to the list was pressed.
 pub struct Back;
 
-pub fn back_button<V: EventEmitter<Back>>(cx: &mut Context<V>) -> Button {
+/// That button, called `label` in the locales.
+pub fn back_button<V: EventEmitter<Back>>(label: &'static str, cx: &mut Context<V>) -> Button {
     let size = widgets::Round::Toolbar;
     widgets::round_button("back", Tone::Control, MdIcon::ArrowBack, size, cx)
         .debug_selector(|| "back".into())
-        .accessibility_label(t("backToModpacks"))
-        .tooltip(t("backToModpacks"))
+        .accessibility_label(t(label))
+        .tooltip(t(label))
         .on_click(cx.listener(|_, _, _, cx| cx.emit(Back)))
 }
 
@@ -60,9 +61,17 @@ pub fn cloud_date(synced_at: DateTime<Utc>) -> SharedString {
 }
 
 /// "Local version: Sat, 09/19/26, 14:11", once `modpack` was synced.
-pub fn local_date(modpack: &LocalModpack) -> Option<SharedString> {
+fn local_date(modpack: &LocalModpack) -> Option<SharedString> {
     let date = sync_date(modpack.synced_at()?);
     Some(t_with("localSyncDate", &[("date", &date)]))
+}
+
+/// When `modpack` was synced, and its copy in Quadrant Sync at `in_sync`, in one
+/// line.
+pub fn sync_dates(modpack: &LocalModpack, in_sync: Option<DateTime<Utc>>) -> Option<SharedString> {
+    let dates = [local_date(modpack), in_sync.map(cloud_date)];
+    let dates: Vec<_> = dates.into_iter().flatten().collect();
+    (!dates.is_empty()).then(|| dates.join(" · ").into())
 }
 
 /// "Sat, 09/19/26, 14:11", on this computer's clock.
@@ -136,7 +145,7 @@ pub fn about(
 pub fn header_bar(
     back: Option<Button>,
     about: impl IntoElement,
-    actions: impl IntoIterator<Item = Button>,
+    actions: impl IntoIterator<Item = impl IntoElement>,
 ) -> Div {
     let pack = h_flex()
         .flex_1()
@@ -243,7 +252,7 @@ mod tests {
                 // The root fills the window; the bar inside keeps its own height.
                 div().child(
                     header_bar(
-                        Some(back_button(cx)),
+                        Some(back_button("backToModpacks", cx)),
                         about.debug_selector(|| "about".into()),
                         actions,
                     )

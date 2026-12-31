@@ -1,8 +1,8 @@
 //! What every Play button does and shows.
 
 use gpui::{
-    AnyElement, App, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, Styled as _, Window, div, prelude::FluentBuilder as _,
+    AnyElement, App, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    SharedString, Styled as _, Window, div,
 };
 use gpui_component::{Icon, WindowExt as _, h_flex, v_flex};
 use quadrant_core::{
@@ -23,7 +23,6 @@ use crate::{
     dialog::Ask,
     i18n::{t, t_with},
     local_packs::LocalPacks,
-    motion,
     ops::InFlight,
     pages::{
         minecraft::{self, Whose},
@@ -203,32 +202,6 @@ fn place_and_play(place: Op, window: &mut Window, cx: &mut App) {
     InFlight::start_then(place, then, cx);
 }
 
-/// The button that starts the game of the instance `id`, and is how to end that
-/// or its install while there is one. Its parts are called after `name`.
-pub fn button(name: &str, id: String, cx: &mut App) -> Button {
-    let instances = Instances::global(cx);
-    let info = instances.read(cx).get(&id);
-    let shows = match info.map(|info| &info.state) {
-        None | Some(InstanceState::Idle) => Face::Play,
-        Some(InstanceState::Installing { .. }) => Face::Cancel,
-        Some(InstanceState::Running { .. }) => Face::Stop,
-    };
-    let op = match shows {
-        Face::Play => Op::Play {
-            id: id.clone(),
-            demo: false,
-        },
-        Face::Cancel | Face::Stop => Op::Stop(id.clone()),
-    };
-    let busy = InFlight::<Op>::global(cx).read(cx).waits(&op);
-    face(name, shows, busy, cx).on_click(move |_, window, cx| match &op {
-        Op::Play { id, demo } => play(id.clone(), *demo, window, cx),
-        op => {
-            InFlight::start(op.clone(), cx);
-        }
-    })
-}
-
 /// What the button that starts a game and ends it does now.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Face {
@@ -259,15 +232,7 @@ pub fn face(name: &str, face: Face, busy: bool, cx: &App) -> Button {
         )
 }
 
-/// What the instance does now, under its facts and over the button. It comes in
-/// as that begins, with the room that `spaced` gives it.
-pub fn activity(info: &InstanceInfo, spaced: fn(Div) -> Div) -> impl IntoElement + use<> {
-    let line = activity_line(info);
-    let is_busy = line.is_some();
-    let place = div().when(is_busy, spaced).children(line);
-    motion::arriving(place, "activity", is_busy, motion::PART)
-}
-
+/// What the instance does now.
 pub fn activity_line(info: &InstanceInfo) -> Option<AnyElement> {
     match &info.state {
         InstanceState::Idle => None,

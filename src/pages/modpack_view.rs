@@ -1,7 +1,8 @@
 //! One local modpack's mods: the Current modpack page shows the applied pack
-//! in it, and a pack's Details on the Apply page opens it. A header with the
-//! pack's summary, the update check, the identification and the upload of
-//! unknown files, then the mods' [`ModCards`].
+//! in it, and a pack's Details on the Apply page opens it, or its page as a tab
+//! while the launcher is shown. A header with the pack's summary, the update
+//! check, the identification and the upload of unknown files, then the mods'
+//! [`ModCards`].
 
 use std::{cmp::Reverse, sync::Arc};
 
@@ -11,6 +12,8 @@ use gpui::{
     InteractiveElement as _, IntoElement, ParentElement as _, Rems, Render, SharedString,
     Styled as _, Task, Window, div, prelude::FluentBuilder as _, rems,
 };
+#[cfg(feature = "launcher")]
+use gpui_component::h_flex;
 use gpui_component::{Icon, v_flex};
 use quadrant_core::{
     account::id::AccountInfo,
@@ -36,7 +39,7 @@ use crate::{
         mod_ui::{CardPress, CardStatus, ModCard, Offer, waiting},
         mod_uploads::UnknownModUploads,
         pack_ui::{
-            Back, Badge, about, back_button, changeable, cloud_date, facts, header_bar, local_date,
+            Back, Badge, about, back_button, changeable, facts, header_bar, sync_dates,
             unreadable_notice,
         },
     },
@@ -138,6 +141,18 @@ pub struct Elsewhere {
     pub prism: Option<SharedString>,
 }
 
+/// What is over the mods.
+#[derive(PartialEq)]
+pub enum Head {
+    /// What the pack is.
+    Alone,
+    /// Also the way back, and where else the pack is.
+    Details(Elsewhere),
+    /// Only what is about the mods. The page that this is a tab of has the rest.
+    #[cfg(feature = "launcher")]
+    Tab(Elsewhere),
+}
+
 /// What the header says of `modpack`, of which it counts `mods`. Only Details
 /// say where `elsewhere` it is.
 fn details(
@@ -145,11 +160,10 @@ fn details(
     elsewhere: Option<&Elsewhere>,
     mods: usize,
 ) -> impl IntoElement + use<> {
-    let here = local_date(modpack);
     let in_sync = elsewhere.and_then(|elsewhere| elsewhere.synced_at);
     let synced = match elsewhere {
         Some(_) => in_sync.is_some(),
-        None => here.is_some(),
+        None => modpack.synced_at().is_some(),
     };
     let badges = [
         (modpack.is_applied, Badge::Applied),
@@ -160,25 +174,18 @@ fn details(
         .into_iter()
         .filter(|(has, _)| *has)
         .map(|(_, badge)| badge.element());
-    let dates: Vec<_> = [here, in_sync.map(cloud_date)]
-        .into_iter()
-        .flatten()
-        .collect();
-    let dates = (!dates.is_empty()).then(|| dates.join(" · ").into());
     let prism = elsewhere.and_then(|elsewhere| elsewhere.prism.clone());
     about(
         &modpack.name,
         facts(modpack.mod_loader, &modpack.version, Some(mods)),
         badges,
-        dates.into_iter().chain(prism),
+        sync_dates(modpack, in_sync).into_iter().chain(prism),
     )
 }
 
 pub struct ModpackView {
     modpack: Arc<LocalModpack>,
-    /// For the Details of a pack, which have a way back and say where else the
-    /// pack is.
-    elsewhere: Option<Elsewhere>,
+    head: Head,
     mode: Mode,
     cards: ModCards,
     installs: Entity<Installs>,
@@ -195,7 +202,7 @@ impl ModpackView {
     /// Follows its pack's manifest in [`LocalPacks`] for as long as it lives.
     pub fn new(
         modpack: Arc<LocalModpack>,
-        elsewhere: Option<Elsewhere>,
+        head: Head,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -227,7 +234,7 @@ impl ModpackView {
         .detach();
         Self {
             modpack,
-            elsewhere,
+            head,
             mode: Mode::Mods { stale: true },
             cards: ModCards::new(window, cx),
             installs,
@@ -236,15 +243,13 @@ impl ModpackView {
         }
     }
 
-    pub fn modpack(&self) -> &LocalModpack {
+    pub fn modpack(&self) -> &Arc<LocalModpack> {
         &self.modpack
     }
 
-    /// Shows where else the pack of these Details is now.
-    pub fn show_elsewhere(&mut self, elsewhere: Elsewhere, cx: &mut Context<Self>) {
-        let elsewhere = Some(elsewhere);
-        if self.elsewhere != elsewhere {
-            self.elsewhere = elsewhere;
+    pub fn show_head(&mut self, head: Head, cx: &mut Context<Self>) {
+        if self.head != head {
+            self.head = head;
             cx.notify();
         }
     }
@@ -617,24 +622,40 @@ impl PackView for ModpackView {
             }) => Some((self.found_files(unknowns, cx).len(), unknowns.len())),
             _ => self.cards.counts(),
         };
-        let elsewhere = self.elsewhere.as_ref();
+        let elsewhere = match &self.head {
+            Head::Alone => None,
+            Head::Details(elsewhere) => Some(elsewhere),
+            #[cfg(feature = "launcher")]
+            Head::Tab(elsewhere) => Some(elsewhere),
+        };
         // Taking the synced copy changes the mods, not the updates or files
         // found among them.
         let sync_panel = elsewhere
             .filter(|_| matches!(self.mode, Mode::Mods { .. }))
             .and_then(|elsewhere| elsewhere.sync_panel.clone());
-        let bar = header_bar(
-            elsewhere.is_some().then(|| back_button(cx)),
-            details(&self.modpack, elsewhere, mods),
-            self.actions(cx),
-        )
-        .debug_selector(|| "pack-header".into());
+        let actions = self.actions(cx);
+        let (bar, notice) = match &self.head {
+            #[cfg(feature = "launcher")]
+            Head::Tab(_) => {
+                let bar = h_flex().ml_2().mr_4().flex_wrap().gap_2();
+                let bar = bar.when(!actions.is_empty(), |bar| bar.mb_4());
+                (bar.children(actions), None)
+            }
+            _ => {
+                let bar = header_bar(
+                    elsewhere
+                        .is_some()
+                        .then(|| back_button("backToModpacks", cx)),
+                    details(&self.modpack, elsewhere, mods),
+                    actions,
+                )
+                .debug_selector(|| "pack-header".into());
+                (bar, unreadable_notice(&self.modpack))
+            }
+        };
         let below = v_flex()
             .w_full()
-            .children(
-                unreadable_notice(&self.modpack)
-                    .map(|notice| div().ml_2().mr_4().mb_5().child(notice)),
-            )
+            .children(notice.map(|notice| div().ml_2().mr_4().mb_5().child(notice)))
             .children(sync_panel)
             .when(self.searchable(), |this| {
                 this.child(self.cards.search_bar(counts, cx))
@@ -898,7 +919,7 @@ mod tests {
         cx: &mut gpui::TestAppContext,
     ) -> (Entity<ModpackView>, gpui::VisualTestContext) {
         let (view, cx) = crate::test_app::open(dir, cx, |window, cx| {
-            ModpackView::new(Arc::new(modpack), None, window, cx)
+            ModpackView::new(Arc::new(modpack), Head::Alone, window, cx)
         });
         cx.simulate_resize(gpui::size(px(1082.), px(900.)));
         cx.run_until_parked();

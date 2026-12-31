@@ -30,7 +30,7 @@ use quadrant_core::{
 use quadrant_host::launcher::InstanceInfo;
 
 #[cfg(feature = "launcher")]
-use super::entry_cards::own_item;
+use super::entry_cards::{Head, own_item};
 use super::{
     Pack,
     cards::{Cards, OpenMods, card_item},
@@ -348,6 +348,17 @@ impl ModpackList {
             _ => false,
         })?;
         self.cards.seen(card_item(pack), cx)
+    }
+
+    /// The head of the page of `modpack`, which the list may not have yet.
+    #[cfg(feature = "launcher")]
+    pub fn pack_head(&mut self, modpack: &Arc<LocalModpack>, cx: &mut Context<Self>) -> Head {
+        self.prepare(cx);
+        let cloud = self.packs.iter().find_map(|pack| match pack {
+            Modpack::Both(local, cloud) if local.name == modpack.name => Some(cloud),
+            _ => None,
+        });
+        self.cards.pack_head(modpack, cloud, cx)
     }
 
     /// Where the local modpack `name` is besides this computer.

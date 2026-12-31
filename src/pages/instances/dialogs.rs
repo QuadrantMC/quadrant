@@ -1,12 +1,11 @@
-//! What is asked before an instance is renamed, duplicated, deleted or given
-//! a modpack.
+//! What is asked before an instance is renamed, duplicated or deleted.
 
 use gpui::{
     App, AppContext as _, Entity, InteractiveElement as _, ParentElement as _, SharedString,
     Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 use gpui_component::{WindowExt as _, dialog::DialogId, input::InputState, v_flex};
-use quadrant_core::{launcher::instance::Instance, models::LocalModpack};
+use quadrant_core::launcher::instance::Instance;
 use quadrant_host::launcher::InstanceInfo;
 
 use super::ui;
@@ -14,9 +13,9 @@ use crate::{
     backend::Backend,
     dialog::{Ask, Ready},
     i18n::{t, t_count, t_with},
-    instances::{self, Change, Instances, Op, Outcome, entries::Entry, mismatch},
+    instances::{self, Change, Instances, Op, Outcome, entries::Entry},
     ops::InFlight,
-    pages::{modpacks::in_words, pack_ui::local_facts},
+    pages::modpacks::in_words,
     widgets,
 };
 
@@ -185,29 +184,6 @@ impl Deleted {
                 cx,
             );
     }
-}
-
-/// Gives the instance the modpack `pack`. When that is made for another game,
-/// asks whether to change the instance's to it.
-pub fn apply_modpack(instance: &Instance, pack: &LocalModpack, window: &mut Window, cx: &mut App) {
-    let op = |take_game| Op::ApplyModpack {
-        id: instance.id().to_string(),
-        pack: pack.name.clone(),
-        take_game,
-    };
-    let loader = instance.loader.as_ref().map(|loader| loader.kind);
-    let same = pack.version == instance.minecraft_version && Some(pack.mod_loader) == loader;
-    if same {
-        InFlight::start(op(false), cx);
-        return;
-    }
-    let text = mismatch::text(&pack.name, &local_facts(pack), instance);
-    let (take, keep) = (op(true), op(false));
-    let then = move |takes, _: &mut Window, cx: &mut App| {
-        let op = if takes { &take } else { &keep };
-        InFlight::start(op.clone(), cx);
-    };
-    mismatch::ask(text, &pack.version, instance, then, window, cx);
 }
 
 /// Closes `dialog` once the op it started worked.

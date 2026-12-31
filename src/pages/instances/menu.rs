@@ -1,7 +1,7 @@
 //! What is rarely done with an instance, as entries of the ⋯ menus.
 
-use gpui::{Anchor, App, InteractiveElement as _, IntoElement};
-use gpui_component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui::App;
+use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use quadrant_host::launcher::{GiveUp, InstanceInfo, InstanceState};
 
 use super::{dialogs, export};
@@ -10,8 +10,7 @@ use crate::{
     backend::Backend,
     instances::{self, Op, play},
     ops::InFlight,
-    pages::modpacks::menu::{button as menu_button, danger_entry_unless, entry},
-    theme::Tone,
+    pages::modpacks::menu::{danger_entry_unless, entry},
 };
 
 /// Whether something that the menu started keeps the instance.
@@ -37,20 +36,6 @@ fn exporting(info: &InstanceInfo, cx: &mut App) -> Option<GiveUp> {
 
 fn is_idle(info: &InstanceInfo, cx: &mut App) -> bool {
     info.state == InstanceState::Idle && exporting(info, cx).is_none()
-}
-
-/// The ⋯ menu on the instance's page.
-pub fn button(info: &InstanceInfo, cx: &mut App) -> impl IntoElement + use<> {
-    let (name, busy) = (&info.instance.name, is_busy(info, cx));
-    let button = menu_button("more-open", Tone::Control, Some(name), busy, cx)
-        .debug_selector(|| "more-open".into());
-    let info = info.clone();
-    button.dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
-        let menu = menu.item(rename_entry(&info)).separator();
-        entries(menu, &info, None, cx)
-            .separator()
-            .item(delete_entry(&info, None, cx))
-    })
 }
 
 pub fn rename_entry(info: &InstanceInfo) -> PopupMenuItem {
