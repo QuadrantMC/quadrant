@@ -13,8 +13,6 @@ pub struct Transition {
     /// While the page is on its way.
     flight: Option<Flight>,
     shown: Ramp,
-    /// How far that was as last drawn.
-    share: f32,
     closing: bool,
 }
 
@@ -28,7 +26,6 @@ impl Transition {
             flight: card.clone().map(Flight::out_of),
             card,
             shown: Ramp::default(),
-            share: 0.,
             closing: false,
         }
     }
@@ -39,7 +36,6 @@ impl Transition {
             return PAGE.at(self.shown.toward(true, PAGE, window, cx));
         }
         let share = self.shown.toward(!self.closing, GROW, window, cx);
-        self.share = share;
         if !self.closing && !self.shown.moving() {
             self.flight = None;
         }
@@ -65,9 +61,13 @@ impl Transition {
         self.flight.is_some() && !self.closing
     }
 
-    /// How opaque what the page lies over is.
-    pub fn beneath(&self) -> f32 {
-        motion::beneath(self.share)
+    /// How opaque what the page lies over is this frame, for what is drawn
+    /// before the page.
+    pub fn beneath(&mut self, cx: &App) -> f32 {
+        match self.card {
+            Some(_) => motion::beneath(self.shown.ahead(!self.closing, GROW, cx)),
+            None => 1.,
+        }
     }
 
     /// Whether the page is back in its card, and so to be taken away.

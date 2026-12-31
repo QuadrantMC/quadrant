@@ -172,7 +172,8 @@ impl Render for SearchPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pages = self.install_pages.read(cx);
         let (uncovered, grows) = (pages.uncovers(cx), pages.grows(cx));
-        let beneath = pages.beneath(cx);
+        let pages = self.install_pages.clone();
+        let beneath = pages.update(cx, |pages, cx| pages.beneath(cx));
         let share = self.uncovered.toward(uncovered, FADE, window, cx);
         let page = (share > 0. || grows).then(|| {
             let search_bar = self

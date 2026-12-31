@@ -843,6 +843,17 @@ impl Ramp {
         share
     }
 
+    /// What [`Self::toward`] answers later in this frame, for what is drawn
+    /// before the view it moves. Asks for no other frame.
+    pub fn ahead(&mut self, on: bool, play: Play, cx: &App) -> f32 {
+        self.turn(on, play, cx);
+        let lasts = self.lasts(play, cx);
+        match &self.turned {
+            Some((from, start, false)) if start.elapsed(cx) < lasts => from.position,
+            _ => self.step(play, cx).position,
+        }
+    }
+
     /// Sends it there or back from now on, not from the next frame, and answers
     /// whether it has any way to go.
     pub fn send(&mut self, on: bool, play: Play, cx: &App) -> bool {
@@ -1317,7 +1328,9 @@ mod tests {
         type State = (Ramp, bool, Play, Vec<f32>);
         let state: State = (Ramp::default(), false, FOLD, Vec::new());
         let (view, cx) = stage(cx, state, |(ramp, on, play, seen), window, cx| {
+            let ahead = ramp.ahead(*on, *play, cx);
             seen.push(ramp.toward(*on, *play, window, cx));
+            assert_eq!(seen.last(), Some(&ahead));
             div().into_any_element()
         });
         let last = |cx: &VisualTestContext| {

@@ -88,13 +88,15 @@ impl InstallStack {
     }
 
     /// How opaque the results are under the pages that move.
-    pub fn beneath(&self, cx: &App) -> f32 {
+    pub fn beneath(&self, cx: &mut App) -> f32 {
         let pages = self.pages.iter();
-        pages.map(|(page, _)| page.read(cx).beneath()).product()
+        pages
+            .map(|(page, _)| page.update(cx, |page, cx| page.beneath(cx)))
+            .product()
     }
 
     /// The pages to draw, each with how opaque those over it leave it.
-    fn layers(&self, cx: &App) -> Vec<(Entity<ModInstallView>, f32)> {
+    fn layers(&self, cx: &mut App) -> Vec<(Entity<ModInstallView>, f32)> {
         let mut covered = self.open_one(cx).unwrap_or(0);
         // One that still grows out of its card lies over the page with that.
         if self
@@ -108,7 +110,7 @@ impl InstallStack {
         let mut layers = Vec::new();
         for (page, _) in self.pages[covered..].iter().rev() {
             layers.push((page.clone(), opacity));
-            opacity *= page.read(cx).beneath();
+            opacity *= page.update(cx, |page, cx| page.beneath(cx));
         }
         layers.reverse();
         layers
@@ -196,7 +198,7 @@ mod tests {
             let mut shows = Vec::new();
             loop {
                 let moves = test_app::frame(cx, std::time::Duration::from_millis(10));
-                let layers = stack.read_with(cx, |stack, cx| stack.layers(cx));
+                let layers = stack.update(cx, |stack, cx| stack.layers(cx));
                 if let [(_, lower), (_, upper)] = layers[..] {
                     assert_eq!(upper, 1.);
                     shows.push(lower);
@@ -218,7 +220,7 @@ mod tests {
         );
 
         stack.update(&mut cx, |stack, cx| assert!(stack.back(cx)));
-        let first = stack.read_with(&cx, |stack, cx| stack.layers(cx)[0].1);
+        let first = stack.update(&mut cx, |stack, cx| stack.layers(cx)[0].1);
         assert_eq!(first, 0., "it doesn't flash up under the page that leaves");
         let shrinks = play(&mut cx);
         assert!(shrinks.is_sorted(), "{shrinks:?}");
