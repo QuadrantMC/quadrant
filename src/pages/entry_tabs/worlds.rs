@@ -28,7 +28,7 @@ use crate::{
     local_images::LocalImages,
     motion::{Coming, PART},
     ops::{Ended, InFlight},
-    pages::{mod_grid::HintedList, recently_deleted},
+    pages::{add_files, mod_grid::HintedList, recently_deleted},
     widgets,
 };
 pub use data_packs::DataPacks;
@@ -142,6 +142,7 @@ impl Worlds {
             this.read_again(cx)
         })
         .detach();
+        add_files::on_added(cx, Self::read_again);
         let events = HostEvents::global(cx);
         cx.subscribe(&events, |this: &mut Self, _, event: &HostEvent, cx| {
             this.heard(event, cx)

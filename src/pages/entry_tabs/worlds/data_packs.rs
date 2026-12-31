@@ -31,7 +31,7 @@ use crate::{
     motion::{Coming, PART},
     ops::{Ended, InFlight},
     pages::{
-        dialog_choice,
+        add_files, dialog_choice,
         entry_tabs::ui,
         installed_content::format_size,
         mod_grid::HintedList,
@@ -112,6 +112,7 @@ impl DataPacks {
             this.revalidate(cx)
         })
         .detach();
+        add_files::on_added(cx, Self::revalidate);
         let events = HostEvents::global(cx);
         cx.subscribe(&events, |this: &mut Self, _, event: &HostEvent, cx| {
             // The game writes down which are on when it leaves the world.

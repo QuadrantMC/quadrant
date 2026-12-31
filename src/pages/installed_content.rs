@@ -22,7 +22,7 @@ use crate::{
     loadable::{Loadable, Reload},
     motion::{Coming, PART},
     ops::{Ended, InFlight},
-    pages::{mod_grid::HintedList, recently_deleted},
+    pages::{add_files, mod_grid::HintedList, recently_deleted},
     prefs::Prefs,
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
@@ -124,6 +124,7 @@ impl InstalledContentPage {
             |this: &mut Self, _, _: &Ended<recently_deleted::Op>, cx| this.reload(cx),
         )
         .detach();
+        add_files::on_added(cx, Self::reload);
         #[cfg(feature = "launcher")]
         {
             crate::launcher::observe(cx, |this: &mut Self, cx| this.revalidate(cx));

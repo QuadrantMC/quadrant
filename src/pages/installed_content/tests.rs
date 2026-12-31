@@ -15,7 +15,10 @@ use serde_json::json;
 use sha1::{Digest as _, Sha1};
 
 use super::{model::tests::known_as, *};
-use crate::test_app::{self, at_rest, click, comes_in, stand_in, wait_for, write_instance};
+use crate::{
+    pages::target::Target,
+    test_app::{self, at_rest, click, comes_in, stand_in, wait_for, write_instance},
+};
 
 const GAME: &str = r#"{"uid":"net.minecraft","version":"1.21.1"}"#;
 
@@ -157,6 +160,28 @@ fn the_kinds_and_the_search_decide_what_is_listed(cx: &mut TestAppContext) {
             assert!(search.is_focused(window));
         });
     });
+}
+
+#[gpui::test]
+fn a_pack_that_is_dropped_shows_at_once(cx: &mut TestAppContext) {
+    let mut test = Test::open(&["resourcepacks/Here.zip"], &[], cx);
+    let file = test.dir.path().join("Faithful.zip");
+    let files = [("pack.mcmeta", "{}"), ("assets/a/b.json", "{}")];
+    test_app::write_zip(&file, &files);
+    let pack = test.here().join("modpacks/Alpha");
+    std::fs::create_dir_all(&pack).unwrap();
+    let manifest = r#"{"name":"Alpha","version":"1.21.1","modLoader":"Fabric","mods":[]}"#;
+    std::fs::write(pack.join("modConfigV2.json"), manifest).unwrap();
+    test.cx.update(|window, cx| {
+        let target = Target::Modpack {
+            name: "Alpha".into(),
+            instance: None,
+        };
+        add_files::add(vec![file], Some(target), window, cx);
+    });
+    test.wait("the question", |test| test.shows("confirm"));
+    test.click("confirm");
+    test.wait("the pack", |test| test.shows("file-Faithful.zip"));
 }
 
 #[gpui::test]

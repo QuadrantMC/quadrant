@@ -13,9 +13,13 @@ use sha1::{Digest as _, Sha1};
 use super::*;
 use crate::{
     i18n::{Locale, tests::in_locale},
-    pages::entry_tabs::{
-        samples::{self, Level, make_world},
-        tests,
+    pages::{
+        add_files,
+        entry_tabs::{
+            samples::{self, Level, make_world},
+            tests,
+        },
+        target::Target,
     },
     test_app::{self, at_rest, press_keys, wait_for},
 };
@@ -270,6 +274,34 @@ fn worlds_come_in_from_a_folder(cx: &mut TestAppContext) {
     tab.cx.update(|_, cx| InFlight::start(op, cx));
     tab.wait_until_told("Mine");
     tab.wait_for_worlds(&["Mine"]);
+}
+
+/// They come in through the window, whatever tab is open.
+#[gpui::test]
+fn files_added_to_the_game_show_at_once(cx: &mut TestAppContext) {
+    let mut tab = open(cx, |_| {});
+    let target = Target::Instance {
+        id: tab.id.clone(),
+        name: "Survival".into(),
+    };
+    let add = |name: &str, files: &[(&str, &str)], tab: &mut Tab| {
+        let file = tab.dir.path().join(name);
+        test_app::write_zip(&file, files);
+        tab.cx.update(|window, cx| {
+            window.activate_window();
+            add_files::add(vec![file], Some(target.clone()), window, cx);
+        });
+        tab.wait_until_shown("confirm");
+        tab.click("confirm");
+    };
+    let level = "\u{a}\0\0\u{a}\0\u{4}Data\0\0";
+    add("castle.zip", &[("Castle/level.dat", level)], &mut tab);
+    tab.wait_until_shown("world-Castle");
+    tab.click("more-world-Castle");
+    tab.click("world-packs");
+    let pack = [("pack.mcmeta", "{}"), ("data/a/b.json", "{}")];
+    add("loot.zip", &pack, &mut tab);
+    tab.wait_until_shown("data-pack-loot.zip");
 }
 
 #[gpui::test]
