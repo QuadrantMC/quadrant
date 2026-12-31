@@ -82,6 +82,20 @@ fn look(cx: &mut Context<OptionsForm>) {
     .detach();
 }
 
+/// Has the page show these cards.
+#[cfg(any(test, feature = "screenshot"))]
+pub fn preview_cards(names: &[&str], cx: &mut gpui::App) {
+    let cards = names.iter().enumerate().map(|(place, name)| {
+        let mut card = Card::default();
+        card.name = name.to_string();
+        card.is_default = place == 0;
+        card.is_fast = place > 0;
+        card
+    });
+    let cards = cards.collect();
+    cx.set_global(Found { cards, zink: None });
+}
+
 pub fn title(card: GraphicsCard) -> &'static str {
     match card {
         GraphicsCard::Automatic => "graphicsCardAutomatic",
@@ -98,20 +112,6 @@ impl OptionsForm {
     /// Whether there is a card to choose, or was when `chosen` was.
     pub(super) fn has_cards(&self, chosen: Option<GraphicsCard>) -> bool {
         self.graphics.found.cards.len() > 1 || chosen.unwrap_or_default() != GraphicsCard::default()
-    }
-
-    /// Has the page show these cards.
-    #[cfg(any(test, feature = "screenshot"))]
-    pub fn preview_cards(cards: &[&str], cx: &mut gpui::App) {
-        let cards = cards.iter().enumerate().map(|(place, name)| {
-            let mut card = Card::default();
-            card.name = name.to_string();
-            card.is_default = place == 0;
-            card.is_fast = place > 0;
-            card
-        });
-        let cards = cards.collect();
-        cx.set_global(Found { cards, zink: None });
     }
 
     pub(super) fn render_graphics(&self, cx: &mut Context<Self>) -> Div {

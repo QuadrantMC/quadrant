@@ -39,7 +39,7 @@ pub use installed_content::InstalledContentPage;
 #[cfg(feature = "launcher")]
 pub use instances::last_played;
 #[cfg(all(feature = "launcher", feature = "screenshot"))]
-pub use instances::prism_import::PrismImport;
+pub use instances::{preview_cards, prism_import::PrismImport};
 #[cfg(feature = "screenshot")]
 pub use mod_install::OpenedFrom;
 #[cfg(feature = "launcher")]

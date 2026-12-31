@@ -32,4 +32,4 @@ pub use log_view::LogView;
 pub use ui::last_played;
 pub use worlds::Worlds;
 #[cfg(feature = "screenshot")]
-pub use {dialogs::delete, export::open as export};
+pub use {dialogs::delete, export::open as export, options::preview_cards};

@@ -21,7 +21,7 @@ use crate::{
     i18n::{t, t_with},
     instances::{self, Instances, Op, play},
     loadable::Reload,
-    ops::{self, InFlight},
+    ops::{self, Ended, InFlight},
     pages::{dialog_choice, installed_content::format_size},
     sign_in,
     theme::Tone,
@@ -62,7 +62,13 @@ impl Performance {
     }
 
     fn new(recorder: Option<Recorder>, cx: &mut Context<Self>) -> Self {
-        InFlight::<Op>::follow(cx);
+        let ops = InFlight::<Op>::follow(cx);
+        cx.subscribe(&ops, |this, _, ended: &Ended<Op>, cx| {
+            if matches!(ended.op, Op::Profiler(..)) {
+                this.read(cx);
+            }
+        })
+        .detach();
         cx.subscribe(
             &HostEvents::global(cx),
             |this, _, _: &SettingsChanged, cx| this.read(cx),

@@ -42,6 +42,11 @@ impl LauncherDefaults {
         }
     }
 
+    /// The page is shown again. Meanwhile a program can have been moved.
+    pub fn revalidate(&mut self, cx: &mut Context<Self>) {
+        self.performance.update(cx, |it, cx| it.read(cx));
+    }
+
     pub fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.is_open = !self.is_open;
         if self.form.is_none() {
@@ -52,6 +57,12 @@ impl LauncherDefaults {
             self.form = Some(form);
         }
         cx.notify();
+    }
+
+    #[cfg(feature = "screenshot")]
+    pub fn preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.toggle(window, cx);
+        self.performance.update(cx, |it, cx| it.toggle(cx));
     }
 }
 

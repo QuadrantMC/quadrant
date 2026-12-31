@@ -144,6 +144,18 @@ impl PlayerChoice {
         }));
     }
 
+    #[cfg(feature = "screenshot")]
+    pub fn preview(&mut self, names: &[&str], cx: &mut Context<Self>) {
+        self.reading = Reload::default();
+        let names = names.iter().enumerate();
+        let account = names.map(|(place, name)| Account {
+            uuid: Some(Uuid::from_u128(place as u128 + 1)),
+            name: Some(name.to_string()),
+        });
+        self.accounts = account.collect();
+        cx.notify();
+    }
+
     fn pick(&mut self, account: Option<Uuid>, cx: &mut Context<Self>) {
         self.chosen = account;
         cx.notify();

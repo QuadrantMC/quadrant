@@ -99,15 +99,26 @@ impl GamePage {
             .update(cx, |options, cx| options.read_worlds(cx));
     }
 
-    /// The page is shown again. Meanwhile there can be other worlds, and other
-    /// accounts to play with.
+    /// The page is shown again. Meanwhile there can be other worlds, accounts to
+    /// play with and recordings.
     pub fn revalidate(&mut self, cx: &mut Context<Self>) {
         self.read_worlds(cx);
         self.player.update(cx, |player, cx| player.read(cx));
+        self.performance.update(cx, |it, cx| it.read(cx));
     }
 
     pub fn toggle_launch_options(&mut self, cx: &mut Context<Self>) {
         self.is_open = !self.is_open;
+        cx.notify();
+    }
+
+    /// Unfolds everything, and has these play, who aren't asked for.
+    #[cfg(feature = "screenshot")]
+    pub fn preview(&mut self, players: &[&str], cx: &mut Context<Self>) {
+        self.is_open = true;
+        self.player
+            .update(cx, |player, cx| player.preview(players, cx));
+        self.performance.update(cx, |it, cx| it.toggle(cx));
         cx.notify();
     }
 

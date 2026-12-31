@@ -34,6 +34,9 @@ mod memory;
 mod while_playing;
 mod window;
 
+#[cfg(any(test, feature = "screenshot"))]
+pub use graphics::preview_cards;
+
 /// Whose options these are.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Subject {

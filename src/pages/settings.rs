@@ -371,6 +371,9 @@ impl SettingsPage {
             .update(cx, |import, cx| import.refresh(cx));
         #[cfg(feature = "launcher")]
         self.folder.update(cx, |folder, cx| folder.reload(cx));
+        #[cfg(feature = "launcher")]
+        self.launcher
+            .update(cx, |launcher, cx| launcher.revalidate(cx));
     }
 
     /// Reads the settings, and with `rescan` the themes folder. Config
@@ -738,7 +741,7 @@ impl SettingsPage {
     #[cfg(all(feature = "launcher", feature = "screenshot"))]
     pub fn preview_launcher_defaults(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.launcher
-            .update(cx, |defaults, cx| defaults.toggle(window, cx));
+            .update(cx, |defaults, cx| defaults.preview(window, cx));
     }
 
     #[cfg(all(feature = "launcher", feature = "screenshot"))]
