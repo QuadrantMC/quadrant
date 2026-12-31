@@ -165,6 +165,11 @@ impl EntryPage {
         }
     }
 
+    #[cfg(feature = "screenshot")]
+    pub fn settings(&self) -> Option<Entity<GamePage>> {
+        self.settings.clone()
+    }
+
     pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.tab == Tab::Mods
             && let Some(mods) = self.mods()

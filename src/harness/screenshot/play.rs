@@ -39,17 +39,15 @@ use crate::{
     harness::stage::BETA_PACK,
     i18n::Locale,
     instances::{Instances, play},
-    pages::{InstanceTab as Tab, PrismImport},
+    pages::{EntryTab as Tab, PrismImport},
     prefs::Prefs,
     route::Route,
 };
 
-const TABS: [(Tab, &str); 6] = [
-    (Tab::Overview, "overview"),
-    (Tab::Version, "version"),
-    (Tab::Java, "java"),
-    (Tab::LaunchOptions, "launch-options"),
-    (Tab::Graphics, "graphics"),
+const TABS: [(Tab, &str); 4] = [
+    (Tab::Mods, "mods"),
+    (Tab::Worlds, "worlds"),
+    (Tab::GameSettings, "game-settings"),
     (Tab::Log, "log"),
 ];
 
@@ -85,6 +83,7 @@ pub async fn page(stage: &Stage, camera: &Camera) -> Result<()> {
     for (window, suffix) in [(WINDOW, ""), (SMALLEST, "-small")] {
         stage.resize(window)?;
         list(stage, camera, &made, suffix).await?;
+        entries(stage, camera, &made, suffix).await?;
     }
     stage.resize(WINDOW)?;
     details(stage, camera, &made, "").await?;
@@ -185,42 +184,60 @@ async fn looks(stage: &Stage, camera: &Camera, made: &InstanceInfos) -> Result<(
             .take(stage, &format!("play-minecraft-{name}.png"))
             .await?;
         stage.close_dialogs().await?;
+        entries(stage, camera, made, &format!("-{name}")).await?;
         details(stage, camera, made, &format!("-{name}")).await?;
     }
     stage.resize(WINDOW)?;
     apply(stage, base)
 }
 
-/// The tabs of the first instance and the dialogs about it.
-async fn details(stage: &Stage, camera: &Camera, made: &InstanceInfos, suffix: &str) -> Result<()> {
-    let first = &made.instances[0];
-    let id = first.instance.id().to_string();
-    stage.modpacks(|page, window, cx| page.open_instance(id.clone(), window, cx))?;
-    stage.timer(NETWORK_SETTLE).await;
+/// The pages of entries: a modpack with each of its tabs, and a Minecraft
+/// without mods.
+async fn entries(stage: &Stage, camera: &Camera, made: &InstanceInfos, suffix: &str) -> Result<()> {
+    let id = |place: usize| made.instances[place].instance.id().to_string();
+    let open = |id: String, tab| {
+        stage.modpacks(move |page, window, cx| page.open_instance(id, tab, window, cx))
+    };
     for (tab, name) in TABS {
-        stage.modpacks(|page, _, cx| page.preview_tab(tab, cx))?;
-        if matches!(tab, Tab::Log) {
-            print_log(stage, &id)?;
+        open(id(0), tab)?;
+        if tab == Tab::GameSettings {
+            stage.timer(NETWORK_SETTLE).await;
         }
-        let picture = |part| format!("instance-{name}{suffix}{part}.png");
+        if tab == Tab::Log {
+            print_log(stage, &id(0))?;
+        }
+        let picture = |part| format!("entry-{name}{suffix}{part}.png");
         camera.take(stage, &picture("")).await?;
-        if matches!(tab, Tab::Java | Tab::LaunchOptions) {
+        if tab == Tab::GameSettings {
             let small = stage.update(|window, _| window.viewport_size())?;
-            stage.resize(size(small.width, px(1500.)))?;
+            stage.modpacks(|page, _, cx| page.toggle_launch_options(cx))?;
+            stage.resize(size(small.width, px(3200.)))?;
             camera.take(stage, &picture("-all")).await?;
+            stage.modpacks(|page, _, cx| page.toggle_launch_options(cx))?;
             stage.resize(small)?;
         }
     }
-    let forge = made.instances[1].instance.id().to_string();
-    stage.modpacks(|page, window, cx| {
-        page.open_instance(forge, window, cx);
-        page.preview_tab(Tab::Version, cx);
-    })?;
-    stage.timer(NETWORK_SETTLE).await;
-    camera
-        .take(stage, &format!("instance-forge{suffix}.png"))
-        .await?;
-    stage.modpacks(|page, window, cx| page.open_instance(id.clone(), window, cx))?;
+    open(id(3), Tab::Worlds)?;
+    let picture = format!("entry-own{suffix}.png");
+    camera.take(stage, &picture).await?;
+    // The first one, had its modpack moved on.
+    let mut moved = made.clone();
+    moved.instances[0].made_for = Some(PackGame {
+        minecraft_version: "1.20.1".into(),
+        loader: Some(ModLoader::Fabric),
+    });
+    preview(stage, moved)?;
+    open(id(0), Tab::Mods)?;
+    let picture = format!("entry-moved{suffix}.png");
+    camera.take(stage, &picture).await?;
+    show_states(stage, made)?;
+    stage.modpacks(|page, _, cx| page.back(cx))?;
+    stage.settle_frames().await
+}
+
+/// The dialogs about an instance, and the settings.
+async fn details(stage: &Stage, camera: &Camera, made: &InstanceInfos, suffix: &str) -> Result<()> {
+    let first = &made.instances[0];
     stage.modpacks(|page, window, cx| page.preview_delete(first, None, window, cx))?;
     camera
         .take(stage, &format!("instance-delete{suffix}.png"))
@@ -240,18 +257,6 @@ async fn details(stage: &Stage, camera: &Camera, made: &InstanceInfos, suffix: &
         .take(stage, &format!("instance-play{suffix}.png"))
         .await?;
     stage.close_dialogs().await?;
-    // The same instance, had its modpack moved on.
-    let mut moved = made.clone();
-    moved.instances[0].made_for = Some(PackGame {
-        minecraft_version: "1.20.1".into(),
-        loader: Some(ModLoader::Fabric),
-    });
-    preview(stage, moved)?;
-    stage.modpacks(|page, _, cx| page.preview_tab(Tab::Overview, cx))?;
-    camera
-        .take(stage, &format!("instance-moved{suffix}.png"))
-        .await?;
-    show_states(stage, made)?;
     stage.settings(|page, window, cx| page.preview_launcher_defaults(window, cx))?;
     let small = stage.update(|window, _| window.viewport_size())?;
     stage.resize(size(small.width, px(4400.)))?;

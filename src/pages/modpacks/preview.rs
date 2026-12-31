@@ -117,12 +117,21 @@ mod play {
     use quadrant_core::{install::import::PackedModpack, models::InstalledModpack};
     use quadrant_host::launcher::InstanceInfo;
 
-    use super::super::{ModpacksPage, import, menu, op::Packed};
+    use super::super::{ModpacksPage, View, import, menu, op::Packed};
     use crate::pages::instances;
 
     impl ModpacksPage {
         pub fn preview_minecraft_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
             instances::create(window, cx);
+        }
+
+        /// Unfolds or folds the launch options of the open entry.
+        pub fn toggle_launch_options(&mut self, cx: &mut Context<Self>) {
+            if let View::Entry { view, .. } = &self.view
+                && let Some(settings) = view.read(cx).settings()
+            {
+                settings.update(cx, |settings, cx| settings.toggle_launch_options(cx));
+            }
         }
 
         /// Asks about importing `manifest`, `unlisted` of whose files it doesn't

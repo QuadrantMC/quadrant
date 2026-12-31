@@ -64,7 +64,7 @@ pub fn rename(instance: &Instance, window: &mut Window, cx: &mut App) {
         let id = id.clone();
         Instances::change(Op::Edit { id, change }, cx);
     };
-    let ask = Ask::new(t("renameInstance"), t("rename")).of_launcher();
+    let ask = Ask::new(t("rename"), t("rename")).of_launcher();
     ask_name(ask, instance.name.clone(), rename, window, cx);
 }
 
@@ -76,7 +76,7 @@ pub fn duplicate(instance: &Instance, window: &mut Window, cx: &mut App) {
     };
     let name = t_with("copyOf", &[("name", &instance.name)]);
     let name = name.chars().take(MAX_NAME).collect();
-    let ask = Ask::new(t("duplicateInstance"), t("duplicate")).of_launcher();
+    let ask = Ask::new(t("duplicate"), t("duplicate")).of_launcher();
     ask_name(ask, name, duplicate, window, cx);
 }
 
@@ -130,7 +130,7 @@ impl Deleted {
         let Some(pack) = pack else {
             return Self {
                 title: t_with("deleteInstanceTitle", &[("name", &info.instance.name)]),
-                confirm: t("deleteInstance"),
+                confirm: t("delete"),
                 text: t("deleteInstanceText"),
                 stays: info.modpack.clone(),
                 shared: None,

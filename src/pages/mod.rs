@@ -31,6 +31,8 @@ pub use instances::last_played;
 pub use instances::prism_import::PrismImport;
 #[cfg(feature = "screenshot")]
 pub use mod_install::OpenedFrom;
+#[cfg(all(feature = "launcher", feature = "screenshot"))]
+pub use modpacks::Tab as EntryTab;
 pub use modpacks::{ModpacksPage, is_installing};
 #[cfg(feature = "launcher")]
 pub use pack_ui::muted;
