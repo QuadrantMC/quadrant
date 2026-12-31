@@ -187,10 +187,8 @@ pub fn changeable(modpack: &LocalModpack) -> bool {
 /// synced.
 pub fn unreadable_notice(modpack: &LocalModpack) -> Option<Div> {
     let error = modpack.manifest_error.as_deref()?;
-    Some(widgets::note(t_with(
-        "modpackUnreadable",
-        &[("error", error)],
-    )))
+    let note = widgets::note(t_with("modpackUnreadable", &[("error", error)]));
+    Some(note.debug_selector(|| "pack-unreadable".into()))
 }
 
 /// `notes` across the bottom of a [`header_bar`].

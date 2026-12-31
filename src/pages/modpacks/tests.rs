@@ -774,6 +774,24 @@ fn a_modpack_that_isnt_in_quadrant_sync_has_a_sync_button(cx: &mut gpui::TestApp
 }
 
 #[gpui::test]
+fn a_damaged_pack_says_so_wherever_it_is_shown(cx: &mut gpui::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, mut cx) = open_list(None, dir.path(), cx);
+    assert!(cx.debug_bounds("pack-unreadable").is_none());
+    for (is_applied, card) in [(false, "pack-0"), (true, "applied-pack")] {
+        let damaged = LocalModpack {
+            is_applied,
+            manifest_error: Some("expected value".into()),
+            ..(*local("Pack", None)).clone()
+        };
+        show_local(vec![damaged], &mut cx);
+        let card = cx.debug_bounds(card).unwrap();
+        let note = cx.debug_bounds("pack-unreadable").unwrap();
+        assert!(card.contains(&note.center()), "{note:?} in {card:?}");
+    }
+}
+
+#[gpui::test]
 fn details_say_where_else_their_pack_is(cx: &mut gpui::TestAppContext) {
     const BADGES: [&str; 4] = [
         "badge-applied",

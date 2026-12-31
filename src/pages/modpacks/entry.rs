@@ -392,7 +392,6 @@ impl EntryPage {
         };
         let info = info.cloned();
         let mods = info.and_then(|info| render_mods_note(&info, cx));
-        let broken = broken.map(|note| note.debug_selector(|| "pack-unreadable".into()));
         broken.into_iter().chain(mods).collect()
     }
 

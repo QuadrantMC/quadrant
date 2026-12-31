@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use anyhow::Result;
 
 use super::{Camera, Stage, WINDOW, samples::ALPHA_PACK};
@@ -38,6 +40,8 @@ pub async fn list(stage: &Stage, camera: &Camera) -> Result<()> {
     stage.open_details(ALPHA_PACK)?;
     camera.take(stage, "details.png").await?;
 
+    damaged(stage, camera).await?;
+
     stage.show(Route::CurrentModpack)?;
     let cleared = stage.update(|_, cx| {
         Backend::global(cx).run(cx, |host| async move { host.clear_applied_modpack().await })
@@ -53,6 +57,31 @@ pub async fn list(stage: &Stage, camera: &Camera) -> Result<()> {
     applied.await?;
     stage.update(|_, cx| LocalPacks::changed(cx))?;
     stage.show(Route::Modpacks)
+}
+
+/// The list and a pack's Details while neither pack's mods can be read.
+async fn damaged(stage: &Stage, camera: &Camera) -> Result<()> {
+    let folder = stage.update(|_, cx| {
+        Backend::global(cx).run(cx, |host| async move {
+            let mc_folder = settings::MC_FOLDER.read(&host.config_values()?);
+            Ok(Path::new(&mc_folder).join("modpacks"))
+        })
+    })?;
+    let folder = folder.await?;
+    let manifests = [ALPHA_PACK, BETA_PACK].map(|name| folder.join(name).join("modConfigV2.json"));
+    let whole = manifests.iter().map(std::fs::read);
+    let whole = whole.collect::<Result<Vec<_>, _>>()?;
+    for manifest in &manifests {
+        std::fs::write(manifest, "{ \"name\": ")?;
+    }
+    stage.update(|_, cx| LocalPacks::changed(cx))?;
+    camera.take(stage, "details-damaged.png").await?;
+    stage.modpacks(|page, _, cx| page.back(cx))?;
+    camera.take(stage, "modpacks-damaged.png").await?;
+    for (manifest, whole) in manifests.iter().zip(whole) {
+        std::fs::write(manifest, whole)?;
+    }
+    stage.update(|_, cx| LocalPacks::changed(cx))
 }
 
 /// A pack's Details: its header scrolls away with the mods, and back leaves

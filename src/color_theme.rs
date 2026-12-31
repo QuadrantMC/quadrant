@@ -642,6 +642,21 @@ mod tests {
     }
 
     #[test]
+    fn colors_that_are_no_longer_drawn_are_still_taken() {
+        let of = |colors: &str| {
+            let json = format!(r##"{{ "name": "Mine", "colors": {{ "{colors}": "#ff0000" }} }}"##);
+            parse(
+                ThemeId::custom("mine"),
+                &json,
+                built_in_look,
+                fonts::bundled,
+            )
+        };
+        assert_eq!(of("warningBoxFill").unwrap().look, Look::QUADRANT);
+        assert!(of("warningBoxes").is_err());
+    }
+
+    #[test]
     fn a_theme_says_how_the_desktop_shows_through() {
         let background = |keys: &str| {
             let json = format!(r##"{{ "name": "Glass"{keys} }}"##);
