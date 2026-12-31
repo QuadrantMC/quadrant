@@ -65,6 +65,14 @@ impl Launcher {
         Ok(worlds::worlds(&self.game_folder(id)?))
     }
 
+    /// See [`worlds::lost_with`]. `None` if that can't be told.
+    pub fn lost_worlds(&self, id: &str) -> Result<Option<Vec<String>>> {
+        let lost = worlds::lost_with(&self.game_folder(id)?);
+        Ok(lost
+            .inspect_err(|error| log::warn!("Can't look for the worlds of {id:?}: {error}"))
+            .ok())
+    }
+
     /// What the instance's worlds are, those played last first. This reads much,
     /// for their sizes; [`Self::worlds`] has only the folders.
     pub async fn describe_worlds(&self, id: &str) -> Result<Vec<World>> {

@@ -1029,6 +1029,7 @@
   "deleteInstanceText": "Its worlds, mods, settings and screenshots go with it. It can be put back for 30 days.",
   "deleteInstanceWorlds_one": "{{count}} world is deleted: {{names}}",
   "deleteInstanceWorlds_other": "{{count}} worlds are deleted: {{names}}",
+  "deleteInstanceWorldsUnread": "Quadrant can't look for worlds here, so none are named. If there are any, they are deleted too.",
   "andMore_one": "and {{count}} more",
   "andMore_other": "and {{count}} more",
   "deleteInstanceModpackStays": "The modpack {{name}} stays.",

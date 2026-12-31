@@ -1124,6 +1124,7 @@
   "deleteInstanceWorlds_few": "Буде видалено {{count}} світи: {{names}}",
   "deleteInstanceWorlds_many": "Буде видалено {{count}} світів: {{names}}",
   "deleteInstanceWorlds_other": "Буде видалено {{count}} світи: {{names}}",
+  "deleteInstanceWorldsUnread": "Quadrant не може переглянути, які тут є світи, тому їх не названо. Якщо вони є, їх теж буде видалено.",
   "andMore_one": "та ще {{count}}",
   "andMore_few": "та ще {{count}}",
   "andMore_many": "та ще {{count}}",

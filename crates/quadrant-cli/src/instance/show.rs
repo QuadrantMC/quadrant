@@ -4,7 +4,10 @@ use std::path::Path;
 
 use quadrant_core::{
     account::minecraft::xbox::Profile,
-    launcher::instance::{Instance, LoaderVersion},
+    launcher::{
+        instance::{Instance, LoaderVersion},
+        worlds::lost_with,
+    },
     models::{GameWindow, GraphicsCard, GraphicsChoice, JavaChoice, LogLine, QuickPlay},
 };
 use quadrant_host::launcher::{InstanceInfo, InstanceState};
@@ -190,15 +193,9 @@ fn graphics_card(card: GraphicsCard) -> String {
 
 /// What is lost with an instance, its worlds by name.
 pub fn losses(folder: &Path) -> String {
-    let worlds = std::fs::read_dir(folder.join("saves"))
-        .into_iter()
-        .flatten();
-    let mut worlds: Vec<_> = worlds
-        .flatten()
-        .filter(|world| world.path().join("level.dat").is_file())
-        .map(|world| world.file_name().to_string_lossy().into_owned())
-        .collect();
-    worlds.sort();
+    let Ok(worlds) = lost_with(folder) else {
+        return "Its worlds, if it has any (Quadrant can't look for them), settings, and its own mods and packs".to_string();
+    };
     match worlds.as_slice() {
         [] => "Its settings and its own mods and packs".to_string(),
         worlds => format!(

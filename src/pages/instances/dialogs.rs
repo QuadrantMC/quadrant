@@ -5,12 +5,12 @@ use gpui_component::{WindowExt as _, dialog::DialogId, v_flex};
 use quadrant_core::error::ErrorCode;
 use quadrant_host::launcher::InstanceInfo;
 
-use super::ui;
+use super::{choose::players, ui};
 use crate::{
     backend::Backend,
     dialog::Ask,
     i18n::{t, t_count, t_with},
-    instances::{self, Instances, Op, Outcome, entries::Entry},
+    instances::{self, Instances, Op, Outcome},
     ops::InFlight,
     pages::modpacks::in_words,
     widgets,
@@ -46,7 +46,7 @@ pub fn delete(info: &InstanceInfo, pack: Option<String>, window: &mut Window, cx
     let id = info.instance.id().to_string();
     let task = Backend::global(cx).run(cx, {
         let id = id.clone();
-        |host| async move { host.launcher().worlds(&id) }
+        |host| async move { host.launcher().lost_worlds(&id) }
     });
     let deleted = Deleted::of(info, pack, cx);
     let handle = window.window_handle();
@@ -67,42 +67,42 @@ struct Deleted {
     text: SharedString,
     /// The modpack that stays.
     stays: Option<String>,
-    /// The modpacks that lose the worlds: the one it is asked for, then the
-    /// others.
-    packs: Vec<String>,
+    /// The modpack whose worlds they are, and the others that lose them.
+    asked_for: Option<String>,
+    others: Vec<String>,
 }
 
 impl Deleted {
     fn of(info: &InstanceInfo, pack: Option<String>, cx: &mut App) -> Self {
+        let instances = Instances::global(cx);
+        let others = players(info.instance.id(), pack.as_deref(), instances.read(cx));
         let Some(pack) = pack else {
             return Self {
                 title: t_with("deleteInstanceTitle", &[("name", &info.instance.name)]),
                 confirm: t("delete"),
                 text: t("deleteInstanceText"),
                 stays: info.modpack.clone(),
-                packs: Vec::new(),
+                asked_for: None,
+                others,
             };
         };
-        let instances = Instances::global(cx);
-        let mut packs = vec![pack.clone()];
-        if let Entry::Pack(entry) = instances.read(cx).entry_for(&pack) {
-            packs.extend(entry.shared_with);
-        }
         Self {
             title: t_with("deleteWorldsTitle", &[("name", &pack)]),
             confirm: t("deleteWorlds"),
             text: t("deleteWorldsText"),
-            stays: Some(pack),
-            packs,
+            stays: Some(pack.clone()),
+            asked_for: Some(pack),
+            others,
         }
     }
 
-    fn ask(self, id: String, worlds: Vec<String>, window: &mut Window, cx: &mut App) {
+    /// `worlds` are those that are lost, if that is known.
+    fn ask(self, id: String, worlds: Option<Vec<String>>, window: &mut Window, cx: &mut App) {
         let stays = self.stays;
         let stays = stays.map(|pack| t_with("deleteInstanceModpackStays", &[("name", &pack)]));
-        let packs = self.packs;
-        let shared = packs.get(1..).and_then(in_words);
+        let shared = in_words(&self.others);
         let shared = shared.map(|names| t_with("deleteWorldsShared", &[("names", &names)]));
+        let packs: Vec<_> = self.asked_for.into_iter().chain(self.others).collect();
         let body = move |_: &mut Window, _: &mut App| {
             v_flex()
                 .gap_3()
@@ -110,9 +110,12 @@ impl Deleted {
                 .children(stays.clone().map(ui::hint))
         };
         let notes = move |_: &App| {
-            let lost = (!worlds.is_empty()).then(|| {
-                widgets::note_of_names(lost_worlds(&worlds)).debug_selector(|| "lost-worlds".into())
-            });
+            let lost = match &worlds {
+                None => Some(widgets::note(t("deleteInstanceWorldsUnread"))),
+                Some(worlds) if worlds.is_empty() => None,
+                Some(worlds) => Some(widgets::note_of_names(lost_worlds(worlds))),
+            };
+            let lost = lost.map(|lost| lost.debug_selector(|| "lost-worlds".into()));
             let shared = shared.clone().map(|shared| {
                 widgets::note_of_names(shared).debug_selector(|| "lost-for-others".into())
             });

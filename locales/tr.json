@@ -1029,6 +1029,7 @@
   "deleteInstanceText": "Dünyaları, modları, ayarları ve ekran görüntüleri de birlikte silinir. 30 gün boyunca geri alınabilir.",
   "deleteInstanceWorlds_one": "{{count}} dünya silinir: {{names}}",
   "deleteInstanceWorlds_other": "{{count}} dünya silinir: {{names}}",
+  "deleteInstanceWorldsUnread": "Quadrant burada hangi dünyaların olduğuna bakamıyor, bu yüzden adları yok. Varsa onlar da silinir.",
   "andMore_one": "ve {{count}} tane daha",
   "andMore_other": "ve {{count}} tane daha",
   "deleteInstanceModpackStays": "{{name}} modpacki kalır.",
