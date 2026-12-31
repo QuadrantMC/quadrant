@@ -201,6 +201,11 @@ impl App {
     }
 
     #[track_caller]
+    pub fn click_meanwhile(&mut self, part: &'static str) {
+        test_app::click_meanwhile(&mut self.cx, part);
+    }
+
+    #[track_caller]
     pub fn write(&mut self, field: &'static str, text: &str) {
         self.click(field);
         self.cx.simulate_keystrokes("secondary-a backspace");
@@ -815,10 +820,11 @@ fn an_account_is_disconnected_once_nothing_else_is_done_to_it(cx: &mut TestAppCo
     let gone = serve_disconnect("waits", on(Value::Null));
     app.wait_shown("minecraft-check-0");
     app.click("minecraft-check-0");
-    app.choose("minecraft-menu-disconnect");
+    app.click_meanwhile("minecraft-menu-0");
+    app.click_meanwhile("minecraft-menu-disconnect");
     let checks = |app: &mut App| app.cx.read(|cx| InFlight::<Op>::is_any(cx, |_| true));
     assert!(checks(&mut app));
-    app.click("confirm");
+    app.click_meanwhile("confirm");
     assert!(app.dialog_open(), "it would be lost");
     app.wait("the check", |app| !checks(app));
     app.click("confirm");

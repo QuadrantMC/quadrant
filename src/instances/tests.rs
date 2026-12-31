@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use quadrant_core::{
+    events::LauncherAccess,
     models::{InstallProgress, ModLoader, Step, Transfer},
     settings::PACK_PLACES,
 };
@@ -85,7 +86,9 @@ impl Store {
         })
     }
 
+    /// What is saved, once it all is.
     fn stored(&mut self) -> PackPlaces {
+        wait_for(&mut self.cx, "the saves", test_app::has_answers);
         places::read(&self.host().config_values().unwrap())
     }
 }
@@ -214,4 +217,17 @@ fn hidden_it_knows_and_keeps_nothing(cx: &mut TestAppContext) {
         assert_eq!(this.place("Pack"), Place::Quadrant);
     });
     assert_eq!(store.stored()["Pack"].place, Place::Minecraft, "for later");
+}
+
+#[gpui::test]
+fn hidden_while_they_are_read_it_forgets_them_at_once(cx: &mut TestAppContext) {
+    let mut store = Store::open(&["launcher"], cx);
+    store.wait("the entries", |this| {
+        this.is_known() && this.entries().len() == 2
+    });
+    store.cx.update(|_, cx| {
+        Instances::changed(cx);
+        launcher::show(LauncherAccess::Hidden, cx);
+    });
+    store.read(|this| assert!(this.entries().is_empty() && this.all().is_empty()));
 }

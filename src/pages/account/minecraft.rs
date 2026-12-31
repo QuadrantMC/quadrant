@@ -310,7 +310,7 @@ impl MinecraftSection {
         let (browser, opened) = oneshot::channel();
         let (cancel, cancelled) = oneshot::channel();
         let (waiting, answered) = oneshot::channel::<()>();
-        let task = Backend::global(cx).run(cx, move |host| async move {
+        let task = Backend::global(cx).start(cx, move |host| async move {
             let open = |url: &Url| {
                 let _ = browser.send(url.to_string());
             };

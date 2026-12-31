@@ -1109,19 +1109,13 @@ mod tests {
 
     #[gpui::test]
     fn the_modpacks_come_in_once_read_and_then_only_a_new_one(cx: &mut gpui::TestAppContext) {
-        use crate::test_app::{at_rest, comes_in, frame};
+        use crate::test_app::{at_rest, comes_in, frame, show_local};
         const MS: std::time::Duration = std::time::Duration::from_millis(1);
         let dir = tempfile::tempdir().unwrap();
         let (_, mut cx) = crate::test_app::open(dir.path(), cx, |window, cx| {
             let installer = cx.new(Installer::new);
             ModpackList::new(installer, window, cx)
         });
-        let found = |packs: Vec<LocalModpack>, cx: &mut gpui::VisualTestContext| {
-            cx.update(|_, cx| {
-                LocalPacks::global(cx).update(cx, |local, cx| local.found(Ok(packs), cx));
-            });
-            cx.run_until_parked();
-        };
         let top = |name: &'static str, cx: &mut gpui::VisualTestContext| {
             cx.debug_bounds(name).expect(name).top()
         };
@@ -1131,16 +1125,16 @@ mod tests {
             pack("Gamma", false),
         );
         assert!(cx.debug_bounds("list-status").is_some());
-        found(vec![alpha.clone(), gamma.clone()], &mut cx);
+        show_local(vec![alpha.clone(), gamma.clone()], &mut cx);
         assert!((comes_in("pack-0", &mut cx) + 8.).abs() < 1.);
 
         // Another version of one, then one that was made just now.
         let mut newer = gamma.clone();
         newer.version = "1.21.4".into();
-        found(vec![alpha.clone(), newer.clone()], &mut cx);
+        show_local(vec![alpha.clone(), newer.clone()], &mut cx);
         assert!(!frame(&mut cx, MS));
         let first = top("pack-0", &mut cx);
-        found(vec![alpha.clone(), beta, newer.clone()], &mut cx);
+        show_local(vec![alpha.clone(), beta, newer.clone()], &mut cx);
         frame(&mut cx, MS);
         let last = top("pack-2", &mut cx);
         assert_eq!(top("pack-0", &mut cx), first);
@@ -1148,13 +1142,13 @@ mod tests {
         assert_eq!(top("pack-2", &mut cx), last);
 
         // The applied one, as its large card.
-        found(vec![alpha, pack("Beta", true), newer], &mut cx);
+        show_local(vec![alpha, pack("Beta", true), newer], &mut cx);
         let row = top("pack-1", &mut cx);
         assert!((comes_in("applied-pack", &mut cx) + 24.).abs() < 1.);
         assert_eq!(top("pack-1", &mut cx), row);
 
         cx.update(|_, cx| cx.set_reduce_motion(true));
-        found(vec![pack("Delta", true)], &mut cx);
+        show_local(vec![pack("Delta", true)], &mut cx);
         let place = top("applied-pack", &mut cx);
         at_rest(&mut cx);
         assert_eq!(top("applied-pack", &mut cx), place);
@@ -1169,11 +1163,7 @@ mod tests {
         });
         let mut show = |applied: usize| {
             let packs = (0..20).map(|number| pack(&format!("Pack {number:02}"), number == applied));
-            let packs = Ok(packs.collect());
-            cx.update(|_, cx| {
-                LocalPacks::global(cx).update(cx, |local, cx| local.found(packs, cx));
-            });
-            cx.run_until_parked();
+            crate::test_app::show_local(packs.collect(), &mut cx);
             list.update(&mut cx, |list, _| (list.item(0), list.list.state.clone()))
         };
 

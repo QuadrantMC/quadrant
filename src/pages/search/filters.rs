@@ -434,8 +434,8 @@ impl FiltersPanel {
             return;
         }
         let saved = self.filters.to_saved(!self.open);
-        Backend::global(cx).run_logged(cx, "save the search filters", move |host| async move {
-            host.change_settings(|values| settings::SEARCH_FILTERS.write(values, saved))
+        Backend::global(cx).save(cx, "save the search filters", |values| {
+            settings::SEARCH_FILTERS.write(values, saved)
         });
     }
 
