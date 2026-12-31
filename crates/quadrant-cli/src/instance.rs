@@ -346,7 +346,7 @@ fn shown(ctx: &Ctx, id: &str) -> Result<Report> {
     let launcher = ctx.host.launcher();
     let info = launcher.get(id)?;
     let folder = launcher.game_folder(id)?;
-    let players = known_offline(ctx.host.minecraft())?;
+    let players = known_offline(ctx.host.minecraft());
     Report::new(&show::json(&info), |_| show::one(&info, &folder, &players))
 }
 

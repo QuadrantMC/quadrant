@@ -102,6 +102,10 @@ impl Minecraft {
         self.prove_ownership()
             .await
             .map_err(|nobody| nobody.error)?;
+        // Says how the accounts are called that never played here.
+        if let Err(error) = self.connections().await {
+            log::warn!("Only the accounts known here keep their names: {error}");
+        }
         self.kept.add_offline_name(sign_in, name)
     }
 
@@ -114,7 +118,7 @@ impl Minecraft {
     /// Makes sure that one of the connected accounts owns the game, by the same
     /// proof that it would play offline with itself. An old proof counts only
     /// while no new one can be got.
-    async fn prove_ownership(&self) -> Result<(), NoPlayer> {
+    pub(super) async fn prove_ownership(&self) -> Result<(), NoPlayer> {
         let is_away = |error: &MinecraftError| matches!(error, MinecraftError::Failed(reason) if is_unreachable(reason));
         let proven = self.kept.players();
         if proven.iter().any(|proven| !proven.is_old) {
@@ -134,11 +138,18 @@ impl Minecraft {
             if is_away(&error) && proven.any(|proven| proven.id == connection.id) {
                 return Ok(());
             }
-            refusal.get_or_insert(NoPlayer {
-                error,
-                connection: Some(connection.id),
-                name: connection.name,
-            });
+            let is_better = matches!(error, MinecraftError::PasswordRequired)
+                && !refusal.as_ref().is_some_and(|NoPlayer { error, .. }| {
+                    matches!(error, MinecraftError::PasswordRequired)
+                });
+            // The user has the way out of that one at hand.
+            if refusal.is_none() || is_better {
+                refusal = Some(NoPlayer {
+                    error,
+                    connection: Some(connection.id),
+                    name: connection.name,
+                });
+            }
         }
         Err(refusal.unwrap_or_else(|| MinecraftError::NotConnected.into()))
     }

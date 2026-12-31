@@ -441,8 +441,10 @@ fn run(
     InFlight::start_then(op, ended, cx);
 }
 
-/// Asks for a name to play offline with. It stays open until one was added.
-pub fn add_name(window: &mut Window, cx: &mut App) {
+/// Asks for a name to play offline with. It stays open until one was added, or
+/// makes way for the password of `locked` when only that can prove that the user
+/// owns the game.
+pub fn add_name(locked: Option<Whose>, window: &mut Window, cx: &mut App) {
     let input = cx.new(|cx| InputState::new(window, cx));
     let chosen = {
         let input = input.clone();
@@ -465,15 +467,23 @@ pub fn add_name(window: &mut Window, cx: &mut App) {
         let Some(name) = chosen(cx) else {
             return;
         };
+        let op = Op::AddName(name);
+        let (again, locked) = (op.clone(), locked.clone());
         let handle = window.window_handle();
         let ended = move |result: &Result<Outcome, SharedString>, cx: &mut App| {
-            let worked = matches!(result, Ok(Ok(())));
-            let _ = handle.update(cx, |_, window, cx| match worked {
-                true => window.close_dialog_by_id(dialog, cx),
-                false => window.refresh(),
+            let _ = handle.update(cx, |_, window, cx| match (result, &locked) {
+                (Ok(Ok(())), _) => window.close_dialog_by_id(dialog, cx),
+                (Ok(Err(MinecraftError::PasswordRequired)), Some(whose)) => {
+                    window.close_dialog_by_id(dialog, cx);
+                    let add = |_: &mut Window, cx: &mut App| {
+                        InFlight::start(again, cx);
+                    };
+                    unlock(whose, add, window, cx);
+                }
+                _ => window.refresh(),
             });
         };
-        InFlight::start_then(Op::AddName(name), ended, cx);
+        InFlight::start_then(op, ended, cx);
     };
     Ask::new(t("offlineNameTitle"), t("offlineNameAdd"))
         .of_launcher()

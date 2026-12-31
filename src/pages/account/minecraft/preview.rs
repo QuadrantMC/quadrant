@@ -127,7 +127,7 @@ impl MinecraftSection {
     }
 
     pub fn preview_add_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        dialogs::add_name(window, cx);
+        dialogs::add_name(None, window, cx);
     }
 
     /// The dialog that connects, with the fields of a password.

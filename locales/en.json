@@ -925,7 +925,7 @@
   "offlineNameAddEllipsis": "Add…",
   "offlineNameTitle": "Add an offline name",
   "offlineNameAdd": "Add",
-  "offlineNameText": "You can choose this name when you start a game. It works because you own Minecraft, and only while the account that owns it stays connected. Each name has its own inventory and progress in your worlds.",
+  "offlineNameText": "You can choose this name when you start a game. It works because you own Minecraft, and only while the account that owns it stays connected. Each name has its own inventory and progress in your worlds. Signing out of Quadrant ID removes it here.",
   "offlineName": "Name",
   "offlineNameRule": "3 to 16 letters (A–Z), digits or underscores",
   "offlineNameRemove": "Remove {{name}}",

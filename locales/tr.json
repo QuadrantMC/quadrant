@@ -925,7 +925,7 @@
   "offlineNameAddEllipsis": "Ekle…",
   "offlineNameTitle": "Çevrimdışı ad ekle",
   "offlineNameAdd": "Ekle",
-  "offlineNameText": "Bu adı bir oyunu başlatırken seçebilirsiniz. Minecraft'a sahip olduğunuz için ve yalnızca ona sahip olan hesap bağlı kaldığı sürece çalışır. Her adın dünyalarınızda kendi envanteri ve ilerlemesi vardır.",
+  "offlineNameText": "Bu adı bir oyunu başlatırken seçebilirsiniz. Minecraft'a sahip olduğunuz için ve yalnızca ona sahip olan hesap bağlı kaldığı sürece çalışır. Her adın dünyalarınızda kendi envanteri ve ilerlemesi vardır. Quadrant ID oturumunu kapatmak adı buradan siler.",
   "offlineName": "Ad",
   "offlineNameRule": "3–16 harf (A–Z), rakam veya alt çizgi",
   "offlineNameRemove": "{{name}} adını kaldır",

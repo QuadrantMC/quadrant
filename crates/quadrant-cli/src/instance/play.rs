@@ -167,14 +167,26 @@ pub(super) async fn chosen(args: &PlayArgs, launcher: &Launcher) -> Result<Strin
     Ok(id)
 }
 
-/// Unlocks whoever is about to play. Playing itself says what is wrong when
+/// Unlocks whoever is about to play, or for an offline name an account that can
+/// prove that the user owns the game. Playing itself says what is wrong when
 /// that account isn't connected.
 async fn unlock(ctx: &Ctx, id: &str, account: Option<Uuid>, password: Password) -> Result<()> {
     let minecraft = ctx.host.minecraft();
     let account = account.or(ctx.host.launcher().get(id)?.instance.account);
     let status = minecraft.status().await?;
     let mut connections = status.accounts.iter().map(|account| &account.connection);
+    let is_made_up = |uuid| {
+        let names = minecraft.offline_names().unwrap_or_default();
+        names.iter().any(|player| player.uuid == uuid)
+    };
     let connection = match account {
+        Some(uuid) if is_made_up(uuid) => {
+            let locked = status
+                .accounts
+                .iter()
+                .find(|account| account.password_needed);
+            locked.map(|account| &account.connection)
+        }
         Some(uuid) => connections.find(|connection| connection.uuid == Some(uuid)),
         None => connections.next(),
     };

@@ -414,3 +414,34 @@ async fn made_up_names_are_told_apart_and_end_with_the_sign_in() {
     minecraft.forget().unwrap();
     assert!(!is_hidden());
 }
+
+#[tokio::test]
+async fn a_name_of_an_account_that_never_played_here_is_taken() {
+    let (_setup, notch, _) = Setup::with_two().await;
+    let (folders, other) = other_computer();
+    other.minecraft().session(notch).await.unwrap();
+    // As in another process, which has heard of nobody yet.
+    let host = folders.host();
+    let added = host.minecraft().add_offline_name(made_up("jeb_").0).await;
+    assert!(matches!(added, Err(MinecraftError::NameTaken)), "{added:?}");
+}
+
+#[tokio::test]
+async fn the_account_that_only_needs_its_password_is_asked_for() {
+    let setup = Setup::new();
+    connect(setup.minecraft(), None).await.unwrap();
+    setup.fake.cloud().player = Some(JEB);
+    let jeb = connect(setup.minecraft(), Some(password("p"))).await;
+    let jeb = jeb.unwrap().id;
+    let (_folders, other) = other_computer();
+    setup.fake.cloud().revoked = true;
+    let nobody = other.minecraft().prove_ownership().await.unwrap_err();
+    assert!(matches!(nobody.error, MinecraftError::PasswordRequired));
+    assert_eq!(nobody.connection, Some(jeb));
+
+    setup.fake.cloud().revoked = false;
+    other.minecraft().unlock(jeb, password("p")).await.unwrap();
+    let (name, who) = made_up("Herobrine");
+    other.minecraft().add_offline_name(name).await.unwrap();
+    assert!(other.minecraft().player(who).await.is_ok());
+}

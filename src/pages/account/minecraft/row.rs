@@ -105,17 +105,24 @@ fn who(connection: &Connection, line: SharedString, cx: &App) -> Div {
 }
 
 /// The names to play offline with, and the button that adds one.
-pub(super) fn offline_names(names: &[Profile], cx: &mut Context<MinecraftSection>) -> Div {
+pub(super) fn offline_names(
+    names: &[Profile],
+    accounts: &[Shown],
+    cx: &mut Context<MinecraftSection>,
+) -> Div {
     let p = theme::palette();
+    let mut accounts = accounts.iter().map(|shown| &shown.account);
+    let locked = accounts.find(|account| account.password_needed);
+    let locked = locked.map(|account| Whose::of(&account.connection, cx));
     let add = widgets::small_pill_button(
         "offline-name-add",
-        Tone::Neutral,
+        Tone::Control,
         t("offlineNameAddEllipsis"),
         None,
         cx,
     )
     .debug_selector(|| "offline-name-add".into())
-    .on_click(|_, window, cx| dialogs::add_name(window, cx));
+    .on_click(move |_, window, cx| dialogs::add_name(locked.clone(), window, cx));
     let title = h_flex()
         .w_full()
         .flex_wrap()

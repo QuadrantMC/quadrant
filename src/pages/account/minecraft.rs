@@ -580,7 +580,7 @@ impl Render for MinecraftSection {
                     .children(connecting.map(|connecting| self.render_connecting(connecting, cx)))
                     .child(self.render_accounts(accounts, *asks_every_time, cx))
                     .when(!accounts.is_empty(), |this| {
-                        this.child(row::offline_names(offline_names, cx))
+                        this.child(row::offline_names(offline_names, accounts, cx))
                     })
             }
         };

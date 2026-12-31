@@ -96,10 +96,11 @@ fn called_so(players: Vec<Profile>, name: &str) -> Option<Profile> {
 }
 
 /// Everybody who can play offline here, under a name of an account or not.
-pub fn known_offline(minecraft: &Minecraft) -> Result<Vec<Profile>> {
+pub fn known_offline(minecraft: &Minecraft) -> Vec<Profile> {
     let mut players = minecraft.offline_players();
-    players.extend(minecraft.offline_names()?);
-    Ok(players)
+    // A keyring that can't be read has no accounts either.
+    players.extend(minecraft.offline_names().unwrap_or_default());
+    players
 }
 
 pub async fn run(command: MinecraftCommand, ctx: &Ctx) -> Result<Report> {
@@ -191,7 +192,7 @@ pub async fn find_player(minecraft: &Minecraft, account: &str) -> Result<Uuid> {
     if let Ok(uuid) = account.parse() {
         return Ok(uuid);
     }
-    if let Some(player) = called_so(known_offline(minecraft)?, account) {
+    if let Some(player) = called_so(known_offline(minecraft), account) {
         return Ok(player.uuid);
     }
     let status = match minecraft.status().await {

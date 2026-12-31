@@ -1364,3 +1364,38 @@ fn whoever_owns_the_game_adds_a_name_to_play_offline_with(cx: &mut TestAppContex
     app.click("minecraft-remove-name-0");
     app.wait("the name to go", |app| !app.shows("offline-name-0"));
 }
+
+#[gpui::test]
+fn a_locked_account_is_unlocked_to_add_a_name(cx: &mut TestAppContext) {
+    let token = "locked-names";
+    serve_locked(token, "right");
+    let account = on(connection("password", Some("Notch")));
+    let (mut app, _) = App::open(token, (200, account), cx);
+    let tokens = json!({ "access_token": format!("ms-{token}"), "expires_in": 3600 });
+    let authorization = format!("Bearer {token}");
+    stand_in().mock(|when, then| {
+        when.method(POST)
+            .path(TOKEN)
+            .header("authorization", &authorization)
+            .body_excludes("\"refresh\"");
+        then.status(409)
+            .header("x-quadrant-error-code", "minecraft_password_required");
+    });
+    stand_in().mock(|when, then| {
+        when.method(POST)
+            .path(TOKEN)
+            .header("authorization", &authorization)
+            .body_includes("\"refresh\"");
+        then.status(200).json_body(tokens);
+    });
+    serve_xbox(token, notch());
+    app.wait_shown("offline-name-add");
+    app.click("offline-name-add");
+    app.wait_shown("offline-name");
+    app.write("offline-name", "Herobrine");
+    app.click("confirm");
+    app.wait_shown("minecraft-current-password");
+    app.write("minecraft-current-password", "right");
+    app.click("confirm");
+    app.wait_shown("offline-name-0");
+}
