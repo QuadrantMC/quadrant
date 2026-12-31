@@ -16,14 +16,15 @@ mod view;
 use std::collections::HashMap;
 
 use gpui::{
-    App, AppContext as _, Context, EventEmitter, InteractiveElement as _, ParentElement as _,
-    PathPromptOptions, SharedString, Styled as _, Task, Window, div,
+    App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _,
+    ParentElement as _, PathPromptOptions, SharedString, Styled as _, Task, Window, div,
 };
 use gpui_component::{WindowExt as _, v_flex};
 use quadrant_core::account::minecraft::{
     ConnectionId, MinecraftError,
+    cloud_skins::SkinId,
     skin_image::Side,
-    skins::{Skin, SkinChange},
+    skins::{Skin, SkinChange, SkinRef},
 };
 use quadrant_host::{
     QuadrantHost,
@@ -108,8 +109,8 @@ pub struct SkinsPage {
     listing: Task<()>,
     worn: Worn,
     asking: Task<()>,
-    /// The file of the skin that was picked. Until then it is the worn one.
-    picked: Option<String>,
+    /// The skin that was picked. Until then it is the worn one.
+    picked: Option<SkinRef>,
     /// The cape that was picked, or none. Until then it is the worn one.
     cape: Option<Option<String>>,
     figures: Option<Figures>,
@@ -168,7 +169,7 @@ impl SkinsPage {
         let (id, name) = preview::player();
         let mut page = Self::unread(id, name, cx);
         let library: Vec<_> = preview::library().into_iter().map(Kept::new).collect();
-        page.picked = Some(library[picked].skin.file.clone());
+        page.picked = Some(library[picked].skin.as_seen());
         let count = library.iter().filter(|kept| kept.skin.is_synced).count();
         page.cloud = Cloud::Keeps { count, limit };
         page.library = Loadable::Ready(library);
@@ -188,7 +189,7 @@ impl SkinsPage {
     #[cfg(feature = "screenshot")]
     pub fn preview_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(skin) = self.shown() {
-            delete(skin, false, self.is_synced(skin), window, cx);
+            delete(skin, cx.entity(), window, cx);
         }
     }
 
@@ -218,9 +219,6 @@ impl SkinsPage {
             Loadable::Ready(old) => old,
             _ => Vec::new(),
         };
-        if let Loadable::Ready(new) = &library {
-            self.follow_renamed(&old, new);
-        }
         let old = old.into_iter();
         let mut old: HashMap<_, _> = old.map(|kept| (kept.skin.file.clone(), kept)).collect();
         if let Loadable::Ready(new) = &mut library {
@@ -235,29 +233,6 @@ impl SkinsPage {
         }
         old.into_values().for_each(|kept| kept.figure.forget(cx));
         self.library = library;
-    }
-
-    /// Finds the picked skin and the worn one by their pictures again, whose
-    /// names a sync can change.
-    fn follow_renamed(&mut self, old: &[Kept], new: &[Kept]) {
-        let worn = self.worn_file().map(str::to_string);
-        for file in [self.picked.clone(), worn].into_iter().flatten() {
-            let Some(was) = old.iter().find(|kept| kept.skin.file == file) else {
-                continue;
-            };
-            let same = |kept: &&Kept| kept.skin.image == was.skin.image;
-            let mut same = new.iter().filter(same).map(|kept| &kept.skin.file);
-            let Some(now) = same.next() else {
-                continue;
-            };
-            if *now == file || same.any(|now| *now == file) {
-                continue;
-            }
-            self.follow_name(&file, now);
-            if self.picked.as_ref() == Some(&file) {
-                self.picked = Some(now.clone());
-            }
-        }
     }
 
     /// Asks Minecraft what the player wears.
@@ -300,18 +275,25 @@ impl SkinsPage {
         }
         match result {
             // It is drawn once the library that has it is read.
-            Ok(Ok(Did::Library { file: now, .. })) => {
-                if let (Op::Change { file, .. }, Some(now)) = (op, now) {
-                    self.follow_name(file, now);
-                    self.note(file, |skin| skin.file = now.clone());
+            Ok(Ok(Did::Library { skin: now, .. })) => {
+                if let (Op::Change { skin: seen, .. }, Some(now)) = (op, now) {
+                    self.note(&seen.id, |skin| {
+                        if skin.file == seen.file {
+                            skin.file = now.file.clone();
+                        }
+                    });
                 }
-                if self.picked.as_deref() == op.skin() {
+                if self
+                    .picked
+                    .as_ref()
+                    .is_some_and(|skin| op.is_about(&skin.id))
+                {
                     self.picked = now.clone();
                 }
                 return self.list(cx);
             }
-            Ok(Ok(Did::Added { file, .. })) => {
-                self.picked = file.clone().or(self.picked.take());
+            Ok(Ok(Did::Added { skin, .. })) => {
+                self.picked = skin.clone().or(self.picked.take());
                 return self.list(cx);
             }
             Ok(Ok(Did::Synced(synced))) => {
@@ -321,10 +303,10 @@ impl SkinsPage {
             Ok(Ok(Did::Wears(wardrobe))) => {
                 // Something else can have been picked since.
                 let (skin, cape) = match op {
-                    Op::Wear(_, outfit) => (outfit.skin.as_deref(), outfit.cape.clone()),
-                    _ => (self.worn_file(), None),
+                    Op::Wear(_, outfit) => (op.skin().map(|skin| &skin.id), outfit.cape.clone()),
+                    _ => (self.worn().map(|skin| &skin.id), None),
                 };
-                if self.picked.as_deref() == skin {
+                if self.picked.as_ref().map(|skin| &skin.id) == skin {
                     self.picked = None;
                 }
                 if self.cape == cape {
@@ -341,27 +323,17 @@ impl SkinsPage {
         self.draw(cx);
     }
 
-    /// Notes what became of the skin in `file`, so that what is pressed before
-    /// the library is read again is about the skin as it is now.
-    fn note(&mut self, file: &str, change: impl Fn(&mut Skin)) {
+    /// Notes what became of `skin`, so that it is shown as it is now before the
+    /// library is read again.
+    fn note(&mut self, skin: &SkinId, change: impl Fn(&mut Skin)) {
         let library = match &mut self.library {
             Loadable::Ready(library) => library.as_mut_slice(),
             _ => &mut [],
         };
         let library = library.iter_mut().map(|kept| &mut kept.skin);
         let shown = self.figures.as_mut().map(|figures| &mut figures.skin);
-        let skins = library.chain(shown).filter(|skin| skin.file == file);
+        let skins = library.chain(shown).filter(|each| each.id == *skin);
         skins.for_each(change);
-    }
-
-    /// The skin that is worn may have another name now.
-    fn follow_name(&mut self, file: &str, now: &str) {
-        if let Worn::Known(wardrobe) = &mut self.worn
-            && let Some(worn) = &mut wardrobe.skin
-            && worn.file == file
-        {
-            worn.file = now.to_string();
-        }
     }
 
     fn wardrobe(&self) -> Option<&Wardrobe> {
@@ -371,9 +343,13 @@ impl SkinsPage {
         }
     }
 
-    /// The file of the skin that is worn, if it is one of the library.
-    fn worn_file(&self) -> Option<&str> {
-        Some(&self.wardrobe()?.skin.as_ref()?.file)
+    /// The skin that is worn, if it is one of the library.
+    fn worn(&self) -> Option<&Skin> {
+        self.wardrobe()?.skin.as_ref()
+    }
+
+    fn is_worn(&self, skin: &Skin) -> bool {
+        self.worn().is_some_and(|worn| worn.id == skin.id)
     }
 
     fn worn_cape(&self) -> Option<&str> {
@@ -385,10 +361,31 @@ impl SkinsPage {
         let Loadable::Ready(library) = &self.library else {
             return None;
         };
-        let find = |file: &str| library.iter().find(|kept| kept.skin.file == file);
-        let picked = self.picked.as_deref().and_then(find);
-        let shown = picked.or_else(|| self.worn_file().and_then(find))?;
-        Some(&shown.skin)
+        let library = library.iter().map(|kept| &kept.skin);
+        // A sync can have changed the name, and somebody the picture by hand.
+        let find = |seen: SkinRef| {
+            let mut same = library.clone().filter(|skin| skin.id == seen.id);
+            let mut named = library.clone().filter(|skin| skin.file == seen.file);
+            let unchanged = same.clone().find(|skin| skin.file == seen.file);
+            unchanged.or_else(|| same.next()).or_else(|| named.next())
+        };
+        let picked = self.picked.clone().and_then(find);
+        picked.or_else(|| self.worn().map(Skin::as_seen).and_then(find))
+    }
+
+    /// Whether a player who wears `skin` would bring it back after it is
+    /// deleted, and whether the account loses it too. Neither happens while
+    /// another file has the same picture.
+    fn deleting(&self, skin: &SkinId) -> (bool, bool) {
+        let Loadable::Ready(library) = &self.library else {
+            return (false, false);
+        };
+        let library = library.iter().map(|kept| &kept.skin);
+        let mut same = library.filter(|each| each.id == *skin);
+        match (same.next(), same.next()) {
+            (Some(only), None) => (self.is_worn(only), self.is_synced(only)),
+            _ => (false, false),
+        }
     }
 
     /// The cape to look at it with.
@@ -404,8 +401,7 @@ impl SkinsPage {
             return Change::Nothing;
         };
         let model = wardrobe.look.skin.as_ref().map(|worn| worn.model);
-        let is_worn =
-            |skin: &Skin| self.worn_file() == Some(&skin.file) && model == Some(skin.model);
+        let is_worn = |skin: &Skin| self.is_worn(skin) && model == Some(skin.model);
         let figures = self.figures.as_ref();
         if figures.is_some_and(|figures| !is_worn(&figures.skin)) {
             Change::Skin
@@ -418,8 +414,8 @@ impl SkinsPage {
         }
     }
 
-    fn pick(&mut self, file: String, cx: &mut Context<Self>) {
-        self.picked = Some(file);
+    fn pick(&mut self, skin: SkinRef, cx: &mut Context<Self>) {
+        self.picked = Some(skin);
         // It goes with the cape it was last worn with, if the player has that.
         let cape = self.shown().and_then(|skin| skin.cape.clone());
         let is_theirs = |cape: &String| {
@@ -473,7 +469,7 @@ impl SkinsPage {
     fn wear(&mut self, cx: &mut Context<Self>) {
         let skin = self.figures.as_ref();
         let outfit = Outfit {
-            skin: skin.map(|figures| figures.skin.file.clone()),
+            skin: skin.map(|figures| figures.skin.as_seen()),
             cape: self.cape.clone(),
         };
         InFlight::start(Op::Wear(self.id, outfit), cx);
@@ -534,8 +530,8 @@ fn open_folder(cx: &mut App) {
 
 /// Whether something is being done to `skin`, so nothing else can be.
 fn is_busy(skin: &Skin) -> impl Fn(&App) -> bool + use<> {
-    let file = skin.file.clone();
-    move |cx| InFlight::<Op>::is_any(cx, |op| op.skin() == Some(&file))
+    let skin = skin.id.clone();
+    move |cx| InFlight::<Op>::is_any(cx, |op| op.is_about(&skin))
 }
 
 fn rename(skin: &Skin, window: &mut Window, cx: &mut App) {
@@ -543,7 +539,7 @@ fn rename(skin: &Skin, window: &mut Window, cx: &mut App) {
         gpui_component::input::InputState::new(window, cx).default_value(skin.name().to_string())
     });
     let (typed, chosen) = (input.clone(), input.clone());
-    let (file, waits) = (skin.file.clone(), is_busy(skin));
+    let (skin, waits) = (skin.as_seen(), is_busy(skin));
     Ask::new(t("skinRename"), t("rename"))
         .of_launcher()
         .open_form(
@@ -555,26 +551,30 @@ fn rename(skin: &Skin, window: &mut Window, cx: &mut App) {
                     ..SkinChange::default()
                 };
                 window.close_dialog_by_id(dialog, cx);
-                let file = file.clone();
-                InFlight::start(Op::Change { file, change }, cx);
+                let skin = skin.clone();
+                InFlight::start(Op::Change { skin, change }, cx);
             },
             window,
             cx,
         );
 }
 
-fn delete(skin: &Skin, is_worn: bool, is_synced: bool, window: &mut Window, cx: &mut App) {
+/// Asks before `skin` is deleted. What follows from that can change while the
+/// question is open, since a sync goes on under it.
+fn delete(skin: &Skin, page: Entity<SkinsPage>, window: &mut Window, cx: &mut App) {
     let title = t_with("skinDeleteTitle", &[("name", skin.name())]);
-    let text = if is_worn {
-        "skinDeleteWornText"
-    } else {
-        "skinDeleteText"
-    };
-    let (file, waits) = (skin.file.clone(), is_busy(skin));
+    let (seen, waits) = (skin.as_seen(), is_busy(skin));
+    let id = skin.id.clone();
     Ask::destructive(title, t("delete"))
         .of_launcher()
         .open_form(
-            move |_, _| {
+            move |_, cx| {
+                let (is_worn, is_synced) = page.read(cx).deleting(&id);
+                let text = if is_worn {
+                    "skinDeleteWornText"
+                } else {
+                    "skinDeleteText"
+                };
                 let synced = is_synced.then(|| {
                     div()
                         .debug_selector(|| "skin-delete-synced".into())
@@ -585,7 +585,7 @@ fn delete(skin: &Skin, is_worn: bool, is_synced: bool, window: &mut Window, cx: 
             move |cx| ready_if(true, waits(cx)),
             move |dialog, window, cx| {
                 window.close_dialog_by_id(dialog, cx);
-                InFlight::start(Op::Delete(file.clone()), cx);
+                InFlight::start(Op::Delete(seen.clone()), cx);
             },
             window,
             cx,

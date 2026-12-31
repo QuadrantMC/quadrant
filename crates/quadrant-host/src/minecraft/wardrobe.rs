@@ -9,7 +9,7 @@ use quadrant_core::{
         ConnectionId, MinecraftError,
         looks::{Look, Mirror},
         skin_image::{CapeImage, Picture},
-        skins::{Skin, SkinChange, Skins},
+        skins::{Skin, SkinChange, SkinRef, Skins},
         xbox::MinecraftSession,
     },
     error::ErrorCode,
@@ -34,8 +34,8 @@ pub struct Wardrobe {
 /// What to put on. `None` leaves what is worn.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Outfit {
-    /// The file of a skin of the library.
-    pub skin: Option<String>,
+    /// A skin of the library.
+    pub skin: Option<SkinRef>,
     /// The id of a cape that the player owns, or none.
     pub cape: Option<Option<String>>,
 }
@@ -72,7 +72,7 @@ impl Minecraft {
             }
             let worn = self.worn_skin(&look).await?;
             let chosen = match outfit.skin {
-                Some(file) => Some(self.library(move |skins| skins.get(&file)).await?),
+                Some(seen) => Some(self.library(move |skins| skins.get(&seen)).await?),
                 None => None,
             };
             if let Some(chosen) = &chosen {
@@ -91,13 +91,16 @@ impl Minecraft {
                 if look.cape().map(|worn| &worn.id) != cape.as_ref() {
                     look = mirror.wear_cape(cape.as_deref()).await?;
                 }
-                if let Some(Skin { file, .. }) = chosen {
+                if let Some(chosen) = chosen {
                     let change = SkinChange {
                         cape: Some(cape),
                         ..SkinChange::default()
                     };
-                    self.library(move |skins| skins.change(&file, change))
-                        .await?;
+                    let noted = self.library(move |skins| skins.change(&chosen.as_seen(), change));
+                    // The player wears both, whatever became of the file.
+                    if let Err(error) = noted.await {
+                        log::warn!("Couldn't note the cape that a skin is worn with: {error}");
+                    }
                 }
             }
             Ok(look)

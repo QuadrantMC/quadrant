@@ -119,10 +119,7 @@ pub(super) fn steps_for(here: &[Here], cloud: &Cloud, there: &CloudSkin) -> Vec<
         return vec![Step::Delete(there.id.clone())];
     }
     let link = cloud.links.get(&there.id);
-    // Somebody can have copied the file. Then it is the one it was last time.
-    let mut same = here.iter().filter(|here| here.id == there.id);
-    let is_known = |here: &&Here| link.is_some_and(|link| name_of(&here.file) == link.kept_as);
-    let Some(here) = same.clone().find(is_known).or_else(|| same.next()) else {
+    let Some(here) = the_same(here, &there.id, link) else {
         return vec![Step::Download(there.clone())];
     };
     let file = here.file.clone();
@@ -155,6 +152,14 @@ pub(super) fn steps_for(here: &[Here], cloud: &Cloud, there: &CloudSkin) -> Vec<
         });
     }
     steps
+}
+
+/// The file that has this picture. Somebody can have copied it. Then it is the
+/// one that it was at the last sync.
+pub(super) fn the_same<'a>(here: &'a [Here], id: &SkinId, link: Option<&Link>) -> Option<&'a Here> {
+    let mut same = here.iter().filter(|here| here.id == *id);
+    let is_known = |here: &&Here| link.is_some_and(|link| name_of(&here.file) == link.kept_as);
+    same.clone().find(is_known).or_else(|| same.next())
 }
 
 #[cfg(test)]

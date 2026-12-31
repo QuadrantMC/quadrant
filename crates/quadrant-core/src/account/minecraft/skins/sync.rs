@@ -16,7 +16,7 @@ use super::{
         cloud_skins::{CloudSkin, CloudSkins, SkinId},
         skin_image::SkinModel,
     },
-    Skin, SkinChange, Skins,
+    Skin, SkinChange, SkinRef, Skins,
     cloud::{Cloud, Here, Link, Step, steps, steps_for},
     index::Index,
     name_of,
@@ -33,10 +33,10 @@ use crate::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SyncChange {
     Nothing,
-    /// Has the account keep the skin in this file.
-    Start(String),
+    /// Has the account keep this skin.
+    Start(SkinRef),
     /// Has the account no longer keep it. It stays on every computer.
-    Stop(String),
+    Stop(SkinId),
 }
 
 impl Skins {
@@ -68,10 +68,9 @@ impl Skins {
         };
         match change {
             SyncChange::Nothing => {}
-            SyncChange::Start(file) => {
-                let skin = sync.wanted(file).await?;
-                let id = SkinId::of(&skin.image);
-                if !there.iter().any(|skin| skin.id == id) {
+            SyncChange::Start(seen) => {
+                let skin = sync.wanted(seen).await?;
+                if !there.iter().any(|there| there.id == skin.id) {
                     sync.make_room(&mut there).await?;
                     let added = account
                         .add_cloud_skin(skin.name(), skin.model, &skin.image)
@@ -82,8 +81,7 @@ impl Skins {
                     })?);
                 }
             }
-            SyncChange::Stop(file) => {
-                let id = sync.id_of(file).await?;
+            SyncChange::Stop(id) => {
                 account.delete_cloud_skin(&id).await?;
                 there.retain(|skin| skin.id != id);
                 sync.forget(id).await?;
@@ -123,7 +121,7 @@ impl Skins {
         tokio::task::spawn_blocking(edit).await?
     }
 
-    fn all_here(&self, index: &Index) -> Result<Vec<Here>> {
+    pub(super) fn all_here(&self, index: &Index) -> Result<Vec<Here>> {
         let mut files = self.files()?;
         files.sort_by_cached_key(|file| file.to_lowercase());
         let here = files.into_iter();
@@ -136,7 +134,7 @@ impl Skins {
         let skin = self.read(file, index)?;
         let noted = index.skins.get(&skin.file);
         Ok(Here {
-            id: SkinId::of(&skin.image),
+            id: skin.id,
             chosen: noted.and_then(|noted| noted.model),
             model: skin.model,
             file: skin.file,
@@ -183,18 +181,12 @@ impl<S: SecretStore> Syncing<'_, S> {
 
     /// The skin that the user wants at the account, whatever they did to it
     /// before.
-    async fn wanted(&self, file: String) -> Result<Skin> {
+    async fn wanted(&self, seen: SkinRef) -> Result<Skin> {
         self.edit(move |skins, index| {
-            let skin = skins.read(skins.existing(&file)?, index)?;
-            index.cloud.removed.remove(&SkinId::of(&skin.image));
-            Ok(skin)
+            index.cloud.removed.remove(&seen.id);
+            skins.find(index, &seen)
         })
         .await
-    }
-
-    async fn id_of(&self, file: String) -> Result<SkinId> {
-        self.edit(move |skins, index| Ok(skins.here(skins.existing(&file)?, index)?.id))
-            .await
     }
 
     async fn forget(&self, id: SkinId) -> Result<()> {
@@ -318,7 +310,7 @@ impl<S: SecretStore> Syncing<'_, S> {
                         model: Some(there.model),
                         ..SkinChange::default()
                     };
-                    let kept = skins.change_in(index, &file, change)?;
+                    let kept = skins.change_in(index, file, change)?;
                     let link = Link::new(&there, &kept.file);
                     index.cloud.links.insert(there.id, link);
                 }
@@ -333,7 +325,7 @@ impl<S: SecretStore> Syncing<'_, S> {
                         model: model.then_some(there.model),
                         cape: None,
                     };
-                    let kept = skins.change_in(index, &file, change)?;
+                    let kept = skins.change_in(index, file, change)?;
                     if let Some(link) = index.cloud.links.get_mut(&there.id) {
                         if name {
                             link.name = there.name;

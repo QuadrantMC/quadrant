@@ -3,7 +3,7 @@
 use quadrant_core::{
     account::minecraft::{
         skin_image::{SkinImage, SkinModel},
-        skins::{SkinChange, SkinSyncError, SyncedSkins},
+        skins::{Skin, SkinChange, SkinRef, SkinSyncError, SyncedSkins},
     },
     ports::{SecretStore as _, SettingsStore as _},
 };
@@ -63,7 +63,21 @@ async fn sync(minecraft: &Minecraft) -> SyncedSkins {
 }
 
 async fn start(minecraft: &Minecraft, name: &str) -> SyncedSkins {
-    all_of(minecraft.start_syncing_skin(&file(name)).await)
+    all_of(minecraft.start_syncing_skin(&seen(minecraft, name)).await)
+}
+
+/// The skin that is called `name` now.
+fn named(minecraft: &Minecraft, name: &str) -> Skin {
+    let mut skins = minecraft.skins().list().unwrap().into_iter();
+    skins.find(|skin| skin.name() == name).expect(name)
+}
+
+fn seen(minecraft: &Minecraft, name: &str) -> SkinRef {
+    named(minecraft, name).as_seen()
+}
+
+fn delete(minecraft: &Minecraft, name: &str) {
+    minecraft.skins().delete(&seen(minecraft, name)).unwrap();
 }
 
 fn file(name: &str) -> String {
@@ -75,7 +89,10 @@ fn rename(minecraft: &Minecraft, name: &str, new: &str) {
         name: Some(new.to_string()),
         ..SkinChange::default()
     };
-    minecraft.skins().change(&file(name), change).unwrap();
+    minecraft
+        .skins()
+        .change(&seen(minecraft, name), change)
+        .unwrap();
 }
 
 fn set_model(minecraft: &Minecraft, name: &str, model: SkinModel) {
@@ -83,7 +100,10 @@ fn set_model(minecraft: &Minecraft, name: &str, model: SkinModel) {
         model: Some(model),
         ..SkinChange::default()
     };
-    minecraft.skins().change(&file(name), change).unwrap();
+    minecraft
+        .skins()
+        .change(&seen(minecraft, name), change)
+        .unwrap();
 }
 
 /// The names in the library, and whether each is synced.
@@ -131,7 +151,7 @@ async fn a_synced_skin_is_on_every_computer() {
     assert!(has(here, &[("Autumn", true), ("Mine", false)]));
 
     assert_eq!(sync(there).await.files, ["Autumn.png"]);
-    let got = there.skins().get("Autumn.png").unwrap();
+    let got = named(there, "Autumn");
     assert_eq!(got.model, SkinModel::Slim);
     assert_eq!(got.image, SkinImage::read(&skin(1)).unwrap());
 
@@ -155,7 +175,7 @@ async fn a_skin_that_both_had_already_keeps_both_names() {
     sync(here).await;
     assert!(has(here, &[("Autumn", true)]) && has(there, &[("Leaves", true)]));
     assert!(told(&computers.fake, &[("Autumn", "classic")]));
-    let model = there.skins().get("Leaves.png").unwrap().model;
+    let model = named(there, "Leaves").model;
     assert_eq!(model, SkinModel::Classic, "the account's wins");
 
     // From then on a new name is everywhere.
@@ -176,7 +196,7 @@ async fn a_change_on_one_computer_reaches_the_other() {
     assert!(told(&computers.fake, &[("Winter", "slim")]));
     sync(here).await;
     assert!(has(here, &[("Winter", true)]));
-    let model = here.skins().get("Winter.png").unwrap().model;
+    let model = named(here, "Winter").model;
     assert_eq!(model, SkinModel::Slim);
 
     // Changed on both: whoever synced first wins.
@@ -226,7 +246,7 @@ async fn a_name_that_is_different_here_is_no_change() {
 async fn a_skin_deleted_here_is_an_ordinary_one_elsewhere() {
     let computers = Computers::with_autumn().await;
     let (here, there) = (computers.here(), computers.there());
-    here.skins().delete("Autumn.png").unwrap();
+    delete(here, "Autumn");
     assert_eq!(sync(here).await.count, 0);
     assert!(computers.fake.told().is_empty() && has(here, &[]));
     assert!(sync(there).await.files.is_empty());
@@ -251,14 +271,14 @@ async fn a_skin_deleted_on_the_website_stays_on_the_computers() {
 async fn a_skin_that_is_no_longer_synced_stays_everywhere() {
     let computers = Computers::with_autumn().await;
     let (here, there) = (computers.here(), computers.there());
-    let synced = all_of(here.stop_syncing_skin("Autumn.png").await);
+    let synced = all_of(here.stop_syncing_skin(&seen(here, "Autumn").id).await);
     assert!(synced.files.is_empty() && synced.count == 0);
     sync(there).await;
     for minecraft in [here, there] {
         assert!(has(minecraft, &[("Autumn", false)]));
     }
     // And again, which changes nothing.
-    all_of(here.stop_syncing_skin("Autumn.png").await);
+    all_of(here.stop_syncing_skin(&seen(here, "Autumn").id).await);
     start(there, "Autumn").await;
     assert_eq!(sync(here).await.files, ["Autumn.png"]);
 }
@@ -275,7 +295,7 @@ async fn files_changed_by_hand_are_known_by_their_pictures() {
     std::fs::rename(folder.join("Autumn.png"), folder.join("Winter.png")).unwrap();
     sync(here).await;
     assert!(told(&computers.fake, &[("Winter", "slim")]));
-    let model = here.skins().get("Winter.png").unwrap().model;
+    let model = named(here, "Winter").model;
     assert_eq!(model, SkinModel::Slim);
 
     // Another picture: that is another skin, and the synced one comes back.
@@ -303,12 +323,12 @@ async fn no_more_skins_are_synced_than_the_account_may_have() {
         start(here, name).await;
     }
     assert!(start(here, "C").await.is_full());
-    let refused = here.start_syncing_skin("D.png").await;
+    let refused = here.start_syncing_skin(&seen(here, "D")).await;
     assert!(matches!(refused, Err(SkinSyncError::LimitReached(3))));
     assert_eq!(library(here).last(), Some(&("D".to_string(), false)));
 
     // One that was deleted here a moment ago takes no place.
-    here.skins().delete("A.png").unwrap();
+    delete(here, "A");
     let synced = start(here, "D").await;
     assert_eq!(synced.files, ["B.png", "C.png", "D.png"]);
 
@@ -338,11 +358,11 @@ async fn what_was_done_offline_is_made_up_for() {
         here.sync_skins().await,
         Err(SkinSyncError::Failed(_))
     ));
-    here.skins().delete("Autumn.png").unwrap();
+    delete(here, "Autumn");
     rename(here, "Spring", "May");
     assert!(here.sync_skins().await.is_err());
     assert!(has(here, &[("May", true)]), "it is known without a network");
-    assert!(here.stop_syncing_skin("May.png").await.is_err());
+    assert!(here.stop_syncing_skin(&seen(here, "May").id).await.is_err());
     assert!(has(here, &[("May", true)]));
 
     computers.fake.api().is_down = false;
@@ -360,8 +380,8 @@ async fn an_older_api_is_no_failure() {
     computers.fake.api().is_older = true;
     for synced in [
         here.sync_skins().await,
-        here.start_syncing_skin("Autumn.png").await,
-        here.stop_syncing_skin("Autumn.png").await,
+        here.start_syncing_skin(&seen(here, "Autumn")).await,
+        here.stop_syncing_skin(&seen(here, "Autumn").id).await,
     ] {
         assert!(matches!(synced, Err(SkinSyncError::Unavailable)));
     }
@@ -373,7 +393,7 @@ async fn another_account_starts_with_what_it_has() {
     let here = computers.here();
     computers.fake.add_account("second-access");
     computers.here.accept_sign_in("second-access");
-    here.skins().delete("Autumn.png").unwrap();
+    delete(here, "Autumn");
     add(here, "Autumn", 1);
     add(here, "Mine", 2);
 
@@ -452,12 +472,39 @@ async fn syncs_wait_for_each_other() {
     for (name, shade) in [("A", 1), ("B", 2), ("C", 3)] {
         add(here, name, shade);
     }
-    let started = futures::future::join_all(
-        ["A.png", "B.png", "C.png"].map(|file| here.start_syncing_skin(file)),
-    );
+    let seen = ["A", "B", "C"].map(|name| seen(here, name));
+    let started = futures::future::join_all(seen.iter().map(|seen| here.start_syncing_skin(seen)));
     let synced: Vec<_> = started.await.into_iter().map(all_of).collect();
     assert_eq!(
         synced.iter().map(|synced| synced.count).collect::<Vec<_>>(),
         [1, 2, 3]
     );
+}
+
+/// A sync gives the skin that was called "Autumn" another name, and that name to
+/// a new one. What was asked for before it is about the skin that was seen.
+#[tokio::test]
+async fn a_sync_that_swaps_names_changes_nothing_of_what_was_asked_for() {
+    let computers = Computers::with_autumn().await;
+    let here = computers.here();
+    add(here, "Mine", 2);
+    let (autumn, mine) = (seen(here, "Autumn"), seen(here, "Mine"));
+    computers.fake.change(|skins| {
+        skins[0].name = "Autumn old".into();
+        skins.push(kept_skin(&skin(7), "Autumn", "classic"));
+    });
+    let (synced, stopped) = futures::join!(here.sync_skins(), here.stop_syncing_skin(&autumn.id));
+    all_of(synced);
+    assert_eq!(all_of(stopped).files, ["Autumn.png"]);
+    let names = [("Autumn old", false), ("Autumn", true), ("Mine", false)];
+    assert!(has(here, &names), "{:?}", library(here));
+    assert_eq!(seen(here, "Autumn old").id, autumn.id);
+    assert!(told(&computers.fake, &[("Autumn", "classic")]));
+
+    // The one that is asked for has another name by then, which is sent.
+    rename(here, "Mine", "Yours");
+    add(here, "Mine", 3);
+    all_of(here.start_syncing_skin(&mine).await);
+    let expected = [("Autumn", "classic"), ("Yours", "classic")];
+    assert!(told(&computers.fake, &expected));
 }

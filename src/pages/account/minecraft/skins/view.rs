@@ -119,21 +119,19 @@ impl SkinsPage {
     fn render_shown(&self, figures: &Figures, cx: &mut Context<Self>) -> Div {
         let skin = figures.skin.clone();
         let is_busy = is_busy(&skin)(cx);
-        let is_worn = self.worn_file() == Some(&skin.file);
-        let is_synced = self.is_synced(&skin);
         let arms = |id: &'static str, label, model| {
             let is_model = skin.model == model;
-            let file = skin.file.clone();
+            let seen = skin.as_seen();
             option_chip(id, t(label), None, is_model, is_busy)
                 .debug_selector(move || id.into())
                 .when(!is_model && !is_busy, |this| {
                     this.on_click(cx.listener(move |_, _, _, cx| {
-                        let file = file.clone();
+                        let skin = seen.clone();
                         let change = SkinChange {
                             model: Some(model),
                             ..SkinChange::default()
                         };
-                        InFlight::start(Op::Change { file, change }, cx);
+                        InFlight::start(Op::Change { skin, change }, cx);
                     }))
                 })
         };
@@ -146,9 +144,10 @@ impl SkinsPage {
         let more = menu_button("skin-more", Tone::Control, Some(skin.name()), is_busy, cx)
             .debug_selector(|| "skin-more".into())
             .dropdown_menu_with_anchor(Anchor::TopRight, {
-                let skin = skin.clone();
+                let (skin, page) = (skin.clone(), cx.entity());
                 move |menu, _, _| {
                     let (renamed, deleted) = (skin.clone(), skin.clone());
+                    let page = page.clone();
                     menu.item(entry(
                         "skin-menu-rename",
                         "rename",
@@ -159,7 +158,7 @@ impl SkinsPage {
                     .item(danger_entry(
                         "skin-menu-delete",
                         "delete",
-                        move |window, cx| delete(&deleted, is_worn, is_synced, window, cx),
+                        move |window, cx| delete(&deleted, page.clone(), window, cx),
                     ))
                 }
             });
@@ -267,12 +266,12 @@ impl SkinsPage {
 
     fn render_tile(&self, index: usize, kept: &Kept, cx: &mut Context<Self>) -> impl IntoElement {
         let p = theme::palette();
-        let file = kept.skin.file.clone();
-        let is_worn = self.worn_file() == Some(&file);
+        let seen = kept.skin.as_seen();
+        let is_worn = self.is_worn(&kept.skin);
         let is_shown = self
             .figures
             .as_ref()
-            .is_some_and(|figures| figures.skin.file == file);
+            .is_some_and(|figures| figures.skin.file == seen.file);
         let named = [("name", kept.skin.name())];
         let label: SharedString = if is_worn {
             t_with("skinWornNamed", &named)
@@ -306,7 +305,7 @@ impl SkinsPage {
             .rounded(theme::radius_card())
             .border_2()
             .border_color(outline)
-            .on_click(cx.listener(move |page, _, _, cx| page.pick(file.clone(), cx)));
+            .on_click(cx.listener(move |page, _, _, cx| page.pick(seen.clone(), cx)));
         let colors = Colors::new(p.card, p.card_hover, p.text);
         widgets::glow(tile, colors)
             .child(figure(&kept.figure, SMALL_WIDTH))

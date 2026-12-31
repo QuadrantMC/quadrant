@@ -8,7 +8,10 @@
 //! without a network, by `Skin::is_synced` in the library.
 
 use quadrant_core::{
-    account::minecraft::skins::{SkinSyncError, SyncChange, SyncedSkins},
+    account::minecraft::{
+        cloud_skins::SkinId,
+        skins::{SkinRef, SkinSyncError, SyncChange, SyncedSkins},
+    },
     error::is_signed_out,
     ports::SettingsStore as _,
 };
@@ -23,17 +26,17 @@ impl Minecraft {
         self.sync(SyncChange::Nothing).await
     }
 
-    /// Has the account keep the skin in `file` from now on, then does what
+    /// Has the account keep `skin` from now on, then does what
     /// [`Self::sync_skins`] does. Fails with [`SkinSyncError::LimitReached`]
     /// when the account may keep no more.
-    pub async fn start_syncing_skin(&self, file: &str) -> Result<SyncedSkins, SkinSyncError> {
-        self.sync(SyncChange::Start(file.to_string())).await
+    pub async fn start_syncing_skin(&self, skin: &SkinRef) -> Result<SyncedSkins, SkinSyncError> {
+        self.sync(SyncChange::Start(skin.clone())).await
     }
 
-    /// Has the account no longer keep the skin in `file`, then does what
+    /// Has the account no longer keep `skin`, then does what
     /// [`Self::sync_skins`] does. Every computer keeps the skin.
-    pub async fn stop_syncing_skin(&self, file: &str) -> Result<SyncedSkins, SkinSyncError> {
-        self.sync(SyncChange::Stop(file.to_string())).await
+    pub async fn stop_syncing_skin(&self, skin: &SkinId) -> Result<SyncedSkins, SkinSyncError> {
+        self.sync(SyncChange::Stop(skin.clone())).await
     }
 
     async fn sync(&self, change: SyncChange) -> Result<SyncedSkins, SkinSyncError> {

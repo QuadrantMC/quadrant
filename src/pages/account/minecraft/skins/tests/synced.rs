@@ -241,6 +241,153 @@ fn a_synced_skin_changes_and_goes_at_the_account_too(cx: &mut TestAppContext) {
     assert!(names(&app).is_empty());
 }
 
+/// The website calls the skin that was "Autumn" something else, and a new one
+/// "Autumn".
+fn swap_names(account: &Account) {
+    account.with(|keeps| keeps.skins[0]["name"] = "Autumn old".into());
+    account.add("Autumn", png(64, 77));
+}
+
+fn ids(account: &Account) -> Vec<Value> {
+    account.with(|keeps| keeps.skins.iter().map(|skin| skin["id"].clone()).collect())
+}
+
+fn id_of(shade: u8) -> Value {
+    json!(SkinId::of(&SkinImage::read(&png(64, shade)).unwrap()))
+}
+
+fn ask_to_delete(app: &mut App) {
+    app.click("skin-more");
+    app.wait_shown("skin-menu-delete");
+    app.click("skin-menu-delete");
+    app.wait_shown("confirm");
+}
+
+#[gpui::test]
+fn the_skin_that_was_asked_about_is_deleted_whatever_its_name_is_by_then(cx: &mut TestAppContext) {
+    let account = Account::serve("asked", 3);
+    account.add("Autumn", png(64, 9));
+    let mut app = open_synced("asked", cx);
+    app.wait_shown("skin-synced-0");
+    app.click("skin-0");
+    ask_to_delete(&mut app);
+    assert!(app.shows("skin-delete-synced"));
+    swap_names(&account);
+    visit(&mut app);
+    app.wait("both", |app| names(app) == ["Autumn old", "Autumn"]);
+    wait_idle(&mut app);
+    app.click("confirm");
+    app.wait("the old one to go", |_| ids(&account) == [id_of(77)]);
+    wait_idle(&mut app);
+    assert_eq!(names(&app), ["Autumn"]);
+    assert_eq!(json!(kept(&app)[0].id), id_of(77));
+}
+
+#[gpui::test]
+fn what_is_pressed_during_a_sync_is_about_the_skin_that_is_seen(cx: &mut TestAppContext) {
+    let account = Account::serve("pressed", 3);
+    account.add("Autumn", png(64, 9));
+    let mut app = open_synced("pressed", cx);
+    app.wait_shown("skin-synced-0");
+    app.click("skin-0");
+    app.wait_shown("skin-stop-syncing");
+    swap_names(&account);
+    // The library is changed already, and the page doesn't know that yet.
+    let host = app.cx.read(|cx| Backend::global(cx).host());
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let synced = runtime.block_on(host.minecraft().sync_skins());
+    assert!(synced.unwrap().failed.is_none());
+    assert_eq!(names(&app), ["Autumn old", "Autumn"]);
+    app.click("skin-slim");
+    wait_idle(&mut app);
+    app.click("skin-stop-syncing");
+    app.wait("it to stop", |_| ids(&account) == [id_of(77)]);
+    wait_idle(&mut app);
+    let look = |skin: &Skin| (json!(skin.id), skin.model, skin.is_synced);
+    let kept: Vec<_> = kept(&app).iter().map(look).collect();
+    assert_eq!(
+        kept,
+        [
+            (id_of(9), SkinModel::Slim, false),
+            (id_of(77), SkinModel::Classic, true)
+        ]
+    );
+    assert_eq!(app.told(), None);
+}
+
+#[gpui::test]
+fn a_skin_that_gets_another_name_is_put_on_with_its_cape(cx: &mut TestAppContext) {
+    let account = Account::serve("renamed-worn", 3);
+    account.add("Autumn", png(64, 9));
+    serve_minecraft("renamed-worn");
+    let mut app = open("renamed-worn", "server", cx);
+    for part in ["skins-synced", "skin-1", "cape-1"] {
+        app.wait_shown(part);
+    }
+    wait_idle(&mut app);
+    serve_slowly("renamed-worn");
+    let dressed = notch_in("renamed-worn", "new", true);
+    let path = "/minecraft/profile/capes/active";
+    answer_change("renamed-worn", PUT, path, 200, dressed);
+    swap_names(&account);
+    app.click("skin-0");
+    app.click("cape-1");
+    app.click("skin-use");
+    visit(&mut app);
+    app.wait("the sync", |app| names(app).len() == 3);
+    assert!(
+        app.cx
+            .read(|cx| InFlight::<Op>::is_any(cx, Op::changes_look))
+    );
+    wait_idle(&mut app);
+    assert_eq!(app.told(), Some(t("skinChanged")));
+    let kept = kept(&app);
+    let with_cape: Vec<_> = kept.iter().filter(|skin| skin.cape.is_some()).collect();
+    assert_eq!(with_cape.len(), 1);
+    assert_eq!(json!(with_cape[0].id), id_of(9));
+    app.wait("it to be worn", |app| !app.shows("skin-use"));
+}
+
+#[gpui::test]
+fn the_question_follows_what_a_sync_finds_out(cx: &mut TestAppContext) {
+    let account = Account::serve("learns", 3);
+    let mut app = open_synced("learns", cx);
+    app.click("skin-0");
+    ask_to_delete(&mut app);
+    assert!(!app.shows("skin-delete-synced"));
+    // Another computer syncs the same picture.
+    account.add("Autumn", png(64, 9));
+    visit(&mut app);
+    app.wait_shown("skin-delete-synced");
+}
+
+#[gpui::test]
+fn a_copy_that_stays_keeps_the_skin_at_the_account(cx: &mut TestAppContext) {
+    let account = Account::serve("copied", 3);
+    account.add("Autumn", png(64, 9));
+    let mut app = open_synced("copied", cx);
+    let folder = app.cx.read(|cx| {
+        let host = Backend::global(cx).host();
+        host.minecraft().skins().folder().unwrap().to_path_buf()
+    });
+    std::fs::copy(folder.join("Autumn.png"), folder.join("Copy.png")).unwrap();
+    visit(&mut app);
+    app.wait_shown("skin-synced-1");
+    wait_idle(&mut app);
+    app.click("skin-0");
+    ask_to_delete(&mut app);
+    assert!(!app.shows("skin-delete-synced"));
+    app.click("confirm");
+    app.wait("one to go", |app| names(app) == ["Copy"]);
+    wait_idle(&mut app);
+    assert_eq!(ids(&account), [id_of(9)]);
+
+    app.wait_shown("skin-0");
+    app.click("skin-0");
+    ask_to_delete(&mut app);
+    app.wait_shown("skin-delete-synced");
+}
+
 #[gpui::test]
 fn deleting_a_skin_that_isnt_synced_says_nothing_of_the_account(cx: &mut TestAppContext) {
     let account = Account::serve("own", 3);
@@ -265,13 +412,13 @@ fn a_change_during_a_sync_is_sent_after_it(cx: &mut TestAppContext) {
     app.wait_shown("skin-synced-0");
     account.with(|keeps| keeps.delay = std::time::Duration::from_millis(400));
     let rename = |app: &mut App, from: &str, to: &str| {
-        let file = from.to_string();
+        let skin = seen(app, from);
         let change = SkinChange {
             name: Some(to.to_string()),
             ..SkinChange::default()
         };
         app.cx
-            .update(|_, cx| InFlight::start(Op::Change { file, change }, cx));
+            .update(|_, cx| InFlight::start(Op::Change { skin, change }, cx));
         app.wait("the name here", |app| names(app) == [to]);
     };
     rename(&mut app, "Autumn.png", "Leaves");

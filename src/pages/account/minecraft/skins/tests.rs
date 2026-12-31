@@ -92,12 +92,23 @@ fn answer_change(
     serve(&format!("game-{token}"), method, path, status, body)
 }
 
-fn names(app: &App) -> Vec<String> {
-    let skins = app.cx.read(|cx| {
+fn kept(app: &App) -> Vec<Skin> {
+    app.cx.read(|cx| {
         let host = Backend::global(cx).host();
         host.minecraft().skins().list().unwrap()
-    });
-    skins.iter().map(|skin| skin.name().to_string()).collect()
+    })
+}
+
+fn names(app: &App) -> Vec<String> {
+    let skins = kept(app).into_iter();
+    skins.map(|skin| skin.name().to_string()).collect()
+}
+
+/// The skin that is in `file` now.
+fn seen(app: &App, file: &str) -> SkinRef {
+    let skins = kept(app);
+    let skin = skins.iter().find(|skin| skin.file == file);
+    skin.expect(file).as_seen()
 }
 
 #[gpui::test]
@@ -205,7 +216,7 @@ fn what_worked_of_an_outfit_is_shown_as_worn(cx: &mut TestAppContext) {
     );
     app.wait_shown("skins-paused");
     assert_eq!(
-        on_page(&mut app, |page| page.worn_file().map(str::to_string)),
+        on_page(&mut app, |page| page.worn().map(|skin| skin.file.clone())),
         Some("Autumn.png".into())
     );
 }
@@ -240,9 +251,9 @@ fn the_library_can_change_while_a_skin_is_put_on(cx: &mut TestAppContext) {
             model: Some(SkinModel::Slim),
             ..SkinChange::default()
         };
-        let file = file.to_string();
+        let skin = seen(app, file);
         app.cx
-            .update(|_, cx| InFlight::start(Op::Change { file, change }, cx))
+            .update(|_, cx| InFlight::start(Op::Change { skin, change }, cx))
     };
     assert!(wears(&mut app));
     assert!(!start(&mut app, "Autumn.png"), "it is being put on");
@@ -253,7 +264,9 @@ fn the_library_can_change_while_a_skin_is_put_on(cx: &mut TestAppContext) {
     assert!(wears(&mut app), "it takes a while");
     wait_idle(&mut app);
     app.wait("the other skin", |app| {
-        on_page(app, |page| page.worn_file() == Some("Autumn.png"))
+        on_page(app, |page| {
+            page.worn().is_some_and(|skin| skin.file == "Autumn.png")
+        })
     });
     let shown = on_page(&mut app, |page| page.shown().map(|skin| skin.file.clone()));
     assert_eq!(shown, Some("Skin.png".into()));
@@ -304,12 +317,7 @@ fn the_library_is_there_without_minecraft(cx: &mut TestAppContext) {
     app.click("skin-0");
     app.wait_shown("skin-slim");
     app.click("skin-slim");
-    app.wait("the slim arms", |app| {
-        app.cx.read(|cx| {
-            let host = Backend::global(cx).host();
-            host.minecraft().skins().get("Autumn.png").unwrap().model == SkinModel::Slim
-        })
-    });
+    app.wait("the slim arms", |app| kept(app)[0].model == SkinModel::Slim);
     wait_idle(&mut app);
 
     app.click("skin-more");

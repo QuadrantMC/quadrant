@@ -48,9 +48,9 @@ impl SkinsPage {
                 let &Synced { count, limit, .. } = synced;
                 self.cloud = Cloud::Keeps { count, limit };
                 self.sync_failed = synced.failed.clone();
-                if let Some(file) = op.skin() {
+                if let Some(skin) = op.skin() {
                     let is_synced = matches!(op, Op::StartSyncing(_));
-                    self.note(file, |skin| skin.is_synced = is_synced);
+                    self.note(&skin.id, |skin| skin.is_synced = is_synced);
                 }
             }
             Err(NotSynced::Unavailable) => {
@@ -108,7 +108,7 @@ impl SkinsPage {
         let Cloud::Keeps { count, limit } = self.cloud else {
             return None;
         };
-        let file = skin.file.clone();
+        let seen = skin.as_seen();
         let button = |id: &'static str, label, hint, cx: &App| {
             widgets::small_pill_button(id, Tone::Control, t(label), None, cx)
                 .debug_selector(move || id.into())
@@ -118,7 +118,7 @@ impl SkinsPage {
         Some(if skin.is_synced {
             let (label, hint) = ("skinStopSyncing", "skinStopSyncingHint");
             let stop = button("skin-stop-syncing", label, hint, cx);
-            place.child(op_button(stop, Op::StopSyncing(file), ops::start, cx))
+            place.child(op_button(stop, Op::StopSyncing(seen), ops::start, cx))
         } else if count >= limit {
             muted(t_count("errorSkinLimitReached", limit, &[]))
                 .debug_selector(|| "skin-sync-full".into())
@@ -126,7 +126,7 @@ impl SkinsPage {
                 .text_center()
         } else {
             let start = button("skin-sync", "skinSync", "skinSyncHint", cx);
-            place.child(op_button(start, Op::StartSyncing(file), ops::start, cx))
+            place.child(op_button(start, Op::StartSyncing(seen), ops::start, cx))
         })
     }
 }

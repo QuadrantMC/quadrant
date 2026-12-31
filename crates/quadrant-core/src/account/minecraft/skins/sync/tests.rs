@@ -71,7 +71,18 @@ fn rename(skins: &Skins, file: &str, name: &str) {
         name: Some(name.to_string()),
         ..SkinChange::default()
     };
-    skins.change(file, change).unwrap();
+    skins.change(&seen(skins, file), change).unwrap();
+}
+
+/// The skin in `file` as it is now.
+fn seen(skins: &Skins, file: &str) -> SkinRef {
+    let skins = skins.list().unwrap();
+    let skin = skins.iter().find(|skin| skin.file == file);
+    skin.expect(file).as_seen()
+}
+
+fn delete(skins: &Skins, file: &str) {
+    skins.delete(&seen(skins, file)).unwrap();
 }
 
 fn is_signed_out_of(result: Result<SyncedSkins, SkinSyncError>) -> bool {
@@ -96,7 +107,7 @@ async fn a_skin_that_is_deleted_while_its_name_is_sent_stays_deleted() {
     rename(&skins, "Autumn.png", "Winter");
     let library = skins.clone();
     let answer = serde_json::to_vec(&skin(1, "Winter")).unwrap();
-    let delete = move || library.delete("Winter.png").unwrap();
+    let delete = move || self::delete(&library, "Winter.png");
     answer_after(&api, PATCH, 1, delete, answer);
 
     let synced = sync(&skins).await.unwrap();
@@ -199,7 +210,7 @@ async fn being_told_to_slow_down_ends_a_sync() {
 async fn what_was_deleted_here_makes_room_first() {
     let api = Api::start();
     let (_dir, skins) = linked(&api).await;
-    skins.delete("Autumn.png").unwrap();
+    delete(&skins, "Autumn.png");
     skins.add("New", &image(2), None).unwrap();
     serve_list(&api, "user-1", json!([skin(1, "Autumn")]));
     let deleted = api.mock(|when, then| {
@@ -207,7 +218,7 @@ async fn what_was_deleted_here_makes_room_first() {
         then.status(204);
     });
     let account = client(&MemorySecrets::signed_in()).pinned().unwrap();
-    let start = || SyncChange::Start("New.png".to_string());
+    let start = || SyncChange::Start(seen(&skins, "New.png"));
 
     let mut full = api.mock(|when, then| {
         when.method(POST).path("/quadrant/skins");
@@ -240,17 +251,17 @@ async fn only_a_picture_that_is_in_no_other_file_was_deleted() {
         synced.map(|skin| skin.file).collect::<Vec<_>>()
     };
     assert_eq!(synced(&skins), ["Autumn.png", "Copy.png"]);
-    skins.delete("Autumn.png").unwrap();
+    delete(&skins, "Autumn.png");
     assert_eq!(synced(&skins), ["Copy.png"]);
     assert!(skins.index().unwrap().cloud.removed.is_empty());
-    skins.delete("Copy.png").unwrap();
+    delete(&skins, "Copy.png");
     assert_eq!(skins.index().unwrap().cloud.removed.len(), 1);
 
     // One that isn't synced leaves no trace.
     skins
         .add("Other", &image(2), Some(SkinModel::Slim))
         .unwrap();
-    skins.delete("Other.png").unwrap();
+    delete(&skins, "Other.png");
     assert_eq!(skins.index().unwrap().cloud.removed.len(), 1);
 }
 

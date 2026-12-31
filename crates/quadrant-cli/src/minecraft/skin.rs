@@ -123,7 +123,7 @@ pub async fn run(command: SkinCommand, ctx: &Ctx) -> Result<Report> {
                 model: model.map(SkinModel::from),
                 cape: None,
             };
-            let mut skin = skins.change(&find(skins, &skin)?.file, change)?;
+            let mut skin = skins.change(&find(skins, &skin)?.as_seen(), change)?;
             if skin.is_synced {
                 sync_after_change(ctx).await;
                 // The account can have another name for it by now.
@@ -141,8 +141,7 @@ pub async fn run(command: SkinCommand, ctx: &Ctx) -> Result<Report> {
                 "this computer"
             };
             confirm(&format!("Delete the skin {name} from {from}?"), yes)?;
-            skins.delete(&skin.file)?;
-            if skin.is_synced {
+            if skins.delete(&skin.as_seen())?.is_synced {
                 sync_after_change(ctx).await;
             }
             Ok(Report::message(format!("Deleted {name}.")))
@@ -154,13 +153,13 @@ pub async fn run(command: SkinCommand, ctx: &Ctx) -> Result<Report> {
         SkinCommand::Sync { skin: Some(skin) } => {
             ctx.require_account_build()?;
             let skin = find(skins, &skin)?;
-            let done = started(minecraft.start_syncing_skin(&skin.file).await)?;
+            let done = started(minecraft.start_syncing_skin(&skin.as_seen()).await)?;
             synced(done, Some(format!("{} is synced.", skin.name())))
         }
         SkinCommand::Unsync { skin } => {
             ctx.require_account_build()?;
             let skin = find(skins, &skin)?;
-            let done = minecraft.stop_syncing_skin(&skin.file).await?;
+            let done = minecraft.stop_syncing_skin(&skin.id).await?;
             let said = format!("{} is no longer synced. It stays here.", skin.name());
             synced(done, Some(said))
         }
@@ -173,7 +172,7 @@ pub async fn run(command: SkinCommand, ctx: &Ctx) -> Result<Report> {
         SkinCommand::Wear { skin, cape, who } => {
             ctx.require_account_build()?;
             let skin = match skin {
-                Some(skin) => Some(find(skins, &skin)?.file),
+                Some(skin) => Some(find(skins, &skin)?.as_seen()),
                 None => None,
             };
             let connection = chosen(minecraft, who.account.as_deref()).await?;

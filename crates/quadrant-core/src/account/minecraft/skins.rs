@@ -7,6 +7,7 @@
 mod cloud;
 mod index;
 mod outcome;
+mod skin_ref;
 mod sync;
 
 use std::{
@@ -30,6 +31,7 @@ use crate::{
 };
 use index::{Index, PAUSE, Seen};
 pub use outcome::{SkinSyncError, SyncedSkins};
+pub use skin_ref::SkinRef;
 pub use sync::SyncChange;
 
 const INDEX: &str = "skins.json";
@@ -45,8 +47,10 @@ const WORN_NAME: &str = "Skin";
 /// A skin of the library.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Skin {
-    /// The name of its file, which is what the library knows it by.
+    /// The name of its file, which a sync can change.
     pub file: String,
+    /// Which picture it is, and so which skin.
+    pub id: SkinId,
     pub model: SkinModel,
     /// The id of the cape it was last worn with. A player may not own that.
     pub cape: Option<String>,
@@ -111,13 +115,6 @@ impl Skins {
         Ok(skins.collect())
     }
 
-    pub fn get(&self, file: &str) -> Result<Skin> {
-        if !is_skins_name(file) {
-            return Err(ErrorCode::SkinMissing.into());
-        }
-        self.read(file.to_string(), &self.index()?)
-    }
-
     fn files(&self) -> Result<Vec<String>> {
         let entries = match std::fs::read_dir(&self.folder) {
             Ok(entries) => entries,
@@ -144,11 +141,12 @@ impl Skins {
         }
         let image = SkinImage::read(&std::fs::read(path)?)?;
         let noted = index.skins.get(&file).cloned().unwrap_or_default();
+        let id = SkinId::of(&image);
         Ok(Skin {
             model: noted.model.unwrap_or_else(|| image.guessed_model()),
             cape: noted.cape,
-            is_synced: !index.cloud.links.is_empty()
-                && index.cloud.links.contains_key(&SkinId::of(&image)),
+            is_synced: index.cloud.links.contains_key(&id),
+            id,
             image,
             file,
         })
@@ -202,12 +200,11 @@ impl Skins {
     }
 
     /// A synced skin changes at the account with the next sync.
-    pub fn change(&self, file: &str, change: SkinChange) -> Result<Skin> {
-        self.edit_index(|index| self.change_in(index, file, change))
+    pub fn change(&self, seen: &SkinRef, change: SkinChange) -> Result<Skin> {
+        self.edit_index(|index| self.change_in(index, self.find(index, seen)?.file, change))
     }
 
-    fn change_in(&self, index: &mut Index, file: &str, change: SkinChange) -> Result<Skin> {
-        let mut file = self.existing(file)?;
+    fn change_in(&self, index: &mut Index, mut file: String, change: SkinChange) -> Result<Skin> {
         if let Some(name) = change.name.filter(|name| name.trim() != name_of(&file)) {
             let renamed = self.free_name(&name, Some(&file))?;
             std::fs::rename(self.folder.join(&file), self.folder.join(&renamed))?;
@@ -230,30 +227,19 @@ impl Skins {
     }
 
     /// Deletes a skin from this computer, and a synced one with the next sync
-    /// from the account too. Whoever wears it goes on to.
-    pub fn delete(&self, file: &str) -> Result<()> {
+    /// from the account too. Whoever wears it goes on to. Returns it as it was.
+    pub fn delete(&self, seen: &SkinRef) -> Result<Skin> {
         self.edit_index(|index| {
-            let file = self.existing(file)?;
-            // A picture that was replaced by hand may not even be a skin.
-            let skin = self.read(file.clone(), index).ok();
-            std::fs::remove_file(self.folder.join(&file))?;
-            if let Some(skin) = skin.filter(|skin| skin.is_synced) {
-                self.deleted(index, &SkinId::of(&skin.image))?;
-            }
-            index.skins.remove(&file);
+            let skin = self.find(index, seen)?;
+            std::fs::remove_file(self.folder.join(&skin.file))?;
+            self.deleted(index, &skin.id)?;
+            index.skins.remove(&skin.file);
             let players = index.players.values_mut();
             players
-                .filter(|seen| seen.skin.as_ref() == Some(&file))
+                .filter(|seen| seen.skin.as_ref() == Some(&skin.file))
                 .for_each(Seen::takes_off);
-            Ok(())
+            Ok(skin)
         })
-    }
-
-    fn existing(&self, file: &str) -> Result<String> {
-        if !is_skins_name(file) || !self.folder.join(file).is_file() {
-            return Err(ErrorCode::SkinMissing.into());
-        }
-        Ok(file.to_string())
     }
 
     /// The skin that `player` was last seen in, while it is here and looks as it
@@ -502,14 +488,13 @@ mod tests {
         }
         assert_eq!(files(&skins).len(), 8);
         for file in ["../skins/x.png", "..", "", "skins.json", "/etc/passwd"] {
-            assert_eq!(
-                code(skins.get(file).unwrap_err()),
-                Some(ErrorCode::SkinMissing)
-            );
-            assert_eq!(
-                code(skins.delete(file).unwrap_err()),
-                Some(ErrorCode::SkinMissing)
-            );
+            let elsewhere = SkinRef {
+                file: file.to_string(),
+                id: SkinId::of(&image(99)),
+            };
+            for refused in [skins.get(&elsewhere), skins.delete(&elsewhere)] {
+                assert_eq!(code(refused.unwrap_err()), Some(ErrorCode::SkinMissing));
+            }
         }
     }
 
@@ -535,27 +520,25 @@ mod tests {
             cape: Some(Some("c1".into())),
             ..SkinChange::default()
         };
-        skins.change(&skin.file, change).unwrap();
-        let rename = |file: &str, name: &str| {
+        skins.change(&skin.as_seen(), change).unwrap();
+        let rename = |skin: &Skin, name: &str| {
             let name = Some(name.to_string());
             let change = SkinChange {
                 name,
                 ..SkinChange::default()
             };
-            skins.change(file, change).unwrap()
+            skins.change(&skin.as_seen(), change).unwrap()
         };
-        let renamed = rename(&skin.file, "Winter");
+        let renamed = rename(&skin, "Winter");
         assert_eq!(renamed.file, "Winter (2).png");
         assert_eq!(renamed.model, SkinModel::Slim);
         assert_eq!(renamed.cape.as_deref(), Some("c1"));
-        assert_eq!(skins.get(&taken.file).unwrap(), taken);
+        assert_eq!(skins.get(&taken.as_seen()).unwrap(), taken);
         // Only the case is another, which may be the same file.
-        assert_eq!(
-            rename("Winter (2).png", "winter (2)").file,
-            "winter (2).png"
-        );
+        let renamed = rename(&renamed, "winter (2)");
+        assert_eq!(renamed.file, "winter (2).png");
 
-        skins.delete("winter (2).png").unwrap();
+        skins.delete(&renamed.as_seen()).unwrap();
         let fresh = skins.add("winter (2)", &image(3), None).unwrap();
         assert_eq!((fresh.model, fresh.cape), (SkinModel::Classic, None));
     }
@@ -600,7 +583,7 @@ mod tests {
         let again = skins.saw(player, &worn("a"), &image(1)).unwrap();
         assert_eq!(again.file, "Skin (2).png");
         assert_eq!(skins.known(player, &worn("a")).unwrap(), again);
-        skins.delete("Skin (2).png").unwrap();
+        skins.delete(&again.as_seen()).unwrap();
         skins.add("Skin (2)", &image(1), None).unwrap();
         assert!(skins.worn_by(player).is_none(), "it was deleted");
     }
@@ -621,7 +604,7 @@ mod tests {
             model: Some(SkinModel::Classic),
             ..SkinChange::default()
         };
-        skins.change(&skin.file, chosen).unwrap();
+        skins.change(&skin.as_seen(), chosen).unwrap();
         let again = skins.saw(player, &slim, &image(1)).unwrap();
         assert_eq!(again.model, SkinModel::Classic, "the user chose it");
     }

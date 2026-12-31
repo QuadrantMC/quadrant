@@ -5,6 +5,7 @@ use chrono::Utc;
 use gpui::{Context, Task, Window};
 use quadrant_core::account::minecraft::{
     Connection, ConnectionId, MinecraftError, Protection,
+    cloud_skins::SkinId,
     looks::{Cape, Look, Texture, WornSkin},
     skin_image::{self, SkinImage, SkinModel},
     skins::Skin,
@@ -213,11 +214,13 @@ fn sample(index: usize) -> Skin {
         pixels: pixels.collect(),
     };
     let png = picture.to_png().expect("a small picture");
+    let image = SkinImage::read(&png).expect("it has a skin's size");
     Skin {
         file: format!("{name}.png"),
+        id: SkinId::of(&image),
         model,
         cape: None,
         is_synced: index < 3,
-        image: SkinImage::read(&png).expect("it has a skin's size"),
+        image,
     }
 }

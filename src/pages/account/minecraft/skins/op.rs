@@ -5,7 +5,8 @@ use std::path::PathBuf;
 use gpui::{App, Global, SharedString};
 use quadrant_core::account::minecraft::{
     ConnectionId, MinecraftError,
-    skins::{SkinChange, SkinSyncError, Skins, SyncedSkins},
+    cloud_skins::SkinId,
+    skins::{SkinChange, SkinRef, SkinSyncError, Skins, SyncedSkins},
 };
 use quadrant_host::{
     QuadrantHost,
@@ -19,36 +20,37 @@ use crate::{
     snackbar::{self, SnackbarKind},
 };
 
+/// Each is about the skin that the user saw, whatever a sync called it since.
 #[derive(Clone)]
 pub enum Op {
     /// Keeps these pictures as skins.
     Add(Vec<PathBuf>),
     Change {
-        file: String,
+        skin: SkinRef,
         change: SkinChange,
     },
-    Delete(String),
+    Delete(SkinRef),
     Wear(ConnectionId, Outfit),
     /// Back to the skin that the game gives the player.
     TakeOff(ConnectionId),
     /// Brings the library in line with the skins that the account keeps.
     Sync,
-    /// Has the account keep the skin in this file too, or no longer.
-    StartSyncing(String),
-    StopSyncing(String),
+    /// Has the account keep the skin too, or no longer.
+    StartSyncing(SkinRef),
+    StopSyncing(SkinRef),
 }
 
 /// What came of an op.
 pub enum Did {
     Library {
-        /// The file that the skin has now, unless it is gone.
-        file: Option<String>,
+        /// The skin as it is now, unless it is gone.
+        skin: Option<SkinRef>,
         /// Whether the account keeps it, so that it changes there too.
         is_synced: bool,
     },
     Added {
         /// The last of them.
-        file: Option<String>,
+        skin: Option<SkinRef>,
         /// The names of the pictures that couldn't be, and why the last one.
         refused: Option<(String, SharedString)>,
     },
@@ -115,16 +117,21 @@ pub fn sync(cx: &mut App) {
 pub type Outcome = Result<Did, MinecraftError>;
 
 impl Op {
-    /// The file of the skin of the library that it is about, if it is one.
-    pub fn skin(&self) -> Option<&str> {
+    /// The skin of the library that it is about, if it is one.
+    pub fn skin(&self) -> Option<&SkinRef> {
         match self {
-            Self::Change { file, .. }
-            | Self::Delete(file)
-            | Self::StartSyncing(file)
-            | Self::StopSyncing(file) => Some(file),
-            Self::Wear(_, outfit) => outfit.skin.as_deref(),
+            Self::Change { skin, .. }
+            | Self::Delete(skin)
+            | Self::StartSyncing(skin)
+            | Self::StopSyncing(skin) => Some(skin),
+            Self::Wear(_, outfit) => outfit.skin.as_ref(),
             Self::Add(_) | Self::TakeOff(_) | Self::Sync => None,
         }
+    }
+
+    /// Whether it is about `skin`, in whichever file that is.
+    pub fn is_about(&self, skin: &SkinId) -> bool {
+        self.skin().is_some_and(|seen| seen.id == *skin)
     }
 
     /// Whether it changes what a player wears.
@@ -149,10 +156,10 @@ impl ops::Op for Op {
         match (self, running) {
             (Self::Add(_), Self::Add(_)) | (Self::Sync, Self::Sync) => true,
             _ if self.changes_look() && running.changes_look() => true,
-            // Both leave the picture and the name of the skin as they are.
+            // A sync leaves the picture as it is, by which each finds the skin.
             _ if self.changes_look() && running.asks_the_account() => false,
             _ if self.asks_the_account() && running.changes_look() => false,
-            _ => self.skin().is_some() && self.skin() == running.skin(),
+            _ => self.skin().is_some_and(|skin| running.is_about(&skin.id)),
         }
     }
 
@@ -164,31 +171,30 @@ impl ops::Op for Op {
             Self::Add(pictures) => {
                 return in_library(minecraft, move |skins| Ok(add(skins, &pictures))).await;
             }
-            Self::Change { file, change } => {
+            Self::Change { skin, change } => {
                 let change = move |skins: &Skins| {
-                    let skin = skins.change(&file, change)?;
+                    let skin = skins.change(&skin, change)?;
                     Ok(Did::Library {
-                        file: Some(skin.file),
+                        skin: Some(skin.as_seen()),
                         is_synced: skin.is_synced,
                     })
                 };
                 return in_library(minecraft, change).await;
             }
-            Self::Delete(file) => {
+            Self::Delete(skin) => {
                 let delete = move |skins: &Skins| {
-                    let is_synced = skins.get(&file).is_ok_and(|skin| skin.is_synced);
-                    skins.delete(&file)?;
-                    let file = None;
-                    Ok(Did::Library { file, is_synced })
+                    let is_synced = skins.delete(&skin)?.is_synced;
+                    let skin = None;
+                    Ok(Did::Library { skin, is_synced })
                 };
                 return in_library(minecraft, delete).await;
             }
             Self::Sync => return Ok(Ok(minecraft.sync_skins().await.into())),
-            Self::StartSyncing(file) => {
-                return Ok(Ok(minecraft.start_syncing_skin(&file).await.into()));
+            Self::StartSyncing(skin) => {
+                return Ok(Ok(minecraft.start_syncing_skin(&skin).await.into()));
             }
-            Self::StopSyncing(file) => {
-                return Ok(Ok(minecraft.stop_syncing_skin(&file).await.into()));
+            Self::StopSyncing(skin) => {
+                return Ok(Ok(minecraft.stop_syncing_skin(&skin.id).await.into()));
             }
         };
         match worn {
@@ -237,10 +243,10 @@ impl ops::Op for Op {
 
 /// Keeps those of `pictures` that are skins.
 fn add(skins: &Skins, pictures: &[PathBuf]) -> Did {
-    let (mut file, mut names, mut reason) = (None, Vec::new(), None);
+    let (mut last, mut names, mut reason) = (None, Vec::new(), None);
     for picture in pictures {
         match skins.import(picture, None, None) {
-            Ok(skin) => file = Some(skin.file),
+            Ok(skin) => last = Some(skin.as_seen()),
             Err(error) => {
                 let name = picture.file_name().unwrap_or(picture.as_os_str());
                 names.push(name.to_string_lossy().into_owned());
@@ -249,7 +255,7 @@ fn add(skins: &Skins, pictures: &[PathBuf]) -> Did {
         }
     }
     Did::Added {
-        file,
+        skin: last,
         refused: reason.map(|reason| (names.join(", "), reason)),
     }
 }
