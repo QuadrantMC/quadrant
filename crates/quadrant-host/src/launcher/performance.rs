@@ -19,7 +19,7 @@ use quadrant_core::{
     },
     models::LogLevel,
     ports::SettingsStore as _,
-    settings::{LAUNCHER_JPROFILER, LAUNCHER_VISUALVM},
+    settings::{LAUNCHER_JPROFILER, LAUNCHER_VISUALVM, Setting},
 };
 use serde::Serialize;
 use tokio::process::Command;
@@ -46,6 +46,19 @@ impl Profiler {
             Self::VisualVm => "VisualVM",
             Self::JProfiler => "JProfiler",
         }
+    }
+
+    /// Which setting says where it is.
+    pub fn setting(self) -> &'static Setting<Option<String>> {
+        match self {
+            Self::VisualVm => &LAUNCHER_VISUALVM,
+            Self::JProfiler => &LAUNCHER_JPROFILER,
+        }
+    }
+
+    /// Whether it can be opened from what the user chose.
+    pub fn is_at(self, chosen: &Path) -> bool {
+        self.program(chosen).is_some()
     }
 
     /// The program to run, from what the user chose: itself, its folder, or an
@@ -101,11 +114,7 @@ impl Launcher {
     }
 
     fn chosen_profiler(&self, profiler: Profiler) -> Result<Option<PathBuf>> {
-        let config = self.inner.config.entries()?;
-        let chosen = match profiler {
-            Profiler::VisualVm => LAUNCHER_VISUALVM.read(&config),
-            Profiler::JProfiler => LAUNCHER_JPROFILER.read(&config),
-        };
+        let chosen = profiler.setting().read(&self.inner.config.entries()?);
         Ok(chosen.filter(|path| !path.is_empty()).map(PathBuf::from))
     }
 
@@ -185,5 +194,7 @@ mod tests {
         );
         assert_eq!(Profiler::VisualVm.program(&visualvm), Some(visualvm));
         assert_eq!(Profiler::JProfiler.program(dir.path()), Some(jpenable));
+        assert!(Profiler::JProfiler.is_at(dir.path()));
+        assert!(!Profiler::JProfiler.is_at(&dir.path().join("bin")));
     }
 }
