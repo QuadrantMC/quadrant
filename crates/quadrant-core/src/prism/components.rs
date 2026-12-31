@@ -284,7 +284,7 @@ struct MetaRequirement {
 ///
 /// Prefers the newest build upstream marks as recommended, falling back to the
 /// newest compatible build of any kind.
-pub(super) async fn resolve_loader_version(
+pub(crate) async fn resolve_loader_version(
     loader: ModLoader,
     minecraft_version: &str,
 ) -> Result<String> {
