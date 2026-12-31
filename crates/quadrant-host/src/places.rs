@@ -1,6 +1,9 @@
 //! Which other launchers there are for Quadrant: Minecraft Launcher and Prism
 //! Launcher. Whatever offers, reads or changes a game of theirs asks here, and
 //! the app follows [`QuadrantHost::other_launchers`](crate::QuadrantHost::other_launchers).
+//!
+//! The setting `launcherOnly` takes both away while Quadrant can start games
+//! itself. It is never synced, as that would take them away on every computer.
 
 use quadrant_core::{Result, error::ErrorCode, ports::SettingsStore as _, settings};
 

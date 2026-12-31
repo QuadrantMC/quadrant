@@ -380,9 +380,7 @@ settings! {
             ProxyChoice::Own(own) => own.is_usable(),
             ProxyChoice::System | ProxyChoice::None => true,
         });
-    /// Whether modpacks are only played in Quadrant, as if this computer had no
-    /// other launcher. quadrant-host's `places` says when it has an effect. A
-    /// synced one would take the other launchers away on every computer.
+    /// Whether modpacks are only played in Quadrant: see quadrant-host's `places`.
     LAUNCHER_ONLY: bool = Setting::new("launcherOnly", || false).left_unset();
     /// Where each modpack goes, which `launcher::places` reads. It names what is
     /// on this computer, so it may never be synced.
