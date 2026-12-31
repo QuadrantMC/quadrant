@@ -1,7 +1,6 @@
 use serde_json::{Value, json};
 
 use super::super::{test_support::*, *};
-use crate::error::user_facing;
 
 fn old_installer(minecraft: &str, file_path: &str) -> Vec<u8> {
     let profile = json!({
@@ -218,7 +217,7 @@ async fn processors_make_the_patched_game() {
     // Nothing that came out wrong gets to the libraries.
     let (servers, result) = install(&sha1("something else")).await;
     assert_eq!(
-        user_facing(result.unwrap_err()).to_string(),
+        crate::error::user_facing(result.unwrap_err()).to_string(),
         "errorLoaderInstallFailed"
     );
     assert!(!servers.library(made).exists());

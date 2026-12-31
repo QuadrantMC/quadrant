@@ -189,7 +189,7 @@ impl App {
 
     #[track_caller]
     pub fn click(&mut self, part: &'static str) {
-        self.cx.run_until_parked();
+        self.wait_shown(part);
         let at = self.cx.debug_bounds(part).expect(part).center();
         self.cx.simulate_click(at, Default::default());
         self.cx.run_until_parked();

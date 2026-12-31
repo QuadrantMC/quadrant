@@ -7,10 +7,7 @@ use gpui::{
     Context, Entity, Render, SharedString, TestAppContext, VisualTestContext, Window, px, size,
 };
 use gpui_component::WindowExt as _;
-use httpmock::{
-    Method::{GET, POST, PUT},
-    MockServer,
-};
+use httpmock::{Method::GET, MockServer};
 use quadrant_core::{
     events::{GameEnd, HostEvent, InstanceChange, InstanceEvent, RunningGame, RunningLoader},
     launcher::{
@@ -19,7 +16,7 @@ use quadrant_core::{
     },
     models::{EnvVar, GameWindow, GraphicsChoice, InstallProgress, ModLoader, Step, Transfer},
 };
-use quadrant_host::{QuadrantHost, test_support};
+use quadrant_host::QuadrantHost;
 use serde_json::json;
 use sha1::{Digest as _, Sha1};
 
@@ -33,7 +30,7 @@ use crate::{
     ops::InFlight,
     pages::{
         ModpacksPage,
-        minecraft::tests::{SEALED, TOKEN, connection, notch, on, serve, serve_locked, serve_xbox},
+        minecraft::tests::{on, serve},
     },
     route::Route,
     snackbar,
@@ -379,7 +376,13 @@ mod games {
 
     use quadrant_core::models::JavaChoice;
 
+    use httpmock::Method::{POST, PUT};
+    use quadrant_host::test_support;
+
     use super::*;
+    use crate::pages::minecraft::tests::{
+        SEALED, TOKEN, connection, notch, serve_locked, serve_xbox,
+    };
 
     const JAVA: &str = r#"#!/bin/sh
 case "$*" in *-XshowSettings*) echo ' java.version = 21.0.5' >&2; exit 0;; esac
