@@ -304,7 +304,7 @@ impl PrismMenus {
         }
         let content = {
             let (this, name, applied) = (this.clone(), modpack.name.clone(), modpack.is_applied);
-            move |cx: &mut App| render_items(&this, &name, applied, cx)
+            move |_: &mut Window, cx: &mut App| render_items(&this, &name, applied, cx)
         };
         let shown = Shown::Local(modpack.name.clone());
         Some(Self::popover(this, shown, button, anchor, content, cx))
@@ -316,7 +316,7 @@ impl PrismMenus {
         entry: Shown,
         button: Button,
         anchor: Anchor,
-        content: impl Fn(&mut App) -> E + 'static,
+        content: impl Fn(&mut Window, &mut App) -> E + 'static,
         cx: &App,
     ) -> AnyElement {
         let menus = this.read(cx);
@@ -338,7 +338,9 @@ impl PrismMenus {
             .open(open)
             .on_open_change(on_open_change)
             .trigger(button)
-            .content(move |_: &mut _, _: &mut Window, cx: &mut Context<_>| content(cx));
+            .content(move |_: &mut _, window: &mut Window, cx: &mut Context<_>| {
+                content(window, cx)
+            });
         menu_panel(popover).into_any_element()
     }
 }

@@ -203,6 +203,39 @@ fn the_arrow_keys_go_through_the_places(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_places_scroll_along_with_the_focus(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    write_packs(dir.path());
+    let game = r#"{"uid":"net.minecraft","version":"1.21.1"}"#;
+    for number in 10..20 {
+        let name = format!("zz{number}");
+        crate::test_app::write_instance(&dir.path().join("prism"), &name, game);
+    }
+    let (_, mut cx) = again(dir.path(), cx);
+    press("where-1", &mut cx);
+    wait_shown(&mut cx, "place-prism-zz19");
+    let place = |name, cx: &mut VisualTestContext| {
+        at_rest(cx);
+        cx.debug_bounds(name).expect(name)
+    };
+    let list = place("places", &mut cx);
+    let (first, last) = ("place-quadrant", "place-prism-zz19");
+    let is_in_view = |name, cx: &mut VisualTestContext| {
+        let row = place(name, cx);
+        row.top() >= list.top() && row.bottom() <= list.bottom()
+    };
+    assert!(is_in_view(first, &mut cx) && !is_in_view(last, &mut cx));
+    press_keys("up", &mut cx);
+    assert!(is_in_view(last, &mut cx) && !is_in_view(first, &mut cx));
+    press_keys("down", &mut cx);
+    assert!(is_in_view(first, &mut cx), "the first comes after the last");
+    for _ in 0..12 {
+        press_keys("tab", &mut cx);
+    }
+    assert!(is_in_view(last, &mut cx));
+}
+
+#[gpui::test]
 fn an_unreadable_modpack_is_applied_and_put_away_but_not_played(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (_, mut cx) = open(dir.path(), cx);
