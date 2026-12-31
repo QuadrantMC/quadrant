@@ -11,7 +11,7 @@ use gpui::{
     Stateful, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
     rems,
 };
-use gpui_component::{Icon, h_flex, menu::DropdownMenu as _, v_flex};
+use gpui_component::{Icon, h_flex, v_flex};
 use quadrant_core::{
     account::quadrant_sync::Modpack,
     models::{CloudLink, InstalledModpack, LocalModpack, NO_VERSION},
@@ -20,25 +20,18 @@ use quadrant_core::{
 use super::{
     Pack,
     cloud::{CloudList, CloudPack},
-    form,
     install::Installer,
     list::ModpackList,
-    menu,
     op::Op,
     prism::PrismMenus,
-    sync_panel::{self, unreadable_cloud},
+    sync_panel::unreadable_cloud,
 };
 use crate::{
     assets::MdIcon,
-    i18n::{describe, t, t_with},
-    local_packs::LocalPacks,
+    i18n::{t, t_with},
     motion::{self, CardId},
     ops::{InFlight, op_button, start},
-    pages::{
-        dialog_choice,
-        pack_ui::{self, Badge, changeable, facts, local_facts, muted, unreadable_notice},
-    },
-    snackbar::{self, SnackbarKind},
+    pages::pack_ui::{self, Badge, changeable, facts, local_facts, muted, unreadable_notice},
     theme::{self, Colors, Tone},
     widgets::{self, Button, Glow},
 };
@@ -50,7 +43,7 @@ pub enum OpenMods {
 }
 
 pub struct Cards {
-    cloud: Entity<CloudList>,
+    pub(super) cloud: Entity<CloudList>,
     installer: Entity<Installer>,
     pub(super) prism: Entity<PrismMenus>,
     /// The cards that were on screen in the last frame that drew the list.
@@ -370,7 +363,7 @@ impl Cards {
 
     /// Whether to offer putting `modpack` in Quadrant Sync, where the account
     /// doesn't have it yet. From then on its changes are synced by themselves.
-    fn offers_first_sync(
+    pub(super) fn offers_first_sync(
         &self,
         modpack: &LocalModpack,
         cloud: Option<&CloudPack>,
@@ -398,91 +391,6 @@ impl Cards {
             overwrite: false,
         };
         Some(op_button(button, op, start, cx))
-    }
-
-    /// The ⋯ menu of a modpack on this computer, without what its row or, if
-    /// it is `applied`, its card has as a button.
-    fn local_menu(
-        &self,
-        place: usize,
-        modpack: &Arc<LocalModpack>,
-        cloud: Option<&CloudPack>,
-        applied: bool,
-        cx: &mut Context<ModpackList>,
-    ) -> impl IntoElement + use<> {
-        let name = &modpack.name;
-        let first_sync = self.offers_first_sync(modpack, cloud, cx);
-        let busy = InFlight::<Op>::is_any(cx, |op| match op {
-            Op::Update { from: running, .. } | Op::Export { name: running, .. } => running == name,
-            Op::Delete(running) => running == name,
-            Op::Share(running) => !applied && running == name,
-            Op::Sync { modpack, .. } => !first_sync && modpack.name == *name,
-            _ => false,
-        });
-        let button = menu::button(id("more", name), Tone::Neutral, Some(name), busy, cx)
-            .debug_selector(move || format!("more-{place}"));
-        let list = cx.entity();
-        let modpack = modpack.clone();
-        let syncs = !first_sync && self.cloud.read(cx).account().is_some();
-        button.dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
-            let broken = !changeable(&modpack);
-            #[cfg(feature = "launcher")]
-            let menu = instance_entries(menu, &modpack.name, broken, cx);
-            #[cfg(not(feature = "launcher"))]
-            let _ = &cx;
-            menu.when(!applied, |menu| {
-                let (list, modpack) = (list.clone(), modpack.clone());
-                menu.item(menu::entry("menu-details", "details", MdIcon::Info, {
-                    move |_, cx| {
-                        let open = OpenMods::Local(as_it_is_now(&modpack, cx));
-                        list.update(cx, |_, cx| cx.emit(open));
-                    }
-                }))
-            })
-            .item({
-                let modpack = modpack.clone();
-                menu::entry(
-                    "menu-edit",
-                    "editModpack",
-                    MdIcon::Edit,
-                    move |window, cx| form::edit(as_it_is_now(&modpack, cx), window, cx),
-                )
-                .disabled(broken)
-            })
-            .when(syncs, |menu| {
-                let modpack = modpack.clone();
-                let sync = menu::entry("menu-sync", "syncNow", MdIcon::Sync, move |_, cx| {
-                    let op = Op::Sync {
-                        modpack: as_it_is_now(&modpack, cx),
-                        overwrite: false,
-                    };
-                    InFlight::start(op, cx);
-                });
-                menu.item(sync.disabled(broken))
-            })
-            .when(!applied, |menu| {
-                let op = Op::Share(modpack.name.clone());
-                let share = menu::entry("menu-share", "share", MdIcon::Share, move |_, cx| {
-                    InFlight::start(op.clone(), cx);
-                });
-                menu.item(share.disabled(broken))
-            })
-            .item({
-                let name = modpack.name.clone();
-                menu::entry("menu-export", "export", MdIcon::Archive, move |_, cx| {
-                    export(name.clone(), cx)
-                })
-            })
-            .separator()
-            .item({
-                let name = modpack.name.clone();
-                menu::danger_entry("menu-delete", "deleteFromComputer", move |window, cx| {
-                    let title = t_with("confirmDeleteModpack", &[("name", &name)]);
-                    let text = t("confirmDeleteModpackText");
-                    Op::Delete(name.clone()).confirm(title, text, t("delete"), window, cx)
-                })
-            })
-        })
     }
 
     /// The row of a Quadrant Sync pack that isn't installed here. One whose
@@ -529,55 +437,6 @@ impl Cards {
             None => row.into_any_element(),
         }
     }
-
-    fn cloud_menu(
-        &self,
-        place: usize,
-        pack: &CloudPack,
-        cx: &mut Context<ModpackList>,
-    ) -> impl IntoElement + use<> {
-        let record = &pack.record;
-        let busy = InFlight::<Op>::is_any(cx, |op| match op {
-            Op::ShareRaw(running) => running.name == record.name,
-            Op::DeleteSynced(running) => *running == record.modpack_id,
-            Op::Invite { modpack_id, .. } => *modpack_id == record.modpack_id,
-            _ => false,
-        });
-        let id = id("cloud-more", &record.modpack_id);
-        let button = menu::button(id, Tone::Neutral, Some(&record.name), busy, cx)
-            .debug_selector(move || format!("more-{place}"));
-        let list = cx.entity();
-        let pack = pack.clone();
-        button.dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-            let record = pack.record.clone();
-            menu.when_some(pack.manifest.as_ref().ok(), |menu, modpack| {
-                let (list, link) = (list.clone(), record.link());
-                let (opened, shared) = (modpack.clone(), modpack.clone());
-                menu.item(menu::entry("menu-details", "details", MdIcon::Info, {
-                    move |_, cx| {
-                        let open = OpenMods::Cloud(opened.clone(), link.clone());
-                        list.update(cx, |_, cx| cx.emit(open));
-                    }
-                }))
-                // The op holds every mod, so it is only made by the press.
-                .item(menu::entry("menu-share", "share", MdIcon::Share, {
-                    move |_, cx| {
-                        InFlight::start(Op::ShareRaw(Box::new((*shared).clone())), cx);
-                    }
-                }))
-            })
-            .item(menu::entry("menu-invite", "invite", MdIcon::PersonAdd, {
-                let id = record.modpack_id.clone();
-                move |window, cx| sync_panel::ask_invite(id.clone(), window, cx)
-            }))
-            .separator()
-            .item(menu::danger_entry(
-                "menu-delete-synced",
-                "deleteFromSync",
-                move |window, cx| sync_panel::ask_delete(&record, window, cx),
-            ))
-        })
-    }
 }
 
 /// The button that plays the modpack with an instance, while the launcher is
@@ -611,60 +470,6 @@ fn bound_line(name: &str, cx: &mut App) -> Option<SharedString> {
     }
 }
 
-/// The menu entries for the instance the modpack is played with, while the
-/// launcher is shown. A `broken` one says no game that an instance could have.
-#[cfg(feature = "launcher")]
-fn instance_entries(
-    menu: gpui_component::menu::PopupMenu,
-    pack: &str,
-    broken: bool,
-    cx: &mut App,
-) -> gpui_component::menu::PopupMenu {
-    use crate::{
-        instances::{Instances, Op},
-        pages::{ChooseFor, choose_instance},
-    };
-    if !crate::launcher::is_shown(cx) {
-        return menu;
-    }
-    let instances = Instances::global(cx);
-    let is_bound = instances.read(cx).played_with(pack);
-    let is_bound = is_bound.is_some_and(|info| info.instance.is_bound_to(pack));
-    let choose = |purpose| {
-        let pack = pack.to_string();
-        move |window: &mut gpui::Window, cx: &mut App| {
-            choose_instance(pack.clone(), purpose, window, cx)
-        }
-    };
-    let play = menu::entry(
-        "menu-play-with",
-        "playWithInstance",
-        MdIcon::PlayArrow,
-        choose(ChooseFor::Play),
-    );
-    let bind = menu::entry(
-        "menu-bind",
-        "bindModpack",
-        MdIcon::SportsEsports,
-        choose(ChooseFor::Bind),
-    );
-    menu.item(play.disabled(broken))
-        .item(bind.disabled(broken))
-        .when(is_bound, |menu| {
-            let pack = pack.to_string();
-            menu.item(menu::entry(
-                "menu-unbind",
-                "unbindModpack",
-                MdIcon::Close,
-                move |_, cx| {
-                    let pack = pack.clone();
-                    InFlight::start(Op::Bind { pack, to: None }, cx);
-                },
-            ))
-        })
-        .separator()
-}
-
 /// What the game or the install that [`play_button`] started does now.
 fn play_activity(name: &str, cx: &mut App) -> Option<AnyElement> {
     #[cfg(feature = "launcher")]
@@ -688,18 +493,8 @@ fn card_id(pack: &Pack, cx: &Context<ModpackList>) -> CardId {
 }
 
 /// The id of a pack's `part`. It stays the pack's when the rows change places.
-fn id(part: &str, pack: &str) -> SharedString {
+pub(super) fn id(part: &str, pack: &str) -> SharedString {
     format!("{part}:{pack}").into()
-}
-
-/// `modpack` as it was read last. A menu keeps the one it was opened with.
-fn as_it_is_now(modpack: &Arc<LocalModpack>, cx: &mut App) -> Arc<LocalModpack> {
-    let packs = LocalPacks::global(cx);
-    packs
-        .read(cx)
-        .named(&modpack.name)
-        .unwrap_or(modpack)
-        .clone()
 }
 
 /// Whether `modpack` is a folder without a manifest, as a download makes it
@@ -816,22 +611,4 @@ fn notices(modpack: &LocalModpack, cloud: Option<&CloudPack>) -> Vec<AnyElement>
     let cloud = cloud.and_then(unreadable_cloud);
     let cloud = cloud.map(IntoElement::into_any_element);
     local.into_iter().chain(cloud).collect()
-}
-
-/// Asks where to save the export of the modpack `name`, then exports there.
-fn export(name: String, cx: &mut App) {
-    let folder = dirs::download_dir()
-        .or_else(dirs::home_dir)
-        .unwrap_or_default();
-    let chosen = cx.prompt_for_new_path(&folder, Some(&format!("{name}.quadrantExport.zip")));
-    cx.spawn(async move |cx| match dialog_choice(chosen.await) {
-        Ok(Some(to)) => {
-            cx.update(|cx| InFlight::start(Op::Export { name, to }, cx));
-        }
-        Ok(None) => {}
-        Err(error) => cx.update(|cx| {
-            snackbar::show(cx, SnackbarKind::Error, describe(error));
-        }),
-    })
-    .detach();
 }
