@@ -195,3 +195,28 @@ fn only_forge_of_some_versions_wants_an_old_java() {
     assert!(!forge("1.12.2") && !forge("1.17.1") && !forge("1.8.9") && !forge("26.1"));
     assert!(!wants_old_java(ModLoader::Fabric, "1.16.5"));
 }
+
+#[tokio::test]
+async fn another_launcher_gets_the_version_that_starts_here() {
+    let servers = Servers::new();
+    servers.has_fabric(&["0.30.1", "0.31.0-beta.1"]);
+    servers.has_fabric_profile("0.30.1");
+    let shared = servers.shared();
+    let fabric = latest(ModLoader::Fabric);
+    let listed = pin(&shared, "1.12.2", &fabric).await.unwrap();
+    assert_eq!(listed.version, "0.30.1");
+    get(&shared, "1.12.2", &fabric).await.unwrap();
+
+    let offline = servers.offline();
+    servers.forget_lists();
+    assert_eq!(pin(&offline, "1.12.2", &fabric).await.unwrap(), listed);
+    let file = version_file(&offline, "1.12.2", &listed).await.unwrap();
+    assert_eq!(file["mainClass"], "Knot");
+    let exact = exactly(ModLoader::Forge, "14.23.5.2859");
+    let exact = pin(&offline, "1.12.2", &exact).await.unwrap();
+    assert_eq!(exact.version, "14.23.5.2859");
+
+    for kind in [ModLoader::Rift, ModLoader::Quilt] {
+        assert!(pin(&offline, "1.12.2", &latest(kind)).await.is_err());
+    }
+}

@@ -42,7 +42,7 @@ const ANSWER: Setting<Option<Answer>> = Setting::new("accountFeatures", || None)
 
 impl Launcher {
     /// Whether the account has the launcher, or something of it is under way:
-    /// a game keeps the page it can be stopped on.
+    /// a game keeps the page it can be stopped on, and a copy too.
     pub fn is_shown(&self) -> bool {
         *lock(&self.inner.shown)
     }
@@ -72,8 +72,10 @@ impl Launcher {
             let list = self.inner.instances.list()?;
             self.has_a_game(&list)
         };
-        jobs.iter()
-            .any(|job| *lock(&job.state) != InstanceState::Idle)
+        self.is_copying()
+            || jobs
+                .iter()
+                .any(|job| *lock(&job.state) != InstanceState::Idle)
             || has_a_game().unwrap_or_else(|error| {
                 log::warn!("Couldn't look for games that run: {error:#}");
                 false

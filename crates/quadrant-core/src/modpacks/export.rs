@@ -44,6 +44,7 @@ pub fn export_modpack_to(
         .to_string_lossy()
         .to_string();
     let partial_destination = destination.with_file_name(format!("{file_name}.part"));
+    event_sink.publish(HostEvent::ExportProgress(Progress::START));
     let result = write_export_archive(&entries, &partial_destination, event_sink).and_then(|()| {
         std::fs::rename(&partial_destination, destination).map_err(anyhow::Error::from)
     });

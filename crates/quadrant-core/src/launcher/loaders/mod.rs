@@ -14,6 +14,7 @@ mod fabric_like;
 mod forge;
 mod installer;
 mod order;
+mod pinned;
 mod processors;
 mod record;
 
@@ -33,6 +34,7 @@ use crate::{
     fs::write_file_atomically,
     models::{InstallProgress, ModLoader, Step, Transfer},
 };
+pub use pinned::{PinnedLoader, pin, version_file};
 use record::{Record, Stamp};
 
 /// The loaders that Quadrant can install, in the order they are offered. The

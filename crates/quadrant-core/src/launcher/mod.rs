@@ -13,6 +13,7 @@
 
 pub mod assets;
 pub mod command;
+pub mod export_parts;
 pub mod files;
 pub mod graphics;
 pub mod install;
@@ -29,5 +30,6 @@ pub mod platform;
 pub mod rules;
 pub mod shared;
 pub mod sources;
+pub mod to_prism;
 pub mod version;
 pub mod worlds;

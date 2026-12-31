@@ -215,15 +215,16 @@ fn create_link(target: &Path, link: &Path) -> std::io::Result<()> {
     std::os::unix::fs::symlink(target, link)
 }
 
-/// Makes `to` a link to where the link `from` leads.
+/// Makes `to` a link to `target`, for a folder or a file as the link `from` is.
 #[cfg(feature = "launcher")]
-pub(crate) fn copy_link(from: &Path, to: &Path) -> std::io::Result<()> {
-    let target = from.read_link()?;
+pub(crate) fn copy_link(from: &Path, target: &Path, to: &Path) -> std::io::Result<()> {
     #[cfg(target_os = "windows")]
     if !from.is_dir() {
         return std::os::windows::fs::symlink_file(target, to);
     }
-    create_link(&target, to)
+    #[cfg(not(target_os = "windows"))]
+    let _ = from;
+    create_link(target, to)
 }
 
 /// Removes a link and leaves what it points at. Windows keeps links to folders

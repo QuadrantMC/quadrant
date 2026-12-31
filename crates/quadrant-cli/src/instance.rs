@@ -1,6 +1,7 @@
 //! Quadrant's own instances: keeping, installing and playing them.
 
 mod choices;
+mod export;
 mod play;
 mod show;
 
@@ -48,6 +49,8 @@ pub enum InstanceCommand {
         #[arg(long, short)]
         yes: bool,
     },
+    /// Export an instance as a zip archive that Prism Launcher imports.
+    Export(export::ExportArgs),
     /// List the Minecraft versions that can be played.
     Versions {
         /// Snapshots and the old alphas and betas too.
@@ -172,6 +175,7 @@ pub async fn run(command: InstanceCommand, ctx: &Ctx) -> Result<Report> {
             launcher.delete(&id).await?;
             Ok(Report::message(format!("Deleted {id}.")))
         }
+        InstanceCommand::Export(args) => export::run(args, ctx).await,
         InstanceCommand::Versions { all } => versions(launcher, all).await,
         InstanceCommand::Loaders { minecraft, loader } => {
             list_loaders(ctx, &minecraft, loader).await

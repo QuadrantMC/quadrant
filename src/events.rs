@@ -116,6 +116,9 @@ fn show(event: &HostEvent, cx: &mut App) {
         | HostEvent::SyncedModpacksChanged { .. } => {}
         #[cfg(feature = "launcher")]
         HostEvent::Instance(event) => Instances::heard(event, cx),
+        // The Settings page shows whose turn it is.
+        #[cfg(feature = "launcher")]
+        HostEvent::PrismImport(event) => taskbar::progress(cx, Job::Import, event.progress()),
         #[cfg(feature = "launcher")]
         HostEvent::LauncherShown(_) => launcher::follow_host(cx),
     }

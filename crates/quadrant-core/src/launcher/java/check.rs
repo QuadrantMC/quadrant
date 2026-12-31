@@ -29,7 +29,8 @@ pub async fn check(path: &Path) -> Result<Java> {
         .context(ErrorCode::JavaUnusable)
 }
 
-fn program_at(path: &Path) -> PathBuf {
+/// The program of the Java at `path`, which is that or its folder.
+pub fn program_at(path: &Path) -> PathBuf {
     let name = Platform::current().os.java_program();
     if path.is_dir() {
         return [path.to_path_buf(), path.join("Contents").join("Home")]

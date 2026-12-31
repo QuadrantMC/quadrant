@@ -187,3 +187,50 @@ async fn what_never_ran_has_no_log_and_stops_at_once() {
     std::fs::write(world.join("level.dat"), "").unwrap();
     assert!(show::losses(&folder).contains("(Home)"));
 }
+
+#[tokio::test]
+async fn an_export_has_what_was_asked_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Ctx::in_dir(dir.path());
+    let id = existing(&ctx, "Isles");
+    let game = ctx.host.launcher().game_folder(&id).unwrap();
+    for path in [
+        "saves/A/level.dat",
+        "saves/B/level.dat",
+        "screenshots/1.png",
+    ] {
+        let path = game.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "x").unwrap();
+    }
+    json(&ctx, &format!("set {id} --env KEY=secret")).await;
+    let to = dir.path().join("made/out.zip");
+    let export = |parts: &str| format!("export isles -o {} {parts}", to.display());
+    let names = || {
+        let archive = zip::ZipArchive::new(std::fs::File::open(&to).unwrap()).unwrap();
+        let names = archive.file_names().map(|name| name.unwrap().to_string());
+        let names = names.filter(|name| name.starts_with(".minecraft"));
+        names.collect::<Vec<_>>()
+    };
+
+    assert!(
+        text(&ctx, &export("--without saves/B"))
+            .await
+            .contains("out.zip")
+    );
+    assert_eq!(names(), [".minecraft/saves/A/level.dat"]);
+    let line = export("--yes --without worlds --with screenshots");
+    text(&ctx, &line).await;
+    assert_eq!(names(), [".minecraft/screenshots/1.png"]);
+
+    // What another instance has may be left out of this one.
+    text(&ctx, &export("--yes --without mods")).await;
+    std::fs::remove_file(&to).unwrap();
+    let folder = to.parent().unwrap();
+    let line = format!("export isles -o {}", folder.display());
+    assert!(text(&ctx, &line).await.contains("Isles.zip"));
+    assert!(folder.join("Isles.zip").is_file());
+
+    let error = failure(&ctx, &export("--yes --with shaders")).await;
+    assert!(error.contains("commands, saves/A"), "{error}");
+}

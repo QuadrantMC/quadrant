@@ -7,7 +7,9 @@ use serde::Serialize;
 
 use crate::models::{Notification, QuadrantShareSubmissionResponse};
 #[cfg(feature = "launcher")]
-pub use launcher::{GameEnd, InstanceChange, InstanceEvent, PlayingAs, RunningGame, RunningLoader};
+pub use launcher::{
+    GameEnd, ImportProgress, InstanceChange, InstanceEvent, PlayingAs, RunningGame, RunningLoader,
+};
 
 /// How much of some work is done.
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
@@ -101,7 +103,7 @@ pub enum HostEvent {
     ModpackDownloadFailed {
         modpack: String,
     },
-    /// How far the export of a modpack has come.
+    /// How far the export of a modpack or an instance has come.
     ExportProgress(Progress),
     /// Settings sync stored the cloud's value for the setting with this key.
     SettingChanged(String),
@@ -125,6 +127,9 @@ pub enum HostEvent {
     /// Something about one of Quadrant's own instances.
     #[cfg(feature = "launcher")]
     Instance(InstanceEvent),
+    /// Whoever asked for the import knows how it ends.
+    #[cfg(feature = "launcher")]
+    PrismImport(ImportProgress),
     /// From now on the launcher is shown, or hidden.
     #[cfg(feature = "launcher")]
     LauncherShown(bool),

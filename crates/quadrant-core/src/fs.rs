@@ -162,6 +162,21 @@ pub(crate) fn is_refused_in_names(c: char) -> bool {
     c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
 }
 
+/// A file's name for `name` with `ending`, without what some platform refuses.
+pub fn file_name_for(name: &str, ending: &str) -> String {
+    /// In bytes. The file has a longer name while it is written.
+    const LONGEST: usize = 200;
+    let name = name.replace(is_refused_in_names, "_");
+    let name = name.trim_matches(['.', ' ']);
+    let end = name.floor_char_boundary(LONGEST);
+    let name = name[..end].trim_end_matches(['.', ' ']);
+    let file = format!("{name}{ending}");
+    if !name.is_empty() && is_portable_file_name(&file) {
+        return file;
+    }
+    format!("_{file}")
+}
+
 /// Whether `name` can be created as a file or folder on every platform without
 /// aliasing another one. Windows strips a trailing dot or space (`Survival.`
 /// opens `Survival`), maps reserved device stems (`NUL.jar`) to devices, and
@@ -189,6 +204,23 @@ pub(crate) fn is_portable_file_name(name: &str) -> bool {
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn an_exports_name_can_be_created_everywhere() {
+        for (name, expected) in [
+            ("Survival", "Survival.zip"),
+            ("a/b: c?", "a_b_ c_.zip"),
+            (".hidden. ", "hidden.zip"),
+            ("...", "_.zip"),
+            ("NUL", "_NUL.zip"),
+        ] {
+            let file = file_name_for(name, ".zip");
+            assert_eq!(file, expected);
+            assert!(is_portable_file_name(&file));
+        }
+        let long = file_name_for(&"界".repeat(100), ".zip");
+        assert_eq!(long, format!("{}.zip", "界".repeat(66)));
+    }
 
     #[test]
     fn write_file_atomically_replaces_contents_and_cleans_temp_files() {

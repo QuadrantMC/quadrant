@@ -3,7 +3,8 @@
 //! host keeps what it knows of the last start.
 
 mod bindings;
-mod folders;
+pub(super) mod folders;
+mod from_prism;
 
 use std::{
     io::ErrorKind,
@@ -25,7 +26,8 @@ use crate::{
     models::ModLoader,
     pack_dir::{PackDir, lock_packs},
 };
-use folders::{Leftover, copy_folder};
+use folders::{Leftover, Links, Tree};
+pub use from_prism::PrismGame;
 
 const FILE: &str = "instance.json";
 const RUN: &str = "run";
@@ -75,6 +77,9 @@ pub struct Instance {
     bound_modpacks: Vec<String>,
     #[serde(default)]
     pub options: InstanceOptions,
+    /// The folder's name of the Prism Launcher instance it was copied from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    prism_instance: Option<String>,
     pub created: DateTime<Utc>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_played: Option<DateTime<Utc>>,
@@ -86,6 +91,26 @@ pub struct Instance {
 }
 
 impl Instance {
+    /// One that has no id yet.
+    fn new(new: NewInstance) -> Result<Self> {
+        let instance = Self {
+            format: FORMAT,
+            id: String::new(),
+            name: new.name.trim().to_string(),
+            minecraft_version: new.minecraft_version,
+            loader: new.loader,
+            bound_modpacks: Vec::new(),
+            options: new.options,
+            prism_instance: None,
+            created: Utc::now(),
+            last_played: None,
+            seconds_played: 0,
+            others: Map::new(),
+        };
+        instance.check()?;
+        Ok(instance)
+    }
+
     pub fn id(&self) -> &str {
         &self.id
     }
@@ -244,20 +269,8 @@ impl Instances {
 
     pub fn create(&self, new: NewInstance) -> Result<Instance> {
         let _lock = self.lock()?;
-        let instance = Instance {
-            format: FORMAT,
-            id: self.free_id(&new.name)?,
-            name: new.name.trim().to_string(),
-            minecraft_version: new.minecraft_version,
-            loader: new.loader,
-            bound_modpacks: Vec::new(),
-            options: new.options,
-            created: Utc::now(),
-            last_played: None,
-            seconds_played: 0,
-            others: Map::new(),
-        };
-        instance.check()?;
+        let mut instance = Instance::new(new)?;
+        instance.id = self.free_id(&instance.name)?;
         let folder = self.folder.join(&instance.id);
         std::fs::create_dir_all(GameDir::instance(&folder).root())?;
         self.write(&instance)?;
@@ -287,24 +300,33 @@ impl Instances {
         copy.last_played = None;
         copy.seconds_played = 0;
         copy.bound_modpacks.clear();
+        copy.prism_instance = None;
         copy.check()?;
 
         // Copied under a name that is no instance yet, and without the lock,
         // so that others can change theirs meanwhile.
         let partial = self.hidden_folder(&self.lock()?)?;
-        copy_folder(&from, &partial.folder, &|path| {
-            let game = path.strip_prefix("minecraft").ok();
-            path == Path::new(FILE)
-                || path == Path::new(RUN)
-                || game.is_some_and(|path| {
-                    path == Path::new("logs") || path == Path::new("crash-reports")
-                })
-        })?;
+        let tree = Tree {
+            root: &from,
+            skip: &|path| {
+                path == Path::new(FILE)
+                    || path == Path::new(RUN)
+                    || path.strip_prefix("minecraft").is_ok_and(is_about_the_past)
+            },
+            links: Links::Same,
+            is_lenient: false,
+        };
+        tree.copy(&partial.folder, &mut |_| Ok(()))?;
+        self.take_in(partial, copy)
+    }
+
+    /// Makes the folder `partial` the instance `new`, which gets its id here.
+    fn take_in(&self, partial: Leftover, mut new: Instance) -> Result<Instance> {
         let _lock = self.lock()?;
-        copy.id = self.free_id(name)?;
-        std::fs::write(partial.folder.join(FILE), serde_json::to_vec_pretty(&copy)?)?;
-        std::fs::rename(&partial.folder, self.folder.join(&copy.id))?;
-        Ok(copy)
+        new.id = self.free_id(&new.name)?;
+        std::fs::write(partial.folder.join(FILE), serde_json::to_vec_pretty(&new)?)?;
+        std::fs::rename(&partial.folder, self.folder.join(&new.id))?;
+        Ok(new)
     }
 
     /// Deletes an instance with its worlds and its own mods. A modpack that is
@@ -404,6 +426,12 @@ impl Instances {
         let name = uuid::Uuid::new_v4().simple().to_string();
         Ok(Leftover::take(&self.folder, &name)?)
     }
+}
+
+/// Whether `path` in a game folder only tells of games that are over, which no
+/// copy needs.
+pub(super) fn is_about_the_past(path: &Path) -> bool {
+    path == Path::new("logs") || path == Path::new("crash-reports")
 }
 
 #[cfg(test)]
