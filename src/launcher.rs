@@ -1,4 +1,4 @@
-//! Whether the launcher is shown: the Instances page, Play, the Minecraft
+//! Whether the launcher is shown: the Play page, the Minecraft
 //! account and their settings (feature `launcher`). The host decides that; the
 //! views ask here, and [`observe`] a change.
 

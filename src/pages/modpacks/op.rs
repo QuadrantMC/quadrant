@@ -1,9 +1,13 @@
 //! What the page's buttons do to the modpacks folder, Quadrant Sync and
 //! Quadrant Share.
 
+#[cfg(feature = "launcher")]
+use std::collections::HashSet;
 use std::{mem::discriminant, path::PathBuf, sync::Arc};
 
 use gpui::{App, ClipboardItem, SharedString, Window};
+#[cfg(feature = "launcher")]
+use quadrant_core::install::import::PackedModpack;
 use quadrant_core::{
     error::is_cloud_sync_conflict,
     links::share_link,
@@ -13,6 +17,10 @@ use quadrant_core::{
 use quadrant_host::QuadrantHost;
 
 use super::form::NewModpack;
+#[cfg(feature = "launcher")]
+use super::review;
+#[cfg(feature = "launcher")]
+use crate::i18n::t_with;
 use crate::{
     dialog::{self, Ask},
     i18n::t,
@@ -68,6 +76,24 @@ pub enum Op {
     DeleteSynced(String),
     /// Looks a Quadrant Share code up.
     ResolveShare(String),
+    /// Reads a file that an export wrote, before it is imported.
+    #[cfg(feature = "launcher")]
+    ReadImport(PathBuf),
+    #[cfg(feature = "launcher")]
+    Import {
+        file: PathBuf,
+        name: String,
+    },
+}
+
+/// A file to import, once it was read.
+#[cfg(feature = "launcher")]
+#[derive(Clone, Debug)]
+pub struct Packed {
+    pub file: PathBuf,
+    pub modpack: PackedModpack,
+    /// The SHA-512s of what the account uploaded to Quadrant itself.
+    pub own_uploads: HashSet<String>,
 }
 
 /// What a finished op hands back to the page.
@@ -84,6 +110,8 @@ pub enum Outcome {
     /// The cloud has a newer copy of the modpack, which only an `overwrite`
     /// replaces.
     OlderThanCloud,
+    #[cfg(feature = "launcher")]
+    Packed(Box<Packed>),
 }
 
 impl ops::Op for Op {
@@ -178,6 +206,21 @@ impl ops::Op for Op {
                     code,
                 });
             }
+            #[cfg(feature = "launcher")]
+            Op::ReadImport(file) => {
+                let modpack = host.read_export(file.clone()).await?;
+                let own_uploads = match review::has_uploaded_mods(&modpack.manifest.mods) {
+                    true => host.account().own_upload_hashes().await,
+                    false => HashSet::new(),
+                };
+                return Ok(Outcome::Packed(Box::new(Packed {
+                    file,
+                    modpack,
+                    own_uploads,
+                })));
+            }
+            #[cfg(feature = "launcher")]
+            Op::Import { file, name } => host.import_modpack(file, name).await?,
         }
         Ok(Outcome::Done)
     }
@@ -262,6 +305,13 @@ impl Op {
             Op::Install { .. } => success(t("downloadSuccess")),
             Op::Invite { .. } => success(t("invite")),
             Op::DeleteSynced(_) => success(t("delete")),
+            #[cfg(feature = "launcher")]
+            Op::Import { name, .. } => Some((
+                SnackbarKind::Saved,
+                t_with("modpackImported", &[("name", name)]),
+            )),
+            #[cfg(feature = "launcher")]
+            Op::ReadImport(_) => None,
             Op::Clear
             | Op::Export { .. }
             | Op::Share(_)
@@ -290,6 +340,10 @@ impl Op {
             | Op::Invite { modpack_id, .. }
             | Op::DeleteSynced(modpack_id) => vec![Lane::Cloud(modpack_id)],
             Op::ResolveShare(_) => vec![Lane::ShareCode],
+            #[cfg(feature = "launcher")]
+            Op::ReadImport(_) => vec![Lane::Import],
+            #[cfg(feature = "launcher")]
+            Op::Import { name, .. } => vec![Lane::Modpack(name), Lane::Import],
         }
     }
 
@@ -310,6 +364,9 @@ enum Lane<'a> {
     Cloud(&'a str),
     Download,
     ShareCode,
+    /// The file that is imported.
+    #[cfg(feature = "launcher")]
+    Import,
 }
 
 #[cfg(test)]

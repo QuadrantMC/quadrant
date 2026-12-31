@@ -9,7 +9,10 @@ use quadrant_core::{
 };
 use quadrant_host::QuadrantHost;
 
-use super::*;
+use super::{
+    entries::{Doing, doing},
+    *,
+};
 use crate::test_app::{self, wait_for};
 
 struct Store {
@@ -108,7 +111,10 @@ fn a_read_that_fails_keeps_what_was_known(cx: &mut TestAppContext) {
         change: InstanceChange::Installing(progress),
     };
     store.cx.update(|_, cx| Instances::heard(&installing, cx));
-    let is_playing = |this: &Instances| this.playing("Pack").is_some();
+    let is_playing = |this: &Instances| {
+        let entry = this.entry_for("Pack");
+        matches!(doing(&entry, this.all()), Doing::Here(_))
+    };
     assert!(store.read(is_playing));
 
     // A file where the folder was.

@@ -22,12 +22,10 @@ use crate::{
     assets::MdIcon,
     dialog::Ask,
     i18n::{t, t_with},
-    loadable::Loadable,
     local_packs::LocalPacks,
     motion,
     ops::InFlight,
     pages::{
-        ChooseFor, choose_instance,
         minecraft::{self, Whose},
         muted,
     },
@@ -40,6 +38,28 @@ use crate::{
 /// Starts the game of the instance `id`. Without a player to start it for, asks the user for the
 /// password, or whether to connect an account or play the demo.
 pub fn play(id: String, demo: bool, window: &mut Window, cx: &mut App) {
+    let instances = Instances::global(cx);
+    let rival = instances.read(cx).rival_of(&id);
+    // Else the modpack would be played with this one from now on, whose worlds
+    // are others.
+    let keep = rival.map(|(pack, rival)| Op::Bind {
+        pack: pack.to_string(),
+        to: Some(rival.to_string()),
+        keep: None,
+    });
+    let Some(keep) = keep else {
+        return start(id, demo, window, cx);
+    };
+    let handle = window.window_handle();
+    let then = move |result: &Result<Outcome, SharedString>, cx: &mut App| {
+        if result.is_ok() {
+            let _ = handle.update(cx, |_, window, cx| start(id, demo, window, cx));
+        }
+    };
+    InFlight::start_then(keep, then, cx);
+}
+
+fn start(id: String, demo: bool, window: &mut Window, cx: &mut App) {
     let handle = window.window_handle();
     let op = Op::Play {
         id: id.clone(),
@@ -128,16 +148,10 @@ fn play_as_default(id: String, window: &mut Window, cx: &mut App) {
     InFlight::start_then(change, then, cx);
 }
 
-/// Plays the modpack `pack` with the instance `to`, or with a new one. `always`
-/// has it bound to that instance from now on, or no longer. When the modpack is
-/// made for another game, asks first whether to change the instance's to it.
-pub fn play_modpack(
-    pack: String,
-    to: Option<String>,
-    always: bool,
-    window: &mut Window,
-    cx: &mut App,
-) {
+/// Plays the modpack `pack` with the instance `to`, or with a new one, which it
+/// is bound to from now on. When the modpack is made for another game, asks
+/// first whether to change the instance's to it.
+pub fn play_modpack(pack: String, to: Option<String>, window: &mut Window, cx: &mut App) {
     let instances = Instances::global(cx);
     let info = to.as_ref().and_then(|id| instances.read(cx).get(id));
     let info = info.cloned();
@@ -148,7 +162,7 @@ pub fn play_modpack(
         pack: pack.clone(),
         to,
         take_game: false,
-        bind: (always != is_bound).then_some(always),
+        bind: (!is_bound).then_some(true),
     };
     let packs = LocalPacks::global(cx);
     let needs = packs
@@ -193,20 +207,21 @@ fn place_and_play(place: Op, window: &mut Window, cx: &mut App) {
 /// or its install while there is one. Its parts are called after `name`.
 pub fn button(name: &str, id: String, cx: &mut App) -> Button {
     let instances = Instances::global(cx);
-    let state = instances
-        .read(cx)
-        .get(&id)
-        .map(|info| info.state.clone())
-        .unwrap_or_default();
-    let op = match state {
-        InstanceState::Idle => Op::Play {
+    let info = instances.read(cx).get(&id);
+    let shows = match info.map(|info| &info.state) {
+        None | Some(InstanceState::Idle) => Face::Play,
+        Some(InstanceState::Installing { .. }) => Face::Cancel,
+        Some(InstanceState::Running { .. }) => Face::Stop,
+    };
+    let op = match shows {
+        Face::Play => Op::Play {
             id: id.clone(),
             demo: false,
         },
-        _ => Op::Stop(id.clone()),
+        Face::Cancel | Face::Stop => Op::Stop(id.clone()),
     };
     let busy = InFlight::<Op>::global(cx).read(cx).waits(&op);
-    face(name, &state, busy, cx).on_click(move |_, window, cx| match &op {
+    face(name, shows, busy, cx).on_click(move |_, window, cx| match &op {
         Op::Play { id, demo } => play(id.clone(), *demo, window, cx),
         op => {
             InFlight::start(op.clone(), cx);
@@ -214,43 +229,20 @@ pub fn button(name: &str, id: String, cx: &mut App) -> Button {
     })
 }
 
-/// [`button`] for the modpack `pack`, which is played with the instance it is
-/// bound to. For one that has none, a dialog asks for it.
-pub fn modpack_button(name: &str, pack: &str, cx: &mut App) -> Button {
-    let instances = Instances::global(cx);
-    let instances = instances.read(cx);
-    if let Some(info) = instances.playing(pack) {
-        let id = info.instance.id().to_string();
-        return button(name, id, cx);
-    }
-    let reads = matches!(instances.list(), Loadable::Idle | Loadable::Loading);
-    let bound = instances
-        .played_with(pack)
-        .filter(|info| info.instance.is_bound_to(pack))
-        .map(|info| info.instance.id().to_string());
-    let starts = InFlight::<Op>::is_any(cx, |op| match op {
-        Op::PlaceModpack { pack: placed, .. } => placed == pack,
-        Op::Play { id, .. } => bound.as_ref() == Some(id),
-        _ => false,
-    });
-    let pack = pack.to_string();
-    face(name, &InstanceState::Idle, reads || starts, cx).on_click(move |_, window, cx| {
-        let pack = pack.clone();
-        match &bound {
-            Some(id) => play_modpack(pack, Some(id.clone()), true, window, cx),
-            None => choose_instance(pack, ChooseFor::Play, window, cx),
-        }
-    })
+/// What the button that starts a game and ends it does now.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Face {
+    Play,
+    Cancel,
+    Stop,
 }
 
-/// What a Play button looks like for an instance in this `state`.
-fn face(name: &str, state: &InstanceState, busy: bool, cx: &App) -> Button {
-    let (kind, tone, label, icon) = match state {
-        InstanceState::Idle => ("play", Tone::Positive, "play", MdIcon::PlayArrow),
-        InstanceState::Installing { .. } => {
-            ("cancel", Tone::Control, "cancelInstall", MdIcon::Close)
-        }
-        InstanceState::Running { .. } => ("stop", Tone::Danger, "stopGame", MdIcon::Stop),
+/// Such a button. Its parts are called after `name`.
+pub fn face(name: &str, face: Face, busy: bool, cx: &App) -> Button {
+    let (kind, tone, label, icon) = match face {
+        Face::Play => ("play", Tone::Positive, "play", MdIcon::PlayArrow),
+        Face::Cancel => ("cancel", Tone::Control, "cancelInstall", MdIcon::Close),
+        Face::Stop => ("stop", Tone::Danger, "stopGame", MdIcon::Stop),
     };
     let selector = format!("{kind}-{name}");
     widgets::filled(SharedString::from(selector.clone()), tone, cx)
@@ -276,7 +268,7 @@ pub fn activity(info: &InstanceInfo, spaced: fn(Div) -> Div) -> impl IntoElement
     motion::arriving(place, "activity", is_busy, motion::PART)
 }
 
-fn activity_line(info: &InstanceInfo) -> Option<AnyElement> {
+pub fn activity_line(info: &InstanceInfo) -> Option<AnyElement> {
     match &info.state {
         InstanceState::Idle => None,
         InstanceState::Installing { progress } => {
@@ -305,12 +297,6 @@ fn activity_line(info: &InstanceInfo) -> Option<AnyElement> {
             Some(line.into_any_element())
         }
     }
-}
-
-/// What the instance that plays the modpack `pack` does now, if anything.
-pub fn modpack_activity(pack: &str, cx: &mut App) -> Option<AnyElement> {
-    let instances = Instances::global(cx);
-    activity_line(instances.read(cx).playing(pack)?)
 }
 
 /// What an install does now.

@@ -1,5 +1,7 @@
-//! What the parts of the page are drawn with.
+//! What the parts of an instance's page are drawn with, and how they say when
+//! it was played.
 
+use chrono::{DateTime, Local, Utc};
 use gpui::{
     Div, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, StatefulInteractiveElement as _, Styled as _, accesskit::Role, div,
@@ -12,7 +14,7 @@ use gpui_component::{
 };
 
 use crate::{
-    i18n::t,
+    i18n::{t, t_count, t_with},
     theme::{self, Colors},
     widgets::{self, Glow},
 };
@@ -120,4 +122,33 @@ pub fn switch_row(switch: impl IntoElement, label: SharedString) -> Div {
             .font_weight(FontWeight::BOLD)
             .child(label),
     )
+}
+
+/// When the instance was played, in days, since the hour hardly matters.
+pub fn last_played(at: Option<DateTime<Utc>>) -> SharedString {
+    let Some(at) = at else {
+        return t("neverPlayed");
+    };
+    let day = at.with_timezone(&Local).date_naive();
+    match (Local::now().date_naive() - day).num_days() {
+        ..=0 => t("playedToday"),
+        1 => t("playedYesterday"),
+        days @ 2..=30 => t_count("playedDaysAgo", days as usize, &[]),
+        _ => t_with("playedOn", &[("date", &day.format("%Y-%m-%d").to_string())]),
+    }
+}
+
+/// "12 h 5 min" of play, or nothing before the first minute.
+pub fn time_played(seconds: u64) -> Option<SharedString> {
+    let (hours, minutes) = (seconds / 3600, seconds / 60 % 60);
+    let (hours_text, minutes_text) = (hours.to_string(), minutes.to_string());
+    let values = [
+        ("hours", hours_text.as_str()),
+        ("minutes", minutes_text.as_str()),
+    ];
+    match (hours, minutes) {
+        (0, 0) => None,
+        (0, _) => Some(t_with("timePlayedMinutes", &values)),
+        _ => Some(t_with("timePlayed", &values)),
+    }
 }

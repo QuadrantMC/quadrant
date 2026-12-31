@@ -13,7 +13,7 @@ use quadrant_core::models::LocalModpack;
 
 use super::{Stage, WINDOW, samples};
 #[cfg(feature = "launcher")]
-use crate::pages::{InstancesPage, SettingsPage};
+use crate::pages::SettingsPage;
 use crate::{
     harness::stage::{move_pointer, scroll},
     local_packs::LocalPacks,
@@ -47,7 +47,6 @@ macro_rules! pages {
 #[cfg(feature = "launcher")]
 impl Stage {
     pages! {
-        instances: Instances(InstancesPage),
         settings: Settings(SettingsPage),
     }
 }

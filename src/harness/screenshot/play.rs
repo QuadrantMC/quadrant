@@ -1,12 +1,12 @@
-//! The Instances page, over instances made in the sandbox. Their versions come
-//! from the real servers. No game is installed or started: what one would tell
-//! of itself is made up.
+//! The Play page and what it opens, over instances made in the sandbox. Their
+//! versions come from the real servers. No game is installed or started: what one
+//! would tell of itself is made up.
 
 use std::time::Duration;
 
 use anyhow::{Context as _, Result};
 use chrono::Utc;
-use gpui::{AppContext as _, Context, px, size};
+use gpui::{AppContext as _, Context, Pixels, Point, Size, point, px, size};
 use quadrant_core::{
     account::minecraft::MinecraftError,
     events::{
@@ -27,14 +27,19 @@ use quadrant_host::{
     launcher::{InstanceInfo, InstanceInfos, InstanceState, PackGame},
 };
 
-use super::{Camera, NETWORK_SETTLE, Stage, WINDOW, samples, settings::apply};
+use super::{
+    Camera, NETWORK_SETTLE, Stage, WINDOW,
+    samples::{self, ALPHA_PACK},
+    settings::apply,
+};
 use crate::{
     backend::Backend,
     color_theme,
     events::HostEvents,
+    harness::stage::BETA_PACK,
     i18n::Locale,
     instances::{Instances, play},
-    pages::{ChooseFor, InstanceTab as Tab, PrismImport, choose_instance},
+    pages::{InstanceTab as Tab, PrismImport},
     prefs::Prefs,
     route::Route,
 };
@@ -48,22 +53,27 @@ const TABS: [(Tab, &str); 6] = [
     (Tab::Log, "log"),
 ];
 
+/// The smallest window there can be.
+const SMALLEST: Size<Pixels> = size(px(800.), px(500.));
+
+/// The button in the list's toolbar that makes something new, from the right.
+const NEW: Point<Pixels> = point(px(200.), px(82.));
+
 pub async fn page(stage: &Stage, camera: &Camera) -> Result<()> {
-    stage.show(Route::Instances)?;
-    camera.take(stage, "instances-empty.png").await?;
-    stage.instances(|page, window, cx| page.preview_create(window, cx))?;
+    camera.take(stage, "play-new.png").await?;
+    stage.modpacks(|page, window, cx| page.preview_minecraft_dialog(window, cx))?;
     stage.timer(NETWORK_SETTLE).await;
-    camera.take(stage, "instances-create.png").await?;
+    camera.take(stage, "play-minecraft.png").await?;
     stage.close_dialogs().await?;
 
     let made = on_host(stage, |host| async move { make(&host).await }).await?;
     show_states(stage, &made)?;
-    let id = made.instances[0].instance.id().to_string();
-    print_log(stage, &id)?;
-    camera.take(stage, "instances.png").await?;
-    stage.modpacks(|page, _, cx| page.revalidate(cx))?;
-    camera.take(stage, "instances-modpacks.png").await?;
-    stage.show(Route::Instances)?;
+    print_log(stage, made.instances[0].instance.id())?;
+    for (window, suffix) in [(WINDOW, ""), (SMALLEST, "-small")] {
+        stage.resize(window)?;
+        list(stage, camera, &made, suffix).await?;
+    }
+    stage.resize(WINDOW)?;
     details(stage, camera, &made, "").await?;
     looks(stage, camera, &made).await?;
 
@@ -77,6 +87,44 @@ pub async fn page(stage: &Stage, camera: &Camera) -> Result<()> {
     })
     .await?;
     stage.update(|_, cx| Instances::changed(cx))
+}
+
+/// The list with its menus and dialogs.
+async fn list(stage: &Stage, camera: &Camera, made: &InstanceInfos, suffix: &str) -> Result<()> {
+    let picture = |name| format!("play{name}{suffix}.png");
+    camera.take(stage, &picture("")).await?;
+    let width = stage.update(|window, _| window.viewport_size().width)?;
+    let new = point(width - NEW.x, NEW.y);
+    stage.press(new, 1)?;
+    stage.draw()?;
+    camera.take(stage, &picture("-new-menu")).await?;
+    stage.press(new, 1)?;
+    for (pack, name) in [(ALPHA_PACK, "-where-top"), (BETA_PACK, "-where")] {
+        stage.modpacks(|page, _, cx| page.preview_prism_menu(Some(pack), cx))?;
+        stage.draw()?;
+        camera.take(stage, &picture(name)).await?;
+    }
+    stage.modpacks(|page, _, cx| page.preview_prism_menu(None, cx))?;
+    for (search, name) in [("co", "-found"), ("nothing like it", "-no-match")] {
+        stage.modpacks(|page, window, cx| page.preview_search(search, window, cx))?;
+        camera.take(stage, &picture(name)).await?;
+    }
+    stage.modpacks(|page, window, cx| page.preview_search("", window, cx))?;
+    stage.modpacks(|page, window, cx| page.preview_change(BETA_PACK, window, cx))?;
+    camera.take(stage, &picture("-change")).await?;
+    stage.close_dialogs().await?;
+    stage.modpacks(|page, window, cx| page.preview_delete_pack(ALPHA_PACK, window, cx))?;
+    camera.take(stage, &picture("-delete-pack")).await?;
+    stage.close_dialogs().await?;
+    let worlds = &made.instances[0];
+    stage.modpacks(|page, window, cx| page.preview_delete(worlds, Some(ALPHA_PACK), window, cx))?;
+    camera.take(stage, &picture("-delete-worlds")).await?;
+    stage.close_dialogs().await?;
+    let packed = samples::synced().swap_remove(0);
+    let packed = packed.to_installed(&packed.name)?;
+    stage.modpacks(|page, window, cx| page.preview_import(packed, 2, window, cx))?;
+    camera.take(stage, &picture("-import")).await?;
+    stage.close_dialogs().await
 }
 
 /// Everything the page has, in a light theme, in one with edges of its own and
@@ -101,13 +149,13 @@ async fn looks(stage: &Stage, camera: &Camera, made: &InstanceInfos) -> Result<(
     stage.resize(size(px(800.), px(600.)))?;
     for (name, prefs) in themes.into_iter().chain([("uk", ukrainian)]) {
         apply(stage, prefs)?;
-        stage.instances(|page, _, cx| page.back(cx))?;
+        stage.modpacks(|page, _, cx| page.back(cx))?;
         show_states(stage, made)?;
-        camera.take(stage, &format!("instances-{name}.png")).await?;
-        stage.instances(|page, window, cx| page.preview_create(window, cx))?;
+        camera.take(stage, &format!("play-{name}.png")).await?;
+        stage.modpacks(|page, window, cx| page.preview_minecraft_dialog(window, cx))?;
         stage.timer(NETWORK_SETTLE).await;
         camera
-            .take(stage, &format!("instances-create-{name}.png"))
+            .take(stage, &format!("play-minecraft-{name}.png"))
             .await?;
         stage.close_dialogs().await?;
         details(stage, camera, made, &format!("-{name}")).await?;
@@ -118,12 +166,12 @@ async fn looks(stage: &Stage, camera: &Camera, made: &InstanceInfos) -> Result<(
 
 /// The tabs of the first instance and the dialogs about it.
 async fn details(stage: &Stage, camera: &Camera, made: &InstanceInfos, suffix: &str) -> Result<()> {
-    let first = made.instances[0].instance.clone();
-    let id = first.id().to_string();
-    stage.instances(|page, window, cx| page.open(id.clone(), window, cx))?;
+    let first = &made.instances[0];
+    let id = first.instance.id().to_string();
+    stage.modpacks(|page, window, cx| page.open_instance(id.clone(), window, cx))?;
     stage.timer(NETWORK_SETTLE).await;
     for (tab, name) in TABS {
-        stage.instances(|page, _, cx| page.preview_tab(tab, cx))?;
+        stage.modpacks(|page, _, cx| page.preview_tab(tab, cx))?;
         if matches!(tab, Tab::Log) {
             print_log(stage, &id)?;
         }
@@ -137,37 +185,24 @@ async fn details(stage: &Stage, camera: &Camera, made: &InstanceInfos, suffix: &
         }
     }
     let forge = made.instances[1].instance.id().to_string();
-    stage.instances(|page, window, cx| {
-        page.open(forge, window, cx);
+    stage.modpacks(|page, window, cx| {
+        page.open_instance(forge, window, cx);
         page.preview_tab(Tab::Version, cx);
     })?;
     stage.timer(NETWORK_SETTLE).await;
     camera
         .take(stage, &format!("instance-forge{suffix}.png"))
         .await?;
-    stage.instances(|page, window, cx| page.open(id.clone(), window, cx))?;
-    stage.instances(|page, window, cx| page.preview_delete(&first, window, cx))?;
+    stage.modpacks(|page, window, cx| page.open_instance(id.clone(), window, cx))?;
+    stage.modpacks(|page, window, cx| page.preview_delete(first, None, window, cx))?;
     camera
         .take(stage, &format!("instance-delete{suffix}.png"))
         .await?;
     stage.close_dialogs().await?;
-    let first = &made.instances[0].instance;
-    stage.instances(|page, window, cx| page.preview_export(first, window, cx))?;
+    stage.modpacks(|page, window, cx| page.preview_export(first, window, cx))?;
     stage.timer(Duration::from_secs(1)).await;
     camera
         .take(stage, &format!("instance-export{suffix}.png"))
-        .await?;
-    stage.close_dialogs().await?;
-    stage.update(|window, cx| {
-        choose_instance(
-            crate::harness::stage::BETA_PACK.into(),
-            ChooseFor::Play,
-            window,
-            cx,
-        )
-    })?;
-    camera
-        .take(stage, &format!("instance-choose{suffix}.png"))
         .await?;
     stage.close_dialogs().await?;
     let other = made.instances[3].instance.id().to_string();
@@ -185,7 +220,7 @@ async fn details(stage: &Stage, camera: &Camera, made: &InstanceInfos, suffix: &
         loader: Some(ModLoader::Fabric),
     });
     preview(stage, moved)?;
-    stage.instances(|page, _, cx| page.preview_tab(Tab::Overview, cx))?;
+    stage.modpacks(|page, _, cx| page.preview_tab(Tab::Overview, cx))?;
     camera
         .take(stage, &format!("instance-moved{suffix}.png"))
         .await?;
@@ -199,7 +234,7 @@ async fn details(stage: &Stage, camera: &Camera, made: &InstanceInfos, suffix: &
     stage.resize(small)?;
     stage.settings(|page, window, cx| page.preview_launcher_defaults(window, cx))?;
     prism_import(stage, camera, suffix).await?;
-    stage.show(Route::Instances)
+    stage.show(Route::Modpacks)
 }
 
 /// The list of Prism Launcher's instances in the settings, and its import.
@@ -316,10 +351,8 @@ async fn make(host: &QuadrantHost) -> Result<InstanceInfos> {
             ..InstanceOptions::default()
         };
     })?;
-    launcher
-        .apply_modpack(&id, samples::ALPHA_PACK, false)
-        .await?;
-    launcher.bind_modpack(samples::ALPHA_PACK, Some(&id))?;
+    launcher.apply_modpack(&id, ALPHA_PACK, false).await?;
+    launcher.bind_modpack(ALPHA_PACK, Some(&id))?;
     launcher.list()
 }
 
@@ -355,7 +388,7 @@ fn show_states(stage: &Stage, made: &InstanceInfos) -> Result<()> {
         },
     ];
     let mut infos = made.clone();
-    infos.instances[1].modpack = Some(crate::harness::stage::BETA_PACK.to_string());
+    infos.instances[1].modpack = Some(BETA_PACK.to_string());
     for (info, state) in infos.instances.iter_mut().zip(states) {
         *info = InstanceInfo {
             state,

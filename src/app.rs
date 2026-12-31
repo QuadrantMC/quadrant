@@ -205,22 +205,16 @@ pub struct QuadrantApp {
 }
 
 impl QuadrantApp {
-    /// Opens `start`, or the first page if that isn't there. A window can open
-    /// long after the app chose its page, out of the tray.
     pub fn new(start: Route, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // The first page has another name and icon while it is shown.
         #[cfg(feature = "launcher")]
-        crate::launcher::observe_in(window, cx, Self::follow_launcher);
+        crate::launcher::observe_in(window, cx, |_, _, cx| cx.notify());
         #[cfg(not(feature = "launcher"))]
         let _ = window;
         #[cfg(feature = "updater")]
         if let Some(updater) = crate::updater::Updater::global(cx) {
             cx.observe(&updater, |_, _, cx| cx.notify()).detach();
         }
-        let start = if Route::listed(cx).contains(&start) {
-            start
-        } else {
-            Route::Modpacks
-        };
         Self {
             history: History::new(start),
             pages: HashMap::new(),
@@ -239,20 +233,6 @@ impl QuadrantApp {
         if self.history.navigate(route) {
             self.entered(left, window, cx);
         }
-    }
-
-    /// The launcher is shown from now on, or hidden, which takes its page away.
-    #[cfg(feature = "launcher")]
-    fn follow_launcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !crate::launcher::is_shown(cx) {
-            let left = self.history.current();
-            self.history.replace(Route::Instances, Route::Modpacks);
-            if self.history.current() != left {
-                self.entered(left, window, cx);
-            }
-            self.pages.remove(&Route::Instances);
-        }
-        cx.notify();
     }
 
     /// Focuses the open page's search box, when it has one.
@@ -441,7 +421,7 @@ impl QuadrantApp {
         let route = self.history.current();
         let opened = page.title(cx);
         let place = (route, opened.is_some());
-        let title = opened.unwrap_or_else(|| route.label());
+        let title = opened.unwrap_or_else(|| route.label(cx));
         let title = self.title.render(title, place, window, cx);
         watched(h_flex(), "bar")
             .id("title-bar")

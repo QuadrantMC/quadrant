@@ -1,8 +1,9 @@
-//! The dialog that asks which instance a modpack is played with.
+//! The dialog that asks which worlds and settings a modpack is played with: its
+//! own, or those of something else, which it then shares.
 
 use gpui::{
-    App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Window,
+    App, AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, SharedString, Styled as _, Window,
 };
 use gpui_component::v_flex;
 
@@ -10,41 +11,63 @@ use super::ui;
 use crate::{
     dialog::Ask,
     i18n::{t, t_with},
-    instances::{Instances, Op, mismatch, play},
+    instances::{
+        Instances, Op,
+        entries::{Entry, PackEntry},
+        mismatch,
+    },
     ops::InFlight,
-    widgets::{self, Choice, Picker},
+    pages::modpacks::in_words,
+    snackbar::{self, SnackbarKind},
+    widgets::{Choice, Picker},
 };
 
-/// What the choice is for.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Purpose {
-    Play,
-    /// Only for the next time it is played.
-    Bind,
+#[derive(Clone, Debug, PartialEq)]
+enum Worlds {
+    /// Only for this modpack: those it has, or new ones once it is played if it
+    /// shared them.
+    Own,
+    /// New ones in place of its own.
+    New,
+    /// Those of the instance with this id.
+    Of(String),
 }
 
 struct Chooser {
-    pack: String,
-    purpose: Purpose,
-    instance: Picker<Option<String>>,
-    /// `None` for a new one.
-    chosen: Option<String>,
-    always: bool,
+    entry: PackEntry,
+    worlds: Picker<Worlds>,
+    chosen: Worlds,
+}
+
+/// The modpacks other than `but` that are played with the instance `id`.
+fn players(id: &str, but: &str, instances: &Instances) -> Vec<String> {
+    let entries = instances.entries().iter();
+    let players = entries.filter_map(|entry| match entry {
+        Entry::Pack(entry) if entry.plays.as_deref() == Some(id) && entry.pack != but => {
+            Some(entry.pack.clone())
+        }
+        _ => None,
+    });
+    players.collect()
 }
 
 impl Chooser {
-    fn new(pack: String, purpose: Purpose, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(entry: PackEntry, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let instances = Instances::global(cx);
         let instances = instances.read(cx);
-        let now = instances.played_with(&pack);
-        let chosen = now.map(|info| info.instance.id().to_string());
-        let choices = instances.all().iter().map(|info| {
-            let instance = &info.instance;
-            let title = format!("{} ({})", instance.name, mismatch::facts(instance));
-            Choice::new(title, Some(instance.id().to_string()))
+        let has_own = entry.plays.is_some() && entry.shared_with.is_empty();
+        let new = has_own.then(|| Choice::translated("newWorlds", Worlds::New));
+        let others = instances.all().iter().map(|info| info.instance.clone());
+        let others = others.filter(|instance| entry.plays.as_deref() != Some(instance.id()));
+        let others = others.map(|instance| {
+            let players = in_words(&players(instance.id(), &entry.pack, instances));
+            let name = players.unwrap_or_else(|| instance.name.clone());
+            let title = format!("{name} ({})", mismatch::facts(&instance));
+            Choice::new(title, Worlds::Of(instance.id().to_string()))
         });
-        let choices = std::iter::once(Choice::translated("createInstance", None))
-            .chain(choices)
+        let choices = std::iter::once(Choice::translated("onlyThisModpack", Worlds::Own))
+            .chain(new)
+            .chain(others)
             .collect();
         let this = cx.weak_entity();
         let choose = move |chosen, cx: &mut App| {
@@ -53,86 +76,123 @@ impl Chooser {
                 cx.notify();
             });
         };
+        let chosen = Worlds::Own;
         Self {
-            instance: Picker::searchable(choices, &chosen, choose, window, cx),
-            pack,
-            purpose,
+            worlds: Picker::searchable(choices, &chosen, choose, window, cx),
+            entry,
             chosen,
-            always: true,
         }
     }
 
-    /// What the instance becomes by it, if that isn't how it is.
-    fn hint(&self, cx: &mut App) -> Option<&'static str> {
-        let Some(id) = &self.chosen else {
-            return Some("newInstanceForModpackHint");
-        };
+    /// What the choice does.
+    fn hint(&self, cx: &mut App) -> SharedString {
         let instances = Instances::global(cx);
-        let info = instances.read(cx).get(id)?;
-        (info.modpack.as_ref() != Some(&self.pack)).then_some("instanceTakesModpackHint")
+        let instances = instances.read(cx);
+        let pack = self.entry.pack.as_str();
+        let shared = in_words(&self.entry.shared_with);
+        // The worlds that nobody plays with any more have an entry of their own.
+        let old = self.entry.plays.as_ref().filter(|_| shared.is_none());
+        let old = old.and_then(|id| instances.get(id));
+        let old = old.map(|info| t_with("oldWorldsStay", &[("name", &info.instance.name)]));
+        let with_old = |text: SharedString| match &old {
+            Some(old) => format!("{text} {old}").into(),
+            None => text,
+        };
+        match &self.chosen {
+            Worlds::Own => match shared {
+                Some(names) => t_with("ownWorldsSharedHint", &[("name", pack), ("names", &names)]),
+                None => t("ownWorldsHint"),
+            },
+            Worlds::New => with_old(t("newWorldsHint")),
+            Worlds::Of(id) => {
+                let players = in_words(&players(id, pack, instances));
+                with_old(match players {
+                    Some(names) => t_with("takesWorldsHint", &[("name", pack), ("names", &names)]),
+                    None => t_with("takesOwnWorldsHint", &[("name", pack)]),
+                })
+            }
+        }
     }
 
-    fn confirm(&self, window: &mut Window, cx: &mut App) {
-        let (pack, to) = (self.pack.clone(), self.chosen.clone());
-        match (self.purpose, to) {
-            (Purpose::Play, to) => play::play_modpack(pack, to, self.always, window, cx),
-            (Purpose::Bind, Some(id)) => {
-                InFlight::start(Op::Bind { pack, to: Some(id) }, cx);
+    fn confirm(&self, cx: &mut App) {
+        let pack = self.entry.pack.clone();
+        match &self.chosen {
+            Worlds::Own if self.entry.shared_with.is_empty() => {}
+            Worlds::Own => {
+                let bind = Op::Bind {
+                    pack,
+                    to: None,
+                    keep: None,
+                };
+                InFlight::start(bind, cx);
             }
-            (Purpose::Bind, None) => {
-                let op = Op::PlaceModpack {
+            Worlds::New => {
+                let new = Op::PlaceModpack {
                     pack,
                     to: None,
                     take_game: false,
                     bind: Some(true),
                 };
-                InFlight::start(op, cx);
+                InFlight::start(new, cx);
             }
+            Worlds::Of(id) => share(pack, id.clone(), cx),
         }
     }
 }
 
+/// Has the modpack `pack` played with the instance `id`, as those are that are
+/// played with it already.
+fn share(pack: String, id: String, cx: &mut App) {
+    let instances = Instances::global(cx);
+    let instances = instances.read(cx);
+    let players = players(&id, &pack, instances);
+    let info = instances.get(&id);
+    let keep = info.and_then(|info| {
+        let mut players = players.iter();
+        players.find(|player| !info.instance.is_bound_to(player))
+    });
+    let bind = Op::Bind {
+        pack: pack.clone(),
+        to: Some(id),
+        keep: keep.cloned(),
+    };
+    let then = move |result: &Result<_, SharedString>, cx: &mut App| {
+        if result.is_ok()
+            && let Some(names) = in_words(&players)
+        {
+            let text = t_with("sharesWorldsNow", &[("name", &pack), ("names", &names)]);
+            snackbar::show(cx, SnackbarKind::Saved, text);
+        }
+    };
+    InFlight::start_then(bind, then, cx);
+}
+
 impl Render for Chooser {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let picker = self
-            .instance
-            .field()
-            .debug_selector(|| "choose-instance".into());
         let hint = self.hint(cx);
-        let always = (self.purpose == Purpose::Play).then(|| {
-            let switch = widgets::setting_switch("always", self.always)
-                .debug_selector(|| "always".into())
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.always = !this.always;
-                    cx.notify();
-                }));
-            ui::switch_row(switch, t("modpackAlwaysWithIt"))
-        });
+        let picker = self.worlds.field();
         v_flex()
-            .gap_4()
-            .child(
-                v_flex()
-                    .gap_2()
-                    .child(ui::field(t("instance"), picker))
-                    .children(hint.map(|hint| ui::hint(t(hint)))),
-            )
-            .children(always)
+            .gap_2()
+            .child(ui::field(
+                t("worldsAndSettings"),
+                picker.debug_selector(|| "choose-worlds".into()),
+            ))
+            .child(ui::hint(hint).debug_selector(|| "worlds-hint".into()))
     }
 }
 
-/// Asks which instance the modpack `pack` is for, with the one it has chosen
-/// already.
-pub fn open(pack: String, purpose: Purpose, window: &mut Window, cx: &mut App) {
-    let (title, confirm) = match purpose {
-        Purpose::Play => ("playModpackTitle", "play"),
-        Purpose::Bind => ("bindModpackTitle", "bindModpackConfirm"),
+/// Asks which worlds and settings the modpack `pack` is played with.
+pub fn open(pack: String, window: &mut Window, cx: &mut App) {
+    let instances = Instances::global(cx);
+    let Entry::Pack(entry) = instances.read(cx).entry_for(&pack) else {
+        return;
     };
-    let ask = Ask::new(t_with(title, &[("name", &pack)]), t(confirm)).of_launcher();
-    let form: Entity<Chooser> = cx.new(|cx| Chooser::new(pack, purpose, window, cx));
+    let title = t_with("changeWorldsTitle", &[("name", &pack)]);
+    let form = cx.new(|cx| Chooser::new(entry, window, cx));
     let shown = form.clone();
-    ask.open(
+    Ask::new(title, t("change")).of_launcher().open(
         move |_, _| shown.clone(),
-        move |window, cx| form.update(cx, |form, cx| form.confirm(window, cx)),
+        move |_, cx| form.update(cx, |form, cx| form.confirm(cx)),
         window,
         cx,
     );

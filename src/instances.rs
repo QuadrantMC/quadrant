@@ -1,5 +1,5 @@
 //! Quadrant's own Minecraft instances (feature `launcher`), read once for
-//! everything that shows them: the Instances page and the modpacks' cards.
+//! everything that shows them: the entries of the Play page.
 //! There are none while the launcher is hidden.
 //!
 //! What the host tells of an instance changes its state here at once. Nothing
@@ -41,7 +41,7 @@ pub mod play;
 #[cfg(test)]
 mod tests;
 
-use entries::{Doing, Entry, PackEntry, doing};
+use entries::{Entry, PackEntry};
 pub use group::Group;
 pub use import::Import;
 pub use op::{Change, Op, Outcome};
@@ -129,9 +129,13 @@ impl Instances {
 
     /// Whether the instances are as the last read says. If not, one that seems
     /// to be missing can be there.
-    #[cfg_attr(not(test), expect(dead_code))]
     pub fn is_known(&self) -> bool {
         self.is_ready() && !self.reading.runs()
+    }
+
+    /// Whether they are being read, for the first time or again.
+    pub fn is_reading(&self) -> bool {
+        self.reading.runs()
     }
 
     /// None until they are read.
@@ -146,7 +150,6 @@ impl Instances {
     /// Every modpack, in the order they were read in, and every instance that
     /// is in none of their entries. There are none until the modpacks were
     /// read.
-    #[cfg_attr(not(test), expect(dead_code))]
     pub fn entries(&self) -> &[Entry] {
         &self.entries
     }
@@ -164,25 +167,42 @@ impl Instances {
         self.get(entry.plays.as_ref()?)
     }
 
-    /// The instance that the modpack is played with, while its game runs or is
-    /// installed.
-    pub fn playing(&self, pack: &str) -> Option<&InstanceInfo> {
-        let (entry, _) = self.entry_of(pack)?;
-        match doing(entry, self.all()) {
-            Doing::Here(info) => Some(info),
-            Doing::Nothing | Doing::Elsewhere(_) => None,
-        }
+    /// The entry of the modpack.
+    pub fn entry_for(&self, pack: &str) -> Entry {
+        let known = self.entry_of(pack).map(|(entry, _)| entry.clone());
+        known.unwrap_or_else(|| {
+            Entry::Pack(PackEntry {
+                pack: pack.to_string(),
+                plays: None,
+                owns: false,
+                shared_with: Vec::new(),
+            })
+        })
+    }
+
+    /// The entry that is shown before the others, which can be the one of the
+    /// modpack `applied` in the Minecraft folder.
+    pub fn on_top(&self, applied: Option<&str>) -> Option<&Entry> {
+        let place = entries::on_top(&self.entries, self.all(), &self.places, applied)?;
+        self.entries.get(place)
+    }
+
+    /// Another instance that a modpack is played with only as long as it is the
+    /// best one that has it, which the instance `id` would be once it is played.
+    pub fn rival_of(&self, id: &str) -> Option<(&str, &str)> {
+        let pack = self.get(id)?.modpack.as_deref()?;
+        let plays = self.played_with(pack)?;
+        let rival = plays.instance.id();
+        (rival != id && !plays.instance.is_bound_to(pack)).then_some((pack, rival))
     }
 
     /// Where the modpack was last chosen to go.
-    #[cfg_attr(not(test), expect(dead_code))]
     pub fn place(&self, pack: &str) -> Place {
         let used = self.places.get(pack);
         used.map(|used| used.place.clone()).unwrap_or_default()
     }
 
     /// Has the modpack go to `place` from now on.
-    #[cfg_attr(not(test), expect(dead_code))]
     pub fn choose_place(&mut self, pack: &str, place: Place, cx: &mut Context<Self>) {
         if !launcher::is_shown(cx) {
             return;
@@ -196,7 +216,6 @@ impl Instances {
     }
 
     /// The modpack was applied or played where it goes.
-    #[cfg_attr(not(test), expect(dead_code))]
     pub fn used(&mut self, pack: &str, cx: &mut Context<Self>) {
         if !launcher::is_shown(cx) {
             return;
@@ -308,6 +327,17 @@ impl Instances {
         known.map(|info| info.state = state).is_some()
     }
 
+    /// What the user knows the instance by: the modpack it is played for, or
+    /// its own name.
+    fn name_of(&self, id: &str) -> Option<String> {
+        let info = self.get(id)?;
+        let pack = info.modpack.as_deref().filter(|pack| {
+            let plays = self.played_with(pack);
+            plays.is_some_and(|plays| plays.instance.id() == id)
+        });
+        Some(pack.unwrap_or(&info.instance.name).to_string())
+    }
+
     /// Follows what the host told of an instance, and says what the user should
     /// hear of wherever they are.
     pub fn heard(event: &InstanceEvent, cx: &mut App) {
@@ -344,7 +374,7 @@ impl Instances {
                 _ => {}
             }
             cx.notify();
-            this.get(id).map(|info| info.instance.name.clone())
+            this.name_of(id)
         });
         let name = name.unwrap_or_else(|| id.clone());
         match &event.change {

@@ -25,13 +25,13 @@ use crate::{
 /// window buttons macOS draws over it.
 pub fn rail(open: Route, below_controls: bool, cx: &mut Context<QuadrantApp>) -> impl IntoElement {
     let p = theme::palette();
-    let routes = Route::listed(cx);
-    let place = routes.iter().position(|route| *route == open).unwrap_or(0);
+    let place = Route::ALL
+        .iter()
+        .position(|route| *route == open)
+        .unwrap_or(0);
     let column = v_flex().relative().gap_2();
-    // A page that comes or goes moves the others, over which nothing glides.
-    let id = ("pages", routes.len());
-    let buttons: Vec<_> = routes.into_iter().map(|route| button(route, cx)).collect();
-    let pages = motion::gliding(column, id, place as f32, |column, at| {
+    let buttons: Vec<_> = Route::ALL.iter().map(|route| button(*route, cx)).collect();
+    let pages = motion::gliding(column, "pages", place as f32, |column, at| {
         draw(column, buttons, at)
     });
     let line = div()
@@ -109,13 +109,13 @@ fn marker() -> Option<Div> {
 /// The button of `route`: the page's accent under the pointer, nothing but the
 /// icon without it.
 fn button(route: Route, cx: &mut Context<QuadrantApp>) -> Button {
-    let label = route.label();
+    let label = route.label(cx);
     let accent = accent(route);
     let colors = Colors::new(accent.alpha(0.), accent, theme::palette().text);
     widgets::colored(route.id(), colors, cx)
         .size_12()
         .debug_selector(|| format!("rail-{}", route.name()))
-        .child(Icon::new(route.icon()).size_6())
+        .child(Icon::new(route.icon(cx)).size_6())
         .accessibility_label(label.clone())
         .tooltip(label)
         .on_click(cx.listener(move |this, _, window, cx| {
@@ -127,8 +127,6 @@ fn button(route: Route, cx: &mut Context<QuadrantApp>) -> Button {
 fn accent(route: Route) -> Rgba {
     let p = theme::palette();
     match route {
-        #[cfg(feature = "launcher")]
-        Route::Instances => p.rail_modpacks,
         Route::Modpacks => p.rail_modpacks,
         Route::CurrentModpack => p.rail_current_modpack,
         Route::Search => p.rail_search,

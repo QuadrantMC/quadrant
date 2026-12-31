@@ -17,12 +17,12 @@ mod camera;
 #[cfg(windows)]
 mod hit_test;
 #[cfg(feature = "launcher")]
-mod instances;
-#[cfg(feature = "launcher")]
 mod minecraft;
 mod modpacks;
 mod mods;
 mod motion;
+#[cfg(feature = "launcher")]
+mod play;
 mod samples;
 mod settings;
 mod store;
@@ -77,9 +77,9 @@ enum Scene {
     Themes,
     InstalledContent,
     Account,
-    /// The Instances page, with instances made for it.
+    /// The Play page and what it opens, with games made for it.
     #[cfg(feature = "launcher")]
-    Instances,
+    Play,
     /// Quadrant Sync and Quadrant Share on the list of modpacks.
     Cloud,
     /// Frames from the page transitions.
@@ -116,7 +116,7 @@ impl Scene {
         Scene::InstalledContent,
         Scene::Account,
         #[cfg(feature = "launcher")]
-        Scene::Instances,
+        Scene::Play,
         Scene::Cloud,
         Scene::Motion,
         Scene::Buttons,
@@ -145,7 +145,7 @@ impl Scene {
             Scene::InstalledContent => "installed-content",
             Scene::Account => "account",
             #[cfg(feature = "launcher")]
-            Scene::Instances => "instances",
+            Scene::Play => "play",
             Scene::Cloud => "cloud",
             Scene::Motion => "motion",
             Scene::Buttons => "buttons",
@@ -160,7 +160,7 @@ impl Scene {
 
     fn needs_launcher(self) -> bool {
         #[cfg(feature = "launcher")]
-        return self == Scene::Instances;
+        return self == Scene::Play;
         #[cfg(not(feature = "launcher"))]
         false
     }
@@ -201,7 +201,7 @@ impl Scene {
             Scene::InstalledContent => mods::installed_content(stage, camera).await,
             Scene::Account => account::page(stage, camera).await,
             #[cfg(feature = "launcher")]
-            Scene::Instances => instances::page(stage, camera).await,
+            Scene::Play => play::page(stage, camera).await,
             Scene::Cloud => account::cloud(stage, camera).await,
             Scene::Motion => motion::transitions(stage, camera).await,
             Scene::Buttons => motion::buttons(stage, camera).await,
@@ -263,6 +263,6 @@ mod tests {
             assert_eq!(picked.unwrap(), [*scene]);
         }
         assert!(Scene::picked(Some("title"), true).is_err());
-        assert!(Scene::picked(Some("instances"), false).is_err());
+        assert!(Scene::picked(Some("play"), false).is_err());
     }
 }

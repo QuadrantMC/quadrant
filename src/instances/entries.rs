@@ -138,7 +138,6 @@ pub fn doing<'a>(entry: &Entry, instances: &'a [InstanceInfo]) -> Doing<'a> {
 /// The place in the list of the entry on top: what runs, else what is
 /// installed, else what was used last, else what is `applied` in the Minecraft
 /// folder. `None` when nothing was used yet.
-#[cfg_attr(not(test), expect(dead_code))]
 pub fn on_top(
     entries: &[Entry],
     instances: &[InstanceInfo],
@@ -207,7 +206,6 @@ pub enum Main {
 /// `place` is where the modpack goes, which is Quadrant if the one that was
 /// chosen is gone, and `applied` whether it is there. `known` is whether the
 /// instances could be read and aren't being read again.
-#[cfg_attr(not(test), expect(dead_code))]
 pub fn main_button(
     entry: &Entry,
     doing: &Doing,

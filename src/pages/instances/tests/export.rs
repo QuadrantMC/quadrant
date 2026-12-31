@@ -40,7 +40,7 @@ fn the_ticked_parts_are_exported(cx: &mut TestAppContext) {
         ..Default::default()
     };
     let mut app = open(options, cx);
-    app.click("more-Survival");
+    app.click("more-0");
     app.click("menu-export");
     app.wait_shown("export-Settings");
     assert!(app.shows("export-Commands") && app.shows("export-Mods"));
@@ -65,7 +65,7 @@ fn the_ticked_parts_are_exported(cx: &mut TestAppContext) {
 /// What Enter does once the parts are there, and after `keys`.
 fn enter_after(keys: &[&'static str], cx: &mut TestAppContext) -> (bool, bool) {
     let mut app = open(InstanceOptions::default(), cx);
-    app.click("more-Survival");
+    app.click("more-0");
     app.click("menu-export");
     app.wait_shown("export-Settings");
     for key in keys.iter().copied().chain(["enter"]) {
@@ -88,7 +88,7 @@ fn space_ticks_what_the_keyboard_is_on(cx: &mut TestAppContext) {
         std::fs::create_dir_all(&world).unwrap();
         std::fs::write(world.join("level.dat"), "1").unwrap();
     }
-    app.click("more-Survival");
+    app.click("more-0");
     app.click("menu-export");
     app.wait_shown("export-Settings");
     let last = "export-Screenshots";
@@ -118,7 +118,7 @@ fn space_ticks_what_the_keyboard_is_on(cx: &mut TestAppContext) {
 #[gpui::test]
 fn an_export_that_cannot_start_any_more_says_so(cx: &mut TestAppContext) {
     let mut app = open(InstanceOptions::default(), cx);
-    app.click("more-Survival");
+    app.click("more-0");
     app.click("menu-export");
     app.wait_shown("export-Settings");
     app.click("confirm");
@@ -148,7 +148,7 @@ fn an_export_is_cancelled_in_the_same_menu(cx: &mut TestAppContext) {
     app.cx.update(|_, cx| {
         InFlight::<Op>::global(cx).update(cx, |ops, cx| ops.preview([export], cx));
     });
-    app.click("more-Survival");
+    app.click("more-0");
     app.click("menu-export");
     assert!(give_up.is_asked() && !app.dialog_open());
 }

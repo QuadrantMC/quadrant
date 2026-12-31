@@ -270,7 +270,7 @@ fn open_form(editing: Option<Arc<LocalModpack>>, window: &mut Window, cx: &mut A
     Ask::new(title.clone(), title).open_form(body, ready, save, window, cx);
 }
 
-fn field(label: SharedString, control: impl IntoElement) -> impl IntoElement {
+pub(super) fn field(label: SharedString, control: impl IntoElement) -> impl IntoElement {
     v_flex()
         .gap_2()
         .child(div().font_weight(FontWeight::BOLD).child(label))

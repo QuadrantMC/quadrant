@@ -80,8 +80,7 @@ md_icons! {
     // Prism Launcher menu
     ViewList => "view-list",
     MoreHoriz => "more-horiz",
-    // Instances
-    #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
+    // Playing
     SportsEsports => "sports-esports",
     #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
     PlayArrow => "play-arrow",

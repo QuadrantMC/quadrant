@@ -3,8 +3,8 @@
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Div, Entity, EventEmitter, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Window,
-    div, prelude::FluentBuilder as _, px, rems,
+    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{h_flex, scroll::ScrollableElement as _, v_flex};
 use quadrant_core::launcher::instance::Instance;
@@ -13,11 +13,10 @@ use quadrant_host::launcher::{InstanceInfo, InstanceState};
 use super::{
     dialogs,
     game::{Game, GameForm},
-    list::{last_played, time_played},
     log_view::LogView,
     menu,
     options::{OptionsForm, Subject},
-    ui,
+    ui::{self, last_played, time_played},
 };
 use crate::{
     assets::MdIcon,
@@ -153,6 +152,11 @@ impl Details {
         &self.id
     }
 
+    pub fn name(&self, cx: &App) -> Option<SharedString> {
+        let info = self.instances.read(cx).get(&self.id)?;
+        Some(info.instance.name.clone().into())
+    }
+
     /// Whether the instance was in the list, so that it is gone if it isn't
     /// any more.
     pub fn was_seen(&self) -> bool {
@@ -224,8 +228,8 @@ impl Details {
         let size = Round::Toolbar;
         let back = widgets::round_button("back", Tone::Control, MdIcon::ArrowBack, size, cx)
             .debug_selector(|| "back".into())
-            .accessibility_label(t("backToInstances"))
-            .tooltip(t("backToInstances"))
+            .accessibility_label(t("backToList"))
+            .tooltip(t("backToList"))
             .on_click(cx.listener(|_, _, _, cx| cx.emit(Back)));
         let play = play::button("open", self.id.clone(), cx).px_6();
         let pack = info.modpack.as_ref();
@@ -331,8 +335,12 @@ impl Details {
             let switch = widgets::setting_switch("bound", is_bound)
                 .debug_selector(|| "bound".into())
                 .on_click(move |_, _, cx| {
-                    let (pack, to) = (pack.clone(), to.clone());
-                    InFlight::start(Op::Bind { pack, to }, cx);
+                    let bind = Op::Bind {
+                        pack: pack.clone(),
+                        to: to.clone(),
+                        keep: None,
+                    };
+                    InFlight::start(bind, cx);
                 });
             ui::switch_row(switch, t("modpackAlwaysWithIt")).into_any_element()
         });
