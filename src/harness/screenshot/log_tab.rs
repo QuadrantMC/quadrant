@@ -11,8 +11,8 @@ use std::{
 use anyhow::{Context as _, Result};
 use chrono::{DateTime, Local, TimeDelta, Utc};
 use gpui::{
-    AnyView, AppContext as _, Context, Entity, FontWeight, IntoElement, KeyDownEvent, KeyUpEvent,
-    Keystroke, ParentElement as _, PlatformInput, Render, Styled as _, Window, div, px, size,
+    AnyView, AppContext as _, Context, Entity, FontWeight, IntoElement, ParentElement as _, Render,
+    Styled as _, Window, div, px, size,
 };
 use gpui_component::{Root, h_flex, v_flex};
 use quadrant_core::{
@@ -37,9 +37,9 @@ use crate::{
 };
 
 const PACK: &str = "Alpha Pack";
-const REPORT: &str = "crash-2026-12-28_12.04.10-client.txt";
+pub(super) const REPORT: &str = "crash-2026-12-28_12.04.10-client.txt";
 
-const LOG: &str = "\
+pub(super) const LOG: &str = "\
 [TIME:07] [main/INFO]: Loading Minecraft 1.21.1 with Fabric Loader 0.16.9
 [TIME:07] [main/INFO]: Loading 3 mods: iris 1.8.0, lithium 0.13.0, sodium 0.6.0
 [TIME:08] [main/WARN]: Mod 'iris' recommends sodium 0.7.x, which is missing
@@ -56,7 +56,7 @@ net.irisshaders.iris.gl.shader.ShaderCompileException: composite1.fsh: 0:12: 'sh
 [TIME:41] [Render thread/INFO]: Crash report saved to: #@!@# crash-2026-12-28_12.04.10-client.txt
 ";
 
-const NAMES_IRIS: &str = "\
+pub(super) const NAMES_IRIS: &str = "\
 ---- Minecraft Crash Report ----
 // Daisy, daisy...
 
@@ -103,16 +103,16 @@ const CAUSES: [(&str, &str); 6] = [
 
 /// The folders of an instance.
 #[derive(Clone)]
-struct Files {
+pub(super) struct Files {
     game: PathBuf,
-    run: PathBuf,
+    pub(super) run: PathBuf,
     mods: PathBuf,
     data: PathBuf,
 }
 
 impl Files {
     /// As a game leaves them that crashed just now.
-    fn crashed(&self, log: &str, report: Option<&str>) -> Result<()> {
+    pub(super) fn crashed(&self, log: &str, report: Option<&str>) -> Result<()> {
         let end = Utc::now();
         write(&self.run.join("output.log"), &at(log, end), end)?;
         let file = self.game.join("crash-reports").join(REPORT);
@@ -123,7 +123,7 @@ impl Files {
         }
     }
 
-    fn older_runs(&self) -> Result<()> {
+    pub(super) fn older_runs(&self) -> Result<()> {
         let logs = self.game.join("logs");
         for (hours, minutes, name) in [
             (15, 47, "2026-12-30-2.log"),
@@ -192,12 +192,12 @@ impl Files {
 }
 
 /// `log` with the minutes of `time`.
-fn at(log: &str, time: DateTime<Utc>) -> String {
+pub(super) fn at(log: &str, time: DateTime<Utc>) -> String {
     let time = time.with_timezone(&Local).format("%H:%M");
     log.replace("TIME", &time.to_string())
 }
 
-fn write(path: &Path, text: &str, modified: DateTime<Utc>) -> Result<()> {
+pub(super) fn write(path: &Path, text: &str, modified: DateTime<Utc>) -> Result<()> {
     if let Some(folder) = path.parent() {
         std::fs::create_dir_all(folder)?;
     }
@@ -206,7 +206,7 @@ fn write(path: &Path, text: &str, modified: DateTime<Utc>) -> Result<()> {
     Ok(file.set_modified(modified.into())?)
 }
 
-async fn make(host: QuadrantHost) -> Result<(String, Files)> {
+pub(super) async fn make(host: QuadrantHost) -> Result<(String, Files)> {
     let launcher = host.launcher();
     let instance = launcher.new_for_modpack(PACK)?;
     let id = instance.id().to_string();
@@ -302,7 +302,7 @@ fn stand(stage: &Stage, view: AnyView, is_list: bool) -> Result<()> {
     })
 }
 
-fn emit(stage: &Stage, id: &str, change: InstanceChange) -> Result<()> {
+pub(super) fn emit(stage: &Stage, id: &str, change: InstanceChange) -> Result<()> {
     let event = InstanceEvent {
         instance: id.to_string(),
         change,
@@ -311,25 +311,6 @@ fn emit(stage: &Stage, id: &str, change: InstanceChange) -> Result<()> {
         let events = HostEvents::global(cx);
         cx.update_entity(&events, |_, cx| cx.emit(HostEvent::Instance(event)));
     })
-}
-
-fn press_keys(stage: &Stage, keys: &'static str) -> Result<()> {
-    for key in keys.split(' ') {
-        let keystroke = Keystroke::parse(key)?;
-        let down = KeyDownEvent {
-            keystroke: keystroke.clone(),
-            is_held: false,
-            prefer_character_input: false,
-        };
-        for event in [
-            PlatformInput::KeyDown(down),
-            PlatformInput::KeyUp(KeyUpEvent { keystroke }),
-        ] {
-            stage.update(|window, cx| window.dispatch_event(event, cx))?;
-        }
-        stage.draw()?;
-    }
-    Ok(())
 }
 
 /// Nothing yet, then a game that prints, then a log that can't be read.
@@ -406,13 +387,13 @@ async fn states(
 
     // The picker is before the search, which has the focus.
     stage.draw()?;
-    press_keys(stage, "shift-tab enter")?;
+    stage.press_keys("shift-tab enter")?;
     camera.take(stage, &picture("runs")).await?;
-    press_keys(stage, "escape")?;
+    stage.press_keys("escape")?;
 
     on_tab(|tab, window, cx| tab.preview_share(window, cx))?;
     camera.take(stage, &picture("share")).await?;
-    press_keys(stage, "tab enter")?;
+    stage.press_keys("tab enter")?;
     camera.take(stage, &picture("share-text")).await?;
     stage.close_dialogs().await?;
     on_tab(|tab, window, cx| tab.preview_shared(window, cx))?;
@@ -429,7 +410,7 @@ async fn states(
     in_list(stage, id)?;
     camera.take(stage, &picture("list")).await?;
     // The first button opens the log, the one after it turns the mod off.
-    press_keys(stage, "tab tab enter")?;
+    stage.press_keys("tab tab enter")?;
     camera.take(stage, &picture("needed-by")).await?;
     stage.close_dialogs().await?;
     // The message goes before the next picture.
@@ -444,7 +425,7 @@ fn in_list(stage: &Stage, id: &str) -> Result<()> {
 }
 
 /// Has what is known of the last game forgotten.
-fn forget(stage: &Stage, id: &str) -> Result<()> {
+pub(super) fn forget(stage: &Stage, id: &str) -> Result<()> {
     let game = RunningGame {
         started: Utc::now(),
         player: PlayingAs::Demo,

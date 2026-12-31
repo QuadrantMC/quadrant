@@ -402,6 +402,30 @@ fn the_message_of_a_shared_log_takes_it_back(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_button_copies_what_is_selected_or_else_the_log(cx: &mut TestAppContext) {
+    let mut app = App::open(cx, |host| {
+        leave_game(host, ID, LOG, None);
+    });
+    let says_so =
+        |app: &mut App| -> bool { app.tab.read_with(&app.cx, |tab, _| tab.copied.is_some()) };
+    app.click("copy-log");
+    assert_eq!(app.copied(), LOG);
+    assert!(says_so(&mut app));
+    app.cx.executor().advance_clock(COPIED);
+    app.cx.run_until_parked();
+    assert!(!says_so(&mut app));
+
+    // Under the lines, so at the end of the last one.
+    app.click("log-lines");
+    press_keys("shift-home", &mut app.cx);
+    app.click("copy-log");
+    assert_eq!(app.copied(), LOG.lines().last().unwrap());
+    press_keys("escape", &mut app.cx);
+    app.click("copy-log");
+    assert_eq!(app.copied(), LOG);
+}
+
+#[gpui::test]
 fn a_recording_is_deleted_after_a_question(cx: &mut TestAppContext) {
     let mut app = App::open(cx, |host| {
         let game = leave_game(host, ID, LOG, None);

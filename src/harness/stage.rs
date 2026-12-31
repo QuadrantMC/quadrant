@@ -60,6 +60,13 @@ impl Stage {
             .update_window(self.window, |_, window, cx| f(window, cx))
     }
 
+    /// Another window of the app.
+    #[cfg(all(feature = "launcher", feature = "screenshot"))]
+    pub fn beside(&self, window: AnyWindowHandle) -> Stage {
+        let cx = self.cx.clone();
+        Stage { window, cx }
+    }
+
     pub fn timer(&self, duration: Duration) -> Task<()> {
         self.cx.background_executor().timer(duration)
     }

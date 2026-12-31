@@ -132,6 +132,15 @@ fn title(id: &str, cx: &mut App) -> SharedString {
     format!("{name} · {}", t("tabLog")).into()
 }
 
+/// The window of the instance `id` and what fills it.
+#[cfg(feature = "screenshot")]
+pub fn preview(id: &str, cx: &App) -> Option<(gpui::AnyWindowHandle, Entity<LogTab>)> {
+    let window = *cx.try_global::<LogWindows>()?.open.get(id)?;
+    let view = window.read(cx).ok()?.view().clone();
+    let view = view.downcast::<LogWindow>().ok()?;
+    Some((window.into(), view.read(cx).tab.clone()))
+}
+
 pub struct LogWindow {
     id: String,
     title: SharedString,

@@ -61,6 +61,17 @@ impl Fonts {
         this
     }
 
+    /// Has the next key press go to the picker of the app's font.
+    #[cfg(feature = "screenshot")]
+    pub fn preview_font(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.font.focus(window, cx);
+    }
+
+    #[cfg(all(feature = "launcher", feature = "screenshot"))]
+    pub fn preview_log_font(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.log_font.focus(window, cx);
+    }
+
     /// Lists what can be chosen, with what is chosen shown.
     fn offer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let prefs = Prefs::global(cx).clone();

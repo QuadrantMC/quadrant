@@ -765,6 +765,11 @@ impl SettingsPage {
     }
 
     /// Folds the launcher's defaults out, or back in.
+    #[cfg(feature = "screenshot")]
+    pub fn fonts_view(&self) -> Entity<fonts::Fonts> {
+        self.fonts.clone()
+    }
+
     #[cfg(all(feature = "launcher", feature = "screenshot"))]
     pub fn preview_launcher_defaults(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.launcher

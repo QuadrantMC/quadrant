@@ -153,6 +153,12 @@ impl<V: Clone + PartialEq + 'static> Picker<V> {
         self.state.read(cx).selected_value()
     }
 
+    /// Has the next key press go to it.
+    #[cfg(feature = "screenshot")]
+    pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        gpui::Focusable::focus_handle(&self.state, cx).focus(window, cx);
+    }
+
     pub fn field(&self) -> Div {
         div().w_full().max_w(rems(20.)).child(
             theme::field(Select::new(&self.state).appearance(false))

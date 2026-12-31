@@ -9,7 +9,7 @@ use gpui::{
     AnyElement, AnyView, App, AppContext as _, AsyncApp, Context, DragMoveEvent, Entity,
     ExternalPaths, InteractiveElement as _, IntoElement, KeyBinding, MouseButton,
     NavigationDirection, ParentElement as _, Render, Styled as _, Task, Window, WindowHandle,
-    WindowOptions, actions, div, point, px, size,
+    WindowOptions, actions, div, px, size,
 };
 use gpui_component::{Root, WindowExt as _, h_flex, v_flex};
 #[cfg(feature = "launcher")]
@@ -643,7 +643,7 @@ impl Render for QuadrantApp {
 mod tests {
     use std::time::Duration;
 
-    use gpui::{Modifiers, TestAppContext, VisualTestContext};
+    use gpui::{Modifiers, TestAppContext, VisualTestContext, point};
 
     use super::*;
     use crate::{local_packs::LocalPacks, test_app};
