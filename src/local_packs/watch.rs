@@ -22,7 +22,7 @@ pub(super) const DEBOUNCE: Duration = Duration::from_millis(50);
 const POLL: Duration = Duration::from_secs(30);
 
 /// Watches the Minecraft folder for as long as the returned task is kept,
-/// and calls `changed` after each burst of changes. When the folder can't be
+/// and calls `changed` once it watches and after each burst of changes. When the folder can't be
 /// watched it calls `changed` every [`POLL`] instead.
 pub fn folders<T: 'static>(
     cx: &mut Context<T>,
@@ -40,6 +40,10 @@ pub fn folders<T: 'static>(
             });
             match watch.await {
                 Ok((mut watcher, mut tree_watched)) => {
+                    // What changed before the watch began was told to nobody.
+                    if this.update(cx, |this, cx| changed(this, cx)).is_err() {
+                        return;
+                    }
                     while changes.next().await.is_some() {
                         cx.background_executor().timer(DEBOUNCE).await;
                         drain(&mut changes);

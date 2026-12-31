@@ -1057,7 +1057,7 @@
   "copyOf": "{{name}} (копія)",
   "repairFiles": "Перевірити й відновити файли",
   "deleteInstanceTitle": "Видалити {{name}}?",
-  "deleteInstanceText": "Разом із ним буде видалено його моди, налаштування та знімки екрана. Його можна повернути протягом 30 днів.",
+  "deleteInstanceText": "Разом із ним буде видалено його світи, моди, налаштування та знімки екрана. Його можна повернути протягом 30 днів.",
   "deleteInstanceWorlds_one": "Буде видалено {{count}} світ: {{names}}",
   "deleteInstanceWorlds_few": "Буде видалено {{count}} світи: {{names}}",
   "deleteInstanceWorlds_many": "Буде видалено {{count}} світів: {{names}}",

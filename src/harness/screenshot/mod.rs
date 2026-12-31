@@ -126,6 +126,8 @@ enum Scene {
     Pages,
     /// Frames of the mod cards, an install page and the filters, slowed down.
     Cards,
+    /// Frames of one install page over another in a see-through window.
+    Glass,
     /// The title bar's update button.
     #[cfg(feature = "updater")]
     Updater,
@@ -170,6 +172,7 @@ impl Scene {
         Scene::Panels,
         Scene::Pages,
         Scene::Cards,
+        Scene::Glass,
         #[cfg(feature = "updater")]
         Scene::Updater,
         Scene::Revalidate,
@@ -212,6 +215,7 @@ impl Scene {
             Scene::Panels => "panels",
             Scene::Pages => "pages",
             Scene::Cards => "cards",
+            Scene::Glass => "glass",
             #[cfg(feature = "updater")]
             Scene::Updater => "updater",
             Scene::Revalidate => "revalidate",
@@ -289,6 +293,7 @@ impl Scene {
             Scene::Panels => motion::panels(stage, camera).await,
             Scene::Pages => motion::pages(stage, camera).await,
             Scene::Cards => motion::cards(stage, camera).await,
+            Scene::Glass => motion::see_through(stage, camera).await,
             #[cfg(feature = "updater")]
             Scene::Updater => title_bar::updater(stage, camera).await,
             Scene::Revalidate => modpacks::revalidate(stage, camera).await,

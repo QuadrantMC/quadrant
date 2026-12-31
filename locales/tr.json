@@ -964,7 +964,7 @@
   "copyOf": "{{name}} (kopya)",
   "repairFiles": "Dosyaları denetle ve onar",
   "deleteInstanceTitle": "{{name}} silinsin mi?",
-  "deleteInstanceText": "Modları, ayarları ve ekran görüntüleri de birlikte silinir. 30 gün boyunca geri alınabilir.",
+  "deleteInstanceText": "Dünyaları, modları, ayarları ve ekran görüntüleri de birlikte silinir. 30 gün boyunca geri alınabilir.",
   "deleteInstanceWorlds_one": "{{count}} dünya silinir: {{names}}",
   "deleteInstanceWorlds_other": "{{count}} dünya silinir: {{names}}",
   "andMore_one": "ve {{count}} tane daha",

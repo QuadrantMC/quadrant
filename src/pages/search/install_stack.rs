@@ -30,6 +30,14 @@ impl Page {
         }
     }
 
+    /// How opaque what it lies over is.
+    fn beneath(&self, cx: &mut App) -> f32 {
+        match self {
+            Self::Mod(page) => page.update(cx, |page, cx| page.beneath(cx)),
+            Self::Modpack(page) => page.update(cx, |page, cx| page.beneath(cx)),
+        }
+    }
+
     fn name(&self, cx: &App) -> SharedString {
         let item = match self {
             Self::Mod(page) => page.read(cx).item(),
@@ -154,14 +162,14 @@ impl InstallStack {
         self.open_one(cx) == Some(0) && self.pages[0].0.growing(cx)
     }
 
-    /// Whether the results show: no page is open but what still closes.
-    pub fn uncovers(&self, cx: &App) -> bool {
-        self.open_one(cx).is_none()
+    /// How opaque the results are under the pages that move.
+    pub fn beneath(&self, cx: &mut App) -> f32 {
+        let pages = self.pages.iter();
+        pages.map(|(page, _)| page.beneath(cx)).product()
     }
-}
 
-impl Render for InstallStack {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The pages to draw, each with how opaque those over it leave it.
+    fn layers(&self, cx: &mut App) -> Vec<(AnyView, f32)> {
         let mut covered = self.open_one(cx).unwrap_or(0);
         // One that still grows out of its card lies over the page with that.
         if self
@@ -171,11 +179,27 @@ impl Render for InstallStack {
         {
             covered = covered.saturating_sub(1);
         }
-        let shown = self.pages[covered..].iter().map(|(page, _)| page.view());
-        div()
-            .absolute()
-            .inset_0()
-            .children(shown.map(|page| div().absolute().inset_0().child(page)))
+        let mut opacity = 1.;
+        let mut layers = Vec::new();
+        for (page, _) in self.pages[covered..].iter().rev() {
+            layers.push((page.view(), opacity));
+            opacity *= page.beneath(cx);
+        }
+        layers.reverse();
+        layers
+    }
+
+    /// Whether the results show: no page is open but what still closes.
+    pub fn uncovers(&self, cx: &App) -> bool {
+        self.open_one(cx).is_none()
+    }
+}
+
+impl Render for InstallStack {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let layer = |(page, opacity)| div().absolute().inset_0().opacity(opacity).child(page);
+        let layers = self.layers(cx).into_iter().map(layer);
+        div().absolute().inset_0().children(layers)
     }
 }
 
@@ -224,6 +248,58 @@ mod tests {
             assert!(stack.pages.is_empty());
             assert!(!stack.back(cx), "nothing is open");
         });
+    }
+
+    #[gpui::test]
+    fn a_page_is_gone_before_the_one_over_it_shows(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (stack, mut cx) = test_app::open(dir.path(), cx, |_, _| InstallStack::default());
+        let open = |name: &str, cx: &mut gpui::VisualTestContext| {
+            stack.update_in(cx, |stack, window, cx| {
+                let what = OpenInstall {
+                    item: result(name, ModSource::Online, 0, "").into(),
+                    twin: None,
+                    keeps_source: true,
+                    target: None,
+                    location: None,
+                    wanted: Default::default(),
+                    from: OpenedFrom::Card(Default::default()),
+                };
+                stack.open(what, window, cx);
+            });
+        };
+        // What each frame shows of the lower page, while there are two.
+        let play = |cx: &mut gpui::VisualTestContext| {
+            let mut shows = Vec::new();
+            loop {
+                let moves = test_app::frame(cx, std::time::Duration::from_millis(10));
+                let layers = stack.update(cx, |stack, cx| stack.layers(cx));
+                if let [(_, lower), (_, upper)] = layers[..] {
+                    assert_eq!(upper, 1.);
+                    shows.push(lower);
+                }
+                if !moves {
+                    return shows;
+                }
+            }
+        };
+        open("Iris", &mut cx);
+        test_app::at_rest(&mut cx);
+        open("Sodium", &mut cx);
+        let grows = play(&mut cx);
+        assert!(grows[0] > 0.8, "{grows:?}");
+        assert!(grows.is_sorted_by(|a, b| a >= b), "{grows:?}");
+        assert!(
+            grows.iter().filter(|shows| **shows == 0.).count() > 5,
+            "{grows:?}"
+        );
+
+        stack.update(&mut cx, |stack, cx| assert!(stack.back(cx)));
+        let first = stack.update(&mut cx, |stack, cx| stack.layers(cx)[0].1);
+        assert_eq!(first, 0., "it doesn't flash up under the page that leaves");
+        let shrinks = play(&mut cx);
+        assert!(shrinks.is_sorted(), "{shrinks:?}");
+        assert!(shrinks.last().unwrap() > &0.8, "{shrinks:?}");
     }
 
     #[gpui::test]

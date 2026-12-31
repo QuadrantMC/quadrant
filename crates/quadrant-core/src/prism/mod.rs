@@ -416,7 +416,8 @@ mod tests {
         let absolute = dir.path().join("elsewhere");
         std::fs::write(
             data_dir.join("prismlauncher.cfg"),
-            format!("InstanceDir={}\n", absolute.display()),
+            // Qt escapes the backslashes of a path on Windows.
+            format!("InstanceDir={}\n", absolute.display()).replace('\\', r"\\"),
         )
         .unwrap();
         assert_eq!(instances_dir(data_dir), absolute);

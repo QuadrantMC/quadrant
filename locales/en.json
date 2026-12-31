@@ -964,7 +964,7 @@
   "copyOf": "{{name}} (copy)",
   "repairFiles": "Check and repair files",
   "deleteInstanceTitle": "Delete {{name}}?",
-  "deleteInstanceText": "Its mods, settings and screenshots go with it. It can be put back for 30 days.",
+  "deleteInstanceText": "Its worlds, mods, settings and screenshots go with it. It can be put back for 30 days.",
   "deleteInstanceWorlds_one": "{{count}} world is deleted: {{names}}",
   "deleteInstanceWorlds_other": "{{count}} worlds are deleted: {{names}}",
   "andMore_one": "and {{count}} more",
