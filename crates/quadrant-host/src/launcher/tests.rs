@@ -1,5 +1,7 @@
 //! Whole games, with a script for Java and a stand-in for Mojang.
 
+mod files;
+
 use std::{fs, os::unix::fs::PermissionsExt as _, time::Duration};
 
 use httpmock::prelude::*;
@@ -8,7 +10,7 @@ use quadrant_core::{
     error::user_facing,
     events::{GameEnd, HostEvent, PlayingAs},
     launcher::{files::Check, sources::Sources},
-    models::{EnvVar, InstalledMod, JavaChoice, ModType},
+    models::{EnvVar, InstalledMod, JavaChoice, ModType, QuickPlay},
 };
 use serde_json::json;
 use sha1::{Digest as _, Sha1};
