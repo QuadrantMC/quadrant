@@ -40,6 +40,9 @@ const CHANGING: &str = ".changing.lock";
 /// More pictures than this are somebody's folder of other things.
 const MOST: usize = 1000;
 const MAX_NAME: usize = 60;
+/// In bytes. A file has a longer name while it is written, and no system takes
+/// one of more than 255.
+const MAX_NAME_BYTES: usize = 200;
 /// What a skin is called that somebody wore. It isn't the player's name, which
 /// a picture of the screen may not be meant to show.
 const WORN_NAME: &str = "Skin";
@@ -385,7 +388,7 @@ impl Skins {
             .map(|c| if is_refused_in_names(c) { '_' } else { c })
             .take(MAX_NAME)
             .collect();
-        let name = name
+        let name = name[..name.floor_char_boundary(MAX_NAME_BYTES)]
             .trim()
             .trim_start_matches('.')
             .trim_end_matches(['.', ' ']);

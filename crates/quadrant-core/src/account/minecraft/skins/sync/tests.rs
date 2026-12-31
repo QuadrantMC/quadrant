@@ -273,3 +273,19 @@ fn a_failure_keeps_its_code_and_the_number() {
     let older = anyhow::Error::from(ErrorCode::SkinSyncUnavailable).context("while asking");
     assert!(matches!(older.into(), SkinSyncError::Unavailable));
 }
+
+/// A file has a longer name while it is written, which has to fit too.
+#[tokio::test]
+async fn a_skin_with_the_longest_name_arrives() {
+    let api = Api::start();
+    let (_dir, skins) = library();
+    let name = "\u{1f98a}".repeat(60);
+    serve_list(&api, "user-1", json!([skin(1, &name)]));
+    let got = answer_after(&api, GET, 1, || {}, image(1).to_png().unwrap());
+    for _ in 0..2 {
+        let synced = sync(&skins).await.unwrap();
+        assert!(synced.failed.is_none(), "{:?}", synced.failed);
+        assert_eq!(synced.files.len(), 1);
+    }
+    got.assert_calls(1);
+}
