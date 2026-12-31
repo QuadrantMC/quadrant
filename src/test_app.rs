@@ -14,7 +14,7 @@ use gpui::{
 };
 use gpui_component::Root;
 use httpmock::{Method::GET, MockServer};
-use quadrant_host::{QuadrantHost, test_support};
+use quadrant_host::{QuadrantHost, QuadrantHostOptions, test_support};
 
 use crate::startup::{Services, host_options};
 
@@ -126,13 +126,53 @@ pub fn open_showing<V: Render>(
     cx: &mut TestAppContext,
     build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
 ) -> (Entity<V>, VisualTestContext) {
+    let features = features.iter().map(ToString::to_string).collect();
+    open_with(|options| options.features = features, dir, cx, build)
+}
+
+/// [`open`] once the server said that everybody has the launcher, so that it
+/// waits for somebody to sign in. `who` is the test's own; what it says to them
+/// lasts until the mock is deleted.
+#[cfg(feature = "launcher")]
+pub fn open_to_everybody<V: Render>(
+    who: &str,
+    dir: &Path,
+    cx: &mut TestAppContext,
+    build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
+) -> (Entity<V>, VisualTestContext, httpmock::Mock<'static>) {
+    let of_all = serve_features_of_all(who, &["launcher"]);
+    let who = who.to_string();
+    let (view, mut cx) = open_with(|options| options.user_agent = who, dir, cx, build);
+    cx.update(|_, cx| crate::session::Session::global(cx));
+    wait_for(&mut cx, "the launcher", |cx| {
+        cx.update(|_, cx| crate::launcher::needs_sign_in(cx))
+    });
+    (view, cx, of_all)
+}
+
+/// Says to the app of `who` that everybody has these features.
+#[cfg(feature = "launcher")]
+pub fn serve_features_of_all(who: &str, features: &[&str]) -> httpmock::Mock<'static> {
+    stand_in().mock(|when, then| {
+        when.method(GET).path("/features").header("user-agent", who);
+        then.status(200)
+            .json_body(serde_json::json!({ "features": features }));
+    })
+}
+
+fn open_with<V: Render>(
+    choose: impl FnOnce(&mut QuadrantHostOptions),
+    dir: &Path,
+    cx: &mut TestAppContext,
+    build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
+) -> (Entity<V>, VisualTestContext) {
     LazyLock::force(&STAND_IN);
     // The host answers from its own runtime's threads.
     cx.executor().allow_parking();
     std::fs::create_dir_all(dir.join("mc/modpacks")).unwrap();
     let (data, mc) = (dir.join("data"), dir.join("mc"));
     let mut options = host_options(Some(data), Some(mc), None, ["", "", ""]).unwrap();
-    options.features = features.iter().map(ToString::to_string).collect();
+    choose(&mut options);
     let host = QuadrantHost::new(options).unwrap();
     if let Some(theme) = THEME.get() {
         host.set_config_value("colorTheme", theme.into()).unwrap();

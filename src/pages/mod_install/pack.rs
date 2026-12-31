@@ -431,6 +431,8 @@ impl PackInstallView {
                 .on_click(move |_, _, cx| crate::web::open_external(&url, cx))
             }
         };
+        // Another one gets no instance, and its settings go nowhere.
+        let makes_game = crate::launcher::can_play(cx);
         widgets::panel()
             .p_5()
             .flex()
@@ -438,7 +440,7 @@ impl PackInstallView {
             .gap_4()
             .child(field(t("packVersion"), version))
             .child(field(label, name).children(wrong_name.map(widgets::warning_note)))
-            .children(self.memory.as_ref().map(|memory| {
+            .children(self.memory.as_ref().filter(|_| makes_game).map(|memory| {
                 let hint = hint(t("packMemoryHint"));
                 field(t("packMemory"), memory.field().max_w_full()).child(hint)
             }))
