@@ -15,8 +15,8 @@ pub use launcher::{
     LogLevel, LogLine, QuickPlay, Step, Transfer, WhilePlaying,
 };
 pub use modpacks::{
-    InstalledModpack, LocalModpack, ModState, NO_VERSION, PrereleaseChoice, SyncInfo, modpack_path,
-    quadrant_version, set_quadrant_version, stated_version,
+    InstalledModpack, LocalModpack, ModState, NO_VERSION, PrereleaseChoice, SyncInfo, UnlistedJar,
+    modpack_path, quadrant_version, set_quadrant_version, stated_version,
 };
 pub(crate) use modpacks::{UnreadableManifest, pack_matches};
 pub use mods::{InstalledMod, ModLoader, ModSource, ModType, RecordedType, UniversalModFile};
