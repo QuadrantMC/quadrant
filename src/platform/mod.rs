@@ -1,9 +1,11 @@
 //! The platform GPUI runs on, wrapped where the app needs more of it than GPUI
 //! offers: lines of text stay shaped across frames ([`text`]), and on Linux
 //! the tray can hide a window ([`hideable`]). Everything else passes through.
-//! [`backdrop`] shows what is behind the window of a see-through theme.
+//! [`clipboard`] copies pictures, and [`backdrop`] shows what is behind the window of a see-through theme.
 
 pub mod backdrop;
+#[cfg(feature = "launcher")]
+pub mod clipboard;
 #[cfg(target_os = "linux")]
 pub mod hideable;
 mod text;

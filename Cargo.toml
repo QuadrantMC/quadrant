@@ -102,7 +102,7 @@ default = ["curseforge", "launcher"]
 curseforge = ["quadrant-host/curseforge"]
 # Minecraft accounts and starting the game, which Quadrant only shows to the
 # accounts the server gives them to (DEVELOP.md, "Rollouts").
-launcher = ["quadrant-host/launcher"]
+launcher = ["quadrant-host/launcher", "dep:arboard"]
 # Adds `--screenshot <dir>`, which renders the window to PNGs for visual checks.
 screenshot = ["gpui/test-support", "gpui_platform/test-support"]
 # Adds `--perf <scenario|all>`, which drives the window and records its frame times.
@@ -121,8 +121,8 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 dirs = "7"
 # Already in the tree through gpui; runs the mod catalog's requests side by side.
 futures = "0.3"
-# Already in the tree through gpui; decodes the tray icon.
-image = { version = "0.25", default-features = false, features = ["png"] }
+# Already in the tree through gpui; decodes the tray icon and the pictures of worlds and screenshots.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 gpui = "=0.3.0"
 gpui-component = "1.1.0"
 gpui-kit-assets = "1.1.0"
@@ -170,6 +170,8 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 # A StatusNotifierItem over D-Bus for Linux trays, Wayland included; no GTK.
 [target.'cfg(target_os = "linux")'.dependencies]
 ksni = { version = "0.3", default-features = false, features = ["async-io", "blocking"] }
+# Copies a screenshot: gpui only gives text to the clipboard here.
+arboard = { version = "3", default-features = false, features = ["image-data", "wayland-data-control"], optional = true }
 # Already in the tree through ksni; sends the launcher's progress signal.
 zbus = { version = "5", default-features = false, features = ["async-io"] }
 # Already in the tree through gpui; `hideable` passes on the window's handle.

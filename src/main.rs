@@ -21,6 +21,8 @@ mod installs;
 mod instances;
 mod launcher;
 mod loadable;
+#[cfg(feature = "launcher")]
+mod local_images;
 mod local_packs;
 mod minecraft_versions;
 mod mod_catalog;
