@@ -16,6 +16,8 @@ use tokio::sync::broadcast;
 
 use super::*;
 use crate::{
+    QuadrantHost,
+    launcher::slot::Slot,
     minecraft::{Minecraft, PlayAs},
     testing::{FakeMinecraft, Fixture, Folders, JEB, NOTCH, PACK, next_event, uuid},
 };
@@ -758,10 +760,8 @@ async fn a_rollback_waits_for_the_game_that_runs() {
     // The next Quadrant finds the game that this one started.
     let next = release(&games);
     assert!(next.is_shown());
-    next.list().unwrap();
 
     next.stop("a", Stop::Politely).await.unwrap();
-    games.end().await;
     let hidden = |event: &HostEvent| *event == HostEvent::LauncherShown(false);
     next_event(&mut games.events, hidden).await;
     next_event(&mut games.events, hidden).await;
@@ -825,4 +825,43 @@ async fn a_rollback_waits_for_what_another_process_installs() {
     // Changing an instance is neither.
     let _changes = games.launcher.claim("a").await.unwrap();
     assert!(!is_shown());
+}
+
+/// Nobody asks for the account then, and no background work looks around.
+#[tokio::test(flavor = "multi_thread")]
+async fn signed_out_it_goes_when_the_other_process_is_done() {
+    let fixture = Fixture::new();
+    fixture.serve_account("access", &["launcher"]);
+    let terminal = fixture.folders.host();
+    let instance = terminal.launcher().for_modpack(PACK).unwrap();
+    let installs = async || {
+        let mut slot = terminal.launcher().claim(instance.id()).await.unwrap();
+        slot.begin_install().unwrap();
+        slot
+    };
+    let is_hidden_after = async |app: &QuadrantHost, install: Slot| {
+        let mut events = app.subscribe_events();
+        app.stop_background_workers().await.unwrap();
+        assert!(app.shows_launcher());
+        drop(install);
+        let hidden = |event: &HostEvent| *event == HostEvent::LauncherShown(false);
+        next_event(&mut events, hidden).await;
+        assert!(!app.shows_launcher());
+    };
+
+    let app = fixture.folders.host_with(&[]);
+    app.get_account_info().await.unwrap();
+    app.start_background_workers().await.unwrap();
+    let install = installs().await;
+    app.clear_account_token().await.unwrap();
+    is_hidden_after(&app, install).await;
+
+    // The app makes its host before its runtime.
+    let install = installs().await;
+    let app = std::thread::scope(|scope| {
+        let starts = scope.spawn(|| fixture.folders.host_with(&[]));
+        starts.join().unwrap()
+    });
+    app.get_account_info().await.unwrap_err();
+    is_hidden_after(&app, install).await;
 }

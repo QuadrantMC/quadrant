@@ -137,7 +137,7 @@ A release can contain a feature that only some accounts see. The first is `launc
 
 `crates/quadrant-host/src/launcher/gate.rs` decides whether the launcher is shown, for the app (`src/launcher.rs`), `quadrantmc` and the host itself:
 
-- It is shown to an account that has it, and while a game or an install of an instance is under way, whichever Quadrant process started it. So taking it back hides it at once, except from somebody who plays: then it goes when the game ends. The app looks every 5 minutes for what another process started or ended.
+- It is shown to an account that has it, and while a game or an install of an instance is under way, whichever Quadrant process started it. So taking it back hides it at once, except from somebody who plays: then it goes when the game ends. When another process is done, the app notices within seconds, also while signed out. Whether one has started something it looks every 5 minutes, while somebody is signed in.
 - Signed out, or before a server said anything, it is hidden.
 - Hidden, Quadrant looks and acts as a build without the feature. It contacts none of the launcher's servers and doesn't ask for `minecraft:access` when signing in. Instances stay on the disk, and are back when it is shown again. A modpack that is renamed or deleted still takes them along.
 
