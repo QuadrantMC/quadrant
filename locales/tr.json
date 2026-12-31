@@ -614,7 +614,7 @@
   "repairFiles": "Dosyaları denetle ve onar",
   "deleteInstance": "Instance'ı sil",
   "deleteInstanceTitle": "{{name}} silinsin mi?",
-  "deleteInstanceText": "Modları, ayarları ve ekran görüntüleri kalıcı olarak silinir. Bu geri alınamaz.",
+  "deleteInstanceText": "Dünyaları, modları, ayarları ve ekran görüntüleri kalıcı olarak silinir. Bu geri alınamaz.",
   "deleteInstanceWorlds_one": "{{count}} dünya silinir: {{names}}",
   "deleteInstanceWorlds_other": "{{count}} dünya silinir: {{names}}",
   "andMore_one": "ve {{count}} tane daha",

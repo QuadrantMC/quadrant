@@ -614,7 +614,7 @@
   "repairFiles": "Check and repair files",
   "deleteInstance": "Delete the instance",
   "deleteInstanceTitle": "Delete {{name}}?",
-  "deleteInstanceText": "Its mods, settings and screenshots are deleted for good. This can't be undone.",
+  "deleteInstanceText": "Its worlds, mods, settings and screenshots are deleted for good. This can't be undone.",
   "deleteInstanceWorlds_one": "{{count}} world is deleted: {{names}}",
   "deleteInstanceWorlds_other": "{{count}} worlds are deleted: {{names}}",
   "andMore_one": "and {{count}} more",

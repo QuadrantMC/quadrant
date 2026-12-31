@@ -630,7 +630,7 @@
   "repairFiles": "Перевірити й відновити файли",
   "deleteInstance": "Видалити інстанс",
   "deleteInstanceTitle": "Видалити {{name}}?",
-  "deleteInstanceText": "Його моди, налаштування та знімки екрана буде видалено назавжди. Це не можна скасувати.",
+  "deleteInstanceText": "Його світи, моди, налаштування та знімки екрана буде видалено назавжди. Це не можна скасувати.",
   "deleteInstanceWorlds_one": "Буде видалено {{count}} світ: {{names}}",
   "deleteInstanceWorlds_few": "Буде видалено {{count}} світи: {{names}}",
   "deleteInstanceWorlds_many": "Буде видалено {{count}} світів: {{names}}",
