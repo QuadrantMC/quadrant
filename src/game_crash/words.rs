@@ -11,7 +11,7 @@ const NAMED: usize = 3;
 /// What most likely was the reason, or none when nothing says it.
 pub fn headline(crash: &Explanation) -> Option<SharedString> {
     if let Some(cause) = crash.causes.first() {
-        return Some(cause_headline(&cause.kind));
+        return Some(cause_headline(crash, &cause.kind));
     }
     if crash.suspects.is_empty() {
         return None;
@@ -35,16 +35,16 @@ pub fn details(crash: &Explanation) -> Vec<SharedString> {
         let said = crash.exception.as_ref().or(crash.description.as_ref());
         return vec![said.map_or_else(|| t("crashNoReasonHint"), SharedString::from)];
     };
-    let mut lines = vec![cause_detail(&first.kind)];
+    let mut lines = vec![cause_detail(crash, &first.kind)];
     let shown = others.iter().take(NAMED - 1);
-    lines.extend(shown.map(|cause| cause_headline(&cause.kind)));
+    lines.extend(shown.map(|cause| cause_headline(crash, &cause.kind)));
     if let Some(more @ 1..) = others.len().checked_sub(NAMED - 1) {
         lines.push(t_count("crashMoreCauses", more, &[]));
     }
     lines
 }
 
-fn cause_headline(cause: &CauseKind) -> SharedString {
+fn cause_headline(crash: &Explanation, cause: &CauseKind) -> SharedString {
     match cause {
         CauseKind::WrongJava { needed, used } => {
             let major = |major: &Option<u32>| major.map_or_else(String::new, |it| it.to_string());
@@ -63,9 +63,10 @@ fn cause_headline(cause: &CauseKind) -> SharedString {
             "crashWrongVersion",
             &[("name", name), ("version", installed)],
         ),
-        CauseKind::IncompatibleMods { name, with, .. } => {
-            t_with("crashIncompatible", &[("name", name), ("other", with)])
-        }
+        CauseKind::IncompatibleMods { name, with, .. } => t_with(
+            "crashIncompatible",
+            &[("name", name), ("other", crash.name_of(with))],
+        ),
         CauseKind::DuplicateMod { name, .. } => t_with("crashDuplicate", &[("name", name)]),
         CauseKind::OutOfMemory => t("crashOutOfMemory"),
         CauseKind::ComputerOutOfMemory => t("crashComputerOutOfMemory"),
@@ -74,7 +75,7 @@ fn cause_headline(cause: &CauseKind) -> SharedString {
     }
 }
 
-fn cause_detail(cause: &CauseKind) -> SharedString {
+fn cause_detail(crash: &Explanation, cause: &CauseKind) -> SharedString {
     match cause {
         CauseKind::WrongJava { .. } => t("crashJavaHint"),
         CauseKind::MissingMod {
@@ -83,7 +84,8 @@ fn cause_detail(cause: &CauseKind) -> SharedString {
         | CauseKind::WrongVersion {
             needed_by, wanted, ..
         } => {
-            let mods = needed_by.join(", ");
+            let mods: Vec<_> = needed_by.iter().map(|id| crash.name_of(id)).collect();
+            let mods = mods.join(", ");
             match wanted {
                 Some(wanted) => t_with("crashWantedBy", &[("mods", &mods), ("version", wanted)]),
                 None => t_with("crashNeededBy", &[("mods", &mods)]),

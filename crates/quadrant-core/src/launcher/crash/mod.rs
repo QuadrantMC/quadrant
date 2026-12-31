@@ -15,7 +15,7 @@ mod signs;
 mod suspects;
 mod trace;
 
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 
 use serde::Serialize;
 
@@ -39,9 +39,17 @@ pub struct Explanation {
     pub causes: Vec<Cause>,
     /// The likeliest first.
     pub suspects: Vec<Suspect>,
+    /// What the mods that the causes have by their ids are called, of those
+    /// that are in the mods folder.
+    pub names: BTreeMap<String, String>,
 }
 
 impl Explanation {
+    /// What the mod `id` is called, or the id when that isn't known.
+    pub fn name_of<'a>(&'a self, id: &'a str) -> &'a str {
+        self.names.get(id).map_or(id, String::as_str)
+    }
+
     pub fn is_empty(&self) -> bool {
         self == &Self::default()
     }
@@ -71,7 +79,13 @@ pub fn explain(report: Option<&[LogLine]>, log: &[LogLine], mods: &Path) -> Expl
         !causes.iter().any(is_explained)
     });
     suspects.truncate(MAX_SUSPECTS);
+    let named = causes.iter().flat_map(|cause| cause.kind.mods());
+    let names = named.filter_map(|id| {
+        let name = jars.iter().find_map(|jar| jar.name_of(id))?;
+        Some((id.to_string(), name.to_string()))
+    });
     Explanation {
+        names: names.collect(),
         description: trace.description,
         exception: trace.exception,
         causes,

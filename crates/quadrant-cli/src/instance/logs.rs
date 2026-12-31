@@ -110,9 +110,13 @@ fn list(runs: &[Run]) -> String {
             };
             let length = run.begun.map(|begun| run.ended - begun);
             let length = length.and_then(|length| u64::try_from(length.num_seconds()).ok());
+            let kind = match run.report {
+                Some(_) => format!("{kind}, crashed"),
+                None => kind.to_string(),
+            };
             [
                 run.name.clone(),
-                kind.to_string(),
+                kind,
                 date(run.begun.unwrap_or(run.ended)),
                 length.map(duration).unwrap_or_default(),
             ]
@@ -149,7 +153,12 @@ fn explain(found: &Explanation, id: &str) -> String {
     if !found.causes.is_empty() {
         text.push_str("\nWhat is wrong:\n");
         for cause in &found.causes {
-            let _ = writeln!(text, "- {} {}", what(cause), step(&cause.next_step, id));
+            let _ = writeln!(
+                text,
+                "- {} {}",
+                what(found, cause),
+                step(&cause.next_step, id)
+            );
         }
     }
     if !found.suspects.is_empty() {
@@ -161,7 +170,11 @@ fn explain(found: &Explanation, id: &str) -> String {
     text.trim_start().to_string()
 }
 
-fn what(cause: &Cause) -> String {
+fn what(found: &Explanation, cause: &Cause) -> String {
+    let names = |ids: &[String]| {
+        let names: Vec<_> = ids.iter().map(|id| found.name_of(id)).collect();
+        names.join(", ")
+    };
     let wants = |wanted: &Option<String>| match wanted {
         Some(wanted) => format!(" ({wanted})"),
         None => String::new(),
@@ -183,7 +196,7 @@ fn what(cause: &Cause) -> String {
         } => format!(
             "{name}{} is missing, and {} can't do without it.",
             wants(wanted),
-            needed_by.join(", ")
+            names(needed_by)
         ),
         CauseKind::WrongVersion {
             name,
@@ -193,11 +206,11 @@ fn what(cause: &Cause) -> String {
             ..
         } => format!(
             "{} can't use {name} {installed} and wants another version{}.",
-            needed_by.join(", "),
+            names(needed_by),
             wants(wanted)
         ),
         CauseKind::IncompatibleMods { name, with, .. } => {
-            format!("{name} doesn't work together with {with}.")
+            format!("{name} doesn't work together with {}.", found.name_of(with))
         }
         CauseKind::DuplicateMod { name, .. } => format!("{name} is there more than once."),
         CauseKind::OutOfMemory => "The game ran out of memory.".to_string(),

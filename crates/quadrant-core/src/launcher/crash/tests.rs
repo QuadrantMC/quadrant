@@ -246,6 +246,9 @@ fn mods_that_need_others_are_told_in_every_loaders_words() {
         ]
     );
 
+    let found = explained(None, fabric, &mods);
+    assert_eq!(found.name_of("create"), "Create");
+    assert_eq!(found.name_of("sodium"), "sodium");
     let geckolib = json!({"kind": "missingMod", "id": "geckolib", "name": "geckolib",
         "neededBy": ["create"], "wanted": "[4.2,)",
         "nextStep": {"kind": "installMod", "id": "geckolib"}});
