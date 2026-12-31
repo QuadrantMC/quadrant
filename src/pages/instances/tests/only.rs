@@ -22,9 +22,16 @@ fn wait_only(only: bool, app: &mut App<QuadrantApp>) {
     test_app::at_rest(&mut app.cx);
 }
 
+/// A window that all of the Settings page fits in.
+fn tall(cx: &mut TestAppContext) -> App<QuadrantApp> {
+    let app = release(cx);
+    app.cx.simulate_resize(size(px(1082.), px(5000.)));
+    app
+}
+
 /// A window with the launcher, whose "Pack" is applied to Minecraft Launcher.
 fn applied(token: &str, cx: &mut TestAppContext) -> App<QuadrantApp> {
-    let mut app = release(cx);
+    let mut app = tall(cx);
     test_app::write_instance(&app.dir.path().join("prism"), "other", GAME);
     sign_in(&mut app, token, &["launcher"]);
     wait_until(true, &mut app);
@@ -145,7 +152,7 @@ fn a_modpack_that_cant_be_read_has_no_other_way_to_play(cx: &mut TestAppContext)
 /// As `quadrantmc` changes it, while the page is open.
 #[gpui::test]
 fn the_switch_follows_a_change_from_elsewhere(cx: &mut TestAppContext) {
-    let mut app = release(cx);
+    let mut app = tall(cx);
     sign_in(&mut app, "only-elsewhere", &["launcher"]);
     wait_until(true, &mut app);
     go(&mut app, Route::Settings);
