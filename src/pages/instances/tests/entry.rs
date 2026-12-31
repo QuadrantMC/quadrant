@@ -83,7 +83,7 @@ fn a_modpack_changes_its_worlds_on_its_page(cx: &mut TestAppContext) {
     app.choose_worlds(1);
     app.wait_shown("world-0");
     assert_eq!(app.tabs(), TABS);
-    assert_eq!(app.bound("Pack"), [id.clone()]);
+    assert_eq!(app.bound("Pack"), ["Survival"]);
 
     // The old worlds stay, and are an entry again.
     app.click("change-worlds");
@@ -93,7 +93,7 @@ fn a_modpack_changes_its_worlds_on_its_page(cx: &mut TestAppContext) {
     assert_eq!(app.title(), Some("Pack".into()));
     app.go("back");
     app.wait_shown("entry-1");
-    assert_eq!(folders(&app), ["Pack", id.as_str()]);
+    assert_eq!(folders(&app), ["Pack", "Survival"]);
 }
 
 #[gpui::test]

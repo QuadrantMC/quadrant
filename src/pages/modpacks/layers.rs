@@ -1,5 +1,5 @@
-//! How a pack's mods, or how an instance is played, come over the list and go
-//! back into it.
+//! How a pack's mods, or the page of an entry, come over the list and go back
+//! into it.
 
 use gpui::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Window,
