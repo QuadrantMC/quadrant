@@ -257,7 +257,7 @@ While you are signed in, the app also keeps which features are turned on for you
 If you connected Minecraft accounts, the app keeps this on your computer as well. We don't receive any of it.
 
 - The ID numbers that our server gave the connections, in the app's settings. They name nobody, and go when you sign out of Quadrant ID or disconnect the accounts.
-- Your skins, as pictures in the folder `skins` in the data folder: the ones you added, and what your players wore when the app looked. They stay until you delete them. A file next to them says how wide each skin's arms are and which cape it was worn with, and, until you sign out of Quadrant ID, which skin each player was last seen in. If Minecraft asked for a pause between changes, the file keeps the player's ID with it for a few minutes.
+- Your skins, as pictures in the folder `skins` in the data folder: the ones you added, and what your players wore when the app looked. They stay until you delete them. A file next to them says how wide each skin's arms are and which cape it was worn with, and, until you sign out of Quadrant ID, which skin each player was last seen in, with a fingerprint of its picture. If Minecraft asked for a pause between changes, the file also keeps the player's ID for the few minutes of the pause. The ID goes when the app next starts or changes the file after that.
 
 If you use the app's Instances page, it keeps the following on your computer too. None of it is uploaded.
 

@@ -327,7 +327,7 @@ pub fn unlock(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let ask = Ask::new(t("minecraftUnlockTitle"), t("minecraftUnlock"));
+    let ask = Ask::new(t("minecraftUnlockTitle"), t("minecraftUnlock")).of_launcher();
     let id = whose.id;
     let op = move |current, _: &App| Some(Op::Unlock(id, current));
     let text = whose.text("minecraftUnlockText");
@@ -338,7 +338,8 @@ pub fn remove_password(whose: &Whose, window: &mut Window, cx: &mut App) {
     let ask = Ask::new(
         t("minecraftRemovePassword"),
         t("minecraftRemovePasswordConfirm"),
-    );
+    )
+    .of_launcher();
     let id = whose.id;
     let op = move |current, _: &App| Some(Op::RemovePassword(id, current));
     let text = whose.text("minecraftRemovePasswordText");

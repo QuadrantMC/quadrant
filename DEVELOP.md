@@ -168,9 +168,9 @@ Each connected account has a row with the player's head and name and whether a p
 
 - Check renews the sign-in with Microsoft and Minecraft, even while a session is good. Where the password is asked for every time, it takes the password. It is the row's "Try again" while the player's name is unknown.
 - A computer that doesn't have the key yet offers Unlock, and so does one whose key is from before another computer changed the password. The dialog stays open after a wrong password or a lost connection.
-- "Add a password" and "Connect again" both go through Microsoft again, for the same connection. Connecting again is also the way out of a forgotten password, and says so when the new connection would lose the password it had. With a password, the sign-in has to be to the same Minecraft account. Without one the API stores it before Quadrant learns whose it is, so another account takes the place of the old one.
+- "Add a password" and "Connect again" both go through Microsoft again, for the same connection. Connecting again is also the way out of a forgotten password, and says so when the new connection would lose the password it had. With a password, the sign-in has to be to the same Minecraft account. Without one the API stores it before Quadrant learns whose it is, so another account takes the place of the old one. The dialog says so beforehand, and afterwards the app says who was replaced by whom. If the new account has no Minecraft, the connection is gone, and the app says that too.
 - Changing the password and turning it off take the current one, whether or not this computer is unlocked.
-- Disconnect asks first, because it is for all computers.
+- Disconnect asks first, because it is for all computers, and waits while something else is done to the account.
 
 A failure is told in a snackbar. One that needs something from the user, such as making an Xbox profile, also stays in the row until something works or another computer changes the connection. When Microsoft no longer accepts the sign-in, only connecting again and disconnecting are left. Only a renewal finds that out: a check, unlocking, or a new session. The server remembers it for the other computers, except for a connection with a password, where it can't know.
 
@@ -178,16 +178,17 @@ What the server and the app each keep is in quadrant-core's `account::minecraft`
 
 ### Who plays
 
-`PlayOptions::player` says which account a start is for, by the Minecraft UUID. Without one it is the instance's own (`account` in its `instance.json`), and without that the default one. An account that was chosen in either way and isn't connected any more is `MinecraftError::AccountGone`: Quadrant asks, and never plays as somebody else instead.
+`PlayOptions::player` says which account a start is for, by the Minecraft UUID. Without one it is the instance's own (`account` in its `instance.json`), and without that the default one. An account that was chosen in either way and isn't connected any more is `MinecraftError::AccountGone`: Quadrant asks, and never plays as somebody else instead. For an instance's own account the dialog offers to play with the default one, which the instance then has from then on.
 
-A session at Minecraft proves that the player owns the game. Quadrant keeps the name, the UUID and the time of the last one in the keyring, and plays offline as that player when the network is gone, or when the user asks for it (`PlayAs::offline`). Without such a proof on this computer, offline is refused (`NeverOnline`). Asked for with a proof older than 30 days, it gets a new one first. Where Minecraft or Quadrant ID can't be reached, the old one still counts.
+A session at Minecraft proves that the player owns the game. Quadrant keeps the name, the UUID and the time of the last one in the keyring, and plays offline as that player when the network is gone, or when the user asks for it (`PlayAs::offline`). Without such a proof on this computer, offline is refused (`NeverOnline`). Asked for with a proof older than 30 days, it gets a new one first. Where Minecraft or Quadrant ID can't be reached, the old one still counts. A refusal isn't an outage: only a host that doesn't answer, answers with a 5xx or limits the rate counts as unreachable. A refusal ends the start instead. When it means that the sign-in is no longer accepted or that the account doesn't own the game, wherever that comes up, the proof is forgotten, and with it playing offline. The same goes when another computer finds that out.
 
 ### Skins
 
-"Skins" in a row opens a page (`src/pages/account/minecraft/skins.rs`) with the skins of this computer, which all accounts share, and the capes of that player. The library is the folder `skins` in the data folder: a PNG per skin with the skin's name, and `skins.json` with the width of the arms, the cape it was last worn with, and what each player was last seen in. A PNG that somebody puts there is a skin of the library too. Everything works without a network except seeing what is worn and changing it.
+"Skins" in a row opens a page (`src/pages/account/minecraft/skins.rs`) with the skins of this computer, which all accounts share, and the capes of that player. The library is the folder `skins` in the data folder: a PNG per skin with the skin's name, and `skins.json` with the width of the arms, the cape it was last worn with, and what each player was last seen in. A PNG that somebody puts there is a skin of the library too. A skin that Quadrant keeps because a player wears it is called "Skin", since the pictures of streamers show the library but not the name of the player. Everything works without a network except seeing what is worn and changing it.
 
 - A picture is checked before it is kept or sent: at most 1 MB, a PNG of 64 × 64 or 64 × 32 pixels. What is sent is encoded anew from its pixels.
-- What a player wears is in the library before anything is changed. If it can't be saved there, nothing is changed.
+- What a player wears is in the library before anything is changed. If it can't be saved there, nothing is changed. It is recognized by a fingerprint of its pixels, so a PNG that was replaced by hand isn't taken for it.
+- While a look is changed, the library can be used, except for the skin that is being put on.
 - One look is changed at a time, over all of the user's Quadrants. A change isn't sent again by itself, whatever it failed with. After Minecraft's answer 429 none is sent for that player for five minutes, also after a restart.
 - Pictures come only from `textures.minecraft.net`, without following redirects.
 

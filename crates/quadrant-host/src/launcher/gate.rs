@@ -18,7 +18,7 @@ use super::{InstanceState, Launcher, lock, record::Record, slot::is_installing};
 use crate::{QuadrantHostOptions, config_store::ConfigStore, keyring::LAST_LOGIN};
 
 /// The feature's name, as the server and `QUADRANT_FEATURES` say it.
-pub(super) const FEATURE: &str = "launcher";
+const FEATURE: &str = "launcher";
 
 /// After this many milliseconds the server is asked again, the next time that
 /// it is looked at. While Quadrant runs, that is soon enough for once an hour.
