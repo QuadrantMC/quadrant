@@ -242,12 +242,14 @@ fn only_mods_are_called_mods(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_file_of_the_players_own_is_said_to_win(cx: &mut TestAppContext) {
+fn what_a_game_doesnt_have_of_its_modpack_is_said(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     write_mixed(dir.path());
     let own = dir.path().join("mc/resourcepacks");
     std::fs::create_dir_all(&own).unwrap();
     std::fs::write(own.join("Look.zip"), "own").unwrap();
+    // No folder can be made there.
+    std::fs::write(dir.path().join("mc/shaderpacks"), "").unwrap();
     let (tab, mut cx) = open(dir.path(), cx);
     assert!(!has(&mut cx, "absent-content"));
     from_host(&mut cx, |host| async move {
@@ -258,7 +260,9 @@ fn a_file_of_the_players_own_is_said_to_win(cx: &mut TestAppContext) {
     let said = tab.read_with(&cx, |tab, _| content_words::absent(&tab.absent[0]));
     assert_eq!(
         said,
-        "Minecraft folder: your own Look.zip is used there, not the modpack's."
+        "Minecraft folder: your own Look.zip is used there, not the modpack's. \
+         Minecraft folder: Glow.zip couldn't be put there. \
+         Close the game if it's running, then apply the modpack again."
     );
     assert_eq!(std::fs::read(own.join("Look.zip")).unwrap(), b"own");
 }
