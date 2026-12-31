@@ -126,18 +126,6 @@ impl Icons {
     }
 }
 
-/// Remembers the picture that a modpack has where it came from.
-pub fn came_with(values: &mut Values, key: &EntryKey, website: &str) {
-    if website.is_empty() {
-        return;
-    }
-    let mut icons = Icons::read(values);
-    let chosen = icons.of(key).chosen.clone();
-    let website = Some(website.to_string());
-    icons.set(key, EntryIcon { chosen, website });
-    icons.write(values);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -147,11 +135,11 @@ mod tests {
     fn a_choice_is_read_again_and_keeps_what_the_website_has() {
         let mut values = Values::new();
         let key = EntryKey::pack("A");
-        came_with(&mut values, &key, "");
-        assert!(values.is_empty());
-        came_with(&mut values, &key, "https://cdn.modrinth.com/a.png");
         let picture = format!("{}.png", "0f".repeat(32));
-        let mut icons = Icons::read(&values);
+        let mut icons = Icons::default();
+        let website = Some("https://cdn.modrinth.com/a.png".to_string());
+        let chosen = None;
+        icons.set(&key, EntryIcon { chosen, website });
         icons.choose(&key, Some(Icon::Picture(picture.clone())));
         icons.choose(&EntryKey::own("b"), Some(Icon::Look(2)));
         icons.choose(&EntryKey::own("c"), Some(Icon::Name));

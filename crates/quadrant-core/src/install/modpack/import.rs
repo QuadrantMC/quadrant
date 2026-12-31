@@ -46,6 +46,8 @@ pub struct PackImport {
     pub name: String,
     /// Whether the mods that the pack leaves to the player are turned on.
     pub turn_on_optional: bool,
+    /// The address of the picture it has on the website it is from.
+    pub icon: Option<String>,
 }
 
 /// Downloads a modpack's file, called a version on Modrinth, from its provider.
@@ -132,6 +134,7 @@ pub async fn import_modpack(
         pack: file,
         name,
         turn_on_optional,
+        icon: _,
     } = import;
     validate_new_modpack_name(&name)?;
     log::info!("Making the modpack \"{name}\" of {}", file.path.display());

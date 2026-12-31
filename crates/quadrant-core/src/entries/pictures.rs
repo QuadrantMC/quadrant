@@ -52,7 +52,7 @@ pub fn keep(folder: &Path, path: &Path) -> Result<String> {
     let name = format!("{}{ENDING}", &sha512_hex(&png)[..HASH]);
     std::fs::create_dir_all(folder)?;
     // Also when it is there: it is new then, and `prune` leaves it alone.
-    write_file_atomically(&folder.join(&name), png)?;
+    write_file_atomically(folder.join(&name), png)?;
     Ok(name)
 }
 

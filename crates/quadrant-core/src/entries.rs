@@ -58,6 +58,18 @@ pub struct Kept {
     pub icon: EntryIcon,
 }
 
+impl Kept {
+    /// For a new modpack that has the picture at `address` on the website it is
+    /// from.
+    pub fn from_website(address: Option<String>) -> Self {
+        let icon = EntryIcon {
+            chosen: None,
+            website: address.filter(|address| !address.is_empty()),
+        };
+        Self { group: None, icon }
+    }
+}
+
 /// What belongs to the entry `key`.
 pub fn of(values: &Values, key: &EntryKey) -> Kept {
     Kept {

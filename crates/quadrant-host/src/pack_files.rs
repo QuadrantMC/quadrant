@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use quadrant_core::events::LauncherAccess;
 use quadrant_core::{
     Result,
-    entries::EntryKey,
+    entries::{EntryKey, Kept},
     error::ErrorCode,
     game_dir::GameDir,
     give_up::GiveUp,
@@ -61,6 +61,7 @@ impl QuadrantHost {
     ) -> Result<MadePack> {
         let mc_folder = self.get_minecraft_folder()?;
         let key = EntryKey::pack(&import.name);
+        let kept = Kept::from_website(import.icon.clone());
         #[cfg(not(feature = "launcher"))]
         {
             // Only an instance has it.
@@ -73,7 +74,7 @@ impl QuadrantHost {
                 &self.inner.events,
             )
             .await?;
-            entries::is_new(&self.inner.config_store, &key);
+            entries::give(&self.inner.config_store, &key, &kept);
             Ok(MadePack {
                 pack,
                 instance: None,
@@ -96,7 +97,7 @@ impl QuadrantHost {
                 &self.inner.events,
             )
             .await?;
-            entries::is_new(&self.inner.config_store, &key);
+            entries::give(&self.inner.config_store, &key, &kept);
             let Some(prepared) = prepared else {
                 return Ok(MadePack {
                     pack,

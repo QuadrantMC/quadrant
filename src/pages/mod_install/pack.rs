@@ -266,7 +266,9 @@ impl PackInstallView {
         let memory = self.memory.as_ref();
         let memory = memory.and_then(|memory| memory.selected(cx).copied().flatten());
         let name = self.typed_name(cx).ok()?;
-        Some(PackOp::new(project, file.id.clone(), name, memory, window))
+        let icon = self.item.mod_icon_url.clone();
+        let file = file.id.clone();
+        Some(PackOp::new(project, file, name, icon, memory, window))
     }
 
     fn install(&mut self, window: &mut Window, cx: &mut Context<Self>) {

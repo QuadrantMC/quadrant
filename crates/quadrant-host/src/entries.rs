@@ -51,12 +51,6 @@ impl QuadrantHost {
         Ok(())
     }
 
-    /// Remembers the picture that the modpack has on the website it is from.
-    pub fn came_with_icon(&self, modpack: &str, address: &str) -> Result<()> {
-        let key = EntryKey::pack(modpack);
-        self.change_settings(|values| icons::came_with(values, &key, address))
-    }
-
     /// Makes a modpack with mods of its own out of `of`, which can take a while.
     /// It is in the same group and has the same icon. With the launcher the copy
     /// gets an instance like that of the original, or it isn't made at all.

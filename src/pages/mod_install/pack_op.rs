@@ -27,6 +27,8 @@ pub struct PackOp {
     pub file_id: String,
     /// What the new modpack is called.
     pub name: String,
+    /// The address of its picture on the website.
+    pub icon: String,
     /// In MB. `None` for what the modpack asks for.
     pub memory: Option<u64>,
     /// The modpack's file, once the user agreed to where else it downloads
@@ -48,6 +50,7 @@ impl PackOp {
         project: ProjectRef,
         file_id: String,
         name: String,
+        icon: String,
         memory: Option<u64>,
         window: &Window,
     ) -> Self {
@@ -55,6 +58,7 @@ impl PackOp {
             project,
             file_id,
             name,
+            icon,
             memory,
             agreed: None,
             window: window.window_handle(),
@@ -91,6 +95,7 @@ impl PackOp {
             pack,
             name: self.name,
             turn_on_optional: false,
+            icon: Some(self.icon),
         };
         Ok(Got::Made(host.import_modpack(import, memory).await?))
     }

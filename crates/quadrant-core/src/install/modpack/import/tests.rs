@@ -24,6 +24,7 @@ fn import_of(file: &Path, name: &str) -> PackImport {
         pack: PackFile::read(file).unwrap(),
         name: name.to_string(),
         turn_on_optional: false,
+        icon: None,
     }
 }
 
