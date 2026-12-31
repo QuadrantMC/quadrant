@@ -35,10 +35,14 @@ use crate::{
 mod cloud;
 #[cfg(feature = "launcher")]
 mod minecraft;
+#[cfg(feature = "launcher")]
+mod skins;
 
 pub(crate) use cloud::{ApiBase, Fixture};
 #[cfg(feature = "launcher")]
 pub(crate) use minecraft::{FakeMinecraft, JEB, Looks, NOTCH, skin, uuid};
+#[cfg(feature = "launcher")]
+pub(crate) use skins::{Api as SkinsApi, FakeSkins, kept as kept_skin};
 
 /// The one modpack here, and its id in the cloud once it is synced.
 pub(crate) const PACK: &str = "pack";

@@ -1,5 +1,6 @@
 mod again;
 mod several;
+mod synced;
 mod wardrobe;
 
 use quadrant_core::error::is_signed_out;
