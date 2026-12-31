@@ -32,10 +32,10 @@ const SMALLEST: Size<Pixels> = size(px(800.), px(500.));
 const ORDER: Point<Pixels> = point(px(300.), px(129.));
 
 /// The menu of the entry on top, from the left.
-const MORE_ON_TOP: Point<Pixels> = point(px(544.), px(335.));
+const MORE_ON_TOP: Point<Pixels> = point(px(690.), px(362.));
 
 /// The menu of the first entry in a group, from the right.
-const MORE: Point<Pixels> = point(px(102.), px(475.));
+const MORE: Point<Pixels> = point(px(102.), px(501.));
 
 const FRIENDS: &str = "Skyblock with friends";
 const LONG: &str = "Create Above and Beyond, the long way around the whole world";
