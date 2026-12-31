@@ -39,6 +39,11 @@ pub struct JavaFields {
     version: Picker<Version>,
     vendor: Picker<Option<JavaVendor>>,
     path: Entity<InputState>,
+    /// The vendor that was picked. Another stands in for a version it doesn't
+    /// build, and a path has none.
+    preferred: Option<JavaVendor>,
+    /// What was chosen here last, which `preferred` is about.
+    chosen: Option<JavaChoice>,
     /// A path of one's own is wanted, though none may be typed yet.
     by_path: bool,
     /// What came of trying the Java at the path.
@@ -103,6 +108,8 @@ impl JavaFields {
             version,
             vendor,
             path,
+            preferred: None,
+            chosen: None,
             by_path: false,
             checked: Loadable::Idle,
             _events,
@@ -143,6 +150,10 @@ fn described(java: &Java) -> SharedString {
 
 impl OptionsForm {
     pub(super) fn fill_java(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.own.java != self.java.chosen {
+            self.java.preferred = self.own.java.as_ref().and_then(JavaChoice::vendor);
+            self.java.chosen.clone_from(&self.own.java);
+        }
         self.java.by_path = false;
         if let Some(JavaChoice::Path { path }) = &self.own.java {
             show(&self.java.path, path, window, cx);
@@ -179,25 +190,39 @@ impl OptionsForm {
     fn java_version_picked(&mut self, version: Version, cx: &mut Context<Self>) {
         self.java.checked = Loadable::Idle;
         self.java.by_path = version == Version::Own;
-        let vendor = self.own.java.as_ref().and_then(JavaChoice::vendor);
         let java = match version {
-            Version::Automatic => JavaChoice::Automatic { vendor },
-            Version::Major(major) => {
-                let vendors = match &self.java.javas {
-                    Loadable::Ready(javas) => javas.vendors_of(major),
-                    _ => Vec::new(),
-                };
-                let kept = vendor.filter(|vendor| vendors.contains(vendor));
-                let vendor = kept.or(vendors.first().copied()).unwrap_or_default();
-                JavaChoice::Managed { vendor, major }
-            }
+            Version::Automatic => JavaChoice::Automatic {
+                vendor: self.java.preferred,
+            },
+            Version::Major(major) => match &self.own.java {
+                // It may be from a vendor that isn't listed for it.
+                Some(java @ JavaChoice::Managed { major: same, .. }) if *same == major => {
+                    java.clone()
+                }
+                _ => {
+                    let vendor = self.vendor_for(major);
+                    JavaChoice::Managed { vendor, major }
+                }
+            },
             // What was typed before is chosen again.
             Version::Own => return self.java_path_edited(cx),
         };
-        self.change(Group::Java, |options| options.java = Some(java), cx);
+        self.choose_java(java, cx);
+    }
+
+    /// The preferred vendor if it builds this version, or else one that does.
+    fn vendor_for(&self, major: u32) -> JavaVendor {
+        let vendors = match &self.java.javas {
+            Loadable::Ready(javas) => javas.vendors_of(major),
+            _ => Vec::new(),
+        };
+        let preferred = self.java.preferred;
+        let preferred = preferred.filter(|vendor| vendors.contains(vendor));
+        preferred.or(vendors.first().copied()).unwrap_or_default()
     }
 
     fn java_vendor_picked(&mut self, picked: Option<JavaVendor>, cx: &mut Context<Self>) {
+        self.java.preferred = picked;
         let java = match (&self.own.java, picked) {
             (Some(JavaChoice::Managed { major, .. }), Some(vendor)) => {
                 let major = *major;
@@ -205,6 +230,11 @@ impl OptionsForm {
             }
             _ => JavaChoice::Automatic { vendor: picked },
         };
+        self.choose_java(java, cx);
+    }
+
+    fn choose_java(&mut self, java: JavaChoice, cx: &mut Context<Self>) {
+        self.java.chosen = Some(java.clone());
         self.change(Group::Java, |options| options.java = Some(java), cx);
     }
 
@@ -213,8 +243,7 @@ impl OptionsForm {
         self.java.checked = Loadable::Idle;
         let path = self.java.path.read(cx).value().trim().to_string();
         if self.java.by_path && self.has_own(Group::Java) && !path.is_empty() {
-            let java = Some(JavaChoice::Path { path });
-            self.change(Group::Java, |options| options.java = java, cx);
+            self.choose_java(JavaChoice::Path { path }, cx);
         }
     }
 

@@ -949,6 +949,16 @@ fn whose_java_it_is_can_be_chosen_with_and_without_a_version(cx: &mut TestAppCon
     app.pick("java-provider", 1);
     let vendor = JavaVendor::Semeru;
     chosen(&mut app, JavaChoice::Managed { vendor, major: 25 });
+
+    // It is still the preferred one after a path, which has no vendor.
+    app.pick("java-choice", 5);
+    app.write("java-path", "/x/java");
+    let path = "/x/java".into();
+    chosen(&mut app, JavaChoice::Path { path });
+    app.click("java-choice");
+    app.cx.simulate_keystrokes("up up up up up up enter");
+    let vendor = Some(vendor);
+    chosen(&mut app, JavaChoice::Automatic { vendor });
 }
 
 #[gpui::test]

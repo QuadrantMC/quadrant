@@ -96,8 +96,9 @@ pub enum Named {
 #[derive(Debug, Args, Default)]
 #[command(next_help_heading = "How it starts [default: what the settings say]")]
 pub struct Choices {
-    /// auto, a major version such as 21, one of a vendor such as zulu-21,
-    /// semeru-21, temurin-21 or mojang-21, or the path of a Java
+    /// auto, or zulu-auto to prefer a vendor, a major version such as 21, one
+    /// of a vendor such as zulu-21, semeru-21, temurin-21 or mojang-21, or the
+    /// path of a Java
     #[arg(long, value_name = "JAVA")]
     java: Option<String>,
     /// In MB.

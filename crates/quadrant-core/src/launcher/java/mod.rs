@@ -169,7 +169,8 @@ fn automatic_order(preferred: Option<JavaVendor>, wants_old_builds: bool) -> Vec
     order
 }
 
-/// The build that suits a version best, `preferred`'s where they have one.
+/// The build that suits a version best, `preferred`'s where they have one and
+/// can be asked.
 async fn find_automatic(
     shared: &Shared,
     preferred: Option<JavaVendor>,
@@ -177,16 +178,25 @@ async fn find_automatic(
     platform: &Platform,
 ) -> Result<Option<Found>> {
     let major = required.major;
+    let mut unanswered = None;
     for vendor in automatic_order(preferred, required.wants_old_builds) {
         let found = match vendor {
             JavaVendor::Mojang => mojang::find(shared, required, platform)
-                .await?
-                .map(Found::Mojang),
-            vendor => find_of(shared, vendor, major, platform).await?,
+                .await
+                .map(|build| build.map(Found::Mojang)),
+            vendor => find_of(shared, vendor, major, platform).await,
         };
-        if found.is_some() {
-            return Ok(found);
+        match found {
+            Ok(None) => {}
+            Err(error) if Some(vendor) == preferred && crate::error::is_temporary(&error) => {
+                log::warn!("Couldn't ask {}: {error:#}", vendor.name());
+                unanswered = Some(error);
+            }
+            found => return found,
         }
+    }
+    if let Some(error) = unanswered {
+        return Err(error);
     }
     // Everything since Java 9 runs on a later one too, and those with support
     // for years are the ones that are always there.
