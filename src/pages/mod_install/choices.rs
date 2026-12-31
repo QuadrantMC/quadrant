@@ -502,6 +502,55 @@ pub(super) mod tests {
         });
     }
 
+    #[cfg(feature = "launcher")]
+    #[gpui::test]
+    fn the_instances_to_install_to_come_and_go_with_the_launcher(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut item = result("Faithful", ModSource::Online, 0, "");
+        item.mod_type = ModType::ResourcePack;
+        let from_search = OpenInstall {
+            location: Some("instance:Survival".into()),
+            ..opened(item)
+        };
+        let (view, mut cx) = test_app::open(dir.path(), cx, |window, cx| {
+            ModInstallView::new(from_search, window, cx)
+        });
+        test_app::make_survival(&mut cx);
+        test_app::wait_for(&mut cx, "the install page's pickers", |cx| {
+            view.read_with(cx, |view, _| view.offers())
+        });
+        let goes_to = |cx: &mut gpui::VisualTestContext| {
+            view.read_with(cx, |view, cx| view.install_to.read(cx).selected(cx))
+        };
+        let pick = |id: &str, cx: &mut gpui::VisualTestContext| {
+            view.update_in(cx, |view, window, cx| {
+                let picker = view.install_to.clone();
+                picker.update(cx, |picker, cx| picker.pick(Some(id.into()), window, cx));
+            })
+        };
+        let token = "install-locations";
+        let mut account = test_app::sign_in(token, &["launcher"], &mut cx);
+        test_app::wait_for(&mut cx, "the instance", |cx| {
+            goes_to(cx).as_deref() == Some("instance:Survival")
+        });
+
+        account.delete();
+        account = test_app::sign_in(token, &[], &mut cx);
+        test_app::wait_for(&mut cx, "the instance to go", |cx| goes_to(cx).is_none());
+        account.delete();
+        account = test_app::sign_in(token, &["launcher"], &mut cx);
+        test_app::wait_for(&mut cx, "the instance", |cx| goes_to(cx).is_some());
+
+        // What was picked stays while it is there.
+        pick("minecraft", &mut cx);
+        view.update_in(&mut cx, |view, window, cx| view.load_choices(window, cx));
+        cx.run_until_parked();
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        cx.run_until_parked();
+        assert_eq!(goes_to(&mut cx).as_deref(), Some("minecraft"));
+        account.delete();
+    }
+
     #[gpui::test]
     fn the_scratch_modpack_is_not_offered(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();

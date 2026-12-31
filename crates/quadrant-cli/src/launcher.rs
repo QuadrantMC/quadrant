@@ -88,7 +88,9 @@ mod tests {
     fn answer(data: &Path, words: &str) -> Result<String> {
         quadrant_host::test_support::use_memory_keyring();
         let mut all = vec!["quadrantmc".into(), "--data-dir".into(), data.into()];
-        all.extend(["--api-url", NO_API].map(OsString::from));
+        if !words.contains("--api-url") {
+            all.extend(["--api-url", NO_API].map(OsString::from));
+        }
         all.extend(words.split_whitespace().map(OsString::from));
         let error = Cli::command().try_get_matches_from(&all).unwrap_err();
         explain(error, &all).map(|error| error.to_string())
@@ -96,7 +98,7 @@ mod tests {
 
     /// A data folder in which the server just said that the account has these.
     fn told(dir: &Path, features: &[&str]) {
-        let now = chrono::Utc::now().timestamp();
+        let now = chrono::Utc::now().timestamp_millis();
         let answer = serde_json::json!({ "login": null, "features": features, "at": now });
         let config = serde_json::json!({ "accountFeatures": answer }).to_string();
         std::fs::create_dir_all(dir).unwrap();
@@ -151,6 +153,72 @@ mod tests {
                 .unwrap()
                 .contains("'instance'")
         );
+    }
+
+    /// Packaging checks an installed `quadrantmc` with it.
+    #[test]
+    fn the_version_is_an_answer_and_no_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        for words in ["--version", "-V", "-qV"] {
+            let words = ["quadrantmc", words].map(OsString::from);
+            let error = Cli::command().try_get_matches_from(&words).unwrap_err();
+            let answer = explain(error, &words).unwrap();
+            assert_eq!(answer.exit_code(), 0);
+            assert!(answer.to_string().contains(env!("CARGO_PKG_VERSION")));
+        }
+        assert!(answer(dir.path(), "--version").is_ok());
+    }
+
+    #[test]
+    fn help_beside_other_flags_is_still_help() {
+        let dir = tempfile::tempdir().unwrap();
+        told(dir.path(), &["another"]);
+        for words in ["-qh", "-hq", "-vvh", "-hV", "modpack -qh", "-q modpack -h"] {
+            let text = answer(dir.path(), words).unwrap();
+            assert!(text.contains("Usage: quadrantmc"), "{words}: {text}");
+            assert!(!names_them(&text), "{words}: {text}");
+        }
+        for words in [
+            "instance -vh",
+            "instance list -vh",
+            "minecraft -hq",
+            "instance -hh",
+        ] {
+            let refusal = answer(dir.path(), words).unwrap_err().to_string();
+            assert!(refusal.contains("isn't available to you yet"), "{words}");
+        }
+    }
+
+    #[test]
+    fn help_needs_and_changes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config.json");
+        let names = || {
+            let entries = std::fs::read_dir(dir.path()).unwrap();
+            let names = entries.map(|entry| entry.unwrap().file_name());
+            names.collect::<Vec<_>>()
+        };
+        let helps = || {
+            for words in [
+                "--help",
+                "modpack --help",
+                "--api-url nonsense --help",
+                "modpac",
+            ] {
+                let text = answer(dir.path(), words).unwrap();
+                assert!(!names_them(&text), "{words}: {text}");
+            }
+        };
+        helps();
+        assert!(names().is_empty());
+        std::fs::write(&config, "{").unwrap();
+        helps();
+        assert_eq!(names(), ["config.json"]);
+        std::fs::remove_file(&config).unwrap();
+        // Can't be read at all.
+        std::fs::create_dir(&config).unwrap();
+        helps();
+        assert_eq!(names(), ["config.json"]);
     }
 
     #[tokio::test]

@@ -1,6 +1,8 @@
 //! Whether the launcher is shown. The app, the command line and the host all
 //! ask here.
 
+use std::path::Path;
+
 use chrono::Utc;
 use quadrant_core::{
     Result,
@@ -12,7 +14,7 @@ use quadrant_core::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{InstanceState, Launcher, lock, record::Record};
+use super::{InstanceState, Launcher, lock, record::Record, slot::is_installing};
 use crate::keyring::LAST_LOGIN;
 
 /// The feature's name, as the server and `QUADRANT_FEATURES` say it.
@@ -46,6 +48,39 @@ fn kept(values: &Values) -> Option<Answer> {
     answer.filter(|answer| answer.login == LAST_LOGIN.read(values))
 }
 
+fn is_busy(instances: &Instances) -> bool {
+    // An install ends once its game's record is there, so that comes second.
+    let is_busy = |folder: &Path| is_installing(folder) || has_a_game(folder);
+    let found = instances
+        .list()
+        .and_then(|list| any(instances, &list, is_busy));
+    found.unwrap_or_else(|error| {
+        log::warn!("Couldn't look for games that run: {error:#}");
+        false
+    })
+}
+
+/// Whether `is` holds for the run folder of one of `list`.
+pub(super) fn any(
+    instances: &Instances,
+    list: &InstanceList,
+    is: impl Fn(&Path) -> bool,
+) -> Result<bool> {
+    let ids = list.instances.iter().map(Instance::id);
+    for id in ids.chain(list.unreadable.iter().map(String::as_str)) {
+        if is(&instances.run_folder(id)?) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether the game of this run folder runs, which another process may have
+/// started.
+pub(super) fn has_a_game(folder: &Path) -> bool {
+    Record::read(folder).is_some_and(|record| record.is_running())
+}
+
 impl Launcher {
     /// Whether the account has the launcher, or something of it is under way:
     /// a game keeps the page it can be stopped on.
@@ -72,31 +107,13 @@ impl Launcher {
         answer.is_some_and(|answer| answer.features.iter().any(|name| name == FEATURE))
     }
 
+    /// Whether a game or an install of an instance is under way, in this or in
+    /// another process.
     fn is_busy(&self) -> bool {
         let jobs: Vec<_> = lock(&self.inner.jobs).values().cloned().collect();
-        let has_a_game = || {
-            let list = self.inner.instances.list()?;
-            self.has_a_game(&list)
-        };
         jobs.iter()
             .any(|job| *lock(&job.state) != InstanceState::Idle)
-            || has_a_game().unwrap_or_else(|error| {
-                log::warn!("Couldn't look for games that run: {error:#}");
-                false
-            })
-    }
-
-    /// Whether the game of one of `list` runs, which another process may have
-    /// started.
-    pub(super) fn has_a_game(&self, list: &InstanceList) -> Result<bool> {
-        let ids = list.instances.iter().map(Instance::id);
-        for id in ids.chain(list.unreadable.iter().map(String::as_str)) {
-            let record = Record::read(&self.inner.instances.run_folder(id)?);
-            if record.is_some_and(|record| record.is_running()) {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+            || is_busy(&self.inner.instances)
     }
 
     fn answer(&self) -> Option<Answer> {

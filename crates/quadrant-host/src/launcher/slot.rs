@@ -64,6 +64,8 @@ pub(super) struct Slot {
     pub(super) job: Arc<Job>,
     /// Keeps other processes away.
     file: Option<File>,
+    /// Lets them know that this is an install.
+    installing: Option<File>,
     /// What is told of the end, if anybody heard of the start.
     pub(super) farewell: Option<InstanceChange>,
 }
@@ -72,11 +74,28 @@ impl Slot {
     pub(super) fn unlock_file(&mut self) {
         self.file = None;
     }
+
+    /// From here until [`Self::end_install`] or the end, [`is_installing`] says
+    /// so in every process.
+    pub(super) fn begin_install(&mut self) -> Result<()> {
+        let folder = self.launcher.inner.instances.run_folder(&self.id)?;
+        let file = open_lock(&folder.join(INSTALLING))?;
+        // Only somebody who looks can have it, for a moment.
+        file.lock()?;
+        self.installing = Some(file);
+        Ok(())
+    }
+
+    /// Once the game's record is there.
+    pub(super) fn end_install(&mut self) {
+        self.installing = None;
+    }
 }
 
 impl Drop for Slot {
     fn drop(&mut self) {
         self.file = None;
+        self.installing = None;
         lock(&self.launcher.inner.jobs).remove(&self.id);
         let farewell = self.farewell.take();
         let end = match &farewell {
@@ -114,6 +133,7 @@ impl Launcher {
                 id: id.to_string(),
                 job,
                 file: None,
+                installing: None,
                 farewell: None,
             }
         };
@@ -140,14 +160,24 @@ impl Launcher {
 /// Takes the lock of an instance's run folder, unless another process has it.
 pub(super) fn try_lock(folder: &Path) -> Result<Option<File>> {
     std::fs::create_dir_all(folder)?;
-    let file = File::options()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(folder.join("lock"))?;
+    let file = open_lock(&folder.join("lock"))?;
     match file.try_lock() {
         Ok(()) => Ok(Some(file)),
         Err(TryLockError::WouldBlock) => Ok(None),
         Err(TryLockError::Error(error)) => Err(error.into()),
     }
+}
+
+fn open_lock(path: &Path) -> std::io::Result<File> {
+    let mut options = File::options();
+    options.create(true).truncate(false).write(true).open(path)
+}
+
+/// The file in an instance's run folder that is locked while it is installed.
+const INSTALLING: &str = "installing";
+
+/// Whether any process installs the instance of this run folder.
+pub(super) fn is_installing(folder: &Path) -> bool {
+    File::open(folder.join(INSTALLING))
+        .is_ok_and(|file| matches!(file.try_lock_shared(), Err(TryLockError::WouldBlock)))
 }

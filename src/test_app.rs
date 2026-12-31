@@ -57,6 +57,50 @@ pub fn stand_in() -> &'static MockServer {
     &STAND_IN
 }
 
+/// Signs in to an account with these features, whatever it had before, until
+/// the mock is deleted. The token is the test's own.
+#[cfg(feature = "launcher")]
+pub fn sign_in(
+    token: &str,
+    features: &[&str],
+    cx: &mut VisualTestContext,
+) -> httpmock::Mock<'static> {
+    use crate::{backend::Backend, session::Session};
+
+    let mock = stand_in().mock(|when, then| {
+        when.method(GET)
+            .path("/account/info/get")
+            .header("authorization", format!("Bearer {token}"));
+        then.status(200).json_body(serde_json::json!({
+            "id": "1", "name": "Alex", "email": "", "login": "alex",
+            "quadrant_sync_limit": 1, "quadrant_share_limit": 1, "features": features,
+        }));
+    });
+    cx.update(|_, cx| {
+        test_support::sign_in(&Backend::global(cx).host(), token).unwrap();
+        Session::global(cx).update(cx, |session, cx| session.refresh(cx));
+    });
+    mock
+}
+
+/// Makes the instance "Survival" and leaves out Prism Launcher's, which this
+/// computer may have.
+#[cfg(feature = "launcher")]
+pub fn make_survival(cx: &mut VisualTestContext) {
+    use quadrant_core::launcher::{instance::NewInstance, options::InstanceOptions};
+
+    let host = cx.update(|_, cx| crate::backend::Backend::global(cx).host());
+    host.set_config_value("prismLauncher", false.into())
+        .unwrap();
+    let survival = NewInstance {
+        name: "Survival".into(),
+        minecraft_version: "1.21.1".into(),
+        loader: None,
+        options: InstanceOptions::default(),
+    };
+    host.launcher().create(survival).unwrap();
+}
+
 /// To hold in a test that waits for a browser's answer: the ports an answer
 /// may come to are few.
 pub fn browser_ports() -> MutexGuard<'static, ()> {

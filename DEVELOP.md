@@ -137,7 +137,7 @@ A release can contain a feature that only some accounts see. The first is `launc
 
 `crates/quadrant-host/src/launcher/gate.rs` decides whether the launcher is shown, for the app (`src/launcher.rs`), `quadrantmc` and the host itself:
 
-- It is shown to an account that has it, and while a game or an install of an instance is under way. So taking it back hides it at once, except from somebody who plays: then it goes when the game ends.
+- It is shown to an account that has it, and while a game or an install of an instance is under way, whichever Quadrant process started it. So taking it back hides it at once, except from somebody who plays: then it goes when the game ends. The app looks every 5 minutes for what another process started or ended.
 - Signed out, or before a server said anything, it is hidden.
 - Hidden, Quadrant looks and acts as a build without the feature. It contacts none of the launcher's servers and doesn't ask for `minecraft:access` when signing in. Instances stay on the disk, and are back when it is shown again. A modpack that is renamed or deleted still takes them along.
 
@@ -195,7 +195,7 @@ Only while the launcher is shown (see "Rollouts"). An instance is `instances/<id
 
 Everything there can be downloaded again. "Repair" in an instance's menu (`quadrantmc instance install ID --repair`) compares every file it needs with its hash and replaces what differs. A start only checks that files are there with the right size. Loaders and versions of Mesa that no instance needs any more are deleted after an install.
 
-`run/game.json` names the game that runs by its process id and start time, and `run/lock` keeps two Quadrants from installing or starting the same instance. The game doesn't end with Quadrant: the next Quadrant, the app or `quadrantmc`, finds it by that file, shows it as running, can stop it, and counts its play time up to the last line of the game's own `latest.log`. What the game prints after Quadrant closed, its exit code and the post-exit command are lost.
+`run/game.json` names the game that runs by its process id and start time, and `run/lock` keeps two Quadrants from installing or starting the same instance. `run/installing` is locked from the press of the button until the game runs or the install is over. The game doesn't end with Quadrant: the next Quadrant, the app or `quadrantmc`, finds it by that file, shows it as running, can stop it, and counts its play time up to the last line of the game's own `latest.log`. What the game prints after Quadrant closed, its exit code and the post-exit command are lost.
 
 `run/output.log` has what the last game printed, without the access token and at most 8 MB, and `output.old.log` what came before. Stopping a game asks it to save and end, and ends it by force after 20 seconds.
 
