@@ -95,7 +95,9 @@ Instead of files, `text` and `heading` can each name 1 to 8 families that may be
 { "name": "Windows", "fonts": { "text": { "installed": ["Segoe UI Variable Text", "Segoe UI"] } } }
 ```
 
-The files are TrueType or OpenType fonts (`.ttf`, `.otf`) of at most 10 MB, not collections (`.ttc`), web fonts (`.woff2`) or variable fonts. Quadrant draws every letter once before it uses them, and refuses a font with one that is too large (32 times the font size) or too complex. A file that was changed shows when Settings loads again. A heading with a letter its font lacks is drawn in the text font as a whole, and a letter the text font lacks comes from one the system has. `src/fonts.rs` does this.
+The files are TrueType or OpenType fonts (`.ttf`, `.otf`) of at most 10 MB, not collections (`.ttc`), web fonts (`.woff2`) or variable fonts. Quadrant draws every letter once before it uses them, and refuses a font with one that is too large (32 times the font size) or too complex. A file that was changed shows when Settings loads again. A heading with a letter its font lacks is drawn in the text font as a whole, and a letter the text font lacks comes from Inter, or from a font the system has when Inter lacks it too. `src/fonts.rs` does this.
+
+"Font" in Settings puts an installed family in place of both fonts of whatever theme is shown (the setting `font`). "Log font" (`logFont`) is what logs are in, by default the system's monospace font: on Linux the fixed-width font set in Plasma or GNOME, which the settings portal tells, else what `fc-match monospace` answers; on Windows Cascadia Mono or Consolas; on macOS SF Mono or Menlo. It is looked for once, in the background, at the start (`src/fonts/monospace.rs`). gpui draws a family it doesn't know in a proportional font, so a family is only used after a look whether it is here. Both settings stay on this computer, and one that names a font that isn't installed is kept and ignored.
 
 `animations` says how a theme moves. The times are in milliseconds, 0 to 1000, and 0 turns that kind of animation off. What is left out comes from the theme it extends; these are Quadrant's:
 

@@ -25,15 +25,26 @@ pub fn headline(crash: &Explanation) -> Option<SharedString> {
     Some(t_with(key, &[("names", &names.join(", "))]))
 }
 
+/// A line under the headline.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Detail {
+    Ours(SharedString),
+    /// Word for word what the game printed.
+    Quoted(SharedString),
+}
+
 /// The lines under [`headline`].
-pub fn details(crash: &Explanation) -> Vec<SharedString> {
+pub fn details(crash: &Explanation) -> Vec<Detail> {
     let Some((first, others)) = crash.causes.split_first() else {
         if !crash.suspects.is_empty() {
-            return vec![t("crashNamedHint")];
+            return vec![Detail::Ours(t("crashNamedHint"))];
         }
         // What the game itself says is better than nothing.
         let said = crash.exception.as_ref().or(crash.description.as_ref());
-        return vec![said.map_or_else(|| t("crashNoReasonHint"), SharedString::from)];
+        return vec![said.map_or_else(
+            || Detail::Ours(t("crashNoReasonHint")),
+            |said| Detail::Quoted(said.into()),
+        )];
     };
     let mut lines = vec![cause_detail(crash, &first.kind)];
     let shown = others.iter().take(NAMED - 1);
@@ -41,7 +52,7 @@ pub fn details(crash: &Explanation) -> Vec<SharedString> {
     if let Some(more @ 1..) = others.len().checked_sub(NAMED - 1) {
         lines.push(t_count("crashMoreCauses", more, &[]));
     }
-    lines
+    lines.into_iter().map(Detail::Ours).collect()
 }
 
 fn cause_headline(crash: &Explanation, cause: &CauseKind) -> SharedString {

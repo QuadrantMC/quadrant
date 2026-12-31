@@ -10,9 +10,16 @@ use gpui::{
 use gpui_component::{h_flex, v_flex};
 use quadrant_host::launcher::{InstanceInfo, InstanceState};
 
-use super::{CrashId, Crashes, fix::Fix, op::Op, open_log, words};
+use super::{
+    CrashId, Crashes,
+    fix::Fix,
+    op::Op,
+    open_log,
+    words::{self, Detail},
+};
 use crate::{
     assets::MdIcon,
+    fonts,
     i18n::{t, t_with},
     instances::{self, Instances, play},
     launcher,
@@ -78,11 +85,11 @@ impl CrashNote {
         };
         let details = details.into_iter().map(|line| {
             // What a mod or the game says can be of any length.
-            div()
-                .text_sm()
-                .text_color(theme::palette().text_muted)
-                .line_clamp(2)
-                .child(line)
+            let shown = div().text_color(theme::palette().text_muted).line_clamp(2);
+            match line {
+                Detail::Ours(line) => shown.text_sm().child(line),
+                Detail::Quoted(line) => fonts::in_log_font(shown.text_xs(), cx).child(line),
+            }
         });
         v_flex()
             .debug_selector(|| "crash-words".into())

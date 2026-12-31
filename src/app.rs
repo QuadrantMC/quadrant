@@ -24,7 +24,7 @@ use crate::pages::EntryTab;
 use crate::{
     assets::MdIcon,
     backend::Backend,
-    deep_link,
+    deep_link, fonts,
     i18n::t,
     motion::{self, PAGE},
     notifications::panel::NotificationsPanel,
@@ -97,10 +97,17 @@ pub fn open_window(
 ) -> Task<Result<WindowHandle<Root>>> {
     cx.open_window(options, move |window, cx| {
         let view = cx.new(|cx| QuadrantApp::new(start, window, cx));
-        cx.new(|cx| {
-            backdrop::follow_theme(window, cx);
-            Root::new(view, window, cx)
-        })
+        root(view, window, cx)
+    })
+}
+
+/// What stands around the view of every window.
+pub fn root(view: impl Into<AnyView>, window: &mut Window, cx: &mut App) -> Entity<Root> {
+    cx.new(|cx| {
+        backdrop::follow_theme(window, cx);
+        let mut root = Root::new(view, window, cx);
+        root.text_style().font_fallbacks = Some(fonts::fill_in());
+        root
     })
 }
 

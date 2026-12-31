@@ -90,7 +90,6 @@ impl<V: Clone + PartialEq + 'static> Picker<V> {
     }
 
     /// [`Self::new`] with a field to search a long list in.
-    #[cfg(feature = "launcher")]
     pub fn searchable(
         choices: Vec<Choice<V>>,
         selected: &V,

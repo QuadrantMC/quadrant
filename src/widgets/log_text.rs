@@ -1,6 +1,8 @@
 //! The lines of a log: colored by how bad they are, searched, and selected with
 //! the mouse or the keyboard as in an editor.
 //!
+//! They are in a monospace font, so that what mods print in columns stays so.
+//!
 //! Only the lines on the screen are drawn, however long the log is. So what is
 //! selected is kept as places in the text (`lines.rs`) and not by the elements,
 //! which a line that scrolls away loses. The page around it brings the field to
@@ -18,7 +20,7 @@ use gpui::{
     Render, Styled as _, Task, Window, canvas, div, list, px,
 };
 use gpui_component::{
-    Icon,
+    Icon, Theme,
     menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem},
     scroll::ScrollableElement as _,
 };
@@ -30,6 +32,7 @@ use self::{
 };
 use crate::{
     assets::MdIcon,
+    fonts::LogFont,
     i18n::t,
     snackbar::{self, SnackbarKind},
 };
@@ -69,6 +72,11 @@ struct Drag {
 
 impl LogText {
     pub fn new(cx: &mut Context<Self>) -> Self {
+        // Another font or size wraps the lines elsewhere.
+        cx.observe_global::<LogFont>(|this, cx| this.measure_again(cx))
+            .detach();
+        cx.observe_global::<Theme>(|this, cx| this.measure_again(cx))
+            .detach();
         let list = ListState::new(0, ListAlignment::Top, px(400.));
         list.set_follow_mode(FollowMode::Tail);
         Self {
@@ -161,6 +169,11 @@ impl LogText {
     pub fn copy_all(&self, cx: &mut Context<Self>) {
         copy(self.lines.whole_text(), cx);
         snackbar::show(cx, SnackbarKind::Success, t("logCopied"));
+    }
+
+    fn measure_again(&mut self, cx: &mut Context<Self>) {
+        self.list.remeasure();
+        cx.notify();
     }
 
     fn reset(&mut self, cx: &mut Context<Self>) {
@@ -476,7 +489,7 @@ impl Render for LogText {
             .child(
                 list(
                     self.list.clone(),
-                    cx.processor(|this, ix, _, _| row(&this.lines, ix, &this.drawn)),
+                    cx.processor(|this, ix, _, cx| row(&this.lines, ix, &this.drawn, cx)),
                 )
                 .size_full(),
             )
