@@ -315,7 +315,10 @@ pub fn wait_for(
 /// Whether the app has all that it asked the host for, and nothing is done to
 /// what it shows. Until then a part can be about what is gone, or be off.
 pub fn has_answers(cx: &mut VisualTestContext) -> bool {
-    cx.update(|_, cx| Backend::global(cx).has_answered())
+    cx.update(|_, cx| {
+        let backend = cx.try_global::<Backend>();
+        backend.is_none_or(Backend::has_answered)
+    })
 }
 
 /// Shows `packs` in place of the modpacks on this computer from now on.
@@ -348,6 +351,10 @@ fn click_once(
 ) {
     let mut bounds = None;
     wait_for(cx, part, |cx| {
+        // Before time passes, in which a snackbar would go.
+        if !is_ready(cx) {
+            return false;
+        }
         cx.executor().advance_clock(crate::motion::longest());
         cx.update(|window, cx| window.simulate_next_frame(cx));
         let before = std::mem::replace(&mut bounds, cx.debug_bounds(part));
@@ -389,19 +396,19 @@ pub fn press_at(position: Point<Pixels>, cx: &mut VisualTestContext) {
 /// is at rest.
 #[track_caller]
 pub fn at_rest(cx: &mut VisualTestContext) {
-    wait_for(cx, "all to rest", |cx| {
-        let rests = (0..1000).any(|_| {
-            cx.run_until_parked();
-            let rests = cx.update(|window, cx| window.simulate_next_frame(cx)) == 0;
-            if !rests {
-                cx.executor().advance_clock(Duration::from_millis(16));
-            }
-            rests
-        });
-        // What the app waits for with a spinner takes real time.
-        assert!(rests || !has_answers(cx), "something moves without end");
-        rests
-    });
+    const FRAME: Duration = Duration::from_millis(16);
+    for frame in 0..1000 {
+        cx.run_until_parked();
+        if cx.update(|window, cx| window.simulate_next_frame(cx)) == 0 {
+            return;
+        }
+        // Only a spinner lasts so long, and what it stands for takes real time.
+        if FRAME * frame > crate::motion::longest() && !has_answers(cx) {
+            std::thread::sleep(FRAME);
+        }
+        cx.executor().advance_clock(FRAME);
+    }
+    panic!("something moves without end");
 }
 
 /// Checks that `name`, which this frame draws for the first time, is on its way
