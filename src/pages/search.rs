@@ -25,6 +25,7 @@ use quadrant_core::{
 use self::{
     filters::FiltersPanel,
     install_stack::InstallStack,
+    logic::ContentType,
     results::{CardOpened, SearchResults},
 };
 use crate::{
@@ -84,6 +85,19 @@ impl SearchPage {
             .update(cx, |results, cx| results.revalidate(cx));
         self.filters
             .update(cx, |filters, cx| filters.revalidate(window, cx));
+    }
+
+    /// Shows the results, for content of this kind from now on.
+    pub fn select_content(
+        &mut self,
+        content: ContentType,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        while self.back(cx) {}
+        self.filters.update(cx, |filters, cx| {
+            filters.select_content(content, window, cx)
+        });
     }
 
     /// Once the page is hidden the folders needn't be watched for it, and an

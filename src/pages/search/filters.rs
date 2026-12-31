@@ -68,6 +68,8 @@ pub struct FiltersPanel {
     scroll: ScrollHandle,
     loading_categories: Task<()>,
     boot: Boot,
+    /// What was asked for before the saved filters were read.
+    wanted: Option<ContentType>,
 }
 
 impl EventEmitter<FiltersChanged> for FiltersPanel {}
@@ -129,6 +131,7 @@ impl FiltersPanel {
             scroll: ScrollHandle::new(),
             loading_categories: Task::ready(()),
             boot: Boot::Reading,
+            wanted: None,
         };
         panel.offer_targets(window, cx);
         panel.offer_versions(window, cx);
@@ -177,6 +180,10 @@ impl FiltersPanel {
             return;
         };
         self.filters = saved.filters;
+        if let Some(content) = self.wanted.take() {
+            self.filters.select_content(content);
+            self.save(cx);
+        }
         self.open = saved.open;
         self.unfolded = Ramp::resting(saved.open);
         if self.target_modpack(cx).is_none() {
@@ -329,6 +336,10 @@ impl FiltersPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.booted() {
+            self.wanted = Some(content);
+            return;
+        }
         self.change(window, cx, |filters| filters.select_content(content));
     }
 
@@ -476,6 +487,20 @@ pub mod tests {
                 .advance_clock(std::time::Duration::from_millis(50));
             pick(cx).is_some()
         });
+    }
+
+    #[gpui::test]
+    fn a_kind_asked_for_at_once_wins_over_the_saved_one(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (panel, mut cx) = test_app::open(dir.path(), cx, |window, cx| {
+            let mut panel = FiltersPanel::new(window, cx);
+            panel.select_content(ContentType::Shaders, window, cx);
+            assert!(!panel.booted());
+            panel
+        });
+        wait_until_booted(&panel, &mut cx);
+        let content = panel.read_with(&cx, |panel, _| panel.filters.content);
+        assert_eq!(content, ContentType::Shaders);
     }
 
     /// Picks a Minecraft version as the picker does, if it is offered.
