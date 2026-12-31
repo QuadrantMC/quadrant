@@ -8,7 +8,8 @@ use gpui::{
 };
 use gpui_component::{WindowExt as _, h_flex, input::InputState, v_flex};
 use quadrant_core::{
-    events::HostEvent, give_up::GiveUp, local_files::FoundFile, pack_file::PackFile,
+    events::HostEvent, give_up::GiveUp, identify::FileKind, local_files::FoundFile,
+    pack_file::PackFile,
 };
 
 use super::{
@@ -62,7 +63,7 @@ pub fn open_with(import: Entity<Import>, window: &mut Window, cx: &mut App) {
     let title = t_with("importFileTitle", &[("name", name)]);
     Ask::new(title, t("prismImportStart"))
         .on_cancel(move |_, cx| cancelled.read(cx).stop())
-        .notes(move |cx| noted.read(cx).notes())
+        .notes(move |cx| noted.read(cx).notes(cx))
         .open_form(
             move |_, _| shown.clone(),
             move |cx| asked.read(cx).ready(cx),
@@ -201,7 +202,7 @@ impl Import {
     }
 
     /// What Quadrant can't vouch for.
-    fn notes(&self) -> Vec<Div> {
+    fn notes(&self, cx: &App) -> Vec<Div> {
         let Source::Modpack(pack) = &self.source else {
             return Vec::new();
         };
@@ -214,7 +215,11 @@ impl Import {
             widgets::note(t_count("importFileUnlisted", pack.unlisted, &[]))
                 .debug_selector(|| "import-unlisted".into())
         });
-        sites.into_iter().chain(unlisted).collect()
+        let brings_settings = pack.kind != FileKind::QuadrantPack;
+        let without_game = (brings_settings && !crate::launcher::can_play(cx))
+            .then(|| widgets::hint(t("packWithoutGame")).debug_selector(|| "without-game".into()));
+        let notes = sites.into_iter().chain(unlisted);
+        notes.chain(without_game).collect()
     }
 
     fn render_modpack(&self, pack: &PackFile, cx: &mut Context<Self>) -> Div {

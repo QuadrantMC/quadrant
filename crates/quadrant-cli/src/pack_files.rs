@@ -61,7 +61,8 @@ pub struct InstallPackArgs {
     name: Option<String>,
     #[command(flatten)]
     options: FileOptions,
-    /// Install it without asking about other websites it downloads from.
+    /// Install it without asking about files that aren't from CurseForge or
+    /// Modrinth.
     #[arg(long, short)]
     yes: bool,
 }
@@ -226,6 +227,8 @@ async fn import(
             "This modpack also downloads files from {}.",
             sites.join(", ")
         ));
+    }
+    if pack.unlisted > 0 || !sites.is_empty() {
         confirm("Install it anyway?", yes)?;
     }
     let memory = options.memory(&pack);

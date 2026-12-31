@@ -415,6 +415,9 @@ impl PackInstallView {
                 let hint = hint(t("packMemoryHint"));
                 field(t("packMemory"), memory.field().max_w_full()).child(hint)
             }))
+            .when(!makes_game && !barred, |this| {
+                this.child(hint(t("packWithoutGame")).debug_selector(|| "without-game".into()))
+            })
             .when(
                 self.item.source == ModSource::CurseForge && !barred,
                 |this| this.child(hint(t("packWebsiteHint"))),
