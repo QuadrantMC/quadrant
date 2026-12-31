@@ -184,7 +184,16 @@ impl ops::Op for Op {
             }
             Self::Bind { pack, to } => launcher.bind_modpack(&pack, to.as_deref())?,
             Self::Play { id, demo } => {
-                match launcher.play(&id, PlayOptions { demo }).await {
+                match launcher
+                    .play(
+                        &id,
+                        PlayOptions {
+                            demo,
+                            ..Default::default()
+                        },
+                    )
+                    .await
+                {
                     Ok(_) => {}
                     Err(PlayError::Cancelled) => return Ok(Outcome::Cancelled),
                     Err(PlayError::Account(error)) => return Ok(Outcome::NoPlayer(error)),

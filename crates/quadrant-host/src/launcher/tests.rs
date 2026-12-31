@@ -36,6 +36,11 @@ case "$PLAY" in
 esac
 "#;
 
+const DEMO: PlayOptions = PlayOptions {
+    demo: true,
+    straight_into: None,
+};
+
 struct Games {
     _server: MockServer,
     folders: Folders,
@@ -147,7 +152,7 @@ impl Games {
     }
 
     async fn demo(&self) -> Result<RunningGame, PlayError> {
-        self.launcher.play("a", PlayOptions { demo: true }).await
+        self.launcher.play("a", DEMO).await
     }
 
     async fn until_printed(&self, text: &str) {
@@ -336,10 +341,7 @@ async fn an_instance_does_one_thing_at_a_time_and_is_stopped() {
     assert!(matches!(games.state(), InstanceState::Running { .. }));
     let busy = "errorInstanceRunning";
     for launcher in [&games.launcher, &games.other().launcher] {
-        assert_eq!(
-            code(launcher.play("a", PlayOptions { demo: true }).await),
-            busy
-        );
+        assert_eq!(code(launcher.play("a", DEMO).await), busy);
         assert_eq!(code(launcher.delete("a").await), busy);
         assert_eq!(code(launcher.duplicate("a", "b".to_string()).await), busy);
         assert_eq!(code(launcher.apply_modpack("a", PACK, false).await), busy);
@@ -664,7 +666,7 @@ async fn an_instance_tells_when_its_modpack_moved_on_or_is_gone() {
     let stray = info.stray_mods.unwrap();
     assert_eq!((info.modpack, stray.is_there), (None, false));
     assert_eq!(stray.target, pack);
-    let played = launcher.play(&id, PlayOptions { demo: true }).await;
+    let played = launcher.play(&id, DEMO).await;
     assert_eq!(code(played), "errorInstanceModpackMissing");
     launcher.detach_modpack(&id).await.unwrap();
     assert_eq!(get().stray_mods, None);
