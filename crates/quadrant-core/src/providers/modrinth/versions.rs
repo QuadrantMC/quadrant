@@ -22,7 +22,7 @@ use crate::{
 pub(super) struct Version {
     id: String,
     pub project_id: String,
-    date_published: DateTime<Utc>,
+    pub date_published: DateTime<Utc>,
     pub files: List<File>,
     name: Option<String>,
     version_type: Option<String>,
@@ -125,16 +125,35 @@ impl Version {
 }
 
 pub(in super::super) async fn releases(id: &str, query: FileQuery) -> Result<FilePage<Release>> {
+    let loader = query.loader.and_then(|loader| loader.modrinth_slug());
+    list(id, query.minecraft, loader, query.offset).await
+}
+
+/// The versions of a project that are data packs. A mod can have some too.
+pub(in super::super) async fn data_packs(
+    id: &str,
+    minecraft: Option<String>,
+    offset: u32,
+) -> Result<FilePage<Release>> {
+    list(id, minecraft, Some("datapack"), offset).await
+}
+
+async fn list(
+    id: &str,
+    minecraft: Option<String>,
+    loader: Option<&str>,
+    offset: u32,
+) -> Result<FilePage<Release>> {
     let id = check_provider_id(id, false)?;
     let mut params = vec![
         ("include_changelog", "false".to_string()),
         ("limit", FILES_PER_PAGE.to_string()),
-        ("offset", query.offset.to_string()),
+        ("offset", offset.to_string()),
     ];
-    if let Some(version) = query.minecraft {
+    if let Some(version) = minecraft {
         params.push(("game_versions", serde_json::to_string(&[version])?));
     }
-    if let Some(loader) = query.loader.and_then(|loader| loader.modrinth_slug()) {
+    if let Some(loader) = loader {
         params.push(("loaders", serde_json::to_string(&[loader])?));
     }
     let versions: List<Version> = API
@@ -146,7 +165,7 @@ pub(in super::super) async fn releases(id: &str, query: FileQuery) -> Result<Fil
         .filter_map(Version::into_release)
         .collect();
     files.sort_by_key(|file| std::cmp::Reverse(file.listed.published));
-    Ok(FilePage::new(files, query.offset, listed))
+    Ok(FilePage::new(files, offset, listed))
 }
 
 pub(in super::super) async fn release(id: &str, version_id: &str) -> Result<Release> {

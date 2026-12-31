@@ -10,6 +10,7 @@ use quadrant_core::{
         secret::{Password, PasswordRefusal},
     },
     events::{GameEnd, HostEvent, InstanceChange, PlayingAs, RunningGame},
+    models::QuickPlay,
 };
 use quadrant_host::launcher::{Launcher, PlayError, PlayOptions, Stop};
 use tokio::sync::broadcast::{Receiver, error::RecvError};
@@ -21,6 +22,7 @@ use super::{
 use crate::{
     Ctx,
     output::{Report, plain},
+    world::find_world,
 };
 
 #[derive(Debug, Args)]
@@ -39,6 +41,13 @@ pub struct PlayArgs {
     /// Play the demo, which the game itself limits. It needs no account.
     #[arg(long)]
     demo: bool,
+    /// Go straight into this world, by its folder or name. Works since
+    /// Minecraft 1.20.
+    #[arg(long, value_name = "WORLD", conflicts_with = "server")]
+    world: Option<String>,
+    /// Join this server straight away.
+    #[arg(long, value_name = "ADDRESS")]
+    server: Option<String>,
     /// Return when the game has started and leave it running. What it prints
     /// and a command after it are lost then.
     #[arg(long)]
@@ -64,7 +73,19 @@ pub async fn run(args: PlayArgs, ctx: &Ctx) -> Result<Report> {
         })?;
         ctx.host.minecraft().unlock(password).await?;
     }
-    let options = PlayOptions { demo: args.demo };
+    let straight_into = match (&args.world, &args.server) {
+        (Some(world), _) => Some(QuickPlay::World {
+            folder: find_world(launcher, &id, world).await?,
+        }),
+        (None, Some(address)) => Some(QuickPlay::Server {
+            address: address.clone(),
+        }),
+        (None, None) => None,
+    };
+    let options = PlayOptions {
+        demo: args.demo,
+        straight_into,
+    };
     let events = ctx.host.subscribe_events();
     let started = {
         let _progress = ctx.out.track_progress(&ctx.host);

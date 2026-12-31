@@ -6210,6 +6210,7 @@ dependencies = [
  "hex",
  "http-cache-reqwest",
  "httpmock",
+ "image",
  "log",
  "moka",
  "once_cell",
@@ -6217,6 +6218,7 @@ dependencies = [
  "reqwest 0.13.5",
  "reqwest-middleware",
  "rss",
+ "rustix",
  "serde",
  "serde_json",
  "sevenz-rust2",
@@ -6231,6 +6233,7 @@ dependencies = [
  "url",
  "urlencoding",
  "uuid",
+ "windows-sys 0.61.2",
  "zeroize",
  "zip",
 ]

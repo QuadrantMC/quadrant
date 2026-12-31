@@ -24,8 +24,10 @@ use quadrant_core::{
         java,
         loaders::{self, InstalledGame},
         options::StartOptions,
+        servers,
+        worlds::world_path,
     },
-    models::{GraphicsChoice, InstallProgress, LogLevel},
+    models::{GraphicsChoice, InstallProgress, LogLevel, QuickPlay},
     ports::SettingsStore as _,
 };
 use tokio::process::{Child, Command};
@@ -47,6 +49,10 @@ use crate::minecraft::Player;
 pub struct PlayOptions {
     /// Starts the demo that the game itself limits, which takes no account.
     pub demo: bool,
+    /// Goes straight into this world or server, this one time, instead of what
+    /// the instance says. Opening a world works since Minecraft 1.20. An older
+    /// one starts at its title screen.
+    pub straight_into: Option<QuickPlay>,
 }
 
 /// Why no game started. Each program has its own words for the first three.
@@ -175,8 +181,15 @@ impl Launcher {
             // into it.
             return Err(PlayError::Failed(ErrorCode::InstanceModpackMissing.into()));
         }
-        let is_demo = options.demo;
-        let options = instance.options.resolve(&self.inner.config.entries()?)?;
+        let game_folder = self.game_folder(id)?;
+        match &options.straight_into {
+            Some(QuickPlay::World { folder }) => drop(world_path(&game_folder, folder)?),
+            Some(QuickPlay::Server { address }) => servers::check_address(address)?,
+            None => {}
+        }
+        let (is_demo, straight_into) = (options.demo, options.straight_into.clone());
+        let mut options = instance.options.resolve(&self.inner.config.entries()?)?;
+        options.quick_play = straight_into.or(options.quick_play);
         let mut player = match is_demo {
             true => None,
             false => Some(self.player().await?),
@@ -192,7 +205,6 @@ impl Launcher {
             player = Some(self.player().await?);
         }
         let Prepared { game, graphics, .. } = &prepared;
-        let game_folder = self.game_folder(id)?;
         game.game.assets.place(&game_folder).await?;
         let command = GameCommand::new(&Start {
             shared: &self.inner.shared,

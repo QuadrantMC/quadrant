@@ -3,6 +3,7 @@
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 
+use super::Release;
 use crate::models::ModLoader;
 
 /// How finished its author calls a file.
@@ -64,6 +65,15 @@ impl<File> FilePage<File> {
         Self {
             files,
             next: (listed >= FILES_PER_PAGE as usize).then(|| offset + FILES_PER_PAGE),
+        }
+    }
+}
+
+impl FilePage<Release> {
+    pub(super) fn listed(self) -> FilePage {
+        FilePage {
+            files: self.files.into_iter().map(|file| file.listed).collect(),
+            next: self.next,
         }
     }
 }

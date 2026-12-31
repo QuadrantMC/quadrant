@@ -560,6 +560,7 @@ mod tests {
             size: 10,
             modified: 0,
             is_directory: false,
+            is_on: true,
         }
     }
 

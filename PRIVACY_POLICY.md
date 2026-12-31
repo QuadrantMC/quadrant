@@ -219,7 +219,7 @@ We share data only as described in this policy:
 
 To do its job, the app connects directly to services we do not operate. Each one receives your IP address and the requests needed for the feature you are using, under its own privacy policy:
 
-- **Modrinth** (`modrinth.com`): searching, browsing and downloading mods, and identifying mod files you already have. To identify files, the app sends their hashes, not the files themselves.
+- **Modrinth** (`modrinth.com`): searching, browsing and downloading mods, and identifying the files of mods, resource packs, shaders and data packs you already have. To identify files, the app sends their hashes, not the files themselves.
 - **CurseForge** (`curseforge.com`, `forgecdn.net`): the same, using file fingerprints.
 - **Prism Launcher metadata** (`meta.prismlauncher.org`): Minecraft and mod loader version information.
 - **GitHub:** downloading app updates. The app asks the Quadrant API whether an update is available, sending your current version, channel, platform and architecture, and then downloads the installer.
@@ -239,6 +239,7 @@ To do its job, the app connects directly to services we do not operate. Each one
     - Ornithe: `meta.ornithemc.net`, `maven.ornithemc.net`
     - Babric: `meta.babric.glass-launcher.net`, `maven.glass-launcher.net`
   - **Mesa for Windows** (`github.com/pal1000/mesa-dist-win`): only if you turn on Zink on Windows.
+- **Minecraft servers in an instance's list:** only if the app has an Instances page, and only when you look at the list there. The app asks each server how many people play on it, as Minecraft's own list does. The server receives your IP address.
 - **Minecraft itself**, once it runs, connects to Mojang's services and to the servers you play on, as it does from any launcher. Mods can connect to more.
 - **blog.mrquantumoff.dev:** the in-app news feed.
 

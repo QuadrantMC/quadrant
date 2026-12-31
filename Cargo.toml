@@ -42,6 +42,7 @@ http-cache-reqwest = { version = "1.0.0-alpha.9", default-features = false, feat
     "reqwest-middleware",
 ] }
 httpmock = "0.9.0"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 keyring-core = { version = "1.0.1" }
 log = "0.4.35"
 moka = { version = "0.12.16", features = ["future", "sync"] }
@@ -62,6 +63,7 @@ rustls = { version = "0.23", default-features = false, features = [
     "aws_lc_rs",
 ] }
 rss = "2.1.2"
+rustix = { version = "1", features = ["fs"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.157"
 sha1 = "0.11.0"
@@ -81,6 +83,7 @@ url = { version = "2.5.8", features = ["serde", "std"] }
 urlencoding = "2.1.3"
 uuid = { version = "1.29.0", features = ["v4", "v7"] }
 windows-native-keyring-store = "1.1.0"
+windows-sys = { version = "0.61", features = ["Win32_NetworkManagement_Dns", "Win32_Storage_FileSystem"] }
 zeroize = "1.9.2"
 zip = "9.2.2"
 

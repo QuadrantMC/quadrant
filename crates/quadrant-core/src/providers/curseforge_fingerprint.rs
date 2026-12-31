@@ -67,6 +67,7 @@ pub(super) async fn identify(jars: &[UnknownJar]) -> Result<(Vec<IdentifiedMod>,
                     )
                 },
                 file_name: jar.file_name.clone(),
+                published: Some(file.file_date),
             });
         }
     }

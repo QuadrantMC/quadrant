@@ -78,10 +78,25 @@ pub enum ErrorCode {
     InstanceRunning,
     /// The modpack an instance plays with is gone.
     InstanceModpackMissing,
+    DeletedMissing,
+    DeletedFromMissing,
+    WorldMissing,
+    WorldUnreadable,
+    WorldInUse,
+    InvalidWorldName,
+    NoWorldFound,
+    NotADataPack,
+    ServersUnreadable,
+    ServerMissing,
+    InvalidServerAddress,
+    ServerSilent,
+    ScreenshotMissing,
+    ScreenshotUnreadable,
+    NotSwitchable,
 }
 
 impl ErrorCode {
-    pub const ALL: [ErrorCode; 67] = [
+    pub const ALL: [ErrorCode; 82] = [
         Self::ThirdPartyDownloadDisabled,
         Self::DownloadRefused,
         Self::InvalidRequest,
@@ -149,6 +164,21 @@ impl ErrorCode {
         Self::InvalidArguments,
         Self::InstanceRunning,
         Self::InstanceModpackMissing,
+        Self::DeletedMissing,
+        Self::DeletedFromMissing,
+        Self::WorldMissing,
+        Self::WorldUnreadable,
+        Self::WorldInUse,
+        Self::InvalidWorldName,
+        Self::NoWorldFound,
+        Self::NotADataPack,
+        Self::ServersUnreadable,
+        Self::ServerMissing,
+        Self::InvalidServerAddress,
+        Self::ServerSilent,
+        Self::ScreenshotMissing,
+        Self::ScreenshotUnreadable,
+        Self::NotSwitchable,
     ];
 
     pub const fn key(self) -> &'static str {
@@ -220,6 +250,21 @@ impl ErrorCode {
             Self::InvalidArguments => "errorInvalidArguments",
             Self::InstanceRunning => "errorInstanceRunning",
             Self::InstanceModpackMissing => "errorInstanceModpackMissing",
+            Self::DeletedMissing => "errorDeletedMissing",
+            Self::DeletedFromMissing => "errorDeletedFromMissing",
+            Self::WorldMissing => "errorWorldMissing",
+            Self::WorldUnreadable => "errorWorldUnreadable",
+            Self::WorldInUse => "errorWorldInUse",
+            Self::InvalidWorldName => "errorInvalidWorldName",
+            Self::NoWorldFound => "errorNoWorldFound",
+            Self::NotADataPack => "errorNotADataPack",
+            Self::ServersUnreadable => "errorServersUnreadable",
+            Self::ServerMissing => "errorServerMissing",
+            Self::InvalidServerAddress => "errorInvalidServerAddress",
+            Self::ServerSilent => "errorServerSilent",
+            Self::ScreenshotMissing => "errorScreenshotMissing",
+            Self::ScreenshotUnreadable => "errorScreenshotUnreadable",
+            Self::NotSwitchable => "errorNotSwitchable",
         }
     }
 

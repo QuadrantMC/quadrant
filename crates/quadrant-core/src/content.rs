@@ -5,12 +5,21 @@
 //! one of Quadrant's own instances, so a location is identified by a string a host can hand back
 //! later ([`parse_location_id`]) instead of by a filesystem path.
 
+mod game_settings;
+pub(crate) mod switch;
+pub(crate) mod updates;
+
+pub use switch::switch_content_files;
+pub use updates::{check_content_updates, set_content_rules, update_content_file};
+
 use crate::{
     Result,
     error::ErrorCode,
     fs::{is_single_path_component, write_atomically},
-    game_dir::{ContentKind, GameDir, remove_link},
+    game_dir::{ContentKind, GameDir},
     models::ModType,
+    on_off::{DiskFile, find_file, read_name},
+    recently_deleted::{DeletedFrom, DeletedItem, DeletedKind},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -18,6 +27,7 @@ use std::{
     path::{Path, PathBuf},
     time::UNIX_EPOCH,
 };
+use switch::is_folder_on;
 
 /// Identifier of the Minecraft folder as a content location.
 pub const MINECRAFT_LOCATION_ID: &str = "minecraft";
@@ -36,6 +46,8 @@ pub struct ContentFile {
     /// Modification time in milliseconds since the epoch, `0` when unknown.
     pub modified: i64,
     pub is_directory: bool,
+    /// Whether the game loads it if it is chosen there.
+    pub is_on: bool,
 }
 
 /// Which launcher owns a content location.
@@ -107,13 +119,15 @@ pub fn parse_location_id(id: &str) -> Option<LocationRef<'_>> {
         .map(LocationRef::Prism)
 }
 
-/// Lists what is installed in one folder, sorted case-insensitively by name.
+/// Lists what is installed in one folder, sorted case-insensitively by name. A
+/// pack that is off has the name it has while it is on, unless another one with
+/// that name is there.
 ///
 /// A folder that is missing or cannot be read is an empty list rather than an
 /// error, because a game directory only grows these folders once something is
 /// installed into it. Only directories and `.zip` files are kept, which drops
 /// the sidecar files a shader loader writes next to a pack.
-pub fn list_content_files(dir: &Path) -> Vec<ContentFile> {
+pub fn list_content_files(dir: &Path, kind: ContentKind) -> Vec<ContentFile> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -129,11 +143,22 @@ pub fn list_content_files(dir: &Path) -> Vec<ContentFile> {
                 return None;
             }
             let is_directory = metadata.is_dir();
+            let (name, is_on) = if is_directory {
+                (&file_name[..], is_folder_on(&entry.path(), kind))
+            } else {
+                read_name(&file_name)
+            };
+            let has_namesake = !is_on && !is_directory && dir.join(name).symlink_metadata().is_ok();
             Some(ContentFile {
-                file_name,
+                file_name: if has_namesake {
+                    file_name
+                } else {
+                    name.to_string()
+                },
                 size: if is_directory { 0 } else { metadata.len() },
                 modified: modified_millis(&metadata),
                 is_directory,
+                is_on,
             })
         })
         .collect();
@@ -142,11 +167,12 @@ pub fn list_content_files(dir: &Path) -> Vec<ContentFile> {
     files
 }
 
-/// Whether an entry is a pack at all: a directory or a `.zip`, never one of the
-/// sidecar or dotfiles that sit beside the packs. The single rule behind both
+/// Whether an entry is a pack at all: a directory or a `.zip`, on or off, never
+/// one of the sidecar or dotfiles that sit beside the packs. The single rule behind both
 /// what [`list_content_files`] shows and what [`copy_content_files`] accepts.
 fn is_listed_pack(file_name: &str, metadata: &Metadata) -> bool {
-    !file_name.starts_with('.') && (metadata.is_dir() || file_name.to_lowercase().ends_with(".zip"))
+    let (name, _) = read_name(file_name);
+    !name.starts_with('.') && (metadata.is_dir() || name.to_lowercase().ends_with(".zip"))
 }
 
 fn modified_millis(metadata: &Metadata) -> i64 {
@@ -178,7 +204,7 @@ pub fn content_location_header(
     name: &str,
     game_dir: &GameDir,
 ) -> ContentLocation {
-    location(id, kind, name, game_dir, |_| Vec::new())
+    location(id, kind, name, game_dir, |_, _| Vec::new())
 }
 
 fn location(
@@ -186,7 +212,7 @@ fn location(
     kind: ContentLocationKind,
     name: &str,
     game_dir: &GameDir,
-    list: impl Fn(&Path) -> Vec<ContentFile>,
+    list: impl Fn(&Path, ContentKind) -> Vec<ContentFile>,
 ) -> ContentLocation {
     ContentLocation {
         id: id.to_string(),
@@ -197,7 +223,7 @@ fn location(
             .into_iter()
             .map(|kind| ContentSection {
                 mod_type: kind.mod_type(),
-                files: list(&game_dir.content_folder(kind)),
+                files: list(&game_dir.content_folder(kind), kind),
             })
             .collect(),
     }
@@ -208,7 +234,8 @@ fn location(
 ///
 /// Every name is resolved before anything is written, so a bad name anywhere in
 /// the batch leaves the destination untouched. Copying is idempotent: an entry
-/// that already exists in `to_dir` is overwritten rather than refused.
+/// that already exists in `to_dir` is overwritten rather than refused, and
+/// stays on or off there. A new one is what it was.
 pub fn copy_content_files(from_dir: &Path, to_dir: &Path, file_names: &[String]) -> Result<usize> {
     if is_same_dir(from_dir, to_dir) {
         return Err(anyhow::Error::from(ErrorCode::InvalidRequest));
@@ -220,7 +247,9 @@ pub fn copy_content_files(from_dir: &Path, to_dir: &Path, file_names: &[String])
 
     std::fs::create_dir_all(to_dir)?;
     for (file_name, (source, is_directory)) in file_names.iter().zip(&packs) {
-        let target = to_dir.join(file_name);
+        let there = find_file(to_dir, read_name(file_name).0);
+        let new = || to_dir.join(source.file_name().unwrap_or_default());
+        let target = there.map_or_else(new, |there| there.path);
         if *is_directory {
             copy_dir_into(source, &target)?;
         } else {
@@ -236,7 +265,9 @@ fn resolve_pack(from_dir: &Path, file_name: &str) -> Result<(PathBuf, bool)> {
     if !is_single_path_component(file_name) {
         return Err(anyhow::Error::from(ErrorCode::InvalidRequest));
     }
-    let source = from_dir.join(file_name);
+    let source = find_file(from_dir, file_name)
+        .ok_or(ErrorCode::ContentMissing)?
+        .path;
     let metadata = source.metadata().map_err(|_| ErrorCode::ContentMissing)?;
     if !is_listed_pack(file_name, &metadata) {
         return Err(anyhow::Error::from(ErrorCode::ContentMissing));
@@ -244,25 +275,34 @@ fn resolve_pack(from_dir: &Path, file_name: &str) -> Result<(PathBuf, bool)> {
     Ok((source, metadata.is_dir()))
 }
 
-/// Permanently removes the named packs from a folder, returning how many were
-/// removed.
+/// Moves the named packs of a folder to what was recently deleted.
 ///
 /// Every name is resolved before anything is removed, so a bad name anywhere in
 /// the batch leaves the folder untouched. A name that is already gone is
 /// skipped rather than refused, so retrying after a partial failure converges
 /// on the same folder instead of erroring on what the first run removed.
-pub fn delete_content_files(dir: &Path, file_names: &[String]) -> Result<usize> {
+pub fn delete_content_files(
+    from: &DeletedFrom,
+    kind: ContentKind,
+    dir: &Path,
+    file_names: &[String],
+) -> Result<Vec<DeletedItem>> {
     let packs = file_names
         .iter()
         .map(|file_name| resolve_pack_to_delete(dir, file_name))
         .collect::<Result<Vec<_>>>()?;
 
-    let mut removed = 0;
-    for pack in packs.into_iter().flatten() {
-        remove_pack(&pack)?;
-        removed += 1;
-    }
-    Ok(removed)
+    let kind = match kind {
+        ContentKind::ResourcePack => DeletedKind::ResourcePack,
+        ContentKind::ShaderPack => DeletedKind::ShaderPack,
+    };
+    // A pack linked in from elsewhere is only unlinked: the link moves, and
+    // never what it points at.
+    packs
+        .iter()
+        .flatten()
+        .map(|pack| from.put_file(kind, pack))
+        .collect()
 }
 
 /// Locates one pack to delete, or `None` when nothing by that name is there.
@@ -274,10 +314,10 @@ fn resolve_pack_to_delete(dir: &Path, file_name: &str) -> Result<Option<PathBuf>
     if !is_single_path_component(file_name) {
         return Err(anyhow::Error::from(ErrorCode::InvalidRequest));
     }
-    let path = dir.join(file_name);
-    let Ok(link_metadata) = path.symlink_metadata() else {
+    let Some(DiskFile { path, .. }) = find_file(dir, file_name) else {
         return Ok(None);
     };
+    let link_metadata = path.symlink_metadata()?;
     // Classified by what a link points at, the way the listing shows it, even
     // though it is the link itself that gets removed. A broken link has only
     // its own metadata to go on, which leaves the `.zip` suffix deciding.
@@ -286,20 +326,6 @@ fn resolve_pack_to_delete(dir: &Path, file_name: &str) -> Result<Option<PathBuf>
         return Err(anyhow::Error::from(ErrorCode::ContentMissing));
     }
     Ok(Some(path))
-}
-
-fn remove_pack(path: &Path) -> Result<()> {
-    let file_type = path.symlink_metadata()?.file_type();
-    if file_type.is_symlink() {
-        // Removing the link, never what it points at: a pack linked in from
-        // elsewhere is unlinked from this game directory, not deleted from disk.
-        remove_link(path)?;
-    } else if file_type.is_dir() {
-        std::fs::remove_dir_all(path)?;
-    } else {
-        std::fs::remove_file(path)?;
-    }
-    Ok(())
 }
 
 /// Whether both paths name the same folder, so that copying a pack onto itself
@@ -344,6 +370,25 @@ fn copy_dir_into(source: &Path, target: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn list(dir: &Path) -> Vec<ContentFile> {
+        list_content_files(dir, ContentKind::ResourcePack)
+    }
+
+    /// How many went.
+    fn delete(dir: &Path, file_names: &[String]) -> Result<usize> {
+        let from = DeletedFrom::minecraft(dir.parent().unwrap());
+        let deleted = delete_content_files(&from, ContentKind::ResourcePack, dir, file_names)?;
+        assert_eq!(
+            deleted.len(),
+            deleted
+                .iter()
+                .filter(|item| item.kind == DeletedKind::ResourcePack)
+                .count()
+        );
+        Ok(deleted.len())
+    }
+
     use tempfile::{TempDir, tempdir};
 
     fn names(files: &[ContentFile]) -> Vec<&str> {
@@ -370,7 +415,7 @@ mod tests {
         std::fs::write(packs.join(".hidden.zip"), "hidden").unwrap();
         std::fs::write(packs.join("readme.md"), "notes").unwrap();
 
-        let files = list_content_files(&packs);
+        let files = list(&packs);
 
         assert_eq!(names(&files), ["Alpha.ZIP", "Unzipped Pack", "zebra.zip"]);
         assert_eq!(files[0].size, 2);
@@ -383,11 +428,11 @@ mod tests {
     #[test]
     fn list_content_files_treats_a_missing_folder_as_empty() {
         let dir = tempdir().unwrap();
-        assert!(list_content_files(&dir.path().join("shaderpacks")).is_empty());
+        assert!(list(&dir.path().join("shaderpacks")).is_empty());
         // A file where the folder should be is unreadable as a directory.
         let file = dir.path().join("resourcepacks");
         std::fs::write(&file, "not a folder").unwrap();
-        assert!(list_content_files(&file).is_empty());
+        assert!(list(&file).is_empty());
     }
 
     #[test]
@@ -516,10 +561,7 @@ mod tests {
             "png"
         );
         // The temp file the zip was streamed through is gone.
-        assert_eq!(
-            names(&list_content_files(&to_dir)),
-            ["Faithful.zip", "Unzipped"]
-        );
+        assert_eq!(names(&list(&to_dir)), ["Faithful.zip", "Unzipped"]);
         assert_eq!(std::fs::read_dir(&to_dir).unwrap().count(), 2);
     }
 
@@ -628,12 +670,12 @@ mod tests {
         std::fs::write(dir.join("keep.zip"), "kept").unwrap();
 
         let file_names = ["Faithful.zip".to_string(), "Unzipped".to_string()];
-        assert_eq!(delete_content_files(&dir, &file_names).unwrap(), 2);
-        assert_eq!(names(&list_content_files(&dir)), ["keep.zip"]);
+        assert_eq!(delete(&dir, &file_names).unwrap(), 2);
+        assert_eq!(names(&list(&dir)), ["keep.zip"]);
 
         // A second run has nothing left to remove and says so.
-        assert_eq!(delete_content_files(&dir, &file_names).unwrap(), 0);
-        assert_eq!(names(&list_content_files(&dir)), ["keep.zip"]);
+        assert_eq!(delete(&dir, &file_names).unwrap(), 0);
+        assert_eq!(names(&list(&dir)), ["keep.zip"]);
     }
 
     #[test]
@@ -641,11 +683,8 @@ mod tests {
         let (_dir, dir, _to_dir) = pack_folders();
         std::fs::write(dir.join("keep.zip"), "kept").unwrap();
 
-        assert_eq!(
-            delete_content_files(&dir, &["ghost.zip".to_string()]).unwrap(),
-            0
-        );
-        assert_eq!(names(&list_content_files(&dir)), ["keep.zip"]);
+        assert_eq!(delete(&dir, &["ghost.zip".to_string()]).unwrap(), 0);
+        assert_eq!(names(&list(&dir)), ["keep.zip"]);
     }
 
     #[test]
@@ -659,7 +698,7 @@ mod tests {
         for file_name in ["Foo.zip.txt", "options.txt", ".hidden.zip"] {
             let file_names = ["good.zip".to_string(), file_name.to_string()];
             assert!(
-                delete_content_files(&dir, &file_names)
+                delete(&dir, &file_names)
                     .unwrap_err()
                     .to_string()
                     .contains("errorContentMissing"),
@@ -685,7 +724,7 @@ mod tests {
         for file_name in ["../secrets.zip", "a/b", absolute, "", ".", ".."] {
             let file_names = ["good.zip".to_string(), file_name.to_string()];
             assert!(
-                delete_content_files(&dir, &file_names)
+                delete(&dir, &file_names)
                     .unwrap_err()
                     .to_string()
                     .contains("errorInvalidRequest"),
@@ -705,11 +744,8 @@ mod tests {
         std::fs::write(elsewhere.join("pack.mcmeta"), "meta").unwrap();
         std::os::unix::fs::symlink(&elsewhere, dir.join("Linked")).unwrap();
 
-        assert_eq!(
-            delete_content_files(&dir, &["Linked".to_string()]).unwrap(),
-            1
-        );
-        assert!(list_content_files(&dir).is_empty());
+        assert_eq!(delete(&dir, &["Linked".to_string()]).unwrap(), 1);
+        assert!(list(&dir).is_empty());
         assert!(elsewhere.join("pack.mcmeta").exists());
     }
 }

@@ -26,7 +26,7 @@ pub(in super::super) struct ModFile {
     pub is_available: bool,
     file_name: String,
     hashes: Vec<Hash>,
-    file_date: DateTime<Utc>,
+    pub file_date: DateTime<Utc>,
     file_length: u64,
     download_url: Option<String>,
 }

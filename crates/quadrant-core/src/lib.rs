@@ -30,9 +30,10 @@
 //!
 //! - [`on_off`]: files that are turned off by their name, and where a file is now
 //! - [`pack_dir`]: one modpack's folder, manifest and sync metadata on disk
+//! - [`on_off`]: files that are turned off by their name, and where a file is now
+//! - [`recently_deleted`]: what was deleted, kept for 30 days to be put back
 //! - [`game_dir`]: a folder Minecraft runs from and the link that applies a modpack
 //! - [`prism`]: Prism Launcher instance discovery and modpack application
-//! - [`content`]: installed resource packs and shader packs per game directory
 //! - [`providers`]: what Modrinth and CurseForge know about mods and jars
 //! - [`search`]: which providers a search asks and how their results are ordered
 //! - [`rss`]: Quadrant news feed fetching
@@ -43,6 +44,8 @@
 //! - [`install_defaults`]: the modpack, game version and loader a mod is installed for
 //! - [`modpacks`]: listing, applying, editing and exporting the local modpacks
 //! - [`install`]: installing a mod, a resource or shader pack, or a whole modpack
+//! - [`loose`]: whose a pack is that no manifest lists, and its newer files
+//! - [`content`]: installed resource packs and shader packs per game directory
 //! - [`unknown_mods`]: the jars in a modpack that its manifest doesn't name
 //! - [`account`]: account, sync, share, mod uploads, and settings-sync logic
 //! - `launcher`: with the feature of that name, instances and what they need to start
@@ -129,6 +132,7 @@ mod jar;
 #[cfg(feature = "launcher")]
 pub mod launcher;
 pub mod links;
+pub mod loose;
 pub mod models;
 pub mod modpacks;
 pub mod on_off;
@@ -136,6 +140,7 @@ pub mod pack_dir;
 pub mod ports;
 pub mod prism;
 pub mod providers;
+pub mod recently_deleted;
 pub mod rss;
 pub mod search;
 pub mod settings;

@@ -161,11 +161,7 @@ impl Provider {
 
     /// A page of the project's files, the newest first.
     pub async fn files(self, id: &str, query: FileQuery) -> Result<FilePage> {
-        let page = self.releases(id, query).await?;
-        Ok(FilePage {
-            files: page.files.into_iter().map(|file| file.listed).collect(),
-            next: page.next,
-        })
+        Ok(self.releases(id, query).await?.listed())
     }
 
     /// [`Self::files`] with what installing them takes.
@@ -220,6 +216,25 @@ impl Provider {
         };
         found.sort_by_key(|project| ids.iter().position(|id| *id == project.id));
         Ok(found)
+    }
+
+    /// The project's newest files that are data packs.
+    pub(crate) async fn data_pack_files(
+        self,
+        id: &str,
+        minecraft: Option<String>,
+    ) -> Result<FilePage> {
+        let page = match self {
+            Self::CurseForge => {
+                let query = FileQuery {
+                    minecraft,
+                    ..FileQuery::default()
+                };
+                curseforge::releases(id, query).await?
+            }
+            Self::Modrinth => modrinth::data_packs(id, minecraft, 0).await?,
+        };
+        Ok(page.listed())
     }
 
     /// The user names of the project's authors.

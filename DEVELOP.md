@@ -133,7 +133,7 @@ To try it from a build, put both files under a scratch folder's `krunner/dbusplu
 
 ## Rollouts
 
-A release can contain a feature that only some accounts see. The first is `launcher`: the Instances page, Play, the Minecraft account, their settings and `quadrantmc`'s `minecraft` and `instance`. Who has it is set on Quadrant ID's admin page, through groups, and the account that the API answers with names it in `features`. Names that a build doesn't know are ignored. This decides what Quadrant shows and is no security barrier: anybody can build Quadrant with it shown.
+A release can contain a feature that only some accounts see. The first is `launcher`: the Instances page, Play, the Minecraft account, their settings and `quadrantmc`'s `minecraft`, `instance`, `world`, `server`, `screenshot` and `datapack`. Who has it is set on Quadrant ID's admin page, through groups, and the account that the API answers with names it in `features`. Names that a build doesn't know are ignored. This decides what Quadrant shows and is no security barrier: anybody can build Quadrant with it shown.
 
 `crates/quadrant-host/src/launcher/gate.rs` decides whether the launcher is shown, for the app (`src/launcher.rs`), `quadrantmc` and the host itself:
 
@@ -203,6 +203,16 @@ The app shows them on the Instances page, the first in the rail (`src/pages/inst
 
 An instance has a modpack as every game folder does: its `mods` is a link to the modpack's folder. If the modpack moves to another Minecraft version or loader, the instance keeps its own, since worlds don't survive every change, and its page and the modpack's Play button offer to follow. An instance can be bound to several modpacks (`boundModpacks` in its file), and a modpack to one instance; Play gives the instance the modpack if it has another one. If the modpack is deleted, an instance with a loader doesn't start until it gets another one or its own mods.
 
+`PlayOptions::straight_into` is a world or a server for one start only. The option of the instance stays as it is. Versions with Quick Play (1.20) get its arguments, older ones `--server` and `--port`, and a world can't be opened by itself before 1.20.
+
+### Worlds, servers and screenshots
+
+`launcher/worlds`, `servers` and `screenshots` in quadrant-core read and change what is in an instance's game folder. `launcher/nbt.rs` reads `level.dat` and `servers.dat` with limits on size and depth, and writes back what it doesn't know. A change holds the instance's slot in the host, so the game can't start meanwhile, and none is made while it runs. For a world, Minecraft's own `session.lock` is taken too, which notices a game that another launcher started. A copy or an import is complete before it gets its name.
+
+Servers are asked how they are only when somebody wants to know it, through `servers::ping::ping`, with five seconds of patience and their SRV record. A server's text and picture are from anybody.
+
+Small pictures of screenshots, 480 pixels at the longer side, are in `thumbnails` in Quadrant's cache folder. Two are made at once at most, and those older than 60 days are deleted when the app starts.
+
 ### Copies of Prism Launcher's instances
 
 Under the Prism Launcher folder on the Settings page, "Import from Prism Launcher" lists its instances with the size of each and copies the ticked ones (`src/pages/instances/prism_import.rs`, `launcher::instance::PrismGame` in quadrant-core). Prism Launcher's own stay as they are. An import tells how far it is, goes on without the page and can be cancelled: the instance being copied is then removed, and those already copied stay.
@@ -262,6 +272,16 @@ What was decided about single mods, no updates or betas always or never, is in `
 Which file is installed is one rule for installs, updates and the CLI: the newest release for the version and loader. Betas and alphas count too when the setting `modPrereleases` or the mod's own choice says so, or while there is no release, and are marked. An update is only a file its provider published after the installed one.
 
 Installing a mod plans first. What its file needs comes along without a question, also from the other provider, as far as the modpack doesn't have it; what the modpack has turned off is turned on. The install page shows this, with what goes well with the mod to tick and what it doesn't work with. Before a mod is turned off or deleted, the modpack's jars say which others need it.
+
+## What was deleted
+
+A deleted modpack, resource pack, shader, instance, world, screenshot or data pack is moved into `.quadrant-deleted`, which is in the Minecraft folder, in Prism Launcher's folder of instances, and in `instances` in the data folder. That is always the same drive, so it takes a moment however large it is. `<id>.json` says what it was and where, and the folder `<id>` has it. `crates/quadrant-core/src/recently_deleted.rs` does this, and the host's `recently_deleted.rs` looks through all of them.
+
+When the app starts it deletes for good what was there for 30 days, and with less than 2 GB free on the drive also the oldest of the rest, except for the last hour's. What was in an instance goes with the instance. Mods in a modpack and files replaced by an update aren't kept.
+
+## Loose packs
+
+No manifest lists resource packs, shaders and data packs. `loose.rs` in quadrant-core finds out by their hashes what they are, when somebody asks, and looks for newer files with the rule that mods have: a release before any prerelease, and never something older. What was decided about one, a lock or its prereleases, is in `.quadrantPack.json` beside the packs. A pack that is off has the ending `.disabled`, and of an unzipped one its `pack.mcmeta` or `shaders` has it, because the game takes any folder for a pack. After an update, `content/game_settings.rs` writes the new name into `options.txt` and into the settings of Iris, Oculus and OptiFine.
 
 ## Taskbar progress
 

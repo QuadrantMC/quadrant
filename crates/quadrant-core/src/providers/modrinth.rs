@@ -17,7 +17,9 @@ use super::{
 mod versions;
 
 use versions::Version;
-pub(super) use versions::{changelog, file_id_in, published_with_hash, release, releases};
+pub(super) use versions::{
+    changelog, data_packs, file_id_in, published_with_hash, release, releases,
+};
 
 pub(super) const API: Api = Api {
     base: "https://api.modrinth.com",
@@ -332,6 +334,7 @@ pub(super) async fn identify(jars: &[UnknownJar]) -> Result<Vec<IdentifiedMod>> 
                 )
             },
             file_name: jar.file_name.clone(),
+            published: Some(identifier.date_published),
         });
     }
 

@@ -65,7 +65,7 @@ quadrantmc modpack import CODE_OR_LINK [--name NAME] [--yes]
 quadrantmc modpack folder [--open]
 ```
 
-`list` orders modpacks as the app does: the applied one first, then the most recently synced, then by name. `create` defaults to the latest release. `clear` applies the empty `free` modpack, as the app's "Stop using" button does. `export` writes `./NAME.quadrantExport.zip` unless `-o` says otherwise, and asks before overwriting a file that is already there. `export` and `share` leave out the mods that are turned off unless `--with-off` is passed. They stay off in an archive, while a share code has them turned on. `updates` lists the mods with a newer file for the modpack's version and loader, and beside them the links and the uploaded files, which nobody can check. With the setting `showUnupgradeableMods` on it lists every mod, also the locked ones. A file older than the installed one is never an update, and neither is anything while the provider no longer knows the installed file. `--apply` installs all of them, with the mods the new files need. `updates` names every mod it couldn't check, and exits with status 1 when there was one, after `--apply` has installed the updates it did find. `show` says of each mod whether it is off, locked, or has its own choice about prereleases. `identify` matches files the modpack doesn't track and prints a `register` command for each candidate. `delete` asks first, and without a terminal to ask on it needs `--yes`. So does `import` when a local modpack already has the name it installs under, since installing over it deletes the files of its mods the imported copy lacks.
+`list` orders modpacks as the app does: the applied one first, then the most recently synced, then by name. `create` defaults to the latest release. `clear` applies the empty `free` modpack, as the app's "Stop using" button does. `export` writes `./NAME.quadrantExport.zip` unless `-o` says otherwise, and asks before overwriting a file that is already there. `export` and `share` leave out the mods that are turned off unless `--with-off` is passed. They stay off in an archive, while a share code has them turned on. `updates` lists the mods with a newer file for the modpack's version and loader, and beside them the links and the uploaded files, which nobody can check. With the setting `showUnupgradeableMods` on it lists every mod, also the locked ones. A file older than the installed one is never an update, and neither is anything while the provider no longer knows the installed file. `--apply` installs all of them, with the mods the new files need. `updates` names every mod it couldn't check, and exits with status 1 when there was one, after `--apply` has installed the updates it did find. `show` says of each mod whether it is off, locked, or has its own choice about prereleases. `identify` matches files the modpack doesn't track and prints a `register` command for each candidate. `delete` asks first, and without a terminal to ask on it needs `--yes`. What it deletes can be [put back](#what-was-deleted). So does `import` when a local modpack already has the name it installs under, since installing over it deletes the files of its mods the imported copy lacks.
 
 ### Mods and packs
 
@@ -114,6 +114,10 @@ Loaders: `fabric`, `forge`, `neoforge`, `quilt`, `liteloader`, `babric`, `bta-ba
 quadrantmc content list [--no-files]
 quadrantmc content copy --from LOC --to LOC --type resourcepack|shaderpack (FILE... | --all)
 quadrantmc content delete --location LOC --type T FILE... [--yes]
+quadrantmc content on | off --location LOC --type T FILE...
+quadrantmc content updates --location LOC --type T
+quadrantmc content update --location LOC --type T [FILE...]
+quadrantmc content rules --location LOC --type T FILE [--lock | --unlock] [--prereleases default|always|never]
 quadrantmc content folder --location LOC --type T [--open]
 
 quadrantmc prism list
@@ -124,9 +128,21 @@ quadrantmc prism detach INSTANCE
 
 Locations are `minecraft`, `prism:<instance>` or, for whoever has the [launcher](#instances), `instance:<id>`. Prism support is on by default; turn it off with `settings set prismLauncher false`.
 
+`off` keeps a pack where it is and hides it from the game; if the game starts meanwhile, it forgets that the pack was chosen. `updates` finds out by what is in the files which project each belongs to, and which have a newer file for the Minecraft version of the location. For the Minecraft folder that is the version of the applied modpack, or any without one. `update` installs those, or only the ones named, and the game's own settings and those of Iris and OptiFine name the new file. `rules` decides about one pack: `--lock` keeps it as it is, and `--prereleases` says whether it gets alphas and betas, which otherwise the settings do. Nothing in an `instance:` location changes while its game runs.
+
+### What was deleted
+
+```sh
+quadrantmc deleted list
+quadrantmc deleted restore ID
+quadrantmc deleted delete ID [--yes]
+```
+
+Modpacks, installed packs and, with the [launcher](#instances), instances, worlds, screenshots and data packs can be put back for 30 days after they were deleted, or for less when the drive is nearly full. `restore` takes the id from `list`, or the beginning of it. When something else has the name by then, what comes back gets a number. A modpack goes back to the Minecraft folder and the instances that had it, unless they have another one now; Prism Launcher's instances need it applied again. What was in an instance that was deleted too comes back after the instance. The app deletes for good what is too old when it starts; `delete` does it at once.
+
 ### Instances
 
-`instance` and `minecraft` are for the Quadrant IDs that Quadrant's launcher was turned on for, which happens step by step. For anybody else they aren't in the help, and calling one, for its own help too, ends with an error that says so. Before one of them runs, `quadrantmc` asks the server whether it was turned on, unless the server said within the last hour that it was. Without a connection, the last answer counts. A command always works while a game or an install is under way, whichever Quadrant process started it. The rest of the help asks nobody: it goes by the last answer.
+`instance`, `world`, `server`, `screenshot`, `datapack` and `minecraft` are for the Quadrant IDs that Quadrant's launcher was turned on for, which happens step by step. For anybody else they aren't in the help, and calling one, for its own help too, ends with an error that says so. Before one of them runs, `quadrantmc` asks the server whether it was turned on, unless the server said within the last hour that it was. Without a connection, the last answer counts. A command always works while a game or an install is under way, whichever Quadrant process started it. The rest of the help asks nobody: it goes by the last answer.
 
 An instance is a game folder of Quadrant's own with a Minecraft version, a mod loader and its options. Commands take its id or its name.
 
@@ -142,8 +158,8 @@ quadrantmc instance versions [--all]
 quadrantmc instance loaders MINECRAFT [--loader LOADER]
 quadrantmc instance java [--check PATH]
 quadrantmc instance install ID [--repair]
-quadrantmc instance play ID [--modpack NAME] [--demo] [--detach] [--password-stdin]
-quadrantmc instance play --modpack NAME [--new] [--demo] [--detach] [--password-stdin]
+quadrantmc instance play ID [--modpack NAME] [--world WORLD | --server ADDRESS] [--demo] [--detach] [--password-stdin]
+quadrantmc instance play --modpack NAME [--new] [--world WORLD | --server ADDRESS] [--demo] [--detach] [--password-stdin]
 quadrantmc instance bind MODPACK ID
 quadrantmc instance unbind MODPACK
 quadrantmc instance stop ID [--force]
@@ -161,6 +177,39 @@ The options of `create` and `set` say how the game starts: `--java auto|MAJOR|VE
 `play` downloads what is missing, starts the game and prints its log on stderr until it ends. It fails when the game crashed. Ctrl+C asks the game to save and end, and a second one ends it at once. With `--detach` the command returns once the game runs, and the game goes on without it. What the game prints from then on, its exit code and the post-exit command are lost. The game's own files in `logs` stay. `stop` ends a game that the app or another command started too.
 
 Playing needs the Minecraft account that is connected in the app. If its sign-in has a password that this computer doesn't know yet, unlock it in the app or pass it on stdin with `--password-stdin`. When Mojang's or Quadrant's servers can't be reached, whoever has played on this computer before plays offline. `--demo` needs no account. Minecraft has it since 1.6.
+
+With `--world` or `--server`, `play` goes straight there this one time, whatever the instance's own options say. Joining a server works since Minecraft 1.6 and opening a world since 1.20; an older one starts at its title screen.
+
+```sh
+quadrantmc world list ID
+quadrantmc world seed ID WORLD
+quadrantmc world rename ID WORLD NAME
+quadrantmc world copy ID WORLD [--to ID] [--name NAME] [--yes]
+quadrantmc world backup ID WORLD
+quadrantmc world import ID ZIP|FOLDER
+quadrantmc world delete ID WORLD [--yes]
+
+quadrantmc server list ID [--ping]
+quadrantmc server add ID ADDRESS [--name NAME]
+quadrantmc server edit ID NUMBER [--name NAME] [--address ADDRESS]
+quadrantmc server move ID NUMBER TO
+quadrantmc server remove ID NUMBER
+quadrantmc server ping ADDRESS
+
+quadrantmc screenshot list ID
+quadrantmc screenshot delete ID FILE... [--yes]
+
+quadrantmc datapack list ID WORLD
+quadrantmc datapack on | off ID WORLD FILE...
+quadrantmc datapack add ID WORLD ZIP
+quadrantmc datapack install ID WORLD PROJECT --source curseforge|modrinth [--file FILE_ID]
+quadrantmc datapack updates ID WORLD
+quadrantmc datapack update ID WORLD [FILE...]
+quadrantmc datapack rules ID WORLD FILE [--lock | --unlock] [--prereleases default|always|never]
+quadrantmc datapack delete ID WORLD FILE... [--yes]
+```
+
+`WORLD` is a world's folder or its name. `rename` changes only the name, since the game's settings and mods find a world by its folder. `copy` asks before a world goes to an instance with an older or newer Minecraft, or without mods that the world's own has. `backup` writes a zip into the instance's `backups` folder, as Minecraft does. `import` takes one world or a folder of them, such as another launcher's `saves`, and leaves the original alone. A server's number is its place in `server list`; `server ping` and `--ping` ask the server itself, and only then is it contacted. Worlds, servers and data packs don't change while the game runs, and a world that another program has open doesn't either.
 
 ### Quadrant ID, Minecraft, notifications and Sync
 

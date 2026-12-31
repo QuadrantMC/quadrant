@@ -12,8 +12,9 @@ use crate::{
         items::{PackItem, delete_mods},
     },
     on_off::entry_file,
-    pack_dir::{PackDir, lock_packs, validate_modpack_name, validate_new_modpack_name},
+    pack_dir::{PackDir, PacksLock, lock_packs, validate_modpack_name, validate_new_modpack_name},
     prism,
+    recently_deleted::{DeletedItem, DeletedKind, Deletion, ModpackPlaces, RecentlyDeleted},
 };
 use std::path::Path;
 
@@ -115,27 +116,87 @@ fn rename_modpack(pack: &PackDir, prism_instances: Option<&Path>, name: &str) ->
     Ok(renamed)
 }
 
-/// Deletes a modpack and every link to it. The Prism instances that ran it get
-/// their own `mods` folder and components back; one whose link can't be changed
-/// is only logged.
-pub fn delete_modpack(mc_folder: &Path, prism_instances: Option<&Path>, name: &str) -> Result<()> {
+/// Moves a modpack to what was [recently deleted](crate::recently_deleted), and
+/// removes every link to it. The Prism instances that ran it get their own
+/// `mods` folder and components back; one whose link can't be changed is only
+/// logged. `places` are those the caller knows and unlinks itself.
+pub fn delete_modpack(
+    mc_folder: &Path,
+    prism_instances: Option<&Path>,
+    name: &str,
+    places: ModpackPlaces,
+) -> Result<DeletedItem> {
     let pack = PackDir::open(mc_folder, name)?;
     log::info!("Deleting modpack \"{name}\"");
     let lock = pack.lock()?;
-    for instance_dir in prism::instances_running(prism_instances, &pack) {
-        if let Err(error) = prism::detach(&lock, &instance_dir) {
+    let minecraft = unlink_everywhere(&lock, &pack, prism_instances)?;
+    RecentlyDeleted::of(mc_folder).put(Deletion {
+        kind: DeletedKind::Modpack,
+        path: &pack.path(),
+        name,
+        from: None,
+        inside: None,
+        places: Some(ModpackPlaces {
+            minecraft,
+            ..places
+        }),
+    })
+}
+
+/// [`delete_modpack`] for good, for one that Quadrant made for itself.
+pub fn erase_modpack(mc_folder: &Path, prism_instances: Option<&Path>, name: &str) -> Result<()> {
+    let pack = PackDir::open(mc_folder, name)?;
+    let lock = pack.lock()?;
+    unlink_everywhere(&lock, &pack, prism_instances)?;
+    Ok(std::fs::remove_dir_all(pack.path())?)
+}
+
+/// Returns whether the Minecraft folder ran the pack.
+fn unlink_everywhere(
+    lock: &PacksLock,
+    pack: &PackDir,
+    prism_instances: Option<&Path>,
+) -> Result<bool> {
+    for instance_dir in prism::instances_running(prism_instances, pack) {
+        if let Err(error) = prism::detach(lock, &instance_dir) {
             log::warn!(
                 "Failed to unlink Prism instance \"{}\": {error}",
                 instance_dir.display()
             );
         }
     }
-    let minecraft = GameDir::minecraft(mc_folder);
-    if minecraft.runs(&pack) {
-        minecraft.unlink(&lock)?;
+    let minecraft = GameDir::minecraft(pack.mc_folder());
+    let is_applied = minecraft.runs(pack);
+    if is_applied {
+        minecraft.unlink(lock)?;
     }
-    std::fs::remove_dir_all(pack.path())?;
-    Ok(())
+    Ok(is_applied)
+}
+
+/// Puts a deleted modpack back and returns its name, which may have got a
+/// number, with the places the caller applies it to again. The Minecraft
+/// folder runs it again unless it has other mods by now.
+pub fn restore_modpack(mc_folder: &Path, id: &str) -> Result<(String, ModpackPlaces)> {
+    let lock = lock_packs(mc_folder)?;
+    let restored = RecentlyDeleted::of(mc_folder).restore(id)?;
+    let name = restored.path.file_name().unwrap_or_default();
+    let pack = PackDir::at(mc_folder, &name.to_string_lossy());
+    let cloud_copy = |pack: &PackDir| pack.sync_info().and_then(|info| info.modpack_id);
+    if let Some(id) = cloud_copy(&pack) {
+        let is_linked = |other: &PackDir| {
+            other.name() != pack.name() && cloud_copy(other).as_ref() == Some(&id)
+        };
+        // It was downloaded again meanwhile, and two can't sync with one.
+        if PackDir::all(mc_folder)?.iter().any(is_linked) {
+            pack.forget_sync_info(&lock)?;
+        }
+    }
+    let places = restored.places.unwrap_or_default();
+    let minecraft = GameDir::minecraft(mc_folder);
+    if places.minecraft && !minecraft.has_mods() {
+        minecraft.link(&lock, &pack)?;
+    }
+    Ok((pack.name().to_string(), places))
 }
 
 /// Registers a mod entry inside the target modpack manifest.
@@ -407,7 +468,7 @@ mod tests {
         let listed = get_modpacks(&mc_folder, false).await.unwrap();
         assert!(listed[0].mods.is_empty());
 
-        delete_modpack(&mc_folder, None, "beta").unwrap();
+        delete_modpack(&mc_folder, None, "beta", Default::default()).unwrap();
         assert!(get_modpacks(&mc_folder, false).await.unwrap().is_empty());
     }
 
@@ -474,7 +535,9 @@ mod tests {
         assert_eq!(listed[0].modpack_id.as_deref(), Some("modpack-123"));
 
         let folder = mc_folder.clone();
-        assert_waits_for_other_apps(&mc_folder, move || delete_modpack(&folder, None, "beta"));
+        assert_waits_for_other_apps(&mc_folder, move || {
+            delete_modpack(&folder, None, "beta", Default::default()).map(|_| ())
+        });
         assert!(get_modpacks(&mc_folder, false).await.unwrap().is_empty());
     }
 
@@ -784,7 +847,7 @@ mod tests {
     async fn modpack_operations_reject_missing_targets_and_duplicates() {
         let (_dir, mc_folder) = setup_mc_folder();
 
-        assert!(delete_modpack(&mc_folder, None, "ghost").is_err());
+        assert!(delete_modpack(&mc_folder, None, "ghost", Default::default()).is_err());
         assert!(apply_modpack(&mc_folder, "ghost").is_err());
         assert!(update_modpack(&mc_folder, None, "ghost", to_version("1.21")).is_err());
         assert!(delete_mod(&mc_folder, "ghost", "mod-1").is_err());
@@ -816,9 +879,47 @@ mod tests {
         update_modpack(&mc_folder, None, "alpha", renamed_to("beta")).unwrap();
         assert!(mods.join("own.jar").is_file());
 
-        delete_modpack(&mc_folder, None, "beta").unwrap();
+        delete_modpack(&mc_folder, None, "beta", Default::default()).unwrap();
         assert!(mods.join("own.jar").is_file());
         assert!(!modpack_path(&mc_folder, "beta").exists());
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn a_deleted_modpack_comes_back_applied_and_with_its_places() {
+        let (_dir, mc_folder) = setup_mc_folder();
+        create_modpack(&mc_folder, "alpha", "1.20.1", ModLoader::Fabric).unwrap();
+        set_modpack_sync_date(&mc_folder, 42, "alpha", Some("cloud")).unwrap();
+        apply_modpack(&mc_folder, "alpha").unwrap();
+        let places = ModpackPlaces {
+            instances: vec!["one".into()],
+            ..Default::default()
+        };
+        let delete = || delete_modpack(&mc_folder, None, "alpha", places.clone()).unwrap();
+        let runs = |name| GameDir::minecraft(&mc_folder).runs(&PackDir::at(&mc_folder, name));
+        let cloud_copy = |name| PackDir::at(&mc_folder, name).sync_info();
+
+        let deleted = delete();
+        assert!(PackDir::all(&mc_folder).unwrap().is_empty());
+        let (name, back) = restore_modpack(&mc_folder, &deleted.id).unwrap();
+        assert_eq!(name, "alpha");
+        assert_eq!(back.instances, places.instances);
+        assert!(runs("alpha"));
+        assert!(cloud_copy("alpha").is_some());
+
+        let deleted = delete();
+        create_modpack(&mc_folder, "alpha", "1.21", ModLoader::Fabric).unwrap();
+        set_modpack_sync_date(&mc_folder, 43, "alpha", Some("cloud")).unwrap();
+        apply_modpack(&mc_folder, "alpha").unwrap();
+        let (name, _) = restore_modpack(&mc_folder, &deleted.id).unwrap();
+        assert_eq!(name, "alpha (2)");
+        assert!(runs("alpha"), "another one took its place");
+        assert!(cloud_copy("alpha (2)").is_none());
+        assert!(cloud_copy("alpha").is_some());
+
+        erase_modpack(&mc_folder, None, "alpha").unwrap();
+        assert!(RecentlyDeleted::of(&mc_folder).list().is_empty());
+        assert!(!mc_folder.join("mods").is_symlink());
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -830,7 +931,7 @@ mod tests {
         let listed = get_modpacks(&mc_folder, false).await.unwrap();
         assert!(listed[0].is_applied);
 
-        delete_modpack(&mc_folder, None, "alpha").unwrap();
+        delete_modpack(&mc_folder, None, "alpha", Default::default()).unwrap();
         assert!(!mc_folder.join("mods").is_symlink());
         assert!(!modpack_path(&mc_folder, "alpha").exists());
     }

@@ -1,5 +1,7 @@
 //! Whole games, with a script for Java and a stand-in for Mojang.
 
+mod files;
+
 use std::{fs, os::unix::fs::PermissionsExt as _, time::Duration};
 
 use httpmock::prelude::*;
@@ -8,7 +10,7 @@ use quadrant_core::{
     error::user_facing,
     events::{GameEnd, HostEvent, PlayingAs},
     launcher::{files::Check, sources::Sources},
-    models::{EnvVar, InstalledMod, JavaChoice, ModType},
+    models::{EnvVar, InstalledMod, JavaChoice, ModType, QuickPlay},
 };
 use serde_json::json;
 use sha1::{Digest as _, Sha1};
@@ -35,6 +37,11 @@ case "$PLAY" in
   stubborn) trap '' TERM; echo ready; while [ -e "$0" ]; do sleep 0.05; done;;
 esac
 "#;
+
+const DEMO: PlayOptions = PlayOptions {
+    demo: true,
+    straight_into: None,
+};
 
 struct Games {
     _server: MockServer,
@@ -147,7 +154,7 @@ impl Games {
     }
 
     async fn demo(&self) -> Result<RunningGame, PlayError> {
-        self.launcher.play("a", PlayOptions { demo: true }).await
+        self.launcher.play("a", DEMO).await
     }
 
     async fn until_printed(&self, text: &str) {
@@ -336,10 +343,7 @@ async fn an_instance_does_one_thing_at_a_time_and_is_stopped() {
     assert!(matches!(games.state(), InstanceState::Running { .. }));
     let busy = "errorInstanceRunning";
     for launcher in [&games.launcher, &games.other().launcher] {
-        assert_eq!(
-            code(launcher.play("a", PlayOptions { demo: true }).await),
-            busy
-        );
+        assert_eq!(code(launcher.play("a", DEMO).await), busy);
         assert_eq!(code(launcher.delete("a").await), busy);
         assert_eq!(code(launcher.duplicate("a", "b".to_string()).await), busy);
         assert_eq!(code(launcher.apply_modpack("a", PACK, false).await), busy);
@@ -683,7 +687,7 @@ async fn an_instance_tells_when_its_modpack_moved_on_or_is_gone() {
     let stray = info.stray_mods.unwrap();
     assert_eq!((info.modpack, stray.is_there), (None, false));
     assert_eq!(stray.target, pack);
-    let played = launcher.play(&id, PlayOptions { demo: true }).await;
+    let played = launcher.play(&id, DEMO).await;
     assert_eq!(code(played), "errorInstanceModpackMissing");
     launcher.detach_modpack(&id).await.unwrap();
     assert_eq!(get().stray_mods, None);
@@ -753,7 +757,17 @@ async fn a_rollback_waits_for_what_another_process_installs() {
     assert!(!other.is_shown());
     let starts = tokio::spawn({
         let launcher = games.launcher.clone();
-        async move { launcher.play("a", PlayOptions { demo: true }).await }
+        async move {
+            launcher
+                .play(
+                    "a",
+                    PlayOptions {
+                        demo: true,
+                        ..PlayOptions::default()
+                    },
+                )
+                .await
+        }
     });
     let installing = |event: &HostEvent| matches!(event, HostEvent::Instance(event) if matches!(event.change, InstanceChange::Installing(_)));
     next_event(&mut games.events, installing).await;

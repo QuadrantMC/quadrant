@@ -49,21 +49,24 @@ impl ops::Op for Op {
         match self {
             Op::Copy { to, groups, .. } => {
                 for group in groups {
-                    done += host.copy_content(
-                        &group.section.location,
-                        &to,
-                        group.section.mod_type,
-                        group.file_names,
-                    )?;
+                    done += host
+                        .copy_content(
+                            &group.section.location,
+                            &to,
+                            group.section.mod_type,
+                            group.file_names,
+                        )
+                        .await?;
                 }
             }
             Op::Delete { groups, .. } => {
                 for group in groups {
-                    done += host.delete_content(
+                    let deleted = host.delete_content(
                         &group.section.location,
                         group.section.mod_type,
                         group.file_names,
-                    )?;
+                    );
+                    done += deleted.await?.len();
                 }
             }
         }

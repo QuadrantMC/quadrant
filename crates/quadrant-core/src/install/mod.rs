@@ -21,6 +21,7 @@ mod place;
 pub mod plan;
 
 use choose::{Chosen, choose};
+pub(crate) use place::copy_into_place;
 use place::{put_in_game_dir, put_in_pack};
 
 /// A project on the provider that has it.

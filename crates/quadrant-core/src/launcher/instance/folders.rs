@@ -1,11 +1,11 @@
-//! Copying and deleting the folders of instances, which can have many GB.
+//! Deleting the folders of instances, which can have many GB.
 
 use std::{
     io::ErrorKind,
     path::{Path, PathBuf},
 };
 
-use crate::{Result, game_dir::copy_link};
+use crate::{Result, fs::folders::copy_link};
 
 /// A folder that is deleted at the end, unless it got another name.
 pub(super) struct Leftover {

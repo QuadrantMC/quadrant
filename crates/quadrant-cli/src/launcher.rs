@@ -1,6 +1,6 @@
-//! The commands for instances and the Minecraft account while the launcher is
-//! shown, and `quadrantmc` without them while it is hidden: they aren't in the
-//! help, and calling one, for its help too, is refused.
+//! The commands for instances, what is in them and the Minecraft account while
+//! the launcher is shown, and `quadrantmc` without them while it is hidden: they
+//! aren't in the help, and calling one, for its help too, is refused.
 
 use std::ffi::OsString;
 
@@ -13,7 +13,14 @@ use quadrant_host::QuadrantHost;
 
 use crate::{Cli, GlobalArgs, host_options};
 
-const COMMANDS: [&str; 2] = ["minecraft", "instance"];
+const COMMANDS: [&str; 6] = [
+    "minecraft",
+    "instance",
+    "world",
+    "server",
+    "screenshot",
+    "datapack",
+];
 
 /// Whatever is asked of one of the [`COMMANDS`] begins here.
 pub async fn require(host: &QuadrantHost) -> Result<()> {
@@ -88,7 +95,16 @@ mod tests {
     use std::path::Path;
 
     use super::*;
-    use crate::{Ctx, NO_API, dispatch, instance::InstanceCommand, minecraft::MinecraftCommand};
+    use crate::{
+        Ctx, NO_API,
+        datapack::{DataPackCommand, WorldRef},
+        dispatch,
+        instance::InstanceCommand,
+        minecraft::MinecraftCommand,
+        screenshot::ScreenshotCommand,
+        server::ServerCommand,
+        world::WorldCommand,
+    };
 
     /// What `quadrantmc` answers to these words, which make no command.
     fn answer(data: &Path, words: &str) -> Result<String> {
@@ -121,7 +137,14 @@ mod tests {
     fn hidden_the_commands_are_in_no_answer() {
         let dir = tempfile::tempdir().unwrap();
         let new = dir.path().join("new");
-        for words in ["--help", "help", "instanc", "minecraf status"] {
+        for words in [
+            "--help",
+            "help",
+            "instanc",
+            "minecraf status",
+            "worl",
+            "datapac",
+        ] {
             let text = answer(&new, words).unwrap();
             assert!(!names_them(&text), "{words}: {text}");
         }
@@ -136,6 +159,10 @@ mod tests {
             "instance play",
             "help instance",
             "minecraft --help",
+            "world list",
+            "help server",
+            "screenshot",
+            "datapack --help",
         ] {
             let refusal = answer(&told_no, words).unwrap_err().to_string();
             assert!(refusal.contains("isn't available to you yet"), "{words}");
@@ -230,10 +257,27 @@ mod tests {
     #[tokio::test]
     async fn the_commands_run_only_while_it_is_shown() {
         let dir = tempfile::tempdir().unwrap();
+        let instance = || "Isles".to_string();
         let commands = || {
             [
                 crate::Command::Instance(InstanceCommand::List),
                 crate::Command::Minecraft(MinecraftCommand::Status),
+                crate::Command::World(WorldCommand::List {
+                    instance: instance(),
+                }),
+                crate::Command::Server(ServerCommand::List {
+                    instance: instance(),
+                    ping: false,
+                }),
+                crate::Command::Screenshot(ScreenshotCommand::List {
+                    instance: instance(),
+                }),
+                crate::Command::DataPack(DataPackCommand::List {
+                    world: WorldRef {
+                        instance: instance(),
+                        world: "Home".to_string(),
+                    },
+                }),
             ]
         };
         let hidden = Ctx::showing(&[], dir.path());
@@ -242,7 +286,7 @@ mod tests {
             assert!(refusal.to_string().contains("isn't available to you yet"));
         }
         let shown = Ctx::in_dir(dir.path());
-        let [list, _] = commands();
+        let [list, ..] = commands();
         assert!(dispatch(list, &shown).await.is_ok());
     }
 }
