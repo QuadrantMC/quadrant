@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use quadrant_core::{
+    account::minecraft::xbox::Profile,
     launcher::instance::{Instance, LoaderVersion},
     models::{GameWindow, GraphicsChoice, JavaChoice, LogLine, QuickPlay},
 };
@@ -83,7 +84,8 @@ pub fn duration(seconds: u64) -> String {
     }
 }
 
-pub fn one(info: &InstanceInfo, folder: &Path) -> String {
+/// `players` are those that this computer knows by name.
+pub fn one(info: &InstanceInfo, folder: &Path, players: &[Profile]) -> String {
     let instance = &info.instance;
     let options = &instance.options;
     let mut rows = vec![
@@ -106,6 +108,13 @@ pub fn one(info: &InstanceInfo, folder: &Path) -> String {
     let mut chosen = |name: &str, value: Option<String>| {
         rows.extend(value.map(|value| [name.to_string(), value]));
     };
+    chosen(
+        "account",
+        instance.account.map(|account| {
+            let known = players.iter().find(|player| player.uuid == account);
+            known.map_or_else(|| account.to_string(), |player| player.name.clone())
+        }),
+    );
     let megabytes = |memory: Option<u64>| memory.map(|memory| format!("{memory} MB"));
     chosen("java", options.java.as_ref().map(java));
     chosen("min memory", megabytes(options.min_memory));

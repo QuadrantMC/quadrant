@@ -120,15 +120,15 @@ An instance is a game folder of Quadrant's own with a Minecraft version, a mod l
 quadrantmc instance list
 quadrantmc instance show ID
 quadrantmc instance create NAME [--minecraft latest|snapshot|VERSION] [--loader none|LOADER] [--loader-version latest|recommended|VERSION] [--modpack NAME | --for-modpack NAME] [options]
-quadrantmc instance set ID [--name NAME] [--minecraft VERSION] [--loader LOADER] [--loader-version VERSION] [--modpack NAME [--take-game] | --no-modpack] [options] [--unset OPTION,…]
+quadrantmc instance set ID [--name NAME] [--minecraft VERSION] [--loader LOADER] [--loader-version VERSION] [--modpack NAME [--take-game] | --no-modpack] [--account ACCOUNT|default] [options] [--unset OPTION,…]
 quadrantmc instance duplicate ID NAME
 quadrantmc instance delete ID [--yes]
 quadrantmc instance versions [--all]
 quadrantmc instance loaders MINECRAFT [--loader LOADER]
 quadrantmc instance java [--check PATH]
 quadrantmc instance install ID [--repair]
-quadrantmc instance play ID [--modpack NAME] [--demo] [--detach] [--password-stdin]
-quadrantmc instance play --modpack NAME [--new] [--demo] [--detach] [--password-stdin]
+quadrantmc instance play ID [--modpack NAME] [--account ACCOUNT] [--offline | --password-stdin | --demo] [--detach]
+quadrantmc instance play --modpack NAME [--new] [--account ACCOUNT] [--offline | --password-stdin | --demo] [--detach]
 quadrantmc instance bind MODPACK ID
 quadrantmc instance unbind MODPACK
 quadrantmc instance stop ID [--force]
@@ -143,7 +143,9 @@ The options of `create` and `set` say how the game starts: `--java auto|MAJOR|VE
 
 `play` downloads what is missing, starts the game and prints its log on stderr until it ends. It fails when the game crashed. Ctrl+C asks the game to save and end, and a second one ends it at once. With `--detach` the command returns once the game runs, and the game goes on without it. What the game prints from then on, its exit code and the post-exit command are lost. The game's own files in `logs` stay. `stop` ends a game that the app or another command started too.
 
-Playing needs the Minecraft account that is connected in the app. If its sign-in has a password that this computer doesn't know yet, unlock it in the app or pass it on stdin with `--password-stdin`. When Mojang's or Quadrant's servers can't be reached, whoever has played on this computer before plays offline. `--demo` needs no account. Minecraft has it since 1.6.
+Playing needs a Minecraft account that is connected in the app. The default one plays, unless the instance has one of its own (`set --account`) or `play --account` names another for this start. An account goes by its Minecraft name or `uuid`. When the one that was chosen is no longer connected, `play` fails instead of taking another. If the sign-in has a password that this computer doesn't know yet, unlock it in the app or pass it on stdin with `--password-stdin`.
+
+When Mojang's or Quadrant's servers can't be reached, whoever has played on this computer before plays offline. `--offline` plays that way on purpose, with your own name, and servers that check accounts don't let you in then. It takes one online start with the account on this computer first. After 30 days it checks the account again, if there is a connection. `--demo` needs no account. Minecraft has it since 1.6.
 
 ### Quadrant ID, Minecraft, notifications and Sync
 
@@ -155,7 +157,16 @@ quadrantmc account open | register
 
 # As `instance`, only with the launcher.
 quadrantmc minecraft status
-quadrantmc minecraft disconnect [--yes]
+quadrantmc minecraft default ACCOUNT
+quadrantmc minecraft disconnect [ACCOUNT] [--yes]
+quadrantmc minecraft skin list
+quadrantmc minecraft skin add FILE [--name NAME] [--model classic|slim]
+quadrantmc minecraft skin edit SKIN [--name NAME] [--model classic|slim]
+quadrantmc minecraft skin delete SKIN [--yes]
+quadrantmc minecraft skin folder
+quadrantmc minecraft skin worn [--account ACCOUNT]
+quadrantmc minecraft skin wear [SKIN] [--cape CAPE|none] [--account ACCOUNT]
+quadrantmc minecraft skin reset [--account ACCOUNT]
 
 quadrantmc notifications list [--all]
 quadrantmc notifications read ID
@@ -174,7 +185,9 @@ quadrantmc sync share MODPACK_ID
 
 `account login` signs in the way the app does. It opens the browser and prints the link, then waits up to five minutes for the redirect on the first free port of `127.0.0.1:4000` to `4005`. The login lands in the OS keyring, so the desktop app is signed in too, and `account logout` signs both out.
 
-`minecraft status` shows the Minecraft account connected to your Quadrant ID, whether its saved sign-in has a password and whether this computer still needs it. `minecraft disconnect` deletes the saved sign-in for every computer. It asks first, and without a terminal to ask on it needs `--yes`. Both need a sign-in made since your Quadrant ID has the launcher; an older one gets "sign in to Quadrant ID again", which `account login` does. Connecting an account and its password are in the app only.
+`minecraft status` shows the Minecraft accounts connected to your Quadrant ID, the default one first, whether their saved sign-ins have a password and whether this computer still needs it. `minecraft default` has another one play wherever none is chosen, on every computer. `minecraft disconnect` deletes the saved sign-in of an account for every computer. With several accounts it has to be named. It asks first, and without a terminal to ask on it needs `--yes`. All of them need a sign-in made since your Quadrant ID has the launcher; an older one gets "sign in to Quadrant ID again", which `account login` does. Connecting an account and its password are in the app only.
+
+`minecraft skin` keeps PNG skins in the folder `skins` of the data folder. A picture you put there yourself is in the list too. `wear` puts one on, a cape or both, and `reset` goes back to the skin the game gives you. Everybody who sees you play sees the change. The skin you wore before is added to the skins first. Nothing is sent when you wear it already, and a change that Minecraft refuses isn't tried again. After it says that there were too many, `quadrantmc` and the app send none for five minutes. `worn` shows the skin and the capes. Without `--account` they are about the default account.
 
 `notifications list` hides what the app hides: modpack update notices when they are turned off, and ones for updates you made yourself. `--all` shows them. `notifications watch` prints new notifications until Ctrl+C or until the sign-in ends, one JSON object per line under `--json`. It does so by running the desktop app's background workers, which change state, not only read it. Settings sync may pull the cloud settings over the local ones or push the local ones. When `autoQuadrantSync` is on, modpacks with a remote update get it applied. The notification cursor, which the desktop app shares, moves forward: an app that is already running and signed in still shows every notification, but one started later may not show those printed before.
 

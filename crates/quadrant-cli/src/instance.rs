@@ -25,6 +25,7 @@ use serde_json::json;
 
 use crate::{
     Ctx, args,
+    minecraft::find_player,
     output::{Report, confirm, table},
 };
 use choices::{Choices, LoaderChoice};
@@ -138,6 +139,9 @@ pub struct SetArgs {
     /// Give the instance its own mods back.
     #[arg(long)]
     pub no_modpack: bool,
+    /// Always play it as this Minecraft account, or as the `default` one again.
+    #[arg(long, value_name = "ACCOUNT")]
+    pub account: Option<String>,
     #[command(flatten)]
     pub choices: Choices,
 }
@@ -153,13 +157,13 @@ pub async fn run(command: InstanceCommand, ctx: &Ctx) -> Result<Report> {
             let infos: Vec<_> = list.instances.iter().map(show::json).collect();
             Report::new(&infos, |_| show::list(&list.instances))
         }
-        InstanceCommand::Show { instance } => shown(launcher, &find(launcher, &instance)?),
+        InstanceCommand::Show { instance } => shown(ctx, &find(launcher, &instance)?),
         InstanceCommand::Create(args) => create(*args, ctx).await,
         InstanceCommand::Set(args) => set(*args, ctx).await,
         InstanceCommand::Duplicate { instance, name } => {
             let id = find(launcher, &instance)?;
             let copy = launcher.duplicate(&id, name).await?;
-            shown(launcher, copy.id())
+            shown(ctx, copy.id())
         }
         InstanceCommand::Delete { instance, yes } => {
             let id = find(launcher, &instance)?;
@@ -245,10 +249,12 @@ fn find(launcher: &Launcher, named: &str) -> Result<String> {
     }
 }
 
-fn shown(launcher: &Launcher, id: &str) -> Result<Report> {
+fn shown(ctx: &Ctx, id: &str) -> Result<Report> {
+    let launcher = ctx.host.launcher();
     let info = launcher.get(id)?;
     let folder = launcher.game_folder(id)?;
-    Report::new(&show::json(&info), |_| show::one(&info, &folder))
+    let players = ctx.host.minecraft().offline_players();
+    Report::new(&show::json(&info), |_| show::one(&info, &folder, &players))
 }
 
 async fn create(args: CreateArgs, ctx: &Ctx) -> Result<Report> {
@@ -277,7 +283,7 @@ async fn create(args: CreateArgs, ctx: &Ctx) -> Result<Report> {
             return Err(error);
         }
     }
-    shown(launcher, instance.id())
+    shown(ctx, instance.id())
 }
 
 async fn set(args: SetArgs, ctx: &Ctx) -> Result<Report> {
@@ -288,6 +294,11 @@ async fn set(args: SetArgs, ctx: &Ctx) -> Result<Report> {
         Some(wanted) => Some(minecraft_version(launcher, Some(wanted)).await?),
         None => None,
     };
+    let account = match args.account.as_deref() {
+        None => None,
+        Some("default") => Some(None),
+        Some(account) => Some(Some(find_player(ctx.host.minecraft(), account).await?)),
+    };
     // Tried on a copy, so that a mistake changes nothing.
     let mut changed = launcher.get(&id)?.instance;
     let change = |instance: &mut Instance| -> Result<()> {
@@ -296,6 +307,9 @@ async fn set(args: SetArgs, ctx: &Ctx) -> Result<Report> {
         }
         if let Some(minecraft) = &minecraft {
             instance.minecraft_version.clone_from(minecraft);
+        }
+        if let Some(account) = account {
+            instance.account = account;
         }
         args.loader.change(&mut instance.loader)?;
         args.choices.make(&mut instance.options, &defaults)
@@ -309,7 +323,7 @@ async fn set(args: SetArgs, ctx: &Ctx) -> Result<Report> {
     let mut failure = Ok(());
     launcher.edit(&id, |instance| failure = change(instance))?;
     failure?;
-    shown(launcher, &id)
+    shown(ctx, &id)
 }
 
 /// The id that Mojang's list has for `wanted`. Without the list, any is taken.

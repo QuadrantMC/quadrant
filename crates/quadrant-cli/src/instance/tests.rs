@@ -128,6 +128,9 @@ async fn a_mistake_changes_nothing() {
         "set x --loader rift",
         "set x --world A --server b",
         "play x --demo --password-stdin",
+        "play x --demo --offline",
+        "play x --demo --account Notch",
+        "play x --offline --password-stdin",
     ] {
         assert!(typed(wrong).is_err(), "{wrong}");
     }
@@ -161,6 +164,21 @@ async fn a_modpack_is_played_with_the_instance_it_is_bound_to() {
     for wrong in ["play", "play x --new", "play x --modpack y --new"] {
         assert!(typed(wrong).is_err(), "{wrong}");
     }
+}
+
+#[tokio::test]
+async fn an_instance_can_have_its_own_minecraft_account() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Ctx::in_dir(dir.path());
+    existing(&ctx, "a");
+    let notch = "069a79f4-44e9-4726-a5be-fca90e38aaf5";
+    let changed = json(&ctx, &format!("set a --account {notch}")).await;
+    assert_eq!(changed["account"], notch);
+    // Nobody here is known by a name yet.
+    assert!(text(&ctx, "show a").await.contains(notch));
+    failure(&ctx, "set a --account Notch").await;
+    assert_eq!(json(&ctx, "set a --name b").await["account"], notch);
+    assert!(json(&ctx, "set a --account default").await["account"].is_null());
 }
 
 #[tokio::test]

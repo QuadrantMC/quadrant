@@ -95,7 +95,7 @@ enum Command {
     /// Sign in to Quadrant ID and show the account.
     #[command(subcommand)]
     Account(account::AccountCommand),
-    /// Show or disconnect the Minecraft account of your Quadrant ID.
+    /// Manage the Minecraft accounts of your Quadrant ID, and their skins.
     #[cfg(feature = "launcher")]
     #[command(subcommand, hide = true)]
     Minecraft(minecraft::MinecraftCommand),
