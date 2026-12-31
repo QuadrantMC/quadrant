@@ -98,7 +98,7 @@ pub enum UploadOutcome {
 /// Sending can take far longer than the shared client's read timeout allows,
 /// so uploads get a client without one and a deadline sized to the file.
 static UPLOAD_HTTP_CLIENT: Lazy<reqwest::Client> = Lazy::new(|| {
-    crate::http::client_builder_without_read_timeout()
+    crate::http::client_builder()
         .build()
         .expect("failed to build the upload HTTP client")
 });

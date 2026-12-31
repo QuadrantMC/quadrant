@@ -71,13 +71,23 @@ pub enum ErrorCode {
     JavaUnavailable,
     JavaUnusable,
     InvalidArguments,
+    InvalidProxy,
     InstanceRunning,
     /// The modpack an instance plays with is gone.
     InstanceModpackMissing,
+    /// Where the user has the instances isn't there, such as a drive that is
+    /// not connected.
+    InstancesFolderMissing,
+    InstancesFolderUnusable,
+    RecordingUnavailable,
+    ProfilerMissing,
+    ProfilerFailed,
+    GameNotRunning,
+    ShortcutUnavailable,
 }
 
 impl ErrorCode {
-    pub const ALL: [ErrorCode; 65] = [
+    pub const ALL: [ErrorCode; 73] = [
         Self::ThirdPartyDownloadDisabled,
         Self::DownloadRefused,
         Self::InvalidRequest,
@@ -141,8 +151,16 @@ impl ErrorCode {
         Self::JavaUnavailable,
         Self::JavaUnusable,
         Self::InvalidArguments,
+        Self::InvalidProxy,
         Self::InstanceRunning,
         Self::InstanceModpackMissing,
+        Self::InstancesFolderMissing,
+        Self::InstancesFolderUnusable,
+        Self::RecordingUnavailable,
+        Self::ProfilerMissing,
+        Self::ProfilerFailed,
+        Self::GameNotRunning,
+        Self::ShortcutUnavailable,
     ];
 
     pub const fn key(self) -> &'static str {
@@ -210,8 +228,16 @@ impl ErrorCode {
             Self::JavaUnavailable => "errorJavaUnavailable",
             Self::JavaUnusable => "errorJavaUnusable",
             Self::InvalidArguments => "errorInvalidArguments",
+            Self::InvalidProxy => "errorInvalidProxy",
             Self::InstanceRunning => "errorInstanceRunning",
             Self::InstanceModpackMissing => "errorInstanceModpackMissing",
+            Self::InstancesFolderMissing => "errorInstancesFolderMissing",
+            Self::InstancesFolderUnusable => "errorInstancesFolderUnusable",
+            Self::RecordingUnavailable => "errorRecordingUnavailable",
+            Self::ProfilerMissing => "errorProfilerMissing",
+            Self::ProfilerFailed => "errorProfilerFailed",
+            Self::GameNotRunning => "errorGameNotRunning",
+            Self::ShortcutUnavailable => "errorShortcutUnavailable",
         }
     }
 
