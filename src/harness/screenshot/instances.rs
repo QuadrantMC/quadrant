@@ -240,7 +240,7 @@ async fn prism_import(stage: &Stage, camera: &Camera, suffix: &str) -> Result<()
     stage.resize(small)
 }
 
-async fn on_host<T: Send + 'static, Fut>(
+pub(super) async fn on_host<T: Send + 'static, Fut>(
     stage: &Stage,
     f: impl FnOnce(QuadrantHost) -> Fut + Send + 'static,
 ) -> Result<T>

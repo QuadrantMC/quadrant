@@ -19,6 +19,8 @@ mod hit_test;
 #[cfg(feature = "launcher")]
 mod instances;
 #[cfg(feature = "launcher")]
+mod log_tab;
+#[cfg(feature = "launcher")]
 mod log_text;
 #[cfg(feature = "launcher")]
 mod minecraft;
@@ -88,6 +90,9 @@ enum Scene {
     /// The lines of a log, searched and selected.
     #[cfg(feature = "launcher")]
     Log,
+    /// The Log tab, its dialogs, and a crash wherever it is told of.
+    #[cfg(feature = "launcher")]
+    LogTab,
     /// Quadrant Sync and Quadrant Share on the list of modpacks.
     Cloud,
     /// Frames from the page transitions.
@@ -128,6 +133,8 @@ impl Scene {
         Scene::Instances,
         #[cfg(feature = "launcher")]
         Scene::Log,
+        #[cfg(feature = "launcher")]
+        Scene::LogTab,
         Scene::Cloud,
         Scene::Motion,
         Scene::Buttons,
@@ -160,6 +167,8 @@ impl Scene {
             Scene::Instances => "instances",
             #[cfg(feature = "launcher")]
             Scene::Log => "log",
+            #[cfg(feature = "launcher")]
+            Scene::LogTab => "log-tab",
             Scene::Cloud => "cloud",
             Scene::Motion => "motion",
             Scene::Buttons => "buttons",
@@ -174,7 +183,7 @@ impl Scene {
 
     fn needs_launcher(self) -> bool {
         #[cfg(feature = "launcher")]
-        return matches!(self, Scene::Instances | Scene::Log);
+        return matches!(self, Scene::Instances | Scene::Log | Scene::LogTab);
         #[cfg(not(feature = "launcher"))]
         false
     }
@@ -219,6 +228,8 @@ impl Scene {
             Scene::Instances => instances::page(stage, camera).await,
             #[cfg(feature = "launcher")]
             Scene::Log => log_text::log(stage, camera).await,
+            #[cfg(feature = "launcher")]
+            Scene::LogTab => log_tab::tab(stage, camera).await,
             Scene::Cloud => account::cloud(stage, camera).await,
             Scene::Motion => motion::transitions(stage, camera).await,
             Scene::Buttons => motion::buttons(stage, camera).await,
