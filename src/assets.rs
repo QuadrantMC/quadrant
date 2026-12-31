@@ -105,6 +105,8 @@ md_icons! {
     #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
     PushPin => "push-pin",
     #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
+    OutlinePushPin => "outline-push-pin",
+    #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
     Speed => "speed",
     // Title bar
     MarkEmailRead => "mark-email-read",
