@@ -145,23 +145,36 @@ impl Accounts {
     }
 }
 
-/// A failure that stays on screen until an action works, or until another
-/// computer changes the connection.
+/// What is wrong with a connected account. It stays on screen until an action
+/// works, or until another computer changes the connection.
 struct Problem {
     text: SharedString,
-    remedy: Option<Remedy>,
-    /// The connection's revision when the accounts were first read after it.
-    seen_at: Option<i64>,
+    remedy: Remedy,
+    seen_at: SeenAt,
 }
 
-impl Problem {
-    fn new(text: SharedString, remedy: Option<Remedy>) -> Self {
-        Self {
-            text,
-            remedy,
-            seen_at: None,
-        }
+/// The connection's revision when the accounts were first read after a failure.
+#[derive(Default)]
+struct SeenAt(Option<i64>);
+
+impl SeenAt {
+    /// Whether the connection is still there as it was then.
+    fn is_now(&mut self, connection: Option<&Connection>) -> bool {
+        connection.is_some_and(|connection| {
+            let revision = connection.revision;
+            *self.0.get_or_insert(revision) == revision
+        })
     }
+}
+
+/// Why the last try to connect an account didn't work. It stays as a
+/// [`Problem`] does, and ends with the next try too.
+struct Refusal {
+    /// The account that was to be connected again, whose row says it. Nothing
+    /// needs to be wrong with that one.
+    again: Option<ConnectionId>,
+    text: SharedString,
+    seen_at: SeenAt,
 }
 
 /// A connection being made. Dropping it cancels the wait for the browser.
@@ -183,9 +196,8 @@ pub struct MinecraftSection {
     /// The newest reading; replacing it drops a stale answer.
     reading: Task<()>,
     connecting: Option<Connecting>,
-    /// Why another account couldn't be connected.
-    problem: Option<SharedString>,
-    /// What is wrong with those that are.
+    refusal: Option<Refusal>,
+    /// What is wrong with those that are connected.
     problems: HashMap<ConnectionId, Problem>,
 }
 
@@ -212,7 +224,7 @@ impl MinecraftSection {
             refresh_failed: None,
             reading: Task::ready(()),
             connecting: None,
-            problem: None,
+            refusal: None,
             problems: HashMap::new(),
         };
         section.refresh(cx);
@@ -242,11 +254,11 @@ impl MinecraftSection {
         self.refresh_failed = None;
         match (result, &self.accounts) {
             (Ok(accounts), _) => {
-                self.problems.retain(|id, problem| {
-                    accounts.connection(*id).is_some_and(|connection| {
-                        let revision = connection.revision;
-                        *problem.seen_at.get_or_insert(revision) == revision
-                    })
+                self.problems
+                    .retain(|id, problem| problem.seen_at.is_now(accounts.connection(*id)));
+                self.refusal.take_if(|refusal| {
+                    let again = refusal.again;
+                    again.is_some_and(|id| !refusal.seen_at.is_now(accounts.connection(id)))
                 });
                 self.replace(Loadable::Ready(accounts), cx);
             }
@@ -264,7 +276,7 @@ impl MinecraftSection {
         if let Some(id) = op.account() {
             match result {
                 Ok(Ok(())) => {
-                    self.problem = None;
+                    self.refusal = None;
                     // Being the default doesn't mend anything.
                     if !matches!(op, Op::MakeDefault(_)) {
                         self.problems.remove(&id);
@@ -272,7 +284,14 @@ impl MinecraftSection {
                 }
                 Ok(Err(error)) => {
                     if let Some((text, remedy)) = op::lasting(error) {
-                        self.problems.insert(id, Problem::new(text, Some(remedy)));
+                        // It is newer than what was said there.
+                        self.refusal.take_if(|refusal| refusal.again == Some(id));
+                        let problem = Problem {
+                            text,
+                            remedy,
+                            seen_at: SeenAt::default(),
+                        };
+                        self.problems.insert(id, problem);
                     }
                 }
                 Err(_) => {}
@@ -327,7 +346,7 @@ impl MinecraftSection {
                 .unwrap_or_else(|error| Err(MinecraftError::from(error).into()));
             let _ = this.update(cx, |this, cx| this.connected(result, cx));
         });
-        self.problem = None;
+        self.refusal = None;
         self.connecting = Some(Connecting {
             waiting: true,
             again,
@@ -349,49 +368,52 @@ impl MinecraftSection {
             .connecting
             .take()
             .and_then(|connecting| connecting.again);
-        // Such an account is only replaced by a sign-in that is seen to be the
-        // same player's, so after a failure it is as it was.
-        let is_named = again.is_some_and(|id| match &self.accounts {
-            Loadable::Ready(accounts) => accounts
-                .connection(id)
-                .is_some_and(|connection| connection.name.is_some()),
-            _ => false,
-        });
-        let problem = match result {
+        let refused = match result {
             Ok(connection) => {
                 self.problems.remove(&connection.id);
                 snackbar::show(cx, SnackbarKind::Success, t("minecraftConnected"));
                 None
             }
             Err(ConnectError::NoAnswer(reason)) => {
-                sign_in::describe(reason.into()).map(|text| Problem::new(text, None))
+                sign_in::describe(reason.into()).map(|text| (again, text))
             }
             // Another one can be connected once this one is gone.
             Err(ConnectError::Minecraft(MinecraftError::TooManyAccounts)) if again.is_some() => {
-                Some(Problem::new(t("errorMinecraftNoRoomToConnectAgain"), None))
+                Some((again, t("errorMinecraftNoRoomToConnectAgain")))
             }
-            Err(ConnectError::Unfit(MinecraftError::NoMinecraft)) if is_named => {
-                Some(Problem::new(t("errorMinecraftNoMinecraftThere"), None))
+            // The account to connect again has nothing to do with it.
+            Err(ConnectError::Unfit(error))
+                if again.is_some() && !matches!(error, MinecraftError::OtherAccount) =>
+            {
+                let error = op::words(error);
+                let text = t_with("minecraftNothingChanged", &[("error", &error)]);
+                Some((again, text))
+            }
+            // Its sign-in was replaced by that one, so its row is gone too.
+            Err(ConnectError::Minecraft(error @ MinecraftError::NoMinecraft)) => {
+                Some((None, op::words(error)))
             }
             Err(ConnectError::Unfit(error) | ConnectError::Minecraft(error)) => {
-                let remedy = op::lasting(&error).map(|(_, remedy)| remedy);
-                Some(Problem::new(op::words(error), remedy))
+                Some((again, op::words(error)))
             }
         };
-        if let Some(mut problem) = problem {
-            snackbar::show(cx, SnackbarKind::Error, problem.text.clone());
-            match again {
-                Some(id) => {
-                    if is_named {
-                        problem.remedy = self.problems.get(&id).and_then(|before| before.remedy);
-                    }
-                    self.problems.insert(id, problem);
-                }
-                None => self.problem = Some(problem.text),
+        self.refusal = refused.map(|(again, text)| {
+            snackbar::show(cx, SnackbarKind::Error, text.clone());
+            Refusal {
+                again,
+                text,
+                seen_at: SeenAt::default(),
             }
-        }
+        });
         // Part of it may have worked.
         self.refresh(cx);
+    }
+
+    /// Why the account couldn't be connected again, or for none why another one
+    /// couldn't be connected.
+    fn refused(&self, again: Option<ConnectionId>) -> Option<SharedString> {
+        let refusal = self.refusal.as_ref()?;
+        (refusal.again == again).then(|| refusal.text.clone())
     }
 }
 
@@ -573,13 +595,11 @@ impl Render for MinecraftSection {
                     )
                     .children(another),
             )
-            .when_some(self.problem.clone(), |this, problem| {
-                this.child(
-                    div()
-                        .debug_selector(|| "minecraft-problem".into())
-                        .child(widgets::warning_box(problem)),
-                )
-            })
+            .children(self.refused(None).map(|refusal| {
+                div()
+                    .debug_selector(|| "minecraft-problem".into())
+                    .child(widgets::warning_box(refusal))
+            }))
             .child(body)
             .children(self.refresh_failed.clone().map(note));
         motion::arriving(card, CARD, true, motion::PART)

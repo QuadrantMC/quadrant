@@ -830,23 +830,53 @@ fn connect_notch_again(
 ) -> App {
     let connected = connection("server", Some("Notch"));
     let (mut app, _) = App::open(token, (200, on(connected)), cx);
-    let start = json!({
-        "id": NEW, "state": token,
-        "authorize_url": format!("https://login.microsoftonline.com/authorize?state={token}"),
-    });
-    serve(token, POST, "/account/minecraft/connect/start", 200, start);
-    serve_xbox(token, minecraft);
-    let finished = json!({
-        "access_token": format!("ms-{token}"), "expires_in": 3600, "connection": new(None),
-    });
-    let finish = "/account/minecraft/connect/finish";
-    serve(token, POST, finish, 200, finished);
-    app.wait_shown("minecraft-account-0");
-    app.choose("minecraft-menu-connect-again");
-    app.click("confirm");
-    app.microsoft_opened();
-    app.answer(&format!("/?code=code&state={token}"));
+    app.open_microsoft_again(minecraft);
+    app.come_back();
     app
+}
+
+impl App {
+    /// Connects the first account again as [`connect_notch_again`] does, until
+    /// the browser is waited for.
+    fn open_microsoft_again(&mut self, minecraft: (u16, Value)) {
+        let token = self.token;
+        let start = json!({
+            "id": NEW, "state": token,
+            "authorize_url": format!("https://login.microsoftonline.com/authorize?state={token}"),
+        });
+        serve(token, POST, "/account/minecraft/connect/start", 200, start);
+        serve_xbox(token, minecraft);
+        let finished = json!({
+            "access_token": format!("ms-{token}"), "expires_in": 3600, "connection": new(None),
+        });
+        let finish = "/account/minecraft/connect/finish";
+        serve(token, POST, finish, 200, finished);
+        self.connect_first_again();
+    }
+
+    fn connect_first_again(&mut self) {
+        self.wait_shown("minecraft-account-0");
+        self.choose("minecraft-menu-connect-again");
+        self.click("confirm");
+        self.microsoft_opened();
+    }
+
+    /// Comes back from Microsoft with a code.
+    fn come_back(&mut self) {
+        self.answer(&format!("/?code=code&state={}", self.token));
+    }
+
+    /// Has the server know the first connection no longer.
+    fn serve_gone(&self, method: httpmock::Method, path: &str) {
+        stand_in().mock(|when, then| {
+            when.method(method)
+                .path(path)
+                .header("authorization", format!("Bearer {}", self.token));
+            then.status(404)
+                .header("X-Quadrant-Error-Code", "minecraft_not_connected")
+                .body("Not connected");
+        });
+    }
 }
 
 /// [`connection`] under the id [`NEW`].
@@ -869,12 +899,70 @@ fn an_account_connected_again_is_another_connection(cx: &mut TestAppContext) {
     assert!(!app.shows("minecraft-problem-0") && !app.shows("minecraft-problem"));
 }
 
+#[gpui::test]
+fn an_account_connected_again_meanwhile_is_still_disconnected(cx: &mut TestAppContext) {
+    let _ports = test_app::browser_ports();
+    let connected = connection("server", Some("Notch"));
+    let (mut app, mut status) = App::open("confirms", (200, on(connected)), cx);
+    app.open_microsoft_again(notch());
+    let path = format!("{API}/{NEW}/profile");
+    serve("confirms", PUT, &path, 200, new(Some("Notch")));
+    app.choose("minecraft-menu-disconnect");
+    status.delete();
+    let status = serve("confirms", GET, API, 200, on(new(Some("Notch"))));
+    app.come_back();
+    app.wait("the connection", |app| {
+        app.told() == Some(t("minecraftConnected"))
+    });
+
+    // The dialog is about the connection from before.
+    app.serve_gone(DELETE, &format!("{API}/{ID}"));
+    let path = format!("{API}/{NEW}");
+    let gone = serve("confirms", DELETE, &path, 200, on(Value::Null));
+    app.click("confirm");
+    app.wait("the end", |app| {
+        app.told() == Some(t("minecraftDisconnected"))
+    });
+    gone.assert();
+    app.now_serve(status, on(Value::Null));
+    app.page.update(&mut app.cx, |page, cx| page.revalidate(cx));
+    app.wait("the account to go", |app| !app.shows("minecraft-account-0"));
+}
+
+#[gpui::test]
+fn the_skins_that_are_open_stay_those_of_an_account_connected_again(cx: &mut TestAppContext) {
+    let _ports = test_app::browser_ports();
+    let connected = connection("server", Some("Notch"));
+    let (mut app, status) = App::open("stays-open", (200, on(connected)), cx);
+    app.open_microsoft_again(notch());
+    let path = format!("{API}/{NEW}/profile");
+    serve("stays-open", PUT, &path, 200, new(Some("Notch")));
+    let tokens = json!({ "access_token": "ms-stays-open", "expires_in": 3600 });
+    let mut renews = serve("stays-open", POST, TOKEN, 200, tokens);
+    app.click("minecraft-skins-0");
+    app.wait_shown("skins-page");
+    app.wait("the skins", |_| renews.calls() == 1);
+    app.now_serve(status, on(new(Some("Notch"))));
+    app.come_back();
+    app.wait("the connection", |app| {
+        app.told() == Some(t("minecraftConnected"))
+    });
+
+    renews.delete();
+    app.serve_gone(POST, TOKEN);
+    let bare = "/minecraft/profile/skins/active";
+    let off = serve("game-stays-open", DELETE, bare, 200, notch().1);
+    app.take_off_skin();
+    app.wait("the change", |app| app.told() == Some(t("skinChanged")));
+    off.assert();
+}
+
 /// Signs in as somebody else instead, which has to end with `said` and leave
 /// Notch as they were.
 fn sign_in_instead(
     token: &'static str,
     minecraft: (u16, Value),
-    said: &str,
+    said: SharedString,
     cx: &mut TestAppContext,
 ) {
     let _ports = test_app::browser_ports();
@@ -882,7 +970,7 @@ fn sign_in_instead(
     let undone = serve(token, DELETE, &format!("{API}/{NEW}"), 200, left);
     let mut app = connect_notch_again(token, minecraft, cx);
     app.wait_shown("minecraft-problem-0");
-    assert_eq!(app.told(), Some(t(said)));
+    assert_eq!(app.told(), Some(said));
     undone.assert();
     // It needs nothing.
     assert!(app.shows("minecraft-skins-0") && !app.shows("minecraft-check-0"));
@@ -891,13 +979,101 @@ fn sign_in_instead(
 #[gpui::test]
 fn another_account_doesnt_take_the_place_of_one(cx: &mut TestAppContext) {
     let jeb = json!({ "id": "853c80ef3c3749fdaa49938b674adae6", "name": "jeb_" });
-    sign_in_instead("swaps", (200, jeb), "errorMinecraftOtherAccount", cx);
+    let said = t("errorMinecraftOtherAccount");
+    sign_in_instead("swaps", (200, jeb), said, cx);
 }
 
 #[gpui::test]
 fn one_without_minecraft_doesnt_take_the_place_of_one(cx: &mut TestAppContext) {
-    let nobody = (404, json!({}));
-    sign_in_instead("loses", nobody, "errorMinecraftNoMinecraftThere", cx);
+    let said = nothing_changed("errorMinecraftNoMinecraft");
+    sign_in_instead("loses", (404, json!({})), said, cx);
+}
+
+/// What is said of an account that can't take the place of the one there.
+fn nothing_changed(why: &str) -> SharedString {
+    t_with("minecraftNothingChanged", &[("error", &t(why))])
+}
+
+#[gpui::test]
+fn one_xbox_turns_away_doesnt_look_like_the_one_there(cx: &mut TestAppContext) {
+    // Goes before the answer that there is for everybody else.
+    stand_in().mock(|when, then| {
+        when.method(POST)
+            .path("/user/authenticate")
+            .body_includes("\"d=ms-no-xbox\"");
+        then.status(401)
+            .json_body(json!({ "XErr": 2_148_916_233_u64 }));
+    });
+    let said = nothing_changed("errorMinecraftNoXboxAccount");
+    sign_in_instead("no-xbox", notch(), said, cx);
+}
+
+#[gpui::test]
+fn a_player_only_this_computer_knows_isnt_blamed_for_another_account(cx: &mut TestAppContext) {
+    let _ports = test_app::browser_ports();
+    let unnamed = connection("server", None);
+    let (mut app, status) = App::open("proves", (200, on(unnamed)), cx);
+    let tokens = json!({ "access_token": "ms-proves", "expires_in": 3600 });
+    serve("proves", POST, TOKEN, 200, tokens);
+    let mut down = serve("proves", PUT, PROFILE, 503, Value::Null);
+    let mut profile = serve_xbox("proves", notch());
+    app.wait_shown("minecraft-check-0");
+    app.click("minecraft-check-0");
+    app.wait("the check", |app| down.calls() == 1 && app.told().is_some());
+
+    down.delete();
+    profile.delete();
+    let named = connection("server", Some("Notch"));
+    serve("proves", PUT, PROFILE, 200, named.clone());
+    app.open_microsoft_again((404, json!({})));
+    app.now_serve(status, on(named.clone()));
+    let path = format!("{API}/{NEW}");
+    serve("proves", DELETE, &path, 200, on(named));
+    app.come_back();
+    let said = nothing_changed("errorMinecraftNoMinecraft");
+    app.wait("the refusal", |app| app.told() == Some(said.clone()));
+    app.wait_shown("minecraft-skins-0");
+    assert!(app.shows("minecraft-problem-0") && !app.shows("minecraft-check-0"));
+}
+
+#[gpui::test]
+fn an_account_nobody_knew_that_is_gone_is_told_of_where_it_was(cx: &mut TestAppContext) {
+    let _ports = test_app::browser_ports();
+    let (mut app, status) = App::open("unknown", (200, on(connection("server", None))), cx);
+    app.serve_microsoft("unknown", (404, json!({})));
+    let finished = json!({
+        "access_token": "ms-unknown", "expires_in": 3600,
+        "connection": connection("server", None),
+    });
+    let finish = "/account/minecraft/connect/finish";
+    serve("unknown", POST, finish, 200, finished);
+    serve_disconnect("unknown", on(Value::Null));
+    app.connect_first_again();
+    app.now_serve(status, on(Value::Null));
+    app.come_back();
+    app.wait("the account to go", |app| !app.shows("minecraft-account-0"));
+    app.wait_shown("minecraft-problem");
+    assert_eq!(app.told(), Some(t("errorMinecraftNoMinecraft")));
+}
+
+#[gpui::test]
+fn a_refused_sign_in_is_forgotten_with_the_next(cx: &mut TestAppContext) {
+    let _ports = test_app::browser_ports();
+    let jeb = json!({ "id": "853c80ef3c3749fdaa49938b674adae6", "name": "jeb_" });
+    let first = connection("server", Some("Notch"));
+    let (mut app, _) = App::open("moves-on", (200, on(first.clone())), cx);
+    let path = format!("{API}/{NEW}");
+    serve("moves-on", DELETE, &path, 200, on(first));
+    app.open_microsoft_again((200, jeb));
+    app.come_back();
+    app.wait_shown("minecraft-problem-0");
+
+    // As it says to do.
+    app.wait_shown("minecraft-connect");
+    app.click("minecraft-connect");
+    app.click("confirm");
+    app.wait_shown("minecraft-cancel");
+    assert!(!app.shows("minecraft-problem-0"));
 }
 
 #[test]
@@ -1075,6 +1251,15 @@ fn without_room_for_another_connection_it_is_said_what_to_do(cx: &mut TestAppCon
     assert_eq!((same.calls(), another.calls()), (0, 1));
     assert_eq!(app.told(), Some(t("errorMinecraftNoRoomToConnectAgain")));
     assert!(app.shows("minecraft-skins-0") && !app.shows("minecraft-problem"));
+
+    // Disconnecting any of them makes room.
+    let path = format!("{API}/{OTHER}");
+    let first = connection("server", Some("Notch"));
+    serve("names", DELETE, &path, 200, on(first));
+    let other = ConnectionId(OTHER.parse().unwrap());
+    app.cx
+        .update(|_, cx| InFlight::start(Op::Disconnect(other), cx));
+    app.wait("the room", |app| !app.shows("minecraft-problem-0"));
 
     app.wait_shown("minecraft-connect");
     app.click("minecraft-connect");

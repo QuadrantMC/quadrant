@@ -107,7 +107,7 @@ impl MinecraftSection {
     fn needs(&self, shown: &Shown) -> Needs {
         let connection = &shown.account.connection;
         let problem = self.problems.get(&connection.id);
-        let remedy = problem.and_then(|problem| problem.remedy);
+        let remedy = problem.map(|problem| problem.remedy);
         if connection.needs_reconnect || remedy == Some(Remedy::Reconnect) {
             Needs::Reconnect
         } else if shown.account.password_needed {
@@ -119,12 +119,13 @@ impl MinecraftSection {
         }
     }
 
-    /// The problem, or what the server says is wrong with the connection.
+    /// Why it couldn't be connected again, the problem, or what the server says
+    /// is wrong with the connection.
     fn warning(&self, connection: &Connection) -> Option<SharedString> {
         let problem = self.problems.get(&connection.id);
         let ended = connection.needs_reconnect;
-        problem
-            .map(|problem| problem.text.clone())
+        self.refused(Some(connection.id))
+            .or_else(|| problem.map(|problem| problem.text.clone()))
             .or_else(|| ended.then(|| t("errorMinecraftReconnectNeeded")))
     }
 
