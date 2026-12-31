@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{collections::BTreeMap, path::Path};
 
 use anyhow::{Result, anyhow, bail};
 use clap::Subcommand;
@@ -19,6 +19,7 @@ use serde::Serialize;
 use crate::{
     Ctx, args,
     output::{Report, confirm, date, table},
+    pack_files::{self, AddFileArgs, ExportArgs, FileOptions, InstallPackArgs, MissingArgs},
 };
 
 const WINDOWS_APPLY_HELP: &str =
@@ -74,16 +75,8 @@ pub enum ModpackCommand {
     Apply { name: String },
     /// Apply an empty modpack so Minecraft loads no mods.
     Clear,
-    /// Export a modpack as a .quadrantExport.zip archive.
-    Export {
-        name: String,
-        /// Archive path [default: ./<NAME>.quadrantExport.zip]
-        #[arg(long, short)]
-        output: Option<PathBuf>,
-        /// Overwrite an existing file at the archive path without asking.
-        #[arg(long, short)]
-        yes: bool,
-    },
+    /// Export a modpack as a file, for Quadrant or for other launchers.
+    Export(ExportArgs),
     /// List mods with a newer file for the modpack's version and loader.
     Updates {
         name: String,
@@ -106,17 +99,26 @@ pub enum ModpackCommand {
     },
     /// Share a modpack through Quadrant Share and print its link.
     Share { name: String },
-    /// Install a modpack from a Quadrant Share code or link.
+    /// Install a modpack from a Quadrant Share code or link, or from a file.
     Import {
-        /// A 7-digit code or a https://usequadrant.dev/modpack/<code> link.
+        /// A 7-digit code, a https://usequadrant.dev/modpack/<code> link, or a
+        /// .mrpack, a CurseForge .zip or an export of Quadrant's own.
         code: String,
         /// Install under a different name.
         #[arg(long)]
         name: Option<String>,
+        #[command(flatten)]
+        options: FileOptions,
         /// Replace a local modpack with the same name without asking.
         #[arg(long, short)]
         yes: bool,
     },
+    /// Install a modpack from CurseForge or Modrinth.
+    Install(InstallPackArgs),
+    /// Add mods, resource packs and shaders from files on this computer.
+    AddFile(AddFileArgs),
+    /// List the files an imported modpack misses, and add the ones you got.
+    Missing(MissingArgs),
     /// Print the modpacks folder.
     Folder {
         /// Open it in the file manager.
@@ -228,26 +230,7 @@ pub async fn run(command: ModpackCommand, ctx: &Ctx) -> Result<Report> {
             explain_apply(ctx, host.clear_applied_modpack().await)?;
             Ok(Report::message("Cleared the mods folder."))
         }
-        ModpackCommand::Export { name, output, yes } => {
-            find_modpack(host, &name).await?;
-            let destination = std::path::absolute(
-                output.unwrap_or_else(|| PathBuf::from(format!("{name}.quadrantExport.zip"))),
-            )?;
-            if destination.exists() {
-                confirm(
-                    &format!("{} already exists. Overwrite it?", destination.display()),
-                    yes,
-                )?;
-            }
-            if let Some(parent) = destination.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-            let _progress = ctx.out.track_progress(host);
-            host.export_modpack_to(name, destination.clone()).await?;
-            Report::new(&destination, |destination| {
-                format!("Exported to {}", destination.display())
-            })
-        }
+        ModpackCommand::Export(request) => pack_files::export(ctx, request).await,
         ModpackCommand::Updates { name, apply } => updates(ctx, &name, apply).await,
         ModpackCommand::Identify { name } => identify(ctx, &name).await,
         ModpackCommand::Register {
@@ -276,7 +259,22 @@ pub async fn run(command: ModpackCommand, ctx: &Ctx) -> Result<Report> {
                 format!("{}\n{} uses left", shared.url, shared.uses_left)
             })
         }
-        ModpackCommand::Import { code, name, yes } => import(ctx, &code, name, yes).await,
+        ModpackCommand::Import {
+            code,
+            name,
+            options,
+            yes,
+        } => {
+            let file = Path::new(&code);
+            if parse_share_code(&code).is_none() && file.is_file() {
+                pack_files::import_file(ctx, file, name, &options, yes).await
+            } else {
+                import(ctx, &code, name, yes).await
+            }
+        }
+        ModpackCommand::Install(request) => pack_files::install(ctx, request).await,
+        ModpackCommand::AddFile(request) => pack_files::add_file(ctx, request).await,
+        ModpackCommand::Missing(request) => pack_files::missing(ctx, request).await,
         ModpackCommand::Folder { open } => {
             let folder = host.get_modpacks_folder()?;
             if open {
@@ -552,7 +550,7 @@ async fn identify(ctx: &Ctx, name: &str) -> Result<Report> {
 pub async fn import(ctx: &Ctx, code: &str, name: Option<String>, yes: bool) -> Result<Report> {
     let code = parse_share_code(code).ok_or_else(|| {
         anyhow!(
-            "expected a 7-digit share code or a {} link",
+            "expected a 7-digit share code, a {} link or a modpack's file",
             share_link("<code>")
         )
     })?;

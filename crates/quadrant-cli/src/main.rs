@@ -17,6 +17,7 @@ mod modpack;
 mod mods;
 mod notifications;
 mod output;
+mod pack_files;
 mod prism;
 mod settings;
 mod sync;
