@@ -53,7 +53,6 @@ thread_local! {
 /// The stand-in, for a test that has it answer more. Every test shares it, so
 /// a mock should match something only its own test sends, such as the token of
 /// [`test_support::sign_in`].
-#[cfg(feature = "launcher")]
 pub fn stand_in() -> &'static MockServer {
     &STAND_IN
 }
@@ -186,6 +185,19 @@ pub fn write_instance(prism: &Path, id: &str, components: &str) -> PathBuf {
     dir
 }
 
+/// Writes an archive with these files.
+pub fn write_zip(path: &Path, files: &[(&str, &str)]) {
+    use std::io::Write as _;
+
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+    for (name, text) in files {
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file(*name, options).unwrap();
+        zip.write_all(text.as_bytes()).unwrap();
+    }
+    zip.finish().unwrap();
+}
+
 /// Waits for `done`, giving the host's threads time to answer.
 #[track_caller]
 pub fn wait_for(
@@ -204,7 +216,6 @@ pub fn wait_for(
 }
 
 /// Clicks `part` once it is there and at rest.
-#[cfg(feature = "launcher")]
 #[track_caller]
 pub fn click(cx: &mut VisualTestContext, part: &'static str) {
     let mut bounds = None;
