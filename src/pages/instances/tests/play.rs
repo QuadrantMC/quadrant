@@ -346,6 +346,29 @@ fn worlds_that_are_copied_are_left_alone(cx: &mut TestAppContext) {
     assert_eq!(folders(&app), ["Pack"]);
 }
 
+/// The file says whose worlds they are.
+#[gpui::test]
+fn no_second_worlds_are_made_for_what_cant_be_read(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.has_pack("Pack");
+    app.try_playing("play-pack-0");
+    app.wait("its worlds", |app| app.shown("Pack").is_some());
+    let file = app.dir.path().join("data/instances/Pack/instance.json");
+    let kept = std::fs::read(&file).unwrap();
+    std::fs::write(&file, "{").unwrap();
+    app.cx.update(|_, cx| Instances::changed(cx));
+    app.wait_shown("instances-unreadable");
+    app.click("play-pack-0");
+    app.wait_idle();
+    assert_eq!(folders(&app), ["Pack"]);
+
+    std::fs::write(&file, kept).unwrap();
+    app.cx.update(|_, cx| Instances::changed(cx));
+    app.wait("its worlds", |app| app.shown("Pack").is_some());
+    assert_eq!(app.bound("Pack"), ["Pack"]);
+    app.try_playing("play-pack-0");
+}
+
 /// What was under the pointer can have gone elsewhere since.
 #[gpui::test]
 fn the_second_press_of_a_double_click_starts_nothing(cx: &mut TestAppContext) {

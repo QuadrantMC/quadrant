@@ -134,6 +134,23 @@ impl Instances {
         self.is_ready() && !self.reading.runs()
     }
 
+    /// Why a modpack that seems to have no instance may have one all the same,
+    /// unless they are only being read.
+    pub fn doubt(&self) -> Option<SharedString> {
+        match &self.read {
+            Loadable::Failed(error) => Some(error.clone()),
+            _ => self.unreadable(),
+        }
+    }
+
+    /// Says which instances can't be read, if any can't. One of them can be what
+    /// a modpack is bound to.
+    pub fn unreadable(&self) -> Option<SharedString> {
+        let names = &self.found.unreadable;
+        let text = || t_with("instancesUnreadable", &[("names", &names.join(", "))]);
+        (!names.is_empty()).then(text)
+    }
+
     /// Whether they are being read, for the first time or again.
     pub fn is_reading(&self) -> bool {
         self.reading.runs()

@@ -103,7 +103,8 @@ pub fn does(
         },
         _ => {}
     }
-    let main = entries::main_button(&entry, &doing, &place, applied, instances.is_known());
+    let is_sure = instances.is_known() && instances.unreadable().is_none();
+    let main = entries::main_button(&entry, &doing, &place, applied, is_sure);
     let is_reading = instances.is_reading();
 
     let waits =
@@ -191,12 +192,18 @@ pub fn split(subject: &Subject, at: At, prism: &Entity<PrismMenus>, cx: &mut App
             (button, tone)
         }
     };
-    let taken = (main == Main::Taken).then(|| in_use(subject, cx)).flatten();
+    let why = match (&main, subject) {
+        (Main::Taken, _) => in_use(subject, cx),
+        (Main::Unknown, Subject::Pack(pack)) if off == Some(Off::Unable) && changeable(pack) => {
+            Instances::global(cx).read(cx).doubt()
+        }
+        _ => None,
+    };
     let button: Button = button
         .pr_3()
         .rounded_r(px(0.))
         .map(widgets::disabled_when(off == Some(Off::Unable)))
-        .when_some(taken, |button, taken| button.tooltip(taken))
+        .when_some(why, |button, why| button.tooltip(why))
         .when(off.is_none(), |button| {
             let (subject, prism) = (subject.clone(), prism.clone());
             button.on_click(move |event, window, cx| {

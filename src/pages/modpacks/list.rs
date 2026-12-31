@@ -444,10 +444,10 @@ impl ModpackList {
         }
         match instances.list() {
             Loadable::Failed(error) => missing(Missing::Instances, error),
-            Loadable::Ready(list) if !list.unreadable.is_empty() => {
-                let names = list.unreadable.join(", ");
-                let text = t_with("instancesUnreadable", &[("names", &names)]);
-                missing(Missing::SomeInstances, text);
+            Loadable::Ready(_) => {
+                if let Some(text) = instances.unreadable() {
+                    missing(Missing::SomeInstances, text);
+                }
             }
             _ => {}
         }

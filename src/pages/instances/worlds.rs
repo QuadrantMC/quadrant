@@ -114,11 +114,13 @@ impl Worlds {
             Entry::Pack(entry) => in_words(&entry.shared_with),
             Entry::Own(_) => None,
         };
-        let text = match (&self.id, shared, instances.list()) {
-            (_, Some(names), _) => t_with("sharedWith", &[("names", &names)]),
-            (Some(_), None, _) => t("onlyThisModpack"),
-            (None, None, Loadable::Failed(error)) => error,
-            (None, None, _) => t("worldsAtFirstPlay"),
+        let text = match (&self.id, shared) {
+            (_, Some(names)) => t_with("sharedWith", &[("names", &names)]),
+            (Some(_), None) => t("onlyThisModpack"),
+            (None, None) => {
+                let doubt = instances.doubt();
+                doubt.unwrap_or_else(|| t("worldsAtFirstPlay"))
+            }
         };
         let changes = Op::Bind {
             pack: pack.to_string(),
