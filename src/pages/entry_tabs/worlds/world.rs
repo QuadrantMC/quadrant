@@ -281,7 +281,7 @@ impl Worlds {
             .item(ui::danger_entry_unless(
                 busy,
                 "world-delete",
-                "deleteEllipsis",
+                "deleteMenu",
                 act(dialogs::delete_world),
             ))
         });

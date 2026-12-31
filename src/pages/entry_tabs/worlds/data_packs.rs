@@ -322,7 +322,7 @@ impl DataPacks {
             ))
             .item(ui::entry(
                 "data-pack-file",
-                t("fromThisComputer"),
+                t("addModsFromDisk"),
                 None,
                 MdIcon::Folder,
                 move |_, cx| picked.read(cx).pick_file().ask(cx),
@@ -515,9 +515,9 @@ impl DataPacks {
                     ui::entry(
                         "data-pack-lock",
                         t(if rules.locked {
-                            "offerUpdates"
+                            "packUnlock"
                         } else {
-                            "offerNoUpdates"
+                            "dontOfferUpdates"
                         }),
                         None,
                         MdIcon::Update,
