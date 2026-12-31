@@ -6,9 +6,9 @@
 //! tells of a change to the instances themselves, so whoever makes one through
 //! an [`Op`] has them read again.
 //!
-//! [`entries`] says in which entry of the list of all that can be played an
-//! instance is, and [`play`] is what every Play button does, [`Group`] a part of the options
-//! that is chosen as a whole.
+//! [`entries`] decides which entry of the list of all that can be played an
+//! instance is in, [`play`] is what every Play button does, and [`Group`] a
+//! part of the options that is chosen as a whole.
 
 use std::collections::HashMap;
 
@@ -225,7 +225,7 @@ impl Instances {
             }
             let _ = this.update(cx, |this, _| {
                 if let Some(unsaved) = this.placed.get_mut(&pack) {
-                    *unsaved -= 1;
+                    *unsaved = unsaved.saturating_sub(1);
                 }
             });
         })
@@ -284,10 +284,9 @@ impl Instances {
                 };
                 if let Some(mut places) = places {
                     for pack in this.placed.keys() {
-                        match this.places.remove(pack) {
-                            Some(used) => places.insert(pack.clone(), used),
-                            None => places.remove(pack),
-                        };
+                        if let Some(used) = this.places.remove(pack) {
+                            places.insert(pack.clone(), used);
+                        }
                     }
                     this.places = places;
                 }

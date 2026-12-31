@@ -413,7 +413,10 @@ mod tests {
                 shared("Y", Some("a"), false, &["X", "Z"]),
                 shared("X", Some("a"), true, &["Y", "Z"]),
             ];
-            assert_eq!(of(&["Z", "Y", "X"], &[instance.clone()]), by_name);
+            assert_eq!(
+                of(&["Z", "Y", "X"], std::slice::from_ref(&instance)),
+                by_name
+            );
             let named = [
                 shared("X", Some("a"), false, &["Y"]),
                 shared("Y", Some("a"), true, &["X"]),
