@@ -405,6 +405,9 @@ async fn another_account_starts_with_what_it_has() {
     let computers = Computers::with_autumn().await;
     let here = computers.here();
     computers.fake.add_account("second-access");
+    computers
+        .fake
+        .give("second-access", kept_skin(&skin(1), "Leaves", "classic"));
     computers.here.accept_sign_in("second-access");
     delete(here, "Autumn");
     add(here, "Autumn", 1);
@@ -418,10 +421,13 @@ async fn another_account_starts_with_what_it_has() {
     host.oauth2_login("code".into(), "http://127.0.0.1:4000".into(), None)
         .await
         .unwrap();
-    assert_eq!(start(here, "Mine").await.files, ["Mine.png"]);
-    assert!(told(&computers.fake, &[("Autumn", "classic")]));
+    let synced = start(here, "Mine").await;
+    assert_eq!(synced.files, ["Autumn.png", "Mine.png"]);
     let asked = computers.fake.asked();
     assert!(asked.iter().all(|asked| asked.ends_with("second-access")));
+    let api = computers.fake.api();
+    let theirs = [("Leaves", "classic"), ("Mine", "classic")];
+    assert_eq!(api.accounts["second-access"].told(), theirs);
 }
 
 #[tokio::test]
@@ -534,4 +540,87 @@ async fn a_sync_that_swaps_names_changes_nothing_of_what_was_asked_for() {
     all_of(here.start_syncing_skin(&mine).await);
     let expected = [("Autumn", "classic"), ("Yours", "classic")];
     assert!(told(&computers.fake, &expected));
+}
+
+/// Computers whose first one deleted "Autumn" while it couldn't be told.
+async fn with_autumn_deleted_offline() -> Computers {
+    let computers = Computers::with_autumn().await;
+    let here = computers.here();
+    computers.fake.api().is_down = true;
+    delete(here, "Autumn");
+    assert!(here.sync_skins().await.is_err());
+    computers.fake.api().is_down = false;
+    computers.fake.asked();
+    computers
+}
+
+#[tokio::test]
+async fn signing_out_first_deletes_what_was_deleted_offline() {
+    let computers = with_autumn_deleted_offline().await;
+    let host = &computers.here.host;
+    host.clear_account_token().await.unwrap();
+    assert!(computers.fake.told().is_empty());
+    assert_eq!(computers.fake.asked(), ["GET access", "DELETE access"]);
+
+    computers.here.accept_sign_in("access");
+    host.oauth2_login("code".into(), "http://127.0.0.1:4000".into(), None)
+        .await
+        .unwrap();
+    sync(computers.here()).await;
+    assert!(has(computers.here(), &[]), "it doesn't come back");
+    // With nothing to delete, nothing is asked.
+    computers.fake.asked();
+    host.clear_account_token().await.unwrap();
+    assert!(computers.fake.asked().is_empty());
+}
+
+#[tokio::test]
+async fn signing_out_with_a_token_that_ran_out_deletes_it_too() {
+    let computers = with_autumn_deleted_offline().await;
+    {
+        let mut api = computers.fake.api();
+        let account = api.accounts.remove("access").unwrap();
+        api.accounts.insert("second-access", account);
+    }
+    computers.here.accept_sign_in("second-access");
+    computers.here.host.clear_account_token().await.unwrap();
+    let api = computers.fake.api();
+    assert!(api.accounts["second-access"].skins.is_empty());
+}
+
+#[tokio::test]
+async fn signing_out_works_while_the_account_cant_be_reached() {
+    let computers = with_autumn_deleted_offline().await;
+    computers.fake.api().is_down = true;
+    let host = &computers.here.host;
+    host.clear_account_token().await.unwrap();
+    assert!(is_signed_out_of(computers.here().sync_skins().await));
+    assert!(told(&computers.fake, &[("Autumn", "classic")]));
+}
+
+#[tokio::test]
+async fn a_server_that_never_answers_doesnt_keep_anybody_signed_in() {
+    let computers = with_autumn_deleted_offline().await;
+    // Takes connections and says nothing.
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", silent.local_addr().unwrap());
+    unsafe { std::env::set_var("QUADRANT_API_BASE_URL", url) };
+    let sent = computers.here().send_deleted_skins();
+    let limit = std::time::Duration::from_secs(20);
+    assert!(tokio::time::timeout(limit, sent).await.is_ok());
+}
+
+/// The same picture can be another account's too, which deleted nothing.
+#[tokio::test]
+async fn signing_out_deletes_nothing_of_another_account() {
+    let computers = with_autumn_deleted_offline().await;
+    computers.fake.add_account("second-access");
+    computers
+        .fake
+        .give("second-access", kept_skin(&skin(1), "Autumn", "classic"));
+    // Another process signed in, and this one hasn't noticed.
+    computers.here.folders.store_tokens("second-access");
+    computers.here.host.clear_account_token().await.unwrap();
+    let api = computers.fake.api();
+    assert_eq!(api.accounts["second-access"].skins.len(), 1);
 }

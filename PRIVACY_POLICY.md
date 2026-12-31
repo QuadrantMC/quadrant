@@ -167,7 +167,7 @@ You can keep some of your Minecraft skins with your Quadrant ID, so that they ar
 - **What is stored:** the skin's picture, a fingerprint of it (a SHA-512 hash of its pixels), its name, whether its arms are slim, and when you added it and last changed it. We draw the picture anew from its pixels, so nothing else that was in your file is kept. We don't store which Minecraft account wears it.
 - **Who can see it:** only you, in the app, on your account page at mrquantumoff.dev, and in other apps you give access to your synced data. The pictures aren't encrypted in a way that keeps us from reading them: we, or someone who took over our server, could look at them. Our administrator tools don't show them.
 - **On your computers:** when you open the skins in the app, it gets the synced ones and keeps them as described in section 10.
-- **How long:** until you stop syncing a skin, delete it in the app or on your account page, or delete your account. If you delete a synced skin in the app while you are offline, it is deleted from our database the next time the app syncs your skins. Your computers keep their copies until you delete them there.
+- **How long:** until you stop syncing a skin, delete it in the app or on your account page, or delete your account. If you delete a synced skin in the app while it can't reach our server, it is deleted from our database the next time the app syncs your skins, or as you sign out. If the app can't reach our server then either, or your sign-in ends in another way before that, the skin stays with your Quadrant ID, and the app gets it again after your next sign-in. You can then delete it again in the app or on your account page. Your computers keep their copies until you delete them there.
 
 ### Mod uploads
 

@@ -203,7 +203,7 @@ The user can have some of the skins kept with their Quadrant ID, which brings th
 - Nothing is uploaded by itself, because the library also collects what players wore. What the account has comes to every computer by itself.
 - `skins.json` remembers under `cloud` what the account said at the last sync and what the skin was called here then. What differs from that was changed since. A name or a model that was changed in both places is the account's.
 - A sync never deletes a picture from a computer. A skin that the account no longer has is an ordinary one from then on. One that is deleted in Quadrant is noted under `removed` until the account doesn't have it either, while a file that is only gone from the folder comes back.
-- Signing out forgets all of this and keeps the skins.
+- Signing out forgets all of this and keeps the skins. What is still noted under `removed` is deleted from the account right before that, for which it waits five seconds at most. If that fails, the account keeps the skin.
 - An API from before synced skins answers 404 without `x-quadrant-error-code`. Then nothing about syncing shows (`SkinSyncError::Unavailable`).
 - The page syncs each time it is shown and after every change to a synced skin, also when it was left meanwhile. The library is there without waiting for that. A change that comes while a sync runs has it done once more afterwards, since that one may have read the library already.
 - A cloud on a skin marks it as synced, also before the server answers. How many are synced and the button for the skin that is looked at (`skins/syncing.rs`) come with the first answer. At the limit there is a sentence in the button's place. "Stop syncing" doesn't ask first, since no picture is lost.

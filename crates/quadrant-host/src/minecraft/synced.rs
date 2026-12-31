@@ -7,6 +7,8 @@
 //! every change to one that is synced. What was synced last time is known
 //! without a network, by `Skin::is_synced` in the library.
 
+use std::time::Duration;
+
 use quadrant_core::{
     account::minecraft::{
         cloud_skins::SkinId,
@@ -18,6 +20,9 @@ use quadrant_core::{
 
 use super::Minecraft;
 use crate::keyring::LAST_LOGIN;
+
+/// Signing out waits this long for the account to delete what was deleted here.
+const SEND_TIMEOUT: Duration = Duration::from_secs(5);
 
 impl Minecraft {
     /// Brings the library and the account in line. The library can have other
@@ -37,6 +42,27 @@ impl Minecraft {
     /// [`Self::sync_skins`] does. Every computer keeps the skin.
     pub async fn stop_syncing_skin(&self, skin: &SkinId) -> Result<SyncedSkins, SkinSyncError> {
         self.sync(SyncChange::Stop(skin.clone())).await
+    }
+
+    /// Has the account delete the synced skins that were deleted here while it
+    /// couldn't be reached, before a sign-out forgets which. That goes on
+    /// whatever comes of this.
+    pub(crate) async fn send_deleted_skins(&self) {
+        let send = async || self.skins.send_deleted(&self.account.pinned()?).await;
+        let sent = tokio::time::timeout(SEND_TIMEOUT, async {
+            match send().await {
+                Err(error) if is_signed_out(&error) => {
+                    self.account.refresh().await?;
+                    send().await
+                }
+                sent => sent,
+            }
+        });
+        match sent.await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => log::warn!("The account keeps a skin deleted here: {error:#}"),
+            Err(_) => log::warn!("The account keeps a skin deleted here: no answer in time"),
+        }
     }
 
     async fn sync(&self, change: SyncChange) -> Result<SyncedSkins, SkinSyncError> {

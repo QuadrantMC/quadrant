@@ -9,7 +9,7 @@
 #[cfg(test)]
 mod tests;
 
-use std::{collections::BTreeSet, mem::discriminant};
+use std::mem::discriminant;
 
 use super::{
     super::{
@@ -93,12 +93,31 @@ impl Skins {
         Ok(sync.bring_in_line(there, limit).await?)
     }
 
-    /// Every skin that a sync has to do with and that the account may not have.
-    async fn remembered(&self) -> Result<BTreeSet<SkinId>> {
+    /// Deletes from the account what was deleted here since the last sync,
+    /// before a sign-out forgets that. Whoever else is signed in by now loses
+    /// nothing.
+    pub async fn send_deleted<S: SecretStore>(&self, account: &AccountClient<S>) -> Result<()> {
+        let known = self.remembered().await?;
+        if known.removed.is_empty() {
+            return Ok(());
+        }
+        let mut there = account.cloud_skins().await?;
+        if there.account_id != known.account {
+            return Ok(());
+        }
+        let sync = Syncing {
+            skins: self,
+            account,
+            account_id: there.account_id,
+            known,
+        };
+        sync.make_room(&mut there.skins).await
+    }
+
+    async fn remembered(&self) -> Result<Cloud> {
         let skins = self.clone();
         let index = tokio::task::spawn_blocking(move || skins.index()).await??;
-        let Cloud { links, removed, .. } = index.cloud;
-        Ok(links.into_keys().chain(removed).collect())
+        Ok(index.cloud)
     }
 
     /// Remembers whose skins these are from now on. What is remembered of
@@ -171,7 +190,7 @@ struct Syncing<'a, S> {
     account: &'a AccountClient<S>,
     account_id: String,
     /// What was remembered before the account was asked for its list.
-    known: BTreeSet<SkinId>,
+    known: Cloud,
 }
 
 impl<S: SecretStore> Syncing<'_, S> {
@@ -275,7 +294,7 @@ impl<S: SecretStore> Syncing<'_, S> {
                 }
                 Ok(())
             }
-            Step::Forget(id) if self.known.contains(&id) => self.forget(id).await,
+            Step::Forget(id) if self.known.has(&id) => self.forget(id).await,
             Step::Forget(_) => Ok(()),
             Step::Download(there) => self.download(there).await,
             Step::Link { .. } | Step::Take { .. } | Step::Send { .. } => {

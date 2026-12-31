@@ -51,6 +51,11 @@ impl Cloud {
         self.account.is_empty()
     }
 
+    /// Whether a sync has to do with the skin even where the account hasn't.
+    pub(super) fn has(&self, id: &SkinId) -> bool {
+        self.links.contains_key(id) || self.removed.contains(id)
+    }
+
     pub(super) fn of(account: String) -> Self {
         Self {
             account,

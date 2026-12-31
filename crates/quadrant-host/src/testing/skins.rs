@@ -85,6 +85,11 @@ impl FakeSkins {
         change(&mut self.api().accounts.get_mut("access").unwrap().skins);
     }
 
+    pub(crate) fn give(&self, token: &str, skin: KeptSkin) {
+        let mut api = self.api();
+        api.accounts.get_mut(token).unwrap().skins.push(skin);
+    }
+
     /// The names and models of what `access` has.
     pub(crate) fn told(&self) -> Vec<(String, String)> {
         let api = self.api();

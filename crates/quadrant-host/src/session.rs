@@ -163,6 +163,8 @@ impl Session {
         let mut work = self.work.lock().await;
         let was_working = end(&mut work).await;
         self.notifications.forget();
+        #[cfg(feature = "launcher")]
+        self.minecraft.send_deleted_skins().await;
         let signed_out = self.account.sign_out().await;
         #[cfg(feature = "launcher")]
         let signed_out = signed_out
