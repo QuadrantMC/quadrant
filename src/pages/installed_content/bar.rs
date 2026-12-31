@@ -352,7 +352,7 @@ impl InstalledContentPage {
 /// it.
 pub(super) fn switch_entry(on: bool) -> (&'static str, &'static str) {
     match on {
-        true => ("turn-on", "packTurnOn"),
-        false => ("turn-off", "packTurnOff"),
+        true => ("turn-on", "turnOn"),
+        false => ("turn-off", "turnOff"),
     }
 }

@@ -43,7 +43,7 @@ use crate::{
 #[cfg(feature = "launcher")]
 use crate::{
     instances::{self, Change, Instances},
-    pages::instances::name as instance_name,
+    pages::entry_tabs::name as instance_name,
 };
 
 /// What gets the name and the icon.

@@ -26,7 +26,6 @@ pub use choose::{is_changing as is_changing_worlds, open as choose_worlds};
 pub use create::open as create;
 #[cfg(feature = "screenshot")]
 pub use dialogs::delete;
-pub use dialogs::name;
 pub use game_page::GamePage;
 #[cfg(feature = "screenshot")]
 pub use options::preview_cards;
