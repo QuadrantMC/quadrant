@@ -379,3 +379,19 @@ async fn turning_it_on_before_a_deletion_is_heard_of_deletes_nothing_here() {
     assert_eq!(computer.text(None), "Pack");
     assert_eq!(cloud.favorites().len(), 1);
 }
+
+#[tokio::test]
+async fn a_favorite_that_was_added_after_somebody_removed_it_stays() {
+    let cloud = Cloud::start();
+    let [one, two] = [Computer::new(), Computer::new()];
+    one.like("x", 1);
+    one.sync().await;
+    one.unlike("x");
+    // It didn't know yet that the account has it.
+    two.like("x", 2);
+    two.sync().await;
+    one.sync().await;
+    two.sync().await;
+    assert_eq!(cloud.favorites().len(), 1);
+    assert_eq!([&one, &two].map(Computer::favorites), [["x"], ["x"]]);
+}

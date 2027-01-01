@@ -68,12 +68,15 @@ impl Favorite {
         self.id == id || !self.slug.is_empty() && self.slug.eq_ignore_ascii_case(id)
     }
 
-    /// It with what another version of Quadrant says only in `other`.
+    /// It with what another version of Quadrant says only in `other`, added when
+    /// the later one was: who adds it again doesn't want it to go because somebody
+    /// removed the earlier one.
     pub(crate) fn with_what_only(&self, other: &Self) -> Self {
         let mut it = self.clone();
         for (key, value) in &other.other {
             it.other.entry(key).or_insert_with(|| value.clone());
         }
+        it.added = it.added.max(other.added);
         it
     }
 
