@@ -14,7 +14,7 @@ members = ["crates/*"]
 [workspace.package]
 # YY.MM.REVISION with the release channel as the pre-release. The release tag
 # is `v` plus this version, and quadrantmc reports it too.
-version = "27.1.1-preview.11"
+version = "27.1.1-preview.12"
 
 # What the crates in crates/ share.
 [workspace.dependencies]
