@@ -471,7 +471,7 @@ impl SettingsPage {
     }
 
     /// Shows what a search for `text` finds.
-    #[cfg(feature = "screenshot")]
+    #[cfg(all(feature = "screenshot", feature = "launcher"))]
     pub fn preview_search(&self, text: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         self.index.preview_search(text, window, cx);
     }
