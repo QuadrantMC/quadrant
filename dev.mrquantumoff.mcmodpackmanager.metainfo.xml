@@ -49,6 +49,17 @@
 
   <releases>
 
+    <release date="2027-01-02" version="27.1.1~preview.15" type="development">
+      <description>
+        <p>Let Claude Code, Codex or opencode look after your modpacks: turn them on in Settings under AI assistants. They can search mods, and make, change and update modpacks</p>
+        <p>The quadrantmc command shows its lists as tables with colors, suggests the right name when you mistype a modpack's, and completes commands with Tab</p>
+        <p>For scripts that use quadrantmc: lists in a pipe have tabs between their columns, and --json also covers messages and errors</p>
+        <p>The note of a mod you deleted goes after about 30 days, unless the mod comes back</p>
+        <p>For accounts that can play together: you and a friend can connect directly, which is often faster. You are asked first, because you then see each other's IP addresses. Without it, Quadrant's server connects you</p>
+        <p>When the connection to a friend's world is lost, it comes back sooner</p>
+      </description>
+    </release>
+
     <release date="2027-01-01" version="27.1.1~preview.14" type="development">
       <description>
         <p>A modpack's page has a new tab, Manage: its name, icon, group, tags and note, moving it to another version, its history, sharing, exporting, duplicating, comparing and deleting, all in one place</p>
