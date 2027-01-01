@@ -289,7 +289,7 @@ impl Drop for PrismParts {
 }
 
 /// What a part is called, and what the name doesn't say.
-fn words(part: &ExportPart) -> (SharedString, Option<SharedString>) {
+pub fn words(part: &ExportPart) -> (SharedString, Option<SharedString>) {
     let label = match part {
         ExportPart::Settings => return (t("exportSettings"), Some(t("exportSettingsHint"))),
         ExportPart::Commands => return (t("exportCommands"), Some(t("exportCommandsHint"))),

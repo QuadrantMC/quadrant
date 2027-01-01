@@ -43,6 +43,8 @@ mod motion;
 mod moves;
 mod pack_content;
 #[cfg(feature = "launcher")]
+mod pack_server;
+#[cfg(feature = "launcher")]
 mod play;
 mod samples;
 mod settings;
@@ -145,6 +147,9 @@ enum Scene {
     /// The worlds, servers and data packs of a game.
     #[cfg(feature = "launcher")]
     Worlds,
+    /// A modpack that is for a server, and the server that is made of one.
+    #[cfg(feature = "launcher")]
+    PackServer,
     /// The pictures taken in a game.
     #[cfg(feature = "launcher")]
     Screenshots,
@@ -217,6 +222,8 @@ impl Scene {
         #[cfg(feature = "launcher")]
         Scene::Worlds,
         #[cfg(feature = "launcher")]
+        Scene::PackServer,
+        #[cfg(feature = "launcher")]
         Scene::Screenshots,
         #[cfg(feature = "launcher")]
         Scene::SignIn,
@@ -275,6 +282,8 @@ impl Scene {
             #[cfg(feature = "launcher")]
             Scene::Worlds => "worlds",
             #[cfg(feature = "launcher")]
+            Scene::PackServer => "pack-server",
+            #[cfg(feature = "launcher")]
             Scene::Screenshots => "screenshots",
             #[cfg(feature = "launcher")]
             Scene::SignIn => "sign-in",
@@ -305,6 +314,7 @@ impl Scene {
                 | Scene::ModSearch
                 | Scene::LogWindow
                 | Scene::Worlds
+                | Scene::PackServer
                 | Scene::Screenshots
                 | Scene::SignIn
                 | Scene::LauncherOnly
@@ -372,6 +382,8 @@ impl Scene {
             Scene::LogWindow => log_window::window(stage, camera).await,
             #[cfg(feature = "launcher")]
             Scene::Worlds => entry_tabs::worlds(stage, camera).await,
+            #[cfg(feature = "launcher")]
+            Scene::PackServer => pack_server::page(stage, camera).await,
             #[cfg(feature = "launcher")]
             Scene::Screenshots => entry_tabs::screenshots(stage, camera).await,
             #[cfg(feature = "launcher")]

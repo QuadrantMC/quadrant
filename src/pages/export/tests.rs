@@ -220,6 +220,40 @@ fn quadrants_own_archive_leaves_out_what_is_off(cx: &mut TestAppContext) {
     assert_eq!(app.export(), ["map.jar", "modConfigV2.json", "on.jar"]);
 }
 
+#[cfg(feature = "launcher")]
+#[gpui::test]
+fn the_server_goes_along_unless_its_switch_is_off(cx: &mut TestAppContext) {
+    let mut app = App::new(&MAP, cx);
+    from_host(&mut app.cx, |host| async move {
+        let server = PackServer::new("Friends", "play.example.net")?;
+        host.set_modpack_server("Alpha", Some(server)).await
+    });
+    app.cx.update(|_, cx| LocalPacks::changed(cx));
+    wait_for(&mut app.cx, "the server", |cx| {
+        cx.update(|_, cx| {
+            let packs = LocalPacks::global(cx);
+            let pack = packs.read(cx).named("Alpha");
+            pack.is_some_and(|pack| pack.server.is_some())
+        })
+    });
+    for is_on in [true, false] {
+        app.ask(|cx| Target::of_modpack("Alpha", cx));
+        app.click("format-Quadrant");
+        app.wait_shown("export-server");
+        if !is_on {
+            app.click("export-server");
+        }
+        app.export();
+        let exported = std::fs::File::open(app.dir.path().join("out")).unwrap();
+        let mut exported = zip::ZipArchive::new(exported).unwrap();
+        let manifest = exported.by_name("modConfigV2.json").unwrap();
+        let manifest: serde_json::Value = serde_json::from_reader(manifest).unwrap();
+        let address = manifest["server"]["address"].as_str();
+        assert_eq!(address, is_on.then_some("play.example.net"));
+        std::fs::remove_file(app.dir.path().join("out")).unwrap();
+    }
+}
+
 #[gpui::test]
 fn a_place_that_is_not_chosen_leaves_the_dialog(cx: &mut TestAppContext) {
     let mut app = App::open(&MAP, cx);
@@ -234,7 +268,7 @@ fn the_dialog_cancels_the_export_that_runs(cx: &mut TestAppContext) {
     let mut app = App::new(&MAP, cx);
     let what = What::Whole {
         modpack: "Alpha".into(),
-        with_off: false,
+        extras: Default::default(),
     };
     let export = Export::new(what, app.dir.path().join("out"));
     let running = export.clone();

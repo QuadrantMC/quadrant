@@ -129,6 +129,7 @@ struct Arguments {
 #[derive(Debug, Clone, Deserialize)]
 struct Downloads {
     client: Option<Download>,
+    server: Option<Download>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -179,6 +180,8 @@ pub struct Version {
     pub libraries: Vec<Library>,
     pub asset_index: AssetIndexFile,
     pub client: Download,
+    /// `None` for what came before Mojang published one.
+    pub server: Option<Download>,
     pub java: JavaRequirement,
     pub log_config: Option<LogConfig>,
 }
@@ -219,11 +222,12 @@ impl Version {
         let main_class = root
             .main_class
             .ok_or_else(|| missing(&minecraft, "main class"))?;
+        let (client, server) = (root.downloads)
+            .map(|downloads| (downloads.client, downloads.server))
+            .unwrap_or_default();
         let mut merged = Self {
-            client: root
-                .downloads
-                .and_then(|downloads| downloads.client)
-                .ok_or_else(|| missing(&minecraft, "game"))?,
+            server,
+            client: client.ok_or_else(|| missing(&minecraft, "game"))?,
             asset_index: root
                 .asset_index
                 .ok_or_else(|| missing(&minecraft, "assets"))?,

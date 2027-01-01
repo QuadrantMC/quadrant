@@ -400,7 +400,7 @@ impl Launcher {
     }
 
     /// Gives the game the resource packs and shaders of its modpack, and switches
-    /// on the new ones. Returns those it still doesn't have, and starts all the
+    /// on the new ones, and its server. Returns those it still doesn't have, and starts all the
     /// same.
     async fn give_content(
         &self,
@@ -412,7 +412,9 @@ impl Launcher {
         let minecraft = instance.minecraft_version.clone();
         let client_jar = game.game.client_jar.clone();
         let loader = game.loader.as_ref().map(|loader| loader.kind);
+        let (launcher, id) = (self.clone(), instance.id().to_string());
         let give = tokio::task::spawn_blocking(move || {
+            launcher.give_server(&id);
             let version = GameVersion {
                 minecraft: &minecraft,
                 client_jar: &client_jar,

@@ -26,12 +26,15 @@ mod output;
 mod pack_files;
 mod pack_mods;
 mod pack_moves;
+mod pack_server;
 mod prism;
 mod proxy;
 #[cfg(feature = "launcher")]
 mod screenshot;
 #[cfg(feature = "launcher")]
 mod server;
+#[cfg(feature = "launcher")]
+mod server_pack;
 mod settings;
 mod sync;
 mod updates;

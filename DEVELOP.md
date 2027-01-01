@@ -150,7 +150,7 @@ To try it from a build, put both files under a scratch folder's `krunner/dbusplu
 
 ## Rollouts
 
-A release can contain a feature that only some accounts see. The first is `launcher`: the Play page, which is the Apply page without it, playing, the Minecraft accounts, their settings and `quadrantmc`'s `minecraft`, `instance`, `world`, `server`, `screenshot` and `datapack`. Who has it is set on Quadrant ID's admin page, through groups and for a share of everybody, and the account that the API answers with names it in `features`. What everybody has, `GET /api/v3/features` says without a sign-in. Names that a build doesn't know are ignored. This decides what Quadrant shows and is no security barrier: anybody can build Quadrant with it shown.
+A release can contain a feature that only some accounts see. The first is `launcher`: the Play page, which is the Apply page without it, playing, the Minecraft accounts, their settings and `quadrantmc`'s `minecraft`, `instance`, `world`, `server`, `screenshot`, `datapack`, `modpack server` and `modpack export-server`. Who has it is set on Quadrant ID's admin page, through groups and for a share of everybody, and the account that the API answers with names it in `features`. What everybody has, `GET /api/v3/features` says without a sign-in. Names that a build doesn't know are ignored. This decides what Quadrant shows and is no security barrier: anybody can build Quadrant with it shown.
 
 `crates/quadrant-host/src/launcher/gate.rs` decides what there is of the launcher (`LauncherAccess`: `Hidden`, `NeedsQuadrantId` or `Shown`), for the app (`src/launcher.rs`), `quadrantmc` and the host itself:
 
@@ -425,6 +425,28 @@ Files can be dropped anywhere on the window or picked with `Ctrl+O` (`Cmd+O` on 
 `src/pages/export.rs` asks what a modpack or an instance is exported for. For Modrinth and CurseForge, `pack_export::plan` in quadrant-core says beforehand which files can be links. A file that only the other site has can't be one, and whoever publishes a copy needs its author's permission, so it stays out unless the user puts it in. A site that doesn't answer fails the plan, since the export would have copies of what could be links.
 
 There is one export at a time. What was at the place it writes to stays until the new file is whole.
+
+### A modpack's server
+
+A modpack can be for one server (`models::server` in quadrant-core), which its manifest has as `server` with a `name` and an `address`. Versions of Quadrant that don't know the field ignore it, and so does the website. It isn't part of what Quadrant Sync compares, and Sync doesn't carry it: a pulled modpack keeps the one this computer has.
+
+- An address is checked by `servers::check_address` wherever one comes in. A modpack whose server has a wrong one is a modpack without a server.
+- It goes along in share codes and in Quadrant's own export, and the user is told and can leave it out, since it can be the address of somebody's home.
+- Who receives it sees the address before anything is installed. The instance that plays the modpack gets it in its list of servers once (`launcher::instance::given` remembers that), so deleting it there lasts.
+- While the launcher is hidden it is neither shown, given away nor taken, and a modpack that has one keeps it.
+- Only "Play on <name>" and `instance play --join` connect to it.
+
+### Servers from modpacks
+
+"Make a server" in a modpack's menu and `quadrantmc modpack export-server` make a folder or a zip that runs the modpack (`launcher::server_pack` in quadrant-core, `src/pages/export/server.rs`). `loaders::WITH_SERVER` has the loaders it works for.
+
+- Where a mod runs is asked of its jar first, then of the websites (`providers::sides`). A Fabric jar that says "*" says nothing, since templates have that; it only counts when no website knows better. What needs a mod that is only for players is only for players too, and what a mod on the server needs goes along. A mod of which nobody says anything goes in, at the top of the list, for the user to decide.
+- Fabric's and Quilt's servers are put together from the libraries that their metadata names. For Forge and NeoForge, the files that their installer would download are fetched first with their hashes, then the installer runs with the Java of that Minecraft version. Everything passes `launcher::sources`.
+- Minecraft 1.12 to 1.16 with Fabric or Quilt gets the log settings that Mojang published against Log4Shell.
+- There is never an `eula.txt` in it, also not one from the game's folder. The user agrees to the EULA at the first start.
+- It is made beside where it goes and gets its name once it is whole.
+
+To see that a server starts, make one in a sandbox, set `server-ip=127.0.0.1` and a free `server-port` in its `server.properties`, and run `start.sh`.
 
 ## What was deleted
 

@@ -28,6 +28,7 @@ use crate::{
     Ctx,
     minecraft::find_player,
     output::{Report, plain},
+    pack_server::to_join,
     world::find_world,
 };
 
@@ -53,6 +54,9 @@ pub struct PlayArgs {
     /// Join this server straight away.
     #[arg(long, value_name = "ADDRESS")]
     server: Option<String>,
+    /// Join the server that the modpack is for straight away.
+    #[arg(long, conflicts_with_all = ["world", "server"])]
+    join: bool,
     /// Have Java record what the game does with its time and memory, for JDK
     /// Mission Control.
     #[arg(long)]
@@ -90,6 +94,9 @@ pub async fn run(args: PlayArgs, ctx: &Ctx) -> Result<Report> {
     require_account_build(&args.how, ctx)?;
     let id = chosen(&args, launcher).await?;
     let straight_into = match (&args.world, &args.server) {
+        _ if args.join => Some(QuickPlay::Server {
+            address: to_join(ctx, &launcher.get(&id)?).await?,
+        }),
         (Some(world), _) => Some(QuickPlay::World {
             folder: find_world(launcher, &id, world).await?,
         }),

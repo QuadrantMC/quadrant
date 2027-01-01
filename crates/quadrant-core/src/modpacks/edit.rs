@@ -611,6 +611,7 @@ mod tests {
             version: version.to_string(),
             mod_loader: ModLoader::Fabric,
             mods: Vec::new(),
+            server: None,
         };
         let store = MemorySettings::default();
         let events = CollectingEvents::default();
@@ -1077,6 +1078,7 @@ mod tests {
                     version: "1.21".to_string(),
                     mod_loader: ModLoader::Fabric,
                     mods: Vec::new(),
+                    server: None,
                 },
                 &MemorySettings::default(),
                 &CollectingEvents::default(),

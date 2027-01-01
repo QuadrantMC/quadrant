@@ -72,7 +72,7 @@ async fn main() -> Result<()> {
                 &mc_folder,
                 name,
                 &target,
-                false,
+                Default::default(),
                 &GiveUp::default(),
                 &events,
             )?;

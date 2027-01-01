@@ -137,6 +137,12 @@ error_codes! {
     ServerMissing => "errorServerMissing",
     InvalidServerAddress => "errorInvalidServerAddress",
     ServerSilent => "errorServerSilent",
+    /// Nobody has told how to set up a server of this loader.
+    ServerLoaderUnsupported => "errorServerLoaderUnsupported",
+    /// Minecraft's first versions have no server to download.
+    ServerUnavailable => "errorServerUnavailable",
+    /// A folder that should be made is there with files in it.
+    FolderNotEmpty => "errorFolderNotEmpty",
     ScreenshotMissing => "errorScreenshotMissing",
     ScreenshotUnreadable => "errorScreenshotUnreadable",
     NotSwitchable => "errorNotSwitchable",

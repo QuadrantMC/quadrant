@@ -28,7 +28,7 @@ use super::{
     sync_panel,
 };
 #[cfg(feature = "launcher")]
-use super::{entry::Tab, list::Shown, places::in_words};
+use super::{entry::Tab, list::Shown, places::in_words, server};
 use crate::{
     assets::MdIcon,
     i18n::{t, t_with},
@@ -51,6 +51,7 @@ use crate::{
     pages::{
         add_files,
         instances::{self, choose_worlds, is_changing_worlds},
+        pack_server,
     },
 };
 
@@ -169,7 +170,7 @@ impl Cards {
         let busy = InFlight::<Op>::is_any(cx, |op| match op {
             Op::Update { from: running, .. } | Op::Duplicate { of: running, .. } => running == name,
             Op::Delete(running) => running == name,
-            Op::Share(running) => shares && running == name,
+            Op::Share { name: running, .. } => shares && running == name,
             Op::Sync { modpack, .. } => !first_sync && modpack.name == *name,
             _ => false,
         });
@@ -233,9 +234,9 @@ impl Cards {
                     .disabled(broken),
                 )
                 .when(shares, |menu| {
-                    let op = Op::Share(modpack.name.clone());
-                    let share = entry("menu-share", "share", MdIcon::Share, move |_, cx| {
-                        InFlight::start(op.clone(), cx);
+                    let modpack = modpack.clone();
+                    let share = entry("menu-share", "share", MdIcon::Share, move |window, cx| {
+                        share(&as_it_is_now(&modpack, cx), window, cx);
                     });
                     menu.item(share.disabled(broken))
                 })
@@ -422,6 +423,21 @@ fn is_playing(name: &str, cx: &mut App) -> bool {
     }
 }
 
+/// Shares `modpack`. Whether the address of its server goes along is asked
+/// first.
+pub(super) fn share(modpack: &LocalModpack, window: &mut Window, cx: &mut App) {
+    #[cfg(feature = "launcher")]
+    if let Some(server) = pack_server::of(modpack, cx).cloned() {
+        return server::ask_to_share(modpack.name.clone(), server, window, cx);
+    }
+    let _ = window;
+    let op = Op::Share {
+        name: modpack.name.clone(),
+        with_server: false,
+    };
+    InFlight::start(op, cx);
+}
+
 /// Whether something is done with the worlds of the modpack `name`.
 fn is_held(name: &str, cx: &mut App) -> bool {
     #[cfg(feature = "launcher")]
@@ -487,12 +503,30 @@ fn worlds_entries(
         })
         .disabled(is_playing(&modpack.name, cx) || is_changing_worlds(&modpack.name, cx))
     });
+    let server = entry("menu-server", "packServerMenu", MdIcon::Dns, {
+        let name = name.clone();
+        move |window, cx| {
+            let packs = LocalPacks::global(cx);
+            if let Some(modpack) = packs.read(cx).named(&name).cloned() {
+                server::choose(&modpack, window, cx);
+            }
+        }
+    });
+    let make_server = entry("menu-make-server", "serverPackMenu", MdIcon::Archive, {
+        let name = name.clone();
+        move |window, cx| {
+            export::open_server(&name, window, cx);
+        }
+    })
+    .disabled(!changeable(modpack));
     let shortcut = instances::menu::shortcut_entry(Target::of_modpack(name, cx));
     menu.when(info.is_some(), |menu| {
         let shown = Shown::Local(name.clone());
         menu.item(settings_entry(shown, list))
     })
     .when_some(share, PopupMenu::item)
+    .item(server.disabled(!changeable(modpack)))
+    .item(make_server)
     .item(shortcut)
     .when_some(info.as_ref(), |menu, info| {
         instances::menu::entries(menu, info, Some(name), cx)

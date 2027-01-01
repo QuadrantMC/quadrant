@@ -4,12 +4,14 @@
 use std::{mem::discriminant, sync::Arc};
 
 use gpui::{App, ClipboardItem, SharedString, Window};
+#[cfg(feature = "launcher")]
+use quadrant_core::models::PackServer;
 use quadrant_core::{
     content::MINECRAFT_LOCATION_ID,
     error::is_cloud_sync_conflict,
     links::share_link,
     models::{CloudLink, InstalledModpack, LocalModpack},
-    modpacks::FREE_MODPACK,
+    modpacks::{FREE_MODPACK, export::Extras},
     recently_deleted::DeletedItem,
 };
 use quadrant_host::{PackCopy, QuadrantHost};
@@ -45,8 +47,18 @@ pub enum Op {
         of: String,
         copy: PackCopy,
     },
-    /// Shares an installed modpack on Quadrant Share.
-    Share(String),
+    /// Shares an installed modpack on Quadrant Share, with the address of its
+    /// server or without.
+    Share {
+        name: String,
+        with_server: bool,
+    },
+    /// Says which server a modpack is for, or that it is for none.
+    #[cfg(feature = "launcher")]
+    SetServer {
+        modpack: String,
+        server: Option<PackServer>,
+    },
     /// Shares a Quadrant Sync pack that isn't installed.
     ShareRaw(Box<InstalledModpack>),
     /// Pushes a modpack to Quadrant Sync; `overwrite` replaces a newer cloud copy.
@@ -156,13 +168,21 @@ impl ops::Op for Op {
                     .await?
             }
             Op::Duplicate { of, copy } => host.duplicate_modpack(&of, copy).await?,
-            Op::Share(name) => {
-                let shared = host.share_modpack(name).await?;
+            Op::Share { name, with_server } => {
+                let extras = Extras {
+                    off: false,
+                    server: with_server,
+                };
+                let shared = host.share_modpack_with(&name, extras).await?;
                 return Ok(Outcome::Copy(share_link(shared.code)));
             }
             Op::ShareRaw(modpack) => {
                 let shared = host.share_modpack_raw(*modpack).await?;
                 return Ok(Outcome::Copy(share_link(shared.code)));
+            }
+            #[cfg(feature = "launcher")]
+            Op::SetServer { modpack, server } => {
+                host.set_modpack_server(&modpack, server).await?;
             }
             Op::Sync { modpack, overwrite } => {
                 match host.sync_modpack((*modpack).clone(), overwrite).await {
@@ -288,13 +308,21 @@ impl Op {
             Op::Create(new) | Op::Update { to: new, .. } => {
                 Some((SnackbarKind::Saved, new.summary()))
             }
+            #[cfg(feature = "launcher")]
+            Op::SetServer { server, .. } => {
+                let text = match server {
+                    Some(server) => t_with("packServerSaved", &[("name", server.name())]),
+                    None => t("packServerRemoved"),
+                };
+                Some((SnackbarKind::Saved, text))
+            }
             Op::Sync { .. } => success(t("modpackUpdated")),
             Op::Install { .. } => success(t("downloadSuccess")),
             Op::Invite { .. } => success(t("invite")),
             Op::DeleteSynced(_) => success(t("delete")),
             Op::Clear
             | Op::Delete(_)
-            | Op::Share(_)
+            | Op::Share { .. }
             | Op::ShareRaw(_)
             | Op::Kick { .. }
             | Op::ResolveShare(_) => None,
@@ -307,7 +335,9 @@ impl Op {
         match self {
             Op::Apply(name) => vec![Lane::Modpack(name), Lane::Applied],
             Op::Clear => vec![Lane::Modpack(FREE_MODPACK), Lane::Applied],
-            Op::Delete(name) | Op::Share(name) => vec![Lane::Modpack(name)],
+            Op::Delete(name) | Op::Share { name, .. } => vec![Lane::Modpack(name)],
+            #[cfg(feature = "launcher")]
+            Op::SetServer { modpack, .. } => vec![Lane::Modpack(modpack)],
             Op::Duplicate { of, copy } => vec![Lane::Modpack(of), Lane::Modpack(&copy.name)],
             Op::Create(new) => vec![Lane::Modpack(&new.name)],
             Op::Update { from, to } => vec![Lane::Modpack(from), Lane::Modpack(&to.name)],
@@ -350,7 +380,10 @@ mod tests {
 
     #[test]
     fn ops_wait_only_for_ops_on_the_same_thing() {
-        let share = |name: &str| Op::Share(name.into());
+        let share = |name: &str| Op::Share {
+            name: name.into(),
+            with_server: false,
+        };
         assert!(!share("Alpha").waits_for(&Op::Delete("Beta".into())));
         assert!(share("Alpha").waits_for(&Op::Delete("Alpha".into())));
         // Applying swaps the mods folder, whichever pack it applies.
@@ -440,6 +473,7 @@ mod tests {
                 version: "1.21.1".into(),
                 mod_loader: ModLoader::Fabric,
                 mods: Vec::new(),
+                server: None,
             }),
             link: None,
         }

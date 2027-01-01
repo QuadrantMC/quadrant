@@ -35,6 +35,7 @@ mod process;
 mod record;
 mod run;
 mod screenshots;
+mod server_pack;
 mod servers;
 mod shared_logs;
 mod shortcut;
@@ -445,6 +446,7 @@ impl Launcher {
         if let Some(game) = game {
             self.edit(id, |instance| game.give(instance))?;
         }
+        self.give_server(id);
         settle_games(&self.inner.config);
         Ok(())
     }
@@ -520,6 +522,7 @@ impl Launcher {
             instances.erase(instance.id())?;
             return Err(error);
         }
+        self.give_server(instance.id());
         Ok(instance)
     }
 

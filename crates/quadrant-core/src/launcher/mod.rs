@@ -38,6 +38,7 @@ pub mod recording;
 pub mod repair;
 pub mod rules;
 pub mod screenshots;
+pub mod server_pack;
 pub mod servers;
 pub mod share;
 pub mod shared;

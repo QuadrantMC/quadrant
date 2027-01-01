@@ -25,6 +25,8 @@ mod fit;
 mod jar_mod;
 #[cfg(feature = "launcher")]
 mod linked;
+#[cfg(feature = "launcher")]
+mod together;
 
 #[cfg(feature = "launcher")]
 pub(crate) use fit::{Fit, Wanted};

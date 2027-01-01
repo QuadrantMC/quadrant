@@ -24,6 +24,7 @@ use crate::{
     i18n::{t, t_count, t_with},
     local_packs::LocalPacks,
     ops::InFlight,
+    pages::pack_server,
     pages::pack_ui::{field, find_free_name, memory_picker, muted, name_field},
     widgets::{self, Picker},
 };
@@ -229,6 +230,7 @@ impl Import {
         v_flex()
             .gap_4()
             .child(muted(pack_facts(pack)))
+            .children(pack_server::received(pack.server.as_ref(), cx))
             .child(name_field(&self.name).children(wrong_name.map(widgets::note)))
             .children(
                 self.memory
