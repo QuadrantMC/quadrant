@@ -49,14 +49,24 @@ impl Crash {
     /// Whether both most likely are the same crash. What has a digit in it, such
     /// as an address or a place in the world, is another each time. The rest
     /// counts, since a loader says of many mods that they failed, each time with
-    /// the same exception.
+    /// the same exception. Crashes that don't say why can be any.
     fn is_like(&self, other: &Self) -> bool {
-        let words = |crash: &Self| {
-            let words = crash.error.as_deref()?.split_whitespace();
-            let same = words.filter(|word| !word.contains(|it: char| it.is_ascii_digit()));
-            Some(same.map(str::to_string).collect::<Vec<_>>())
-        };
-        words(self) == words(other)
+        fn words(crash: &Crash) -> Vec<&str> {
+            let words = crash.error.iter().flat_map(|it| it.split_whitespace());
+            words
+                .filter(|word| !word.contains(|it: char| it.is_ascii_digit()))
+                .collect()
+        }
+        let words_of_this = words(self);
+        !words_of_this.is_empty() && words_of_this == words(other)
+    }
+}
+
+/// Whether `crash` is what is looked for, after all that was `told` before it.
+fn is_the_problem(crash: &Crash, told: &[Told]) -> bool {
+    match told.iter().find(|it| it.answer == Answer::StillThere) {
+        Some(first) => first.crash.as_ref().is_some_and(|it| it.is_like(crash)),
+        None => crash.error.is_some(),
     }
 }
 
@@ -269,13 +279,18 @@ impl Search {
     }
 
     /// What `crash` answers by itself. `None` where the user has to say whether
-    /// it is the problem: the game didn't crash with all mods, or in another way.
+    /// it is the problem: the game didn't crash with all mods, or in another way,
+    /// or it doesn't say why.
     pub fn answer_of(&self, crash: &Crash) -> Option<Answer> {
-        let is_it = match self.told.iter().find(|it| it.answer == Answer::StillThere) {
-            Some(first) => first.crash.as_ref().is_some_and(|it| it.is_like(crash)),
-            None => self.phase == Phase::WithAll,
-        };
-        is_it.then_some(Answer::StillThere)
+        let is_it = is_the_problem(crash, &self.told);
+        (is_it && self.verdict().is_none()).then_some(Answer::StillThere)
+    }
+
+    /// The last answer, if it is one that a crash gives by itself.
+    pub fn answered_by_crash(&self) -> Option<&Told> {
+        let (last, before) = self.told.split_last()?;
+        let is_it = (last.crash.as_ref()).is_some_and(|crash| is_the_problem(crash, before));
+        (is_it && last.answer == Answer::StillThere).then_some(last)
     }
 
     /// Goes on with how the [`Self::round`] went. Nothing happens once it is over.
