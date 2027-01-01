@@ -18,14 +18,12 @@ use uuid::Uuid;
 use crate::{
     config_store::ConfigStore,
     events::Events,
+    features::{Features, FeaturesOf},
     keyring::{Account, LAST_LOGIN},
     notifications::Notifications,
 };
 #[cfg(feature = "launcher")]
-use crate::{
-    launcher::{Launcher, gate::FeaturesOf},
-    minecraft::Minecraft,
-};
+use crate::{launcher::Launcher, minecraft::Minecraft};
 
 const SETTINGS_SYNC_INTERVAL: Duration = Duration::from_secs(120);
 /// How often the background work checks whether the access token is there and
@@ -36,7 +34,6 @@ const TOKEN_CHECK_INTERVAL: Duration = Duration::from_secs(60);
 
 /// How often it is looked whether the last answer about the features is too
 /// old.
-#[cfg(feature = "launcher")]
 const FEATURES_CHECK_INTERVAL: Duration = Duration::from_secs(5 * 60);
 
 /// How long signing out waits to hear which features everybody has.
@@ -49,6 +46,7 @@ pub(crate) struct Session {
     config: ConfigStore,
     events: Events,
     notifications: Arc<Notifications>,
+    features: Arc<Features>,
     #[cfg(feature = "launcher")]
     minecraft: Arc<Minecraft>,
     #[cfg(feature = "launcher")]
@@ -67,6 +65,7 @@ impl Session {
         config: ConfigStore,
         events: Events,
         notifications: Arc<Notifications>,
+        features: Arc<Features>,
         #[cfg(feature = "launcher")] minecraft: Arc<Minecraft>,
         #[cfg(feature = "launcher")] launcher: Launcher,
     ) -> Self {
@@ -75,6 +74,7 @@ impl Session {
             config,
             events,
             notifications,
+            features,
             #[cfg(feature = "launcher")]
             minecraft,
             #[cfg(feature = "launcher")]
@@ -98,66 +98,69 @@ impl Session {
         let mut work = self.work.lock().await;
         end(&mut work).await;
         self.notifications.clear();
-        #[cfg(feature = "launcher")]
         if self.forget_once_signed_out() {
+            #[cfg(feature = "launcher")]
             self.signed_out.notify_one();
         }
     }
 
-    #[cfg(feature = "launcher")]
     fn is_signed_out(&self) -> bool {
         matches!(self.account.is_signed_in(), Ok(false))
     }
 
     /// Returns whether nobody is signed in. While someone is, a key here may be
     /// the one of another process's sign-in.
-    #[cfg(feature = "launcher")]
     fn forget_once_signed_out(&self) -> bool {
         if !self.is_signed_out() {
             return false;
         }
-        if let Err(error) = self.minecraft.forget().and(self.forget_features()) {
+        if let Err(error) = self.forget_account() {
             log::warn!("Couldn't forget the last account: {error:#}");
         }
         true
     }
 
-    #[cfg(feature = "launcher")]
-    fn forget_features(&self) -> Result<()> {
-        let forgotten = self.launcher.forget_answer();
-        self.launcher.decide();
+    fn forget_account(&self) -> Result<()> {
+        #[cfg(feature = "launcher")]
+        let forgotten = self.minecraft.forget();
+        #[cfg(feature = "launcher")]
+        let forgotten = forgotten.and(self.launcher.fall_back_to_all());
+        #[cfg(not(feature = "launcher"))]
+        let forgotten = Ok(());
+        let forgotten = forgotten.and(self.features.forget());
+        self.decide_what_is_shown();
         forgotten
+    }
+
+    fn decide_what_is_shown(&self) {
+        #[cfg(feature = "launcher")]
+        self.launcher.decide();
+        #[cfg(not(feature = "launcher"))]
+        self.features.decide(false);
     }
 
     /// Asks the server for the account, and keeps which features it has.
     pub(crate) async fn account_info(&self) -> Result<AccountInfo> {
-        #[cfg(feature = "launcher")]
-        let (login, asked) = (
-            self.config.get(&LAST_LOGIN),
-            chrono::Utc::now().timestamp_millis(),
-        );
+        let login = self.config.get(&LAST_LOGIN);
+        let asked = chrono::Utc::now().timestamp_millis();
         let answer = self.account.get_account_info().await;
-        #[cfg(feature = "launcher")]
-        {
-            let is_signed_in = || self.account.is_signed_in().unwrap_or(false);
-            let kept = match &answer {
-                Ok(info) => login.and_then(|login| {
-                    let (of, features) = (FeaturesOf::Account, &info.features);
-                    self.launcher
-                        .keep_answer(of, login, asked, features, is_signed_in)
-                }),
-                Err(error) => {
-                    if is_signed_out(error) {
-                        self.forget_once_signed_out();
-                    }
-                    Ok(())
+        let is_signed_in = || self.account.is_signed_in().unwrap_or(false);
+        let kept = match &answer {
+            Ok(info) => login.and_then(|login| {
+                let (of, features) = (FeaturesOf::ACCOUNT, &info.features);
+                self.features.keep(of, login, asked, features, is_signed_in)
+            }),
+            Err(error) => {
+                if is_signed_out(error) {
+                    self.forget_once_signed_out();
                 }
-            };
-            if let Err(error) = kept {
-                log::warn!("Couldn't keep which features the account has: {error:#}");
+                Ok(())
             }
-            self.launcher.decide();
+        };
+        if let Err(error) = kept {
+            log::warn!("Couldn't keep which features the account has: {error:#}");
         }
+        self.decide_what_is_shown();
         answer
     }
 
@@ -178,9 +181,9 @@ impl Session {
         asked: i64,
         features: &[String],
     ) -> Result<()> {
-        let of = FeaturesOf::All;
+        let of = FeaturesOf::ALL;
         let still = || self.is_signed_out();
-        let kept = self.launcher.keep_answer(of, login, asked, features, still);
+        let kept = self.features.keep(of, login, asked, features, still);
         self.launcher.decide();
         kept
     }
@@ -217,14 +220,11 @@ impl Session {
     /// Follows which features the account has. The app also asks for the
     /// account by itself, after which nothing is asked here for a while.
     async fn keep_features_fresh(&self) {
-        #[cfg(not(feature = "launcher"))]
-        std::future::pending::<()>().await;
-        #[cfg(feature = "launcher")]
         loop {
             tokio::time::sleep(FEATURES_CHECK_INTERVAL).await;
             // Another process can have asked, or have started something.
-            self.launcher.decide();
-            if !self.launcher.answer_is_fresh()
+            self.decide_what_is_shown();
+            if !self.features.is_fresh()
                 && let Err(error) = self.account_info().await
             {
                 log::warn!("Couldn't ask which features the account has: {error:#}");
@@ -240,7 +240,7 @@ impl Session {
         let was_working = end(&mut work).await;
         self.notifications.forget();
         #[cfg(not(feature = "launcher"))]
-        let signed_out = self.account.sign_out().await;
+        let signed_out = self.account.sign_out().await.and(self.forget_account());
         #[cfg(feature = "launcher")]
         let signed_out = {
             self.minecraft.send_deleted_skins().await;
@@ -258,9 +258,7 @@ impl Session {
             {
                 log::warn!("Couldn't keep which features everybody has: {error:#}");
             }
-            signed_out
-                .and(self.minecraft.forget())
-                .and(self.forget_features())
+            signed_out.and(self.forget_account())
         };
         if was_working {
             *work = Some(self.spawn_work());
@@ -292,7 +290,6 @@ impl Session {
         self.notifications.forget();
         // Before anybody hears of the sign-in, so that the next account, or the
         // same one again, starts with what it has.
-        #[cfg(feature = "launcher")]
         if let Err(error) = self.account_info().await {
             log::warn!("Couldn't ask which features the account has: {error:#}");
         }
@@ -326,7 +323,6 @@ impl Session {
             }
             log::info!("The session has ended");
             self.notifications.forget();
-            #[cfg(feature = "launcher")]
             self.forget_once_signed_out();
             self.events.publish(HostEvent::AccountChanged);
         }

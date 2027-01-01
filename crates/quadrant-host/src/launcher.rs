@@ -75,7 +75,8 @@ use serde::Serialize;
 use tokio::sync::Semaphore;
 
 use crate::{
-    PutBack, config_store::ConfigStore, content::settle_games, events::Events, minecraft::Minecraft,
+    PutBack, config_store::ConfigStore, content::settle_games, events::Events, features::Features,
+    minecraft::Minecraft,
 };
 
 pub use logs::LAST_RUN;
@@ -174,8 +175,7 @@ struct Inner {
     thumbnails: Arc<Semaphore>,
     /// Whether what is left of deleted instances was looked for.
     cleaned: Once,
-    /// Whether [`Self::access`] doesn't depend on the account.
-    always_shown: bool,
+    features: Arc<Features>,
     /// What [`Launcher::decide`] last decided.
     access: Mutex<LauncherAccess>,
     /// What [`Launcher::decide_only`] last decided. It changes while `access` is
@@ -196,7 +196,7 @@ impl Launcher {
         config: ConfigStore,
         events: Events,
         minecraft: Arc<Minecraft>,
-        development_features: &[String],
+        features: Arc<Features>,
     ) -> Self {
         let launcher = Self {
             inner: Arc::new(Inner {
@@ -211,7 +211,7 @@ impl Launcher {
                 copies: Mutex::default(),
                 thumbnails: Arc::new(Semaphore::new(THUMBNAILS_AT_ONCE)),
                 cleaned: Once::new(),
-                always_shown: gate::names_it(development_features),
+                features,
                 access: Mutex::default(),
                 is_only: AtomicBool::default(),
                 decides_again: AtomicBool::default(),

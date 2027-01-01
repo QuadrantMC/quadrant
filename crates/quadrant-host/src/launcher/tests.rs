@@ -18,7 +18,8 @@ use serde_json::json;
 use sha1::{Digest as _, Sha1};
 use tokio::sync::broadcast;
 
-use super::{gate::FeaturesOf, *};
+use super::*;
+use crate::features::FeaturesOf;
 use crate::{
     QuadrantHost,
     launcher::slot::Slot,
@@ -208,13 +209,19 @@ impl Games {
 
 fn launcher(folders: &Folders, base: &str, events: Events, minecraft: Arc<Minecraft>) -> Launcher {
     let shared = Shared::with_sources(&folders.path().join("data"), Sources::at(base));
+    let features = ["launcher".to_string()];
+    let features = Arc::new(Features::new(
+        folders.config.clone(),
+        events.clone(),
+        &features,
+    ));
     Launcher::new(
         Instances::new(&folders.path().join("data")),
         shared,
         folders.config.clone(),
         events,
         minecraft,
-        &["launcher".to_string()],
+        features,
     )
 }
 
@@ -891,13 +898,15 @@ async fn an_instance_tells_when_its_modpack_moved_on_or_is_gone() {
 
 /// Another process on the same folders, as a release starts it.
 fn release(games: &Games) -> Launcher {
+    let events = games.launcher.inner.events.clone();
+    let features = Features::new(games.folders.config.clone(), events.clone(), &[]);
     Launcher::new(
         games.launcher.inner.instances.clone(),
         games.launcher.shared().clone(),
         games.folders.config.clone(),
-        games.launcher.inner.events.clone(),
+        events,
         games.minecraft.clone(),
-        &[],
+        Arc::new(features),
     )
 }
 
@@ -909,14 +918,16 @@ async fn a_rollback_waits_for_the_game_that_runs() {
     assert!(!hidden.is_shown());
     let granted = ["launcher".to_string()];
     hidden
-        .keep_answer(FeaturesOf::Account, None, 0, &granted, || true)
+        .inner
+        .features
+        .keep(FeaturesOf::ACCOUNT, None, 0, &granted, || true)
         .unwrap();
     games.launcher = release(&games);
     assert!(games.launcher.is_shown());
     games.demo().await.unwrap();
     games.until_printed("ready").await;
 
-    games.launcher.forget_answer().unwrap();
+    games.launcher.inner.features.forget().unwrap();
     games.launcher.decide();
     assert!(games.launcher.is_shown());
     // The next Quadrant finds the game that this one started.
@@ -946,7 +957,9 @@ async fn without_a_quadrant_id_nothing_starts_or_is_made() {
     games.until_printed("ready").await;
     let all = ["launcher".to_string()];
     release(&games)
-        .keep_answer(FeaturesOf::All, None, 0, &all, || true)
+        .inner
+        .features
+        .keep(FeaturesOf::ALL, None, 0, &all, || true)
         .unwrap();
     let launcher = release(&games);
     assert_eq!(launcher.access(), LauncherAccess::NeedsQuadrantId);

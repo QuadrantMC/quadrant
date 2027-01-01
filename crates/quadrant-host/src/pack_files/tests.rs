@@ -124,13 +124,14 @@ async fn without_the_launcher_an_import_is_a_modpack_alone() {
 #[cfg(feature = "launcher")]
 #[tokio::test]
 async fn without_a_quadrant_id_an_import_is_a_modpack_alone() {
-    use crate::launcher::gate::FeaturesOf;
+    use crate::features::FeaturesOf;
 
     let folders = Folders::new();
     let host = folders.host_with(&[]);
     let all = ["launcher".to_string()];
-    host.launcher()
-        .keep_answer(FeaturesOf::All, None, 0, &all, || true)
+    host.inner
+        .features
+        .keep(FeaturesOf::ALL, None, 0, &all, || true)
         .unwrap();
     let host = folders.host_with(&[]);
     assert_eq!(host.launcher().access(), LauncherAccess::NeedsQuadrantId);

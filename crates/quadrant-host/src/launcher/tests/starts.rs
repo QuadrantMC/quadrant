@@ -250,7 +250,7 @@ async fn the_instances_move_unless_one_of_them_plays() {
             games.folders.config.clone(),
             games.launcher.inner.events.clone(),
             games.minecraft.clone(),
-            &["launcher".to_string()],
+            games.launcher.inner.features.clone(),
         )
     };
     games.launcher = real(&games);

@@ -6,69 +6,31 @@ use std::{
     sync::{Arc, atomic::Ordering},
 };
 
-use chrono::Utc;
 use quadrant_core::{
     Result,
     error::ErrorCode,
     events::{HostEvent, LauncherAccess},
     launcher::instance::{Instance, InstanceList, Instances},
     ports::{EventSink as _, SettingsStore as _},
-    settings::{INSTANCES_FOLDER, LAUNCHER_ONLY, Setting, Values},
+    settings::{INSTANCES_FOLDER, LAUNCHER_ONLY, Values},
 };
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use super::{
     InstanceState, Launcher, lock, others::LOOK_AGAIN, record::Record, slot::is_installing,
 };
-use crate::{QuadrantHostOptions, config_store::ConfigStore, keyring::LAST_LOGIN};
+use crate::{
+    QuadrantHostOptions,
+    config_store::ConfigStore,
+    features::{Answer, FeaturesOf, names},
+    keyring::LAST_LOGIN,
+};
 
 /// The feature's name, as the server and `QUADRANT_FEATURES` say it.
 const FEATURE: &str = "launcher";
 
-/// After this many milliseconds the server is asked again, the next time that
-/// it is looked at. While Quadrant runs, that is soon enough for once an hour.
-const FRESH: i64 = 55 * 60 * 1000;
-
-/// What the server last said that somebody has, so that a start begins with it.
-/// It holds until the next sign-in after `login`, which can be another
-/// account's.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct Answer {
-    login: Option<String>,
-    features: Vec<String>,
-    /// When it was asked, in unix milliseconds.
-    at: i64,
-}
-
-impl From<Answer> for Value {
-    fn from(answer: Answer) -> Self {
-        serde_json::to_value(answer).unwrap_or_default()
-    }
-}
-
-/// Whose features were asked for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FeaturesOf {
-    /// Whoever is signed in.
-    Account,
-    /// Everybody, which is only asked for and kept while nobody is signed in.
-    All,
-}
-
 impl FeaturesOf {
-    fn setting(self) -> Setting<Option<Answer>> {
-        match self {
-            Self::Account => Setting::new("accountFeatures", || None),
-            Self::All => Setting::new("featuresOfAll", || None),
-        }
-    }
-
-    /// The last answer, unless somebody has signed in since.
-    fn kept(self, values: &Values) -> Option<Answer> {
-        let answer = self.setting().read(values);
-        answer.filter(|answer| answer.login == LAST_LOGIN.read(values))
-    }
+    /// Everybody, which is only asked for and kept while nobody is signed in.
+    pub(crate) const ALL: Self = Self("featuresOfAll");
 }
 
 /// What there is of the launcher whatever is under way. Of somebody who is
@@ -77,19 +39,15 @@ fn granted(always_shown: bool, values: &Values) -> LauncherAccess {
     if always_shown {
         return LauncherAccess::Shown;
     }
-    let names_it = |answer: Answer| names_it(&answer.features);
-    match FeaturesOf::Account.kept(values).map(names_it) {
+    let names_it = |answer: Answer| answer.names(FEATURE);
+    match FeaturesOf::ACCOUNT.kept(values).map(names_it) {
         Some(true) => LauncherAccess::Shown,
         Some(false) => LauncherAccess::Hidden,
-        None if FeaturesOf::All.kept(values).is_some_and(names_it) => {
+        None if FeaturesOf::ALL.kept(values).is_some_and(names_it) => {
             LauncherAccess::NeedsQuadrantId
         }
         None => LauncherAccess::Hidden,
     }
-}
-
-pub(super) fn names_it(features: &[String]) -> bool {
-    features.iter().any(|name| name == FEATURE)
 }
 
 impl QuadrantHostOptions {
@@ -102,7 +60,7 @@ impl QuadrantHostOptions {
         let folder = INSTANCES_FOLDER.read(&values).map(PathBuf::from);
         let chosen = Arc::new(move || Ok(folder.clone()));
         let instances = Instances::in_chosen(&self.data_dir, chosen);
-        granted(names_it(&self.features), &values).is_shown() || is_busy(&instances)
+        granted(names(&self.features, FEATURE), &values).is_shown() || is_busy(&instances)
     }
 }
 
@@ -201,7 +159,7 @@ impl Launcher {
     pub(crate) fn decide(&self) {
         let mut access = lock(&self.inner.access);
         let values = self.inner.config.entries().unwrap_or_default();
-        let mut now = granted(self.inner.always_shown, &values);
+        let mut now = granted(self.inner.features.is_always_there(FEATURE), &values);
         let mut is_others = false;
         if now == LauncherAccess::Hidden {
             let is_mine = self.has_a_job();
@@ -215,6 +173,7 @@ impl Launcher {
         }
         self.set_only(now, LAUNCHER_ONLY.read(&values));
         drop(access);
+        self.inner.features.decide(now == LauncherAccess::Shown);
         if is_others {
             self.decide_again();
         }
@@ -249,56 +208,19 @@ impl Launcher {
                 .any(|job| *lock(&job.state) != InstanceState::Idle)
     }
 
-    /// The answer that counts.
-    fn answer(&self) -> Option<Answer> {
-        let values = self.inner.config.entries().ok()?;
-        let of_account = FeaturesOf::Account.kept(&values);
-        of_account.or_else(|| FeaturesOf::All.kept(&values))
-    }
-
-    /// Whether the server said it lately.
+    /// Whether the server lately gave the answer that counts.
     pub(crate) fn answer_is_fresh(&self) -> bool {
-        let age = self
-            .answer()
-            .map(|answer| Utc::now().timestamp_millis() - answer.at);
-        age.is_some_and(|age| (0..FRESH).contains(&age))
+        let values = self.inner.config.entries().unwrap_or_default();
+        let of_account = FeaturesOf::ACCOUNT.kept(&values);
+        let answer = of_account.or_else(|| FeaturesOf::ALL.kept(&values));
+        answer.is_some_and(|answer| answer.is_fresh())
     }
 
-    /// Keeps `features` as the server's answer about those `of` somebody, which
-    /// was `asked` for at that time and after the sign-in `login`. Drops it if
-    /// that is no longer the last one, if it isn't `still` for whoever is here,
-    /// or if a later request was answered first.
-    pub(crate) fn keep_answer(
-        &self,
-        of: FeaturesOf,
-        login: Option<String>,
-        asked: i64,
-        features: &[String],
-        still: impl FnOnce() -> bool,
-    ) -> Result<()> {
+    /// Lets what everybody had when that was last asked count again until the
+    /// server says more, now that nobody is signed in.
+    pub(crate) fn fall_back_to_all(&self) -> Result<()> {
         self.inner.config.edit(|values| {
-            // One from the future is from before the clock was set back.
-            let later = asked + 1..=Utc::now().timestamp_millis();
-            let is_overtaken = of.kept(values).is_some_and(|last| later.contains(&last.at));
-            // Signing out deletes the tokens before it forgets the answer.
-            if LAST_LOGIN.read(values) == login && !is_overtaken && still() {
-                let answer = Answer {
-                    login,
-                    features: features.to_vec(),
-                    at: asked,
-                };
-                of.setting().write(values, Some(answer));
-            }
-        })
-    }
-
-    /// Forgets what the account had, now that nobody is signed in. What
-    /// everybody had when that was last asked counts again until the server says
-    /// more.
-    pub(crate) fn forget_answer(&self) -> Result<()> {
-        self.inner.config.edit(|values| {
-            FeaturesOf::Account.setting().write(values, None);
-            let of_all = FeaturesOf::All.setting();
+            let of_all = FeaturesOf::ALL.setting();
             if let Some(last) = of_all.read(values) {
                 let login = LAST_LOGIN.read(values);
                 of_all.write(values, Some(Answer { login, ..last }));
@@ -321,6 +243,7 @@ mod tests {
     };
     use crate::{
         QuadrantHost,
+        features::FRESH,
         testing::{Fixture, Folders, PACK, next_event},
     };
 
@@ -412,7 +335,7 @@ mod tests {
             (vec!["launcher"], NeedsQuadrantId),
         ] {
             let mut of_all = fixture.serve_features_of_all(&features);
-            make_the_answer_old(&fixture, FeaturesOf::All);
+            make_the_answer_old(&fixture, FeaturesOf::ALL);
             let shows = host.is_launcher_shown().await;
             assert_eq!(access(&host), expected, "{features:?}");
             assert_eq!(access(&start(&fixture)), expected, "{features:?}");
@@ -422,7 +345,7 @@ mod tests {
         }
         // It said so lately, and later it can't be reached.
         assert!(host.is_launcher_shown().await);
-        make_the_answer_old(&fixture, FeaturesOf::All);
+        make_the_answer_old(&fixture, FeaturesOf::ALL);
         fixture.server.mock(|when, then| {
             when.method(GET).path("/features");
             then.status(503);
@@ -475,7 +398,7 @@ mod tests {
             fixture.serve_account("access", &["launcher"]);
             accept_sign_out(&fixture);
             // From before the sign-in.
-            let old = FeaturesOf::All.setting();
+            let old = FeaturesOf::ALL.setting();
             let answer = Answer {
                 login: Some("before".to_string()),
                 features: if is_online {
@@ -545,14 +468,12 @@ mod tests {
     async fn an_answer_that_comes_after_its_session_is_dropped() {
         let folders = Folders::new();
         let host = folders.host_with(&[]);
-        let launcher = host.launcher();
         let keep = |login: Option<&str>, is_signed_in| {
             let features = ["launcher".to_string()];
-            let (of, login) = (FeaturesOf::Account, login.map(str::to_string));
-            launcher
-                .keep_answer(of, login, 0, &features, || is_signed_in)
-                .unwrap();
-            launcher.answer().is_some()
+            let (of, login) = (FeaturesOf::ACCOUNT, login.map(str::to_string));
+            let kept = &host.inner.features;
+            kept.keep(of, login, 0, &features, || is_signed_in).unwrap();
+            of.kept(&folders.config.entries().unwrap()).is_some()
         };
         assert!(!keep(None, false));
         folders.set(&LAST_LOGIN, Some("now".to_string()));
@@ -600,7 +521,7 @@ mod tests {
 
         account.delete();
         let account = fixture.serve_account("access", &[]);
-        make_the_answer_old(&fixture, FeaturesOf::Account);
+        make_the_answer_old(&fixture, FeaturesOf::ACCOUNT);
         assert!(!start(&fixture).is_launcher_shown().await);
         // It may have been turned on since.
         assert!(!start(&fixture).is_launcher_shown().await);
@@ -627,7 +548,7 @@ mod tests {
         host.get_account_info().await.unwrap();
         account.delete();
         fixture.serve_account("access", &["launcher"]);
-        make_the_answer_old(&fixture, FeaturesOf::Account);
+        make_the_answer_old(&fixture, FeaturesOf::ACCOUNT);
         let mut events = host.subscribe_events();
         host.start_background_workers().await.unwrap();
 
@@ -664,7 +585,7 @@ mod tests {
         // Fewer people have it again.
         of_all.delete();
         fixture.serve_features_of_all(&[]);
-        make_the_answer_old(&fixture, FeaturesOf::All);
+        make_the_answer_old(&fixture, FeaturesOf::ALL);
         until_it_looks_again().await;
         next_event(&mut events, is(Hidden)).await;
         follows.abort();

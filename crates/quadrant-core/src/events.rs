@@ -124,6 +124,11 @@ pub enum HostEvent {
     SyncedModpacksChanged {
         modpack_id: Option<String>,
     },
+    /// Whether friends and what goes with them are shown from now on.
+    SocialShown(bool),
+    /// Whether playing together is shown from now on.
+    #[cfg(feature = "launcher")]
+    PlayTogetherShown(bool),
     /// Something about one of Quadrant's own instances.
     #[cfg(feature = "launcher")]
     Instance(InstanceEvent),

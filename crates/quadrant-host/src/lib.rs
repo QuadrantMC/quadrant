@@ -9,6 +9,7 @@ mod config_store;
 mod content;
 mod entries;
 mod events;
+mod features;
 mod keyring;
 #[cfg(feature = "launcher")]
 pub mod launcher;
@@ -73,6 +74,7 @@ pub use recently_deleted::PutBack;
 use config_store::ConfigStore;
 use content::{InstalledContent, settle_games};
 use events::Events;
+use features::Features;
 use keyring::Account;
 use notifications::Notifications;
 use pack_pushes::PackPushes;
@@ -156,6 +158,7 @@ struct QuadrantHostInner {
     notifications: Arc<Notifications>,
     account: Arc<Account>,
     events: Events,
+    features: Arc<Features>,
     #[cfg(feature = "launcher")]
     minecraft: Arc<Minecraft>,
     #[cfg(feature = "launcher")]
@@ -195,6 +198,11 @@ impl QuadrantHost {
             },
         ));
         let events = Events::new();
+        let features = Arc::new(Features::new(
+            config_store.clone(),
+            events.clone(),
+            &options.features,
+        ));
         // Names this process to the API, which doesn't notify it of its own pushes.
         let connection_id = Uuid::now_v7().to_string();
         let pushes = Arc::new(PackPushes::new(
@@ -218,7 +226,7 @@ impl QuadrantHost {
             config_store.clone(),
             events.clone(),
             minecraft.clone(),
-            &options.features,
+            features.clone(),
         );
         let places = Places::new(
             config_store.clone(),
@@ -260,6 +268,7 @@ impl QuadrantHost {
                     config_store.clone(),
                     events.clone(),
                     notifications.clone(),
+                    features.clone(),
                     #[cfg(feature = "launcher")]
                     minecraft.clone(),
                     #[cfg(feature = "launcher")]
@@ -272,6 +281,7 @@ impl QuadrantHost {
                 notifications,
                 account,
                 events,
+                features,
                 config_store,
                 options,
             }),
@@ -328,6 +338,28 @@ impl QuadrantHost {
             log::warn!("Couldn't ask which features there are: {error:#}");
         }
         launcher.is_shown()
+    }
+
+    /// Whether friends and what goes with them are shown.
+    pub fn shows_social(&self) -> bool {
+        self.inner.features.shows_social()
+    }
+
+    /// Whether playing together is shown, which it never is in a build without
+    /// the launcher.
+    pub fn shows_play_together(&self) -> bool {
+        self.inner.features.shows_play_together()
+    }
+
+    /// [`Self::shows_social`] for a process that is only here for a moment: asks
+    /// the server first, unless it lately said that the account has it.
+    pub async fn is_social_shown(&self) -> bool {
+        if !(self.shows_social() && self.inner.features.is_fresh())
+            && let Err(error) = self.inner.session.account_info().await
+        {
+            log::warn!("Couldn't ask which features the account has: {error:#}");
+        }
+        self.shows_social()
     }
 
     /// Keeps [`Launcher::access`] right while nobody is signed in, for as long
