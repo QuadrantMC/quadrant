@@ -209,3 +209,15 @@ async fn nobody_asks_who_cant_remember_that() {
     pass(&cloud, 32, &both, &both).await;
     assert!(cloud.note(&mod_key("a")).is_none());
 }
+
+#[tokio::test]
+async fn who_asked_is_bound_by_it_however_little_time_it_saw() {
+    let (cloud, one, _two) = two_with("Secret").await;
+    one.have_mods(&["b"]);
+    pass(&cloud, 1, &[&one], &[&one]).await;
+    // It is off, and then sees no more than a week of that.
+    pass(&cloud, 31, &[], &[]).await;
+    pass(&cloud, 1, &[&one], &[&one]).await;
+    assert!(cloud.note(&mod_key("a")).is_none());
+    assert!(!files(&one).contains("Secret"));
+}
