@@ -20,10 +20,6 @@
 //! [`HostEvent::PlayTogether`]: quadrant_core::events::HostEvent::PlayTogether
 
 mod before;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "hosting and joining don't use it yet")
-)]
 mod direct;
 pub mod hosting;
 pub mod joining;
@@ -35,7 +31,10 @@ pub mod worlds;
 #[cfg(all(test, unix))]
 mod tests;
 
-use quadrant_core::{Result, error::ErrorCode, events::PlayTogetherChange};
+use mjolnir::tunnel::iroh::SecretKey;
+use quadrant_core::{
+    Result, error::ErrorCode, events::PlayTogetherChange, settings::PLAY_DIRECTLY,
+};
 use tokio::sync::{Mutex, watch};
 
 pub use direct::WayTaken;
@@ -72,6 +71,14 @@ impl QuadrantHost {
             true => Ok(()),
             false => Err(ErrorCode::PlayUnavailable.into()),
         }
+    }
+
+    /// The key of a new endpoint for direct connections, if the user agreed to
+    /// those. Asked once for each world that is hosted or joined, so changing the
+    /// setting counts from the next one.
+    fn direct_key(&self) -> Option<SecretKey> {
+        let agreed = self.setting(&PLAY_DIRECTLY).unwrap_or(false);
+        agreed.then(SecretKey::generate)
     }
 
     /// Ends hosting and leaves the world of somebody else, and waits a moment

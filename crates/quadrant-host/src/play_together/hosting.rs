@@ -3,16 +3,19 @@
 use std::{
     collections::HashSet,
     convert::Infallible,
+    future::pending,
     sync::{Arc, Mutex, OnceLock, PoisonError},
     time::Duration,
 };
 
 use anyhow::Context as _;
+use futures::future::OptionFuture;
 use mjolnir::{
     PrivateKey, PublicKey,
     tunnel::{
         Authorize, ClientConfig, Event, Events, Pattern, Permits, Question, ServerConfig,
         ServerHandle, TunnelServer,
+        iroh::{Endpoint, SecretKey},
     },
 };
 use quadrant_core::{
@@ -30,6 +33,7 @@ use tokio::{
 };
 
 use super::{
+    direct::{self, hang_up},
     is_over,
     pack::{Counter, Offer},
     tunnel::{self, local},
@@ -81,6 +85,15 @@ pub(super) struct Host {
     shown: Hosting,
     /// Once the server has the session.
     live: Option<Arc<Live>>,
+}
+
+/// What the others have to hear the end of.
+#[derive(Default)]
+struct Opened {
+    /// The session's id at the server.
+    id: OnceLock<String>,
+    /// For guests who come directly, if the user agreed.
+    endpoint: OnceLock<Endpoint>,
 }
 
 /// A session and the door to it.
@@ -174,18 +187,23 @@ impl QuadrantHost {
             live: None,
         };
         let host = self.clone();
+        let direct = self.direct_key();
         let seat = &self.inner.play_together.hosting;
         seat.begin(state, |turn, stopped| async move {
-            let id = OnceLock::new();
+            let opened = Opened::default();
             let why = tokio::select! {
                 biased;
                 _ = stopped => None,
-                ended = host.keep_open(turn, world, visibility, &id) => {
+                ended = host.keep_open(turn, world, visibility, direct, &opened) => {
                     let Err(error) = ended;
                     Some(error)
                 }
             };
-            host.close_session(turn, id.into_inner(), why).await;
+            let goodbye = OptionFuture::from(opened.endpoint.into_inner().map(hang_up));
+            tokio::join!(
+                host.close_session(turn, opened.id.into_inner(), why),
+                goodbye
+            );
         });
         Ok(())
     }
@@ -329,7 +347,8 @@ impl QuadrantHost {
         turn: u64,
         world: OpenWorld,
         visibility: Visibility,
-        id: &OnceLock<String>,
+        direct: Option<SecretKey>,
+        opened: &Opened,
     ) -> Result<Infallible> {
         let mut worlds = self.inner.play_together.worlds.subscribe();
         let closed = async {
@@ -341,7 +360,7 @@ impl QuadrantHost {
         };
         tokio::select! {
             code = closed => Err(code.into()),
-            ended = self.serve(turn, &world, visibility, id) => ended,
+            ended = self.serve(turn, &world, visibility, direct, opened) => ended,
         }
     }
 
@@ -350,7 +369,8 @@ impl QuadrantHost {
         turn: u64,
         world: &OpenWorld,
         visibility: Visibility,
-        id: &OnceLock<String>,
+        direct: Option<SecretKey>,
+        opened: &Opened,
     ) -> Result<Infallible> {
         let offer = Offer::of(self, world).await?;
         let key = PrivateKey::generate();
@@ -365,9 +385,10 @@ impl QuadrantHost {
             pack_name: offer.modpack.as_ref().map(|pack| pack.name.clone()),
             mod_count: offer.modpack.as_ref().map_or(0, |pack| pack.mods.len()),
             visibility,
+            endpoint_id: direct.as_ref().map(|key| key.public().to_string()),
         };
         let (session, code) = self.account().open_play_session(&new).await?;
-        let _ = id.set(session.id.clone());
+        let _ = opened.id.set(session.id.clone());
 
         let counter = Counter::open(session.relay_port, &key, &offer).await?;
         let targets = [world.port, counter.port()?].map(|port| local(port).parse());
@@ -388,6 +409,10 @@ impl QuadrantHost {
             heard: Mutex::new(Instant::now()),
         });
         live.admit(&session.guests);
+        let directly = OptionFuture::from(direct.zip(session.direct).map(|(key, at)| {
+            let server = server.handle();
+            async move { direct::serve(key, &at, server, &opened.endpoint).await }
+        }));
         let open = || {
             let seat = &self.inner.play_together.hosting;
             seat.change(turn, |host| {
@@ -407,6 +432,8 @@ impl QuadrantHost {
                 Err(error) => error.into(),
             }),
             () = counter.serve() => unreachable!(),
+            // Guests can still come through the relay.
+            () = async { directly.await; pending().await } => unreachable!(),
             error = self.keep_connected(turn, relay, open) => Err(error),
             error = self.keep_alive(turn, &live) => Err(error),
         }

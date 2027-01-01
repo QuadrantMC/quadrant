@@ -7,7 +7,7 @@
 //! [`ErrorCode::PlayOver`] once the session is over.
 
 use reqwest::{Method, RequestBuilder};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
 use super::client::AccountClient;
@@ -45,6 +45,9 @@ pub struct NewSession {
     pub pack_name: Option<String>,
     pub mod_count: usize,
     pub visibility: Visibility,
+    /// The id of the host's endpoint for direct connections, made anew for each
+    /// session. It is there only if the user agreed to those.
+    pub endpoint_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -56,6 +59,10 @@ pub struct PlaySession {
     pub visibility: Visibility,
     pub guests: Vec<Guest>,
     pub max_guests: usize,
+    /// Where guests who agreed to direct connections look for this host, who
+    /// did too.
+    #[serde(default, deserialize_with = "if_readable")]
+    pub direct: Option<MeetingPoint>,
 }
 
 /// Where the tunnels of host and guests meet.
@@ -64,6 +71,31 @@ pub struct Relay {
     /// `host:port`.
     pub address: String,
     pub public_key: String,
+}
+
+/// The iroh relay server over which two find each other who both agreed to
+/// connect directly.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct MeetingPoint {
+    pub relay_url: String,
+    /// The server's own certificate, DER in base64.
+    pub relay_cert: String,
+}
+
+/// A host who agreed to direct connections, as the guest did.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct DirectHost {
+    pub endpoint_id: String,
+    #[serde(flatten)]
+    pub at: MeetingPoint,
+}
+
+/// `None` for what this version can't read: there is another way, so it is no
+/// reason to fail.
+fn if_readable<'de, D: Deserializer<'de>, T: DeserializeOwned>(
+    answer: D,
+) -> std::result::Result<Option<T>, D::Error> {
+    Ok(serde_json::from_value(Value::deserialize(answer)?).ok())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -109,6 +141,8 @@ pub struct Join {
     relay: Option<Relay>,
     relay_port: Option<u16>,
     host_key: Option<String>,
+    #[serde(default, deserialize_with = "if_readable")]
+    direct: Option<DirectHost>,
 }
 
 /// What an accepted guest reaches the host with.
@@ -117,6 +151,8 @@ pub struct Way {
     pub relay: Relay,
     pub relay_port: u16,
     pub host_key: String,
+    /// Only if both agreed to connect directly.
+    pub direct: Option<DirectHost>,
 }
 
 impl Join {
@@ -125,6 +161,7 @@ impl Join {
             relay: self.relay.clone()?,
             relay_port: self.relay_port?,
             host_key: self.host_key.clone()?,
+            direct: self.direct.clone(),
         })
     }
 }
@@ -151,7 +188,7 @@ impl<S: SecretStore> AccountClient<S> {
             #[serde(flatten)]
             session: PlaySession,
         }
-        let body = json!({
+        let mut body = json!({
             "host_key": new.host_key,
             "world_name": said(&new.world_name, MAX_NAME, "World"),
             "minecraft_version": said(&new.minecraft_version, MAX_VERSION, "?"),
@@ -160,6 +197,9 @@ impl<S: SecretStore> AccountClient<S> {
             "mod_count": new.mod_count.min(MAX_MODS),
             "visibility": new.visibility,
         });
+        if let Some(id) = &new.endpoint_id {
+            body["endpoint_id"] = id.as_str().into();
+        }
         let opened: Opened = self.play(Method::POST, SESSIONS, Some(&body)).await?;
         Ok((opened.session, code(&opened.code)?))
     }
@@ -241,9 +281,19 @@ impl<S: SecretStore> AccountClient<S> {
 /// For the guest.
 impl<S: SecretStore> AccountClient<S> {
     /// Joins with a public key in base64. Somebody invited is accepted at once,
-    /// everybody else waits for the host.
-    pub async fn join_play(&self, guest_key: &str, by: &JoinBy) -> Result<Join> {
+    /// everybody else waits for the host. `endpoint_id` is that of the guest's
+    /// endpoint for direct connections, if the user agreed to those. Another
+    /// key needs another one.
+    pub async fn join_play(
+        &self,
+        guest_key: &str,
+        endpoint_id: Option<&str>,
+        by: &JoinBy,
+    ) -> Result<Join> {
         let mut body = json!({ "guest_key": guest_key });
+        if let Some(id) = endpoint_id {
+            body["endpoint_id"] = id.into();
+        }
         match by {
             JoinBy::Code(code) => body["code"] = code.as_str().into(),
             JoinBy::Session(id) => body["session_id"] = id.as_str().into(),
@@ -307,10 +357,12 @@ mod tests {
             pack_name: Some("\u{0}".into()),
             mod_count: 20_000,
             visibility: Visibility::Friends,
+            endpoint_id: None,
         };
         let client = client(&MemorySecrets::signed_in());
         let (opened, code) = client.open_play_session(&new).await.unwrap();
         opens.assert();
+        assert_eq!(opened.direct, None);
         assert_eq!(code.as_str(), "01ABCDEFGH");
         assert_eq!((opened.relay_port, opened.max_guests), (20001, 8));
         assert_eq!(opened.guests[0].state, GuestState::Asking);
@@ -416,12 +468,81 @@ mod tests {
         let client = client(&MemorySecrets::signed_in());
         let code = PlayCode::parse("01ABC-DEFGH").unwrap();
         for by in [JoinBy::Code(code), JoinBy::Session("s".into())] {
-            let asked = client.join_play("me", &by).await.unwrap();
+            let asked = client.join_play("me", None, &by).await.unwrap();
             assert_eq!((asked.state, asked.way()), (GuestState::Asking, None));
         }
         let way = client.play_join("g").await.unwrap().way().unwrap();
         assert_eq!((way.relay_port, way.host_key.as_str()), (20001, "host"));
+        assert_eq!(way.direct, None);
         let over = client.leave_play_join("g").await.unwrap_err();
         assert_eq!(ErrorCode::classify(&over), Some(ErrorCode::PlayOver));
+    }
+
+    #[tokio::test]
+    async fn who_agrees_says_so_with_an_id_and_hears_of_the_other() {
+        let server = Api::start();
+        let at = json!({ "relay_url": "https://relay.example.com:7780", "relay_cert": "AAAA" });
+        server.mock(|when, then| {
+            when.method(POST)
+                .path("/play/sessions")
+                .json_body_includes(r#"{ "endpoint_id": "mine" }"#);
+            let mut opened = session();
+            opened["code"] = "01ABCDEFGH".into();
+            opened["direct"] = at.clone();
+            then.status(201).json_body(opened);
+        });
+        server.mock(|when, then| {
+            when.method(POST).path("/play/joins").json_body(json!({
+                "guest_key": "me", "endpoint_id": "mine", "session_id": "s",
+            }));
+            let mut direct = at.clone();
+            direct["endpoint_id"] = "theirs".into();
+            then.status(200).json_body(json!({
+                "id": "g", "session_id": "s", "state": "accepted",
+                "host": { "username": "sam", "display_name": "Sam" },
+                "world_name": "Home", "minecraft_version": "1.21.1", "loader": "Fabric",
+                "pack_name": null, "mod_count": 0, "relay": session()["relay"],
+                "relay_port": 20001, "host_key": "host", "direct": direct,
+            }));
+        });
+        let new = NewSession {
+            host_key: "host".into(),
+            world_name: "Home".into(),
+            minecraft_version: "1.21.1".into(),
+            loader: "Fabric".into(),
+            pack_name: None,
+            mod_count: 0,
+            visibility: Visibility::Invited,
+            endpoint_id: Some("mine".into()),
+        };
+        let client = client(&MemorySecrets::signed_in());
+        let at = MeetingPoint {
+            relay_url: "https://relay.example.com:7780".into(),
+            relay_cert: "AAAA".into(),
+        };
+        let (opened, _) = client.open_play_session(&new).await.unwrap();
+        assert_eq!(opened.direct, Some(at.clone()));
+        let by = JoinBy::Session("s".into());
+        let join = client.join_play("me", Some("mine"), &by).await.unwrap();
+        let host = DirectHost {
+            endpoint_id: "theirs".into(),
+            at,
+        };
+        assert_eq!(join.way().unwrap().direct, Some(host));
+    }
+
+    #[test]
+    fn what_cant_be_read_of_a_direct_way_is_none() {
+        for direct in [
+            Value::Null,
+            json!("later"),
+            json!({ "relay_url": "https://relay.example.com:7780" }),
+            json!({ "relay_url": 1, "relay_cert": "AAAA" }),
+        ] {
+            let mut answer = session();
+            answer["direct"] = direct;
+            let read: PlaySession = serde_json::from_value(answer).unwrap();
+            assert_eq!(read.direct, None);
+        }
     }
 }

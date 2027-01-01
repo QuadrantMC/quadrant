@@ -12,7 +12,7 @@ use mjolnir::{
         iroh::{self, SecretKey},
     },
 };
-use quadrant_core::account::play::{Relay, Way};
+use quadrant_core::account::play::{MeetingPoint, Relay, Way};
 
 use super::*;
 use crate::play_together::{
@@ -136,7 +136,11 @@ async fn at_relay() -> Relay {
 }
 
 async fn meeting() -> Meeting {
-    Meeting::read(&given("IROH"), &given("CERTIFICATE")).unwrap()
+    let at = MeetingPoint {
+        relay_url: given("IROH"),
+        relay_cert: given("CERTIFICATE"),
+    };
+    Meeting::read(&at).unwrap()
 }
 
 /// Says everything back.
@@ -333,6 +337,7 @@ async fn guest(case: &str) {
         relay: at_relay().await,
         relay_port: RELAY_PORT,
         host_key: told("host.key").await,
+        direct: None,
     };
     let relayed = tunnel::to_host(&way, key, &[world]).unwrap();
     let id = SecretKey::generate();

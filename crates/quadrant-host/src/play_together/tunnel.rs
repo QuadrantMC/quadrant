@@ -136,6 +136,7 @@ mod tests {
             relay,
             relay_port: 20_001,
             host_key: key(),
+            direct: None,
         };
         let guest = to_host(&way, PrivateKey::generate(), &[1]).unwrap();
         assert_eq!(code(guest).await, Some(ErrorCode::HostUnreachable));
@@ -169,6 +170,7 @@ mod tests {
                 },
                 relay_port: 1,
                 host_key: PrivateKey::generate().public_key().to_string(),
+                direct: None,
             };
             let config = to_host(&way, key.clone(), &[1]).unwrap();
             let failed = attempt(&config, ATTEMPT).await.err().unwrap();

@@ -19,7 +19,7 @@ use std::{convert::Infallible, future::pending, pin::pin, sync::OnceLock, time::
 use anyhow::{Context as _, anyhow};
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use mjolnir::tunnel::{
-    ClientConfig, Dialer, TunnelClient,
+    ClientConfig, Dialer, ServerHandle, TunnelClient,
     iroh::{
         self, Endpoint, EndpointAddr, EndpointId, IrohDialer, Paths, RelayUrl, SecretKey,
         iroh::{
@@ -27,7 +27,11 @@ use mjolnir::tunnel::{
         },
     },
 };
-use quadrant_core::{Result, error::ErrorCode};
+use quadrant_core::{
+    Result,
+    account::play::{DirectHost, MeetingPoint},
+    error::ErrorCode,
+};
 use tokio::{
     sync::{mpsc, oneshot, watch},
     task::JoinHandle,
@@ -59,12 +63,12 @@ pub(super) struct Meeting {
 }
 
 impl Meeting {
-    /// `url` is `https://host:port`, and `certificate` the server's own, DER in
-    /// base64. What is wrong with that one shows when an endpoint is bound.
-    pub(super) fn read(url: &str, certificate: &str) -> Result<Self> {
-        let certificate = BASE64_STANDARD.decode(certificate);
+    /// The URL is `https://host:port`. What is wrong with the certificate shows
+    /// when an endpoint is bound.
+    pub(super) fn read(at: &MeetingPoint) -> Result<Self> {
+        let certificate = BASE64_STANDARD.decode(&at.relay_cert);
         let certificate = certificate.context(ErrorCode::BadResponse)?;
-        let url: RelayUrl = url.parse().context(ErrorCode::BadResponse)?;
+        let url: RelayUrl = at.relay_url.parse().context(ErrorCode::BadResponse)?;
         let port = url.port_or_known_default();
         let port = port.filter(|_| url.scheme() == "https" && url.host().is_some());
         let port = port.ok_or(ErrorCode::BadResponse)?;
@@ -107,7 +111,33 @@ pub(super) async fn bind(key: SecretKey, at: &Meeting) -> Result<Endpoint> {
         None => endpoint.portmapper_config(iroh::iroh::endpoint::PortmapperConfig::Disabled),
     };
     // Without what caused it, which may name an address.
-    endpoint.bind().await.map_err(|error| anyhow!("{error}"))
+    let endpoint = endpoint.bind().await.map_err(|error| anyhow!("{error}"))?;
+    #[cfg(test)]
+    bound::note(&at.url, &endpoint);
+    Ok(endpoint)
+}
+
+/// Has guests who agreed reach `server` directly too, and puts what it binds into
+/// `endpoint` for the caller to [`hang_up`]. Returns when nobody can come this
+/// way any more, which is no reason to stop hosting.
+pub(super) async fn serve(
+    key: SecretKey,
+    at: &MeetingPoint,
+    server: ServerHandle,
+    endpoint: &OnceLock<Endpoint>,
+) {
+    let bound = match Meeting::read(at) {
+        Ok(meeting) => bind(key, &meeting).await,
+        Err(error) => Err(error),
+    };
+    match bound {
+        Ok(bound) => {
+            let bound = endpoint.get_or_init(|| bound).clone();
+            iroh::serve(bound, server).await;
+            log::warn!("Guests can't connect directly any more");
+        }
+        Err(error) => log::warn!("Guests can't connect directly: {error}"),
+    }
 }
 
 /// Ends all connections of `endpoint` so that the others know. It begins at once,
@@ -132,6 +162,17 @@ pub(super) struct Direct {
     pub(super) key: SecretKey,
     pub(super) host: EndpointId,
     pub(super) meeting: Meeting,
+}
+
+impl Direct {
+    pub(super) fn read(key: SecretKey, host: &DirectHost) -> Result<Self> {
+        let id = host.endpoint_id.parse();
+        Ok(Self {
+            key,
+            host: id.context(ErrorCode::BadResponse)?,
+            meeting: Meeting::read(&host.at)?,
+        })
+    }
 }
 
 /// Which way the game goes at the moment.
@@ -186,12 +227,15 @@ impl Door {
     }
 
     /// Where the world is, once a way is chosen. Can be asked again after it
-    /// failed.
-    pub(super) async fn address(&self) -> Result<String> {
-        let (ask, answer) = oneshot::channel();
-        let asked = self.asks.send(ask).await;
-        asked.map_err(|_| ErrorCode::HostUnreachable)?;
-        answer.await.context(ErrorCode::HostUnreachable)?
+    /// failed. Waiting for it doesn't keep the door.
+    pub(super) fn address(&self) -> impl Future<Output = Result<String>> + use<> {
+        let asks = self.asks.clone();
+        async move {
+            let (ask, answer) = oneshot::channel();
+            let asked = asks.send(ask).await;
+            asked.map_err(|_| ErrorCode::HostUnreachable)?;
+            answer.await.context(ErrorCode::HostUnreachable)?
+        }
     }
 
     /// `None` while the door is shut. It can change at any time.
@@ -393,11 +437,46 @@ fn answer(ask: Option<Ask>, port: u16) {
     }
 }
 
+/// What was bound, for tests of who may not bind anything.
 #[cfg(test)]
-mod tests {
+pub(super) mod bound {
+    use std::{net::SocketAddr, sync::Mutex};
+
+    use super::{Endpoint, RelayUrl};
+
+    static BOUND: Mutex<Vec<(RelayUrl, Vec<SocketAddr>)>> = Mutex::new(Vec::new());
+
+    pub(super) fn note(relay: &RelayUrl, endpoint: &Endpoint) {
+        let sockets = endpoint.bound_sockets();
+        BOUND.lock().unwrap().push((relay.clone(), sockets));
+    }
+
+    /// The sockets of each endpoint that was bound for the relay at `url`.
+    #[cfg(unix)]
+    pub(in crate::play_together) fn at(url: &str) -> Vec<Vec<SocketAddr>> {
+        let url: RelayUrl = url.parse().unwrap();
+        let bound = BOUND.lock().unwrap();
+        let here = bound.iter().filter(|(relay, _)| *relay == url);
+        here.map(|(_, sockets)| sockets.clone()).collect()
+    }
+
+    /// Waits until nobody has `sockets` any more.
+    pub(in crate::play_together) async fn are_free(sockets: Vec<SocketAddr>) {
+        let until = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        for socket in sockets {
+            while let Err(error) = std::net::UdpSocket::bind(socket) {
+                assert!(tokio::time::Instant::now() < until, "{socket}: {error}");
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+pub(super) mod tests {
     use mjolnir::{
         PrivateKey,
-        tunnel::{Authorize, Permits, Question, ServerConfig, ServerHandle, TunnelServer},
+        tunnel::{Authorize, Permits, Question, ServerConfig, TunnelServer},
     };
     use quadrant_core::account::play::{Relay, Way};
     use tokio::{
@@ -465,6 +544,7 @@ mod tests {
             },
             relay_port: port.parse().unwrap(),
             host_key: host.key.public_key().to_string(),
+            direct: None,
         };
         let ports = [world().await];
         let config = tunnel::to_host(&way, PrivateKey::generate(), &ports);
@@ -480,7 +560,7 @@ mod tests {
     }
 
     /// A relay's own, for the name `relay.test`.
-    const CERTIFICATE: &str = "\
+    pub(in crate::play_together) const CERTIFICATE: &str = "\
         MIIBcTCCARigAwIBAgIUXpqW4QWCGkPgMK8xpkoxpg7DqIgwCgYIKoZIzj0EAwIwFTETMBEGA1UE\
         AwwKcmVsYXkudGVzdDAeFw0yNzAxMDExNjM5MjJaFw0zNjEyMjkxNjM5MjJaMBUxEzARBgNVBAMM\
         CnJlbGF5LnRlc3QwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAATW0EMtgnz24VZhsmAYcqGHf22o\
@@ -489,28 +569,35 @@ mod tests {
         AjAAMAoGCCqGSM49BAMCA0cAMEQCIDok7VWdG4vYRW5SylKOUANz9Aer+WJZW3Fofn3rFFKyAiBM\
         h8Yt2OjDpYQXNUFegjQQFkEc71kUSfLKLKkycaJG/g==";
 
-    fn direct(certificate: &str) -> Direct {
-        Direct {
-            key: SecretKey::generate(),
-            host: SecretKey::generate().public(),
-            // Nobody listens there.
-            meeting: Meeting::read("https://127.0.0.1:1", certificate).unwrap(),
+    fn at(url: &str, certificate: &str) -> MeetingPoint {
+        MeetingPoint {
+            relay_url: url.to_string(),
+            relay_cert: certificate.to_string(),
         }
+    }
+
+    fn direct(certificate: &str) -> Direct {
+        let host = DirectHost {
+            endpoint_id: SecretKey::generate().public().to_string(),
+            // Nobody listens there.
+            at: at("https://127.0.0.1:1", certificate),
+        };
+        Direct::read(SecretKey::generate(), &host).unwrap()
     }
 
     #[test]
     fn only_a_server_with_tls_and_a_port_helps() {
-        let meeting = Meeting::read("https://relay.test:7781", CERTIFICATE).unwrap();
-        assert_eq!(meeting.port, 7781);
-        let meeting = Meeting::read("https://relay.test:443", CERTIFICATE).unwrap();
+        let meeting = Meeting::read(&at("https://relay.test:7780", CERTIFICATE)).unwrap();
+        assert_eq!(meeting.port, 7780);
+        let meeting = Meeting::read(&at("https://relay.test:443", CERTIFICATE)).unwrap();
         assert_eq!(meeting.port, 443);
         for (url, certificate) in [
-            ("http://relay.test:7781", CERTIFICATE),
-            ("relay.test:7781", CERTIFICATE),
+            ("http://relay.test:7780", CERTIFICATE),
+            ("relay.test:7780", CERTIFICATE),
             ("", CERTIFICATE),
-            ("https://relay.test:7781", "not base64"),
+            ("https://relay.test:7780", "not base64"),
         ] {
-            let error = Meeting::read(url, certificate).unwrap_err();
+            let error = Meeting::read(&at(url, certificate)).unwrap_err();
             let code = ErrorCode::classify(&error);
             assert_eq!(code, Some(ErrorCode::BadResponse), "{url}");
         }
@@ -556,13 +643,7 @@ mod tests {
         config.dialer = Dialer::new(dialer);
         let _ = timeout(Duration::from_secs(1), TunnelClient::connect(config)).await;
         hang_up(endpoint).await;
-        let until = Instant::now() + Duration::from_secs(5);
-        for socket in sockets {
-            while let Err(error) = std::net::UdpSocket::bind(socket) {
-                assert!(Instant::now() < until, "{socket}: {error}");
-                sleep(Duration::from_millis(50)).await;
-            }
-        }
+        bound::are_free(sockets).await;
     }
 
     /// Nobody answers, so the goodbye takes as long as it may.

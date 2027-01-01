@@ -1,8 +1,16 @@
 //! The way into the world of a friend.
 
-use std::{convert::Infallible, sync::Arc, time::Duration};
+use std::{
+    convert::Infallible,
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
 
-use mjolnir::PrivateKey;
+use futures::future::OptionFuture;
+use mjolnir::{
+    PrivateKey,
+    tunnel::{ClientConfig, iroh::SecretKey},
+};
 use quadrant_core::{
     Result,
     account::{
@@ -22,13 +30,13 @@ use quadrant_core::{
 };
 use tokio::{
     sync::{broadcast::error::RecvError, oneshot::error::TryRecvError, watch},
-    task::JoinHandle,
-    time::timeout,
+    time::{sleep, timeout},
 };
 
 use super::{
     PlayTogether, WayTaken,
     before::{Before, Contents},
+    direct::{Direct, Door},
     is_over,
     pack::{Offer, fetch},
     seat::Stopped,
@@ -46,8 +54,8 @@ const LOOK: Duration = Duration::from_secs(20);
 /// How long the host is tried for. Their Quadrant can take 20 seconds to hear of
 /// a new guest.
 const PATIENCE: Duration = Duration::from_secs(45);
-/// How long for the game, once the host is known to be there.
-const SHORT_PATIENCE: Duration = Duration::from_secs(10);
+/// How often it is looked at which way the game goes.
+const LOOK_AT_WAY: Duration = Duration::from_secs(5);
 
 /// The world that the user is on the way to or in.
 #[derive(Debug, Clone)]
@@ -140,42 +148,64 @@ pub(super) struct Guest {
 
 struct Live {
     join: Join,
-    way: Way,
-    key: PrivateKey,
     offer: Offer,
-    /// The tunnel to the world.
+    /// To the world through Quadrant's relay.
+    relayed: ClientConfig,
+    /// Only if host and guest agreed to it.
+    direct: Option<Direct>,
+    /// The way into the world. `None` once the user is out.
     door: tokio::sync::Mutex<Option<Door>>,
 }
 
-/// A port of this computer that leads into the world until this is dropped.
-struct Door {
-    address: String,
-    task: JoinHandle<()>,
-}
-
-impl Drop for Door {
-    fn drop(&mut self) {
-        self.task.abort();
-    }
-}
-
 impl Live {
-    async fn address(&self) -> Result<String> {
-        let mut door = self.door.lock().await;
-        if let Some(door) = &*door {
-            return Ok(door.address.clone());
-        }
-        let port = self.offer.world_port;
-        let config = tunnel::to_host(&self.way, self.key.clone(), &[port])?;
-        let client = tunnel::connect(&config, SHORT_PATIENCE).await?;
-        let addresses = client.local_addrs();
-        let address = addresses.first().ok_or(ErrorCode::HostUnreachable)?;
-        let address = address.to_string();
-        *door = Some(Door {
-            address: address.clone(),
-            task: tokio::spawn(tunnel::stay_open(client)),
+    /// Looks for the direct way from now on, if there may be one.
+    fn new(
+        join: Join,
+        way: &Way,
+        key: PrivateKey,
+        direct_key: Option<SecretKey>,
+        offer: Offer,
+    ) -> Result<Self> {
+        let relayed = tunnel::to_host(way, key, &[offer.world_port])?;
+        let agreed = direct_key.zip(way.direct.as_ref());
+        let direct = agreed.and_then(|(key, host)| {
+            let direct = Direct::read(key, host);
+            direct
+                .inspect_err(|error| log::warn!("Couldn't read the direct way: {error}"))
+                .ok()
         });
-        Ok(address)
+        let door = Door::new(relayed.clone(), direct.clone());
+        Ok(Self {
+            join,
+            offer,
+            relayed,
+            direct,
+            door: tokio::sync::Mutex::new(Some(door)),
+        })
+    }
+
+    async fn address(&self) -> Result<String> {
+        let address = self.door.lock().await.as_ref().map(Door::address);
+        address.ok_or(ErrorCode::PlayOver)?.await
+    }
+
+    async fn way(&self) -> Option<WayTaken> {
+        self.door.lock().await.as_ref()?.way()
+    }
+
+    /// Nobody gets into the world by the last address any more.
+    async fn change_door(&self) {
+        let mut door = self.door.lock().await;
+        if let Some(last) = door.take() {
+            last.close().await;
+            *door = Some(Door::new(self.relayed.clone(), self.direct.clone()));
+        }
+    }
+
+    async fn shut(&self) {
+        if let Some(door) = self.door.lock().await.take() {
+            door.close().await;
+        }
     }
 }
 
@@ -218,34 +248,36 @@ impl QuadrantHost {
             live: None,
         };
         let host = self.clone();
+        let direct = self.direct_key();
         let seat = &self.inner.play_together.joining;
         seat.begin(state, |turn, stopped| async move {
-            host.take_turn(turn, by, stopped).await;
+            host.take_turn(turn, by, direct, stopped).await;
         });
         Ok(())
     }
 
     /// All of one way into a world. A place that the host gave stays the user's
     /// while they can try again, since an invitation works once.
-    async fn take_turn(&self, turn: u64, by: JoinBy, mut stopped: Stopped) {
+    async fn take_turn(
+        &self,
+        turn: u64,
+        by: JoinBy,
+        direct: Option<SecretKey>,
+        mut stopped: Stopped,
+    ) {
         let PlayTogether { joining, place, .. } = &self.inner.play_together;
         let mut place = place.lock().await;
         if let Err(TryRecvError::Empty) = stopped.try_recv() {
             if place.as_ref().is_some_and(|place| !place.is_reached(&by)) {
                 self.give_up(&mut place).await;
             }
-            let why = self.go_in(turn, by, &mut place, &mut stopped).await;
-            if let Some(error) = why {
-                self.show_why_out(turn, &error).await;
-                match is_out(&error) {
-                    Some(ErrorCode::PlayOver | ErrorCode::PlayRefused) => *place = None,
-                    Some(_) => self.give_up(&mut place).await,
-                    None => {}
-                }
-                if place.is_some() {
-                    let _ = stopped.await;
-                }
-            }
+            let live = OnceLock::new();
+            let why = self
+                .go_in(turn, by, direct, &mut place, &mut stopped, &live)
+                .await;
+            // The host hears of it while the server does.
+            let shuts = OptionFuture::from(live.get().map(|live| live.shut()));
+            tokio::join!(shuts, self.go_out(turn, why, &mut place, stopped));
         }
         // Whoever goes on has the place now.
         if joining.look(|_| ()).is_none() {
@@ -259,14 +291,17 @@ impl QuadrantHost {
         &self,
         turn: u64,
         by: JoinBy,
+        direct: Option<SecretKey>,
         place: &mut Option<Place>,
         stopped: &mut Stopped,
+        live: &OnceLock<Arc<Live>>,
     ) -> Option<anyhow::Error> {
         let mut news = self.inner.notifications.play_news();
         let key = PrivateKey::generate();
         let name = key.public_key().to_string();
+        let id = direct.as_ref().map(|key| key.public().to_string());
         // Waited for in any case: only its answer says what to give up.
-        let join = match self.account().join_play(&name, &by).await {
+        let join = match self.account().join_play(&name, id.as_deref(), &by).await {
             Ok(join) => join,
             Err(error) => return Some(error),
         };
@@ -282,10 +317,32 @@ impl QuadrantHost {
             biased;
             _ = stopped => None,
             () = self.until_hidden() => Some(ErrorCode::PlayUnavailable.into()),
-            ended = self.stay(turn, join, key, &mut news) => {
+            ended = self.stay(turn, join, key, direct, &mut news, live) => {
                 let Err(error) = ended;
                 Some(error)
             }
+        }
+    }
+
+    /// Tells why it is over, and waits for the user if they may try again.
+    async fn go_out(
+        &self,
+        turn: u64,
+        why: Option<anyhow::Error>,
+        place: &mut Option<Place>,
+        stopped: Stopped,
+    ) {
+        let Some(error) = why else {
+            return;
+        };
+        self.show_why_out(turn, &error).await;
+        match is_out(&error) {
+            Some(ErrorCode::PlayOver | ErrorCode::PlayRefused) => *place = None,
+            Some(_) => self.give_up(place).await,
+            None => {}
+        }
+        if place.is_some() {
+            let _ = stopped.await;
         }
     }
 
@@ -391,6 +448,7 @@ impl QuadrantHost {
             instance: instance.clone(),
         });
         let address = live.address().await?;
+        self.show_way(turn, &live).await;
         let options = PlayOptions {
             straight_into: Some(QuickPlay::Server { address }),
             ..options
@@ -418,6 +476,7 @@ impl QuadrantHost {
         let (turn, live) = live.ok_or(ErrorCode::PlayOver)?;
         let address = live.address().await?;
         seat.change(turn, |guest| guest.shown.address = Some(address.clone()));
+        self.show_way(turn, &live).await;
         Ok(address)
     }
 
@@ -428,7 +487,9 @@ impl QuadrantHost {
         turn: u64,
         mut join: Join,
         key: PrivateKey,
+        direct: Option<SecretKey>,
         news: &mut watch::Receiver<()>,
+        live: &OnceLock<Arc<Live>>,
     ) -> Result<Infallible> {
         let way = loop {
             let way = join.way().filter(|_| join.state == GuestState::Accepted);
@@ -443,20 +504,32 @@ impl QuadrantHost {
             offer = fetch(&way, &key, PATIENCE) => offer?,
             left = self.until_out(&join, news) => return left,
         };
-        let live = Arc::new(Live {
-            join: join.clone(),
-            way,
-            key,
-            offer,
-            door: tokio::sync::Mutex::default(),
-        });
-        let plan = self.plan(&live)?;
+        let new = Arc::new(Live::new(join.clone(), &way, key, direct, offer)?);
+        let live = live.get_or_init(|| new);
+        let plan = self.plan(live)?;
         let seat = &self.inner.play_together.joining;
         seat.change(turn, |guest| {
-            guest.live = Some(live);
+            guest.live = Some(live.clone());
             guest.shown.step = JoinStep::Ready(plan);
         });
-        self.until_out(&join, news).await
+        let follows_way = async {
+            loop {
+                sleep(LOOK_AT_WAY).await;
+                self.show_way(turn, live).await;
+            }
+        };
+        tokio::select! {
+            left = self.until_out(&join, news) => left,
+            never = follows_way => never,
+        }
+    }
+
+    async fn show_way(&self, turn: u64, live: &Live) {
+        let way = live.way().await;
+        let seat = &self.inner.play_together.joining;
+        if seat.look(|guest| guest.shown.way) != Some(way) {
+            seat.change(turn, |guest| guest.shown.way = way);
+        }
     }
 
     fn show_world(&self, turn: u64, join: &Join, is_in: bool) {
@@ -616,7 +689,8 @@ impl QuadrantHost {
         let seat = &self.inner.play_together.joining;
         let has_address = seat.look(|guest| guest.shown.address.is_some());
         if has_address != Some(true) {
-            *live.door.lock().await = None;
+            live.change_door().await;
+            self.show_way(turn, live).await;
         }
         self.show_plan(turn, live);
     }
@@ -628,6 +702,7 @@ impl QuadrantHost {
         seat.change(turn, |guest| {
             guest.live = None;
             guest.shown.address = None;
+            guest.shown.way = None;
             guest.shown.step = JoinStep::Ended(code);
         });
         self.look_at_features_after(error).await;
