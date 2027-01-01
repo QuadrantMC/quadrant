@@ -279,9 +279,10 @@ mod together {
             take(what).await?;
         }
         stage.close_dialogs().await?;
-        let playing = people::joining(JoinStep::Playing {
+        let mut playing = people::joining(JoinStep::Playing {
             instance: INSTANCE.into(),
         });
+        playing.way = Some(WayTaken::Direct);
         show(
             stage,
             Some(people::hosting(INSTANCE, HostStep::Open(session))),

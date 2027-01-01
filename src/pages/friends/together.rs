@@ -3,7 +3,7 @@
 //! a field for the code or link of one.
 
 use gpui::{
-    AnyElement, AppContext as _, Context, Div, Entity, InteractiveElement as _, IntoElement,
+    AnyElement, App, AppContext as _, Context, Div, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Styled as _, Window, prelude::FluentBuilder as _,
 };
 use gpui_component::{
@@ -92,9 +92,11 @@ impl FriendsPage {
             let unknown = describe(ErrorCode::PlayCodeUnknown.into());
             return snackbar::show(cx, SnackbarKind::Error, unknown);
         };
-        self.code
-            .update(cx, |input, cx| input.set_value("", window, cx));
-        guest::join(JoinBy::Code(code), window, cx);
+        let field = self.code.clone();
+        let empties = move |window: &mut Window, cx: &mut App| {
+            field.update(cx, |input, cx| input.set_value("", window, cx));
+        };
+        guest::join_then(JoinBy::Code(code), empties, window, cx);
     }
 
     fn render_code(&self, cx: &mut Context<Self>) -> Div {
@@ -166,7 +168,10 @@ fn friends_world(cx: &mut Context<FriendsPage>) -> Option<Div> {
     let world = joining.world?;
     let line = match &joining.step {
         JoinStep::Ended(_) => return None,
-        JoinStep::Playing { .. } => person::live_line(world.world_name.clone()),
+        JoinStep::Playing { .. } => v_flex()
+            .child(person::live_line(world.world_name.clone()))
+            .children(joining.way.map(guest::way_line))
+            .into_any_element(),
         _ => person::line(world.world_name.clone()),
     };
     let leave = button("leave", &world.id, Tone::Neutral, "leaveWorld", cx);

@@ -212,13 +212,21 @@ fn the_guest_sees_which_way_the_game_goes(cx: &mut TestAppContext) {
     let mut cx = open(dir.path(), cx);
     show(None, None, &mut cx);
     cx.update(guest::show);
-    for address in [None, Some("127.0.0.1:50123".to_string())] {
+    let ready = || JoinStep::Ready(samples::plan(PackHere::Same));
+    let plays = JoinStep::Playing {
+        instance: INSTANCE.into(),
+    };
+    for (step, address) in [
+        (ready(), None),
+        (ready(), Some("127.0.0.1:50123".to_string())),
+        (plays, None),
+    ] {
         for (way, direct, server) in [
             (None, false, false),
             (Some(WayTaken::Direct), true, false),
             (Some(WayTaken::Relay), false, true),
         ] {
-            let mut joining = samples::joining(JoinStep::Ready(samples::plan(PackHere::Same)));
+            let mut joining = samples::joining(step.clone());
             (joining.address, joining.way) = (address.clone(), way);
             show(None, Some(joining), &mut cx);
             assert_eq!(is_there("plays-directly", &mut cx), direct);
@@ -228,6 +236,7 @@ fn the_guest_sees_which_way_the_game_goes(cx: &mut TestAppContext) {
 }
 
 /// Both choices are in sight at once, or the one that is would be the one taken.
+/// So is what the question says of changing it later.
 #[cfg(target_os = "linux")]
 #[test]
 fn the_question_fits_the_smallest_window() {
@@ -248,9 +257,11 @@ fn the_question_fits_the_smallest_window() {
             let (direct, server) = (part("way-direct", &mut cx), part("way-server", &mut cx));
             assert!(seen.top() >= gpui::px(0.), "{locale:?}");
             assert!(direct.top() >= seen.top(), "{locale:?}");
+            let later = part("way-later", &mut cx);
+            assert!(server.bottom() <= later.top(), "{locale:?}");
             assert!(
-                server.bottom() <= seen.bottom(),
-                "{locale:?}: {server:?} {seen:?}"
+                later.bottom() <= seen.bottom(),
+                "{locale:?}: {later:?} {seen:?}"
             );
             assert!(part("confirm", &mut cx).bottom() <= height, "{locale:?}");
         });

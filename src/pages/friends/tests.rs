@@ -315,7 +315,7 @@ fn the_page_fits_every_window() {
 #[cfg(feature = "launcher")]
 mod playing {
     use quadrant_core::{account::play::JoinBy, error::ErrorCode, settings::PLAY_DIRECTLY};
-    use quadrant_host::play_together::{hosting::HostStep, joining::JoinStep};
+    use quadrant_host::play_together::{WayTaken, hosting::HostStep, joining::JoinStep};
 
     use super::*;
     use crate::play_together::Together;
@@ -348,8 +348,15 @@ mod playing {
         assert!(!is_there("join-f-sam", &mut cx), "they are on the way");
 
         let instance = "isles".to_string();
-        let playing = samples::joining(JoinStep::Playing { instance });
-        show(Vec::new(), None, Some(playing), &mut cx);
+        let mut playing = samples::joining(JoinStep::Playing { instance });
+        for (way, part) in [
+            (WayTaken::Direct, "plays-directly"),
+            (WayTaken::Relay, "plays-through-server"),
+        ] {
+            playing.way = Some(way);
+            show(Vec::new(), None, Some(playing.clone()), &mut cx);
+            assert!(is_there(part, &mut cx), "the dialog is closed by now");
+        }
         assert!(is_there("leave-j-sam", &mut cx));
         assert!(!is_there("show-world-j-sam", &mut cx));
 
@@ -367,8 +374,6 @@ mod playing {
         let _friends = serve_friends("code", &samples::no_friends());
         let (page, mut cx) = page("code", ALL, "no-friends", dir.path(), cx);
         let host = cx.update(|_, cx| crate::backend::Backend::global(cx).host());
-        host.change_settings(|values| PLAY_DIRECTLY.write(values, false))
-            .unwrap();
         let asks =
             |cx: &mut VisualTestContext| cx.update(|window, cx| window.has_active_dialog(cx));
         let typed = |cx: &mut VisualTestContext| {
@@ -382,7 +387,18 @@ mod playing {
         assert_eq!(typed(&mut cx), "K7QM2");
         assert!(!asks(&mut cx));
 
+        // Whoever cancels the question how to connect can go on with the code.
         let code = PlayCode::parse("K7QM2XW9RT").unwrap();
+        click(&mut cx, "play-code-field");
+        cx.simulate_input("XW9RT");
+        press_keys("enter", &mut cx);
+        wait_for(&mut cx, "the question", |cx| is_there("play-way", cx));
+        click(&mut cx, "cancel");
+        wait_for(&mut cx, "the question to go", |cx| !asks(cx));
+        assert_eq!(typed(&mut cx), "K7QM2XW9RT");
+
+        host.change_settings(|values| PLAY_DIRECTLY.write(values, false))
+            .unwrap();
         let link = code.link();
         for (typed_in, button) in [("k7qm2-xw9rt", false), (link.as_str(), true)] {
             page.update_in(&mut cx, |page, window, cx| {

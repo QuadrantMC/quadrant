@@ -43,12 +43,21 @@ use crate::{
 /// Asks to come into a world, in place of any other, and opens the dialog about
 /// it. Whoever hasn't said how to connect to its host is asked first.
 pub fn join(by: JoinBy, window: &mut Window, cx: &mut App) {
-    way::settle(
-        Plays::InTheirWorld,
-        move |window, cx| start(by, window, cx),
-        window,
-        cx,
-    );
+    join_then(by, |_, _| {}, window, cx);
+}
+
+/// [`join`], with `begun` called unless the user cancels before anything is sent.
+pub fn join_then(
+    by: JoinBy,
+    begun: impl FnOnce(&mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let begin = move |window: &mut Window, cx: &mut App| {
+        start(by, window, cx);
+        begun(window, cx);
+    };
+    way::settle(Plays::InTheirWorld, begin, window, cx);
 }
 
 fn start(by: JoinBy, window: &mut Window, cx: &mut App) {
@@ -442,10 +451,14 @@ impl GuestDialog {
             JoinStep::Playing { instance } => {
                 let instances = Instances::global(cx);
                 let info = instances.read(cx).get(instance);
-                match info.and_then(|info| play::activity_line(info, cx)) {
+                let activity = match info.and_then(|info| play::activity_line(info, cx)) {
                     Some(line) => div().child(line),
                     None => waiting(t("guestStarting")),
-                }
+                };
+                v_flex()
+                    .gap_4()
+                    .child(activity)
+                    .children(joining.way.map(way_line))
             }
             JoinStep::Ended(why) => div()
                 .debug_selector(|| "guest-ended".into())
@@ -455,7 +468,7 @@ impl GuestDialog {
 }
 
 /// How the game gets to the host.
-fn way_line(way: WayTaken) -> Div {
+pub fn way_line(way: WayTaken) -> Div {
     let (part, text) = match way {
         WayTaken::Direct => ("plays-directly", "playsDirectly"),
         WayTaken::Relay => ("plays-through-server", "playsThroughServer"),
