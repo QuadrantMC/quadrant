@@ -22,6 +22,7 @@
   <a href="https://usequadrant.dev">Website</a> ·
   <a href="https://github.com/QuadrantMC/quadrant/releases/latest">Latest release</a> ·
   <a href="docs/cli.md">CLI docs</a> ·
+  <a href="https://crowdin.com/project/quadrant-for-minecraft">Translate</a> ·
   <a href="https://github.com/QuadrantMC/quadrant/issues">Report a bug</a> ·
   <a href="https://status.bultek.com.ua/status/main">Service status</a>
 </p>
@@ -40,7 +41,7 @@
 - **Prism Launcher**: apply modpacks to Prism Launcher instances.
 - **`quadrantmc` CLI**: everything above from a terminal, installed alongside the app. See [docs/cli.md](docs/cli.md).
 - **AI assistants**: let Claude Code, Codex or opencode look after your modpacks, with a switch for each in Settings. See [docs/cli.md](docs/cli.md#ai-assistants).
-- Available in English, Turkish and Ukrainian.
+- Available in English, Turkish and Ukrainian — [help translate Quadrant on Crowdin](https://crowdin.com/project/quadrant-for-minecraft) (see [docs/localization.md](docs/localization.md)).
 
 ## Installation
 

@@ -105,7 +105,7 @@ async fn skins(stage: &Stage, camera: &Camera, look: &str) -> Result<()> {
 async fn looks(stage: &Stage, camera: &Camera) -> Result<()> {
     let base = stage.update(|_, cx| Prefs::global(cx).clone())?;
     let ukrainian = Prefs {
-        locale: Locale::Ukrainian,
+        locale: Locale::named("uk"),
         ..base.clone()
     };
     let themes = color_theme::built_in()

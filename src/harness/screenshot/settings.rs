@@ -56,9 +56,9 @@ async fn library(stage: &Stage, camera: &Camera) -> Result<()> {
         ..LibraryState::default()
     };
     for (locale, name) in [
-        (Locale::English, "en"),
-        (Locale::Turkish, "tr"),
-        (Locale::Ukrainian, "uk"),
+        (Locale::ENGLISH, "en"),
+        (Locale::named("tr"), "tr"),
+        (Locale::named("uk"), "uk"),
     ] {
         let prefs = Prefs {
             locale,
@@ -111,8 +111,8 @@ pub async fn prefs(stage: &Stage, camera: &Camera) -> Result<()> {
         ..base.clone()
     };
     for (prefs, name) in [
-        (in_locale(Locale::Turkish), "tr"),
-        (in_locale(Locale::Ukrainian), "uk"),
+        (in_locale(Locale::named("tr")), "tr"),
+        (in_locale(Locale::named("uk")), "uk"),
         (at_scale(50), "50"),
         (at_scale(150), "150"),
         (at_scale(200), "200"),
@@ -190,10 +190,10 @@ pub async fn fonts(stage: &Stage, camera: &Camera) -> Result<()> {
         ..base.clone()
     };
     for (name, prefs) in [
-        ("odd", written_in(ODD_FONT, Locale::English)),
-        ("odd-uk", written_in(ODD_FONT, Locale::Ukrainian)),
-        ("odd-tr", written_in(ODD_FONT, Locale::Turkish)),
-        ("gone", written_in("Uninstalled Sans", Locale::English)),
+        ("odd", written_in(ODD_FONT, Locale::ENGLISH)),
+        ("odd-uk", written_in(ODD_FONT, Locale::named("uk"))),
+        ("odd-tr", written_in(ODD_FONT, Locale::named("tr"))),
+        ("gone", written_in("Uninstalled Sans", Locale::ENGLISH)),
     ] {
         apply(stage, prefs)?;
         stage.show(Route::Settings)?;

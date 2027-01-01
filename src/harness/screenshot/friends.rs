@@ -47,7 +47,7 @@ pub async fn page(stage: &Stage, camera: &Camera) -> Result<()> {
             "uk",
             SMALLEST,
             Prefs {
-                locale: Locale::Ukrainian,
+                locale: Locale::named("uk"),
                 ..base.clone()
             },
         ),
@@ -55,7 +55,7 @@ pub async fn page(stage: &Stage, camera: &Camera) -> Result<()> {
             "tr",
             SMALLEST,
             Prefs {
-                locale: Locale::Turkish,
+                locale: Locale::named("tr"),
                 ..in_theme("light")
             },
         ),

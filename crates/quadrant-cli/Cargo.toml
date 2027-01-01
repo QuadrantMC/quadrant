@@ -38,6 +38,8 @@ uuid = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 log = { workspace = true }
+# Embeds all shipped locales for the KRunner D-Bus plugin.
+quadrant-core = { path = "../quadrant-core", features = ["locale-strings"] }
 # The version and runtime of the app's; the KRunner service.
 zbus = { workspace = true }
 

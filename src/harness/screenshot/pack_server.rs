@@ -56,7 +56,7 @@ pub async fn page(stage: &Stage, camera: &Camera) -> Result<()> {
         ..base.clone()
     };
     let ukrainian = Prefs {
-        locale: Locale::Ukrainian,
+        locale: Locale::named("uk"),
         ..base.clone()
     };
     for (prefs, suffix) in [(light, "-light"), (ukrainian, "-uk")] {

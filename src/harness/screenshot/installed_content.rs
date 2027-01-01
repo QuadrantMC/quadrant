@@ -62,8 +62,8 @@ pub async fn page(stage: &Stage, camera: &Camera) -> Result<()> {
         });
     let looks: Vec<_> = themes
         .chain([
-            ("uk", in_locale(Locale::Ukrainian)),
-            ("tr", in_locale(Locale::Turkish)),
+            ("uk", in_locale(Locale::named("uk"))),
+            ("tr", in_locale(Locale::named("tr"))),
         ])
         .collect();
     stage.resize(size(px(800.), px(600.)))?;
@@ -132,7 +132,7 @@ async fn deleted(stage: &Stage, camera: &Camera) -> Result<()> {
     stage.timer(SETTLE).await;
     let base = stage.update(|_, cx| Prefs::global(cx).clone())?;
     let ukrainian = Prefs {
-        locale: Locale::Ukrainian,
+        locale: Locale::named("uk"),
         ..base.clone()
     };
     for (suffix, size, prefs) in [

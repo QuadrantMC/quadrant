@@ -1,0 +1,33 @@
+Term,Description,Part of speech
+Quadrant,"Product name. Do not translate.",Proper noun
+Quadrant ID,"Quadrant account system. Do not translate.",Proper noun
+Quadrant Sync,"Cloud modpack sync feature. Do not translate.",Proper noun
+Quadrant Share,"Modpack share-code feature. Do not translate.",Proper noun
+quadrantmc,"Command-line tool shipped beside Quadrant. Do not translate.",Proper noun
+Minecraft,"Game name. Do not translate.",Proper noun
+Minecraft Launcher,"Mojang's official launcher. Do not translate the name.",Proper noun
+Prism Launcher,"Third-party Minecraft launcher that Quadrant integrates with. Do not translate.",Proper noun
+Modrinth,"Mod and modpack hosting platform. Do not translate.",Proper noun
+CurseForge,"Mod and modpack hosting platform. Do not translate.",Proper noun
+Fabric,"Minecraft mod loader. Do not translate.",Proper noun
+Forge,"Minecraft mod loader. Do not translate.",Proper noun
+NeoForge,"Minecraft mod loader. Do not translate.",Proper noun
+Quilt,"Minecraft mod loader. Do not translate.",Proper noun
+Legacy Fabric,"Minecraft mod loader for older versions. Do not translate.",Proper noun
+Ornithe,"Minecraft mod loader for older versions. Do not translate.",Proper noun
+Babric,"Minecraft mod loader for Beta 1.7.3. Do not translate.",Proper noun
+Zink,"Mesa OpenGL-on-Vulkan driver option. Do not translate.",Proper noun
+Discord,"Chat platform (Rich Presence). Do not translate.",Proper noun
+KRunner,"KDE Plasma launcher search plugin. Do not translate.",Proper noun
+Flatpak,"Linux app sandbox format. Do not translate.",Proper noun
+Claude Code,"AI coding assistant. Do not translate.",Proper noun
+Codex,"AI coding assistant. Do not translate.",Proper noun
+opencode,"AI coding assistant. Keep lowercase.",Proper noun
+mclo.gs,"Minecraft log sharing website. Do not translate.",Proper noun
+modpack,"A curated collection of Minecraft mods (and optional resource packs and shaders). Translate naturally in your language.",Noun
+instance,"ONLY used when referring to Prism Launcher instances. Never use 'instance' for Quadrant's own games or modpacks — call them games or modpacks.",Noun
+resource pack,"Minecraft resource pack (textures, audio, etc.). Match official Minecraft translation in your language.",Noun
+shader,"Minecraft shader pack (Iris/Oculus/OptiFine). Translate naturally or keep as shader if standard in your language.",Noun
+data pack,"Minecraft world data pack. Match official Minecraft translation in your language.",Noun
+share code,"Short code that shares a modpack via Quadrant Share.",Noun
+streamer mode,"Privacy setting that hides personal names, usernames, and share codes on screen.",Noun

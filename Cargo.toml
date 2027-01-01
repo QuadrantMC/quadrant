@@ -149,7 +149,7 @@ log = "0.4"
 # Watches the Minecraft folder while the Apply page is shown.
 notify = "9"
 # The backend, whose crates know nothing of gpui.
-quadrant-core = { path = "crates/quadrant-core" }
+quadrant-core = { path = "crates/quadrant-core", features = ["locale-strings"] }
 # `single-instance`: one running app per data folder, the Tauri app
 # included.
 quadrant-host = { path = "crates/quadrant-host", features = ["single-instance"] }

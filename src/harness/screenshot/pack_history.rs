@@ -115,7 +115,7 @@ pub async fn dialogs(stage: &Stage, camera: &Camera) -> Result<()> {
     let changes = task.await?;
     let base = stage.update(|_, cx| Prefs::global(cx).clone())?;
     let ukrainian = Prefs {
-        locale: Locale::Ukrainian,
+        locale: Locale::named("uk"),
         ..base.clone()
     };
     for (suffix, size, prefs) in [("", WINDOW, base.clone()), ("-uk", SMALLEST, ukrainian)] {

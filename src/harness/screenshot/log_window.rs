@@ -62,11 +62,11 @@ pub async fn window(stage: &Stage, camera: &Camera) -> Result<()> {
     beside.update(|_, cx| tab.update(cx, |tab, cx| tab.preview_copied(false, cx)))?;
 
     let looks = [
-        ("light", "light", 100, Locale::English, None),
-        ("uk", "dark", 100, Locale::Ukrainian, None),
-        ("tr", "dark", 100, Locale::Turkish, None),
-        ("large", "dark", 200, Locale::English, None),
-        ("odd-font", "dark", 100, Locale::English, Some(ODD_FONT)),
+        ("light", "light", 100, Locale::ENGLISH, None),
+        ("uk", "dark", 100, Locale::named("uk"), None),
+        ("tr", "dark", 100, Locale::named("tr"), None),
+        ("large", "dark", 200, Locale::ENGLISH, None),
+        ("odd-font", "dark", 100, Locale::ENGLISH, Some(ODD_FONT)),
     ];
     for (name, theme, ui_scale, locale, font) in looks {
         let prefs = Prefs {

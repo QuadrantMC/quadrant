@@ -65,6 +65,7 @@
   "syncAnyway": "Sync anyway",
   "language": "Language",
   "systemLanguage": "System ({{language}})",
+  "helpTranslate": "Help translate Quadrant",
   "proxy": "Proxy",
   "proxySystem": "System",
   "proxyNone": "None",

@@ -55,8 +55,8 @@ pub async fn page(stage: &Stage, camera: &Camera) -> Result<()> {
         ("-light", WINDOW, in_theme("light")),
         ("-launcher", WINDOW, in_theme("launcher")),
         ("-small", SMALLEST, base.clone()),
-        ("-uk", SMALLEST, speaking(Locale::Ukrainian)),
-        ("-tr", SMALLEST, speaking(Locale::Turkish)),
+        ("-uk", SMALLEST, speaking(Locale::named("uk"))),
+        ("-tr", SMALLEST, speaking(Locale::named("tr"))),
     ] {
         apply(stage, prefs)?;
         looks(stage, camera, &id, window, suffix).await?;

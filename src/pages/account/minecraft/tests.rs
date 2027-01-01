@@ -1185,13 +1185,15 @@ fn every_failure_has_words_in_every_language() {
             MinecraftError::Refused(String::new()),
         ]
     };
-    let said: Vec<_> = Locale::ALL
-        .into_iter()
-        .flat_map(|locale| in_locale(locale, || failures().map(op::words)))
-        .collect();
-    for (index, words) in said.iter().enumerate() {
-        assert!(words.contains(' '), "{words} is a key");
-        assert!(!said[..index].contains(words), "{words} is said twice");
+    for &locale in Locale::all() {
+        let said = in_locale(locale, || failures().map(op::words));
+        for (index, words) in said.iter().enumerate() {
+            assert!(words.contains(' '), "{locale:?}: {words} is a key");
+            assert!(
+                !said[..index].contains(words),
+                "{locale:?}: {words} is said twice"
+            );
+        }
     }
 }
 

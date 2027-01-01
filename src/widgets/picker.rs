@@ -216,8 +216,8 @@ mod tests {
 
         let applied = Choice::new("Alpha", ()).noted("currentModpack");
         let title = |locale| in_locale(locale, || applied.title());
-        assert_eq!(title(Locale::English), "Alpha (Current modpack)");
-        assert_eq!(title(Locale::Turkish), "Alpha (Mevcut mod paketi)");
+        assert_eq!(title(Locale::ENGLISH), "Alpha (Current modpack)");
+        assert_eq!(title(Locale::named("tr")), "Alpha (Mevcut mod paketi)");
     }
 
     struct Page {

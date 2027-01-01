@@ -65,6 +65,7 @@
   "syncAnyway": "Yine de eşitle",
   "language": "Dil",
   "systemLanguage": "Sistem ({{language}})",
+  "helpTranslate": "Quadrant'ı çevirmeye yardım et",
   "proxy": "Proxy",
   "proxySystem": "Sistem",
   "proxyNone": "Yok",

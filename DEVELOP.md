@@ -681,5 +681,5 @@ Each frame is timed from the window procedure, around the `WM_PAINT` that GPUI's
 - `assets/fonts/Inter.ttf` is Inter, by the Inter Project Authors, under the SIL Open Font License 1.1.
 - `assets/fonts/launcher` holds the Launcher theme's fonts: Noto Sans, by the Noto Project Authors, and Tiny5, by the Tiny5 Project Authors, both under the SIL Open Font License 1.1, whose texts lie beside them. They are cut to the European scripts and renamed; `scripts/make-launcher-fonts.py` makes them from the originals, and its header says how.
 - `assets/icons/*.svg` are Google's Material Design icons, as `react-icons/md` has them, under the Apache License 2.0. `scripts/extract-icons.mjs` regenerates them; its header says how.
-- `locales/en.json` holds the English strings.
+- `locales/en.json` holds the English source strings, `locales/languages.json` declares every supported language's metadata (CLDR plural rule, compact units, sample letters), and `crowdin.yml` + `locales/crowdin-glossary.csv` configure crowd-sourced localization on Crowdin. See [docs/localization.md](docs/localization.md).
 - `packaging/icons` holds Quadrant's app icons.

@@ -65,6 +65,7 @@
   "syncAnyway": "Усе одно синхронізувати",
   "language": "Мова",
   "systemLanguage": "Системна ({{language}})",
+  "helpTranslate": "Допомогти з перекладом Quadrant",
   "proxy": "Проксі",
   "proxySystem": "Системний",
   "proxyNone": "Без проксі",
