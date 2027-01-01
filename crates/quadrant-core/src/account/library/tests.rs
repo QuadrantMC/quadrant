@@ -1,6 +1,7 @@
 //! What becomes of changes on several computers of one account.
 
 mod computers;
+mod counted;
 mod expired;
 mod limits;
 mod lost;
@@ -8,8 +9,10 @@ mod meanwhile;
 mod random;
 mod stayed;
 
+use std::sync::Arc;
+
 use chrono::{DateTime, TimeDelta};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::*;
 use crate::{
@@ -18,8 +21,26 @@ use crate::{
     modpacks::notes::change_note,
     providers::Project,
     settings::Values,
+    test_support::MemorySettings,
 };
 use computers::{Cloud, Computer, NOTES, PACK, mod_key, named_mod};
+
+#[derive(Clone, Default)]
+struct Settings(Arc<MemorySettings>);
+
+impl SettingsStore for Settings {
+    fn get_value(&self, key: &str) -> Result<Option<Value>> {
+        self.0.get_value(key)
+    }
+
+    fn entries(&self) -> Result<Values> {
+        self.0.entries()
+    }
+
+    fn edit(&self, change: impl FnOnce(&mut Values)) -> Result<()> {
+        self.0.edit(change)
+    }
+}
 
 #[tokio::test]
 async fn what_one_computer_writes_is_on_the_other() {

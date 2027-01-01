@@ -44,16 +44,32 @@ fn has_a(computer: &Computer) -> bool {
     manifest.mods.iter().any(|it| it.id == "a")
 }
 
-async fn sync_all_before_time_passes(computers: &[Computer], expected: &mut Expected) {
+async fn sync_all_before_time_passes(
+    computers: &[Computer],
+    cloud: &Cloud,
+    expected: &mut Expected,
+) {
     for computer in computers {
         computer.sync().await;
     }
-    if computers.iter().any(has_a) {
-        return;
-    }
-    // What they have of it is out of sight.
+    // Without the mod on any of them, it leaves the account too.
+    let stays = computers.iter().any(has_a).then_some(cloud);
+    what_is_out_of_sight_may_go(computers, stays, expected);
+}
+
+/// The notes about a mod that these computers don't have, unless the account has
+/// them.
+fn what_is_out_of_sight_may_go(
+    computers: &[Computer],
+    account: Option<&Cloud>,
+    expected: &mut Expected,
+) {
     let kept: Vec<_> = computers.iter().map(files).collect();
-    let seen: BTreeSet<_> = computers.iter().flat_map(words_of).collect();
+    let mut seen: BTreeSet<_> = computers.iter().flat_map(words_of).collect();
+    if let Some(note) = account.and_then(|it| it.note(&mod_key("a"))) {
+        let words = note["text"].as_str().unwrap_or_default();
+        seen.extend(words.split_whitespace().map(str::to_string));
+    }
     let words = expected.words.iter().filter(|word| !seen.contains(*word));
     let may_go = words.filter(|word| kept.iter().any(|it| it.contains(*word)));
     expected.deleted_words.extend(may_go.cloned());
@@ -119,6 +135,7 @@ async fn step(
         10 => drop(std::fs::remove_file(&memory)),
         11 => {
             it.sync().await;
+            what_is_out_of_sight_may_go(std::slice::from_ref(it), Some(cloud), expected);
             std::fs::remove_dir_all(it.pack()).unwrap();
             if random.below(2) == 0 {
                 it.sync().await;
@@ -165,7 +182,7 @@ async fn step(
         18 => it.have_mods(&["b"]),
         19 => it.have_mods(&["a", "b"]),
         20 | 21 => {
-            sync_all_before_time_passes(computers, expected).await;
+            sync_all_before_time_passes(computers, cloud, expected).await;
             let all = [&computers[0], &computers[1], &computers[2]];
             pass(cloud, 1 + random.below(12) as usize, &all, &all).await;
         }
@@ -178,7 +195,7 @@ async fn step(
         }
         22 => {}
         25 => {
-            sync_all_before_time_passes(computers, expected).await;
+            sync_all_before_time_passes(computers, cloud, expected).await;
             let now = cloud.with(|kept| kept.now);
             let years = TimeDelta::days(3650);
             it.tidy(if random.below(2) == 0 {
@@ -194,7 +211,7 @@ async fn step(
         #[cfg(unix)]
         23 | 24 => {
             use std::{fs::Permissions, os::unix::fs::PermissionsExt as _};
-            sync_all_before_time_passes(computers, expected).await;
+            sync_all_before_time_passes(computers, cloud, expected).await;
             let may_write = |mode| {
                 std::fs::set_permissions(it.pack(), Permissions::from_mode(mode)).unwrap();
             };

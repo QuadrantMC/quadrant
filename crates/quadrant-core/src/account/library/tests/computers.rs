@@ -15,7 +15,7 @@ use httpmock::{
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-use super::super::*;
+use super::{super::*, Settings};
 use crate::{
     account::client::{
         Pinned,
@@ -27,7 +27,6 @@ use crate::{
     pack_dir::{PackDir, notes::TEST_CLOCK},
     providers::Project,
     settings::Values,
-    test_support::MemorySettings,
 };
 
 pub const PACK: &str = "0190a0a0-0000-7000-8000-000000000001";
@@ -267,23 +266,6 @@ impl Cloud {
     }
 }
 
-#[derive(Clone)]
-pub struct Settings(Arc<MemorySettings>);
-
-impl SettingsStore for Settings {
-    fn get_value(&self, key: &str) -> Result<Option<Value>> {
-        self.0.get_value(key)
-    }
-
-    fn entries(&self) -> Result<Values> {
-        self.0.entries()
-    }
-
-    fn edit(&self, change: impl FnOnce(&mut Values)) -> Result<()> {
-        self.0.edit(change)
-    }
-}
-
 pub struct Computer {
     pub library: Library,
     pub settings: Settings,
@@ -319,7 +301,7 @@ impl Computer {
         let dir = tempfile::tempdir().unwrap();
         let it = Self {
             library: Library::new(dir.path()),
-            settings: Settings(Arc::new(MemorySettings::default())),
+            settings: Settings::default(),
             account: client(&MemorySecrets::signed_in()).pinned().unwrap(),
             dir,
             login: "login".into(),
