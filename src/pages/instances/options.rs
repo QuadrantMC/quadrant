@@ -27,6 +27,7 @@ use crate::{
     widgets::Picker,
 };
 
+mod backups;
 mod environment;
 mod graphics;
 mod java;
@@ -273,6 +274,7 @@ impl OptionsForm {
             Group::QuickPlay => self.render_quick_play(window, cx),
             Group::Graphics => Some(self.render_graphics(cx)),
             Group::WhilePlaying => Some(self.render_while_playing(cx)),
+            Group::Backups => Some(self.render_backups(cx)),
         }
     }
 
@@ -328,6 +330,10 @@ impl OptionsForm {
                 let log = (options.open_log == Some(true)).then(|| t("logOpens"));
                 joined([t(what)].into_iter().chain(log).collect())
             }
+            Group::Backups => t(match options.back_up_worlds {
+                Some(false) => "worldsNotBackedUp",
+                _ => "worldsAreBackedUp",
+            }),
         }
     }
 }
@@ -343,6 +349,7 @@ fn name(group: Group) -> &'static str {
         Group::QuickPlay => "quick-play",
         Group::Graphics => "graphics",
         Group::WhilePlaying => "while-playing",
+        Group::Backups => "backups",
     }
 }
 
@@ -357,6 +364,7 @@ pub fn title(group: Group) -> &'static str {
         Group::QuickPlay => "optionsQuickPlay",
         Group::Graphics => "optionsGraphics",
         Group::WhilePlaying => "optionsWhilePlaying",
+        Group::Backups => "optionsBackups",
     }
 }
 
@@ -371,6 +379,7 @@ pub fn words(group: Group) -> Vec<SharedString> {
         ],
         Group::Graphics => &["graphicsCard", "zinkHint"],
         Group::WhilePlaying => &["openLogOnStart"],
+        Group::Backups => &["backUpWorlds", "backUpWorldsHint"],
         Group::Window => &["windowShape", "windowSides", "windowFullscreen"],
         Group::Memory => &["memoryAtStartAutomatic"],
         Group::Arguments => &["jvmArguments", "gameArguments"],

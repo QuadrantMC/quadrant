@@ -8,6 +8,7 @@ mod entry_icon;
 pub mod entry_tabs;
 pub mod export;
 mod friends;
+mod heart;
 mod install_location;
 mod installed_content;
 #[cfg(feature = "launcher")]
@@ -19,6 +20,10 @@ mod mod_ui;
 mod mod_uploads;
 mod modpack_view;
 mod modpacks;
+mod notes;
+pub mod pack_diff;
+pub mod pack_history;
+mod pack_server;
 mod pack_ui;
 pub mod recently_deleted;
 pub mod search;
@@ -43,11 +48,11 @@ pub use instances::{games_import::offer as offer_games, last_played, time_played
 pub use mod_install::OpenedFrom;
 #[cfg(all(feature = "launcher", feature = "screenshot"))]
 pub use modpacks::ListDialog;
-#[cfg(feature = "launcher")]
-pub use modpacks::Tab as EntryTab;
-#[cfg(feature = "launcher")]
-pub use modpacks::review as modpack_review;
 pub use modpacks::{ModpacksPage, is_installing};
+#[cfg(feature = "launcher")]
+pub use modpacks::{Tab as EntryTab, in_words, review as modpack_review};
+#[cfg(feature = "screenshot")]
+pub use modpacks::{compare, moving, sync_panel::ask_invite as invite_to_sync};
 pub use pack_ui::muted;
 pub use search::SearchPage;
 pub use settings::SettingsPage;

@@ -33,6 +33,8 @@ pub enum ExportPart {
     ResourcePacks,
     ShaderPacks,
     Screenshots,
+    /// Zips of worlds, with those in them that the user leaves out.
+    WorldBackups,
     /// Minecraft's own options and the list of servers.
     GameOptions,
     /// Anything else at the top of the game's folder, by its name.
@@ -58,9 +60,14 @@ impl ExportPart {
             return None;
         }
         Some(match (&*top, inner) {
-            // A link to this user's cloud, and what an interrupted write or
-            // install left.
-            ("mods", Some(name)) if name == SYNC_INFO || is_unfinished(&name) => return None,
+            // What only this computer knows of an applied modpack: a link to the
+            // user's cloud, rules, notes, what it was before. And what an
+            // interrupted write or install left.
+            ("mods", Some(name))
+                if name == SYNC_INFO || name.starts_with(".quadrant") || is_unfinished(&name) =>
+            {
+                return None;
+            }
             // An applied modpack's are in the game's own folders too.
             ("mods", Some(name)) if ContentKind::ALL.iter().any(|kind| kind.folder() == name) => {
                 return None;
@@ -76,6 +83,7 @@ impl ExportPart {
             ("resourcepacks", _) => Self::ResourcePacks,
             ("shaderpacks", _) => Self::ShaderPacks,
             ("screenshots", _) => Self::Screenshots,
+            ("backups", _) => Self::WorldBackups,
             ("servers.dat", _) => Self::GameOptions,
             (name, _) if name.starts_with("options") && name.ends_with(".txt") => Self::GameOptions,
             (name, _) => Self::Other(name.to_string()),
@@ -86,7 +94,7 @@ impl ExportPart {
     /// is set aside, and what mods only keep to be faster.
     pub fn is_usual(&self) -> bool {
         match self {
-            Self::Commands | Self::Screenshots => false,
+            Self::Commands | Self::Screenshots | Self::WorldBackups => false,
             Self::Other(name) => {
                 // People sign in to servers with commands.
                 let is_private = name == "command_history.txt";
@@ -109,7 +117,7 @@ fn is_unfinished(name: &str) -> bool {
 
 /// What Java leaves when it crashes has its command line, or all its memory.
 /// Both have the token that the player is signed in with.
-fn is_of_a_crash(name: &str) -> bool {
+pub(crate) fn is_of_a_crash(name: &str) -> bool {
     let starts = [
         "hs_err_pid",
         "replay_pid",

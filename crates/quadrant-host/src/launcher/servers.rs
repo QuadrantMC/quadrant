@@ -9,6 +9,34 @@ use quadrant_core::{
 use super::Launcher;
 
 impl Launcher {
+    /// Gives the server of a modpack to every instance that plays it. One that is
+    /// busy gets it when it starts.
+    pub(crate) async fn give_server_of(&self, modpack: &str) {
+        let Ok(mc_folder) = self.inner.config.minecraft_folder() else {
+            return;
+        };
+        for id in self.running_pack(modpack) {
+            if matches!(
+                self.inner.instances.has_server_to_give(&id, &mc_folder),
+                Ok(true)
+            ) && let Ok(_slot) = self.claim(&id).await
+            {
+                self.give_server(&id);
+            }
+        }
+    }
+
+    /// See [`Instances::give_server`](quadrant_core::launcher::instance::Instances::give_server).
+    /// The instance is good without it, so a failure is only logged. Whoever
+    /// calls it holds the instance.
+    pub(super) fn give_server(&self, id: &str) {
+        let given = self.inner.config.minecraft_folder();
+        let given = given.and_then(|folder| self.inner.instances.give_server(id, &folder));
+        if let Err(error) = given {
+            log::warn!("{id:?} didn't get the server of its modpack: {error:#}");
+        }
+    }
+
     /// In the order of the game's list.
     /// [`ping`](quadrant_core::launcher::servers::ping::ping) asks one how it is.
     pub async fn servers(&self, id: &str) -> Result<Vec<Server>> {

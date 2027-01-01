@@ -1,7 +1,8 @@
 //! Quadrant's own instances: keeping, installing and playing them.
 
+mod broken_mod;
 mod choices;
-mod export;
+pub(crate) mod export;
 mod folder;
 mod logs;
 mod performance;
@@ -133,6 +134,12 @@ pub enum InstanceCommand {
         #[arg(long, value_name = "NAME")]
         run: Option<String>,
     },
+    /// Find the mod that breaks an instance, by playing with some of its mods at a
+    /// time and saying each time whether the problem is still there.
+    ///
+    /// The rounds are played in a temporary copy without the worlds, so nothing
+    /// happens to the instance and its modpack until the end.
+    FindBrokenMod(broken_mod::SearchArgs),
     /// Put a log on mclo.gs, a free site for Minecraft logs, and print the link.
     ShareLog(logs::ShareArgs),
     /// List the logs that were shared from this computer.
@@ -270,6 +277,7 @@ pub async fn run(command: InstanceCommand, ctx: &Ctx) -> Result<Report> {
         }
         InstanceCommand::Logs(args) => logs::print(args, launcher).await,
         InstanceCommand::Crash { instance, run } => logs::crash(&instance, run, launcher).await,
+        InstanceCommand::FindBrokenMod(args) => broken_mod::run(args, ctx).await,
         InstanceCommand::ShareLog(args) => logs::share(args, ctx).await,
         InstanceCommand::SharedLogs => logs::shared(launcher),
         InstanceCommand::UnshareLog { log } => logs::unshare(&log, launcher).await,
@@ -295,7 +303,10 @@ async fn import(path: &Path, ctx: &Ctx) -> Result<Report> {
 
 /// What comes of `work`, which Ctrl+C gives up. It deletes what it has written
 /// so far.
-async fn until_given_up<T>(work: impl Future<Output = Result<T>>, give_up: &GiveUp) -> Result<T> {
+pub(crate) async fn until_given_up<T>(
+    work: impl Future<Output = Result<T>>,
+    give_up: &GiveUp,
+) -> Result<T> {
     tokio::pin!(work);
     tokio::select! {
         done = &mut work => done,

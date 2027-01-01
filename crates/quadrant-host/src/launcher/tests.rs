@@ -1,7 +1,10 @@
 //! Whole games, with a script for Java and a stand-in for Mojang.
 
+mod backups;
+mod discord;
 mod files;
 mod logs;
+mod mod_search;
 
 use std::{fs, os::unix::fs::PermissionsExt as _, time::Duration};
 
@@ -47,6 +50,12 @@ case "$PLAY" in
   crash) mkdir -p crash-reports; echo why >crash-reports/crash-1.txt; exit 255;;
   wait) trap 'echo saved; exit 0' TERM; echo ready; while [ -e "$0" ]; do sleep 0.05; done;;
   java-crash) echo "java_command: Main --accessToken secret --x token:secret:id" >hs_err_pid1.log; exit 134;;
+  bad-mod) if [ -e mods/bad.jar ]; then
+    mkdir -p crash-reports
+    printf -- '---- Minecraft Crash Report ----\nDescription: Ticking\n\njava.lang.IllegalStateException: Bad at %s\n\tat a.Mod.tick(Mod.java:1)\n' $$ >crash-reports/crash-$$.txt
+    exit 255
+  fi;;
+  no-reason) exit 1;;
   stubborn) trap '' TERM; echo ready; while [ -e "$0" ]; do sleep 0.05; done;;
 esac
 "#;
@@ -164,6 +173,7 @@ impl Games {
                     InstanceChange::Started(_) => "started",
                     InstanceChange::Printed(_) => "printed",
                     InstanceChange::Ended(_) => "ended",
+                    InstanceChange::NotBackedUp(_) => "not backed up",
                 }),
                 _ => None,
             })
@@ -192,6 +202,7 @@ fn launcher(folders: &Folders, base: &str, events: Events, minecraft: Arc<Minecr
         events,
         minecraft,
         features,
+        Discord::new(None),
     )
 }
 
@@ -398,6 +409,18 @@ async fn the_mods_of_a_modpack_that_is_played_stay_as_they_are() {
     games.until_printed("ready").await;
     assert_eq!(code(launcher.require_stopped(PACK)), "errorInstanceRunning");
     launcher.require_stopped("another").unwrap();
+    let went = games.folders.host().go_back(PACK, 1).await;
+    assert_eq!(code(went), "errorInstanceRunning");
+    // Not even one that was cut short goes on.
+    let history = games.folders.pack_file(".quadrantHistory");
+    std::fs::create_dir(&history).unwrap();
+    std::fs::write(history.join("goingBack.json"), "{").unwrap();
+    let host = games.folders.host();
+    host.tidy_histories().await.unwrap();
+    let added = host
+        .register_mod(crate::testing::named_mod("new"), PACK.into())
+        .await;
+    assert_eq!(code(added), "errorInstanceRunning");
 
     launcher.stop("a", Stop::Politely).await.unwrap();
     games.end().await;
@@ -877,6 +900,7 @@ fn release(games: &Games) -> Launcher {
         events,
         games.minecraft.clone(),
         Arc::new(features),
+        Discord::new(None),
     )
 }
 

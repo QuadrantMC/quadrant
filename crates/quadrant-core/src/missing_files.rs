@@ -12,16 +12,14 @@ use crate::{
     fs::{Hashes, hash_file, is_portable_file_name, write_file_atomically},
     game_dir::GameDir,
     models::ContentKind,
-    pack_dir::PackDir,
+    pack_dir::{MISSING_FILES, PackDir, history::Reason},
     pack_file::missing::{Missing, MissingFile, describe},
     placing::put_copy,
 };
 
-pub(crate) const FILE: &str = ".quadrantMissing.json";
-
 /// Notes what the pack in `folder` misses.
 pub(crate) fn write(folder: &Path, missing: &[Missing]) -> Result<()> {
-    let path = folder.join(FILE);
+    let path = folder.join(MISSING_FILES);
     if missing.is_empty() {
         return match std::fs::remove_file(path) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
@@ -35,7 +33,7 @@ pub(crate) fn write(folder: &Path, missing: &[Missing]) -> Result<()> {
 }
 
 fn read(folder: &Path) -> Vec<Missing> {
-    let Ok(text) = std::fs::read(folder.join(FILE)) else {
+    let Ok(text) = std::fs::read(folder.join(MISSING_FILES)) else {
         return Vec::new();
     };
     serde_json::from_slice(&text).unwrap_or_else(|error| {
@@ -91,7 +89,7 @@ pub fn look_into(
     folder: &Path,
     games: &[GameDir],
 ) -> Result<LookedInto> {
-    let pack = PackDir::open(mc_folder, modpack)?;
+    let pack = PackDir::open(mc_folder, modpack)?.as_one(Reason::AddedFiles);
     let mut looked = LookedInto::default();
     for entry in std::fs::read_dir(folder)?.flatten() {
         let file = entry.path();
@@ -172,6 +170,7 @@ fn put(
 
     let lock = pack.lock()?;
     if is_in_pack {
+        pack.change(&lock, Reason::AddedFiles);
         put_copy(file, &pack.path().join(within), &name, &hashes.sha512)?;
     } else {
         if games.is_empty() {
@@ -256,7 +255,7 @@ mod tests {
             b"settings"
         );
         assert_eq!(count(&mc_folder, "alpha").unwrap(), 0);
-        assert!(!pack.join(FILE).exists());
+        assert!(!pack.join(MISSING_FILES).exists());
         assert!(
             downloads.join("a (1).jar").exists(),
             "the file is only copied"

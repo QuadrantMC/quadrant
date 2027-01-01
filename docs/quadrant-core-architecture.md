@@ -130,6 +130,8 @@ Installed apps, synced settings and modpacks on disk depend on these, so they st
 
 `modpacks/<name>/.quadrantMissing.json` is there while an imported modpack still needs files that only the player can download. It names them with their pages, sizes and hashes. Nothing is lost without it but the reminder.
 
+`modpacks/<name>/.quadrantHistory/` has what the modpack was before its latest changes. Deleting it loses only the way back.
+
 Live modpack sync comes through `/api/v3/account/notifications/get` and `/api/v3/account/notifications/ws`, with `modpack_sync=true`. `/account/info/get` is a profile endpoint and carries none of it.
 
 ## Recommended Future Shape

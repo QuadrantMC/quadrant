@@ -104,7 +104,7 @@ async fn a_curseforge_pack_becomes_a_modpack_and_fills_a_game() {
     assert_eq!(
         names(&pack),
         [
-            missing_files::FILE,
+            crate::pack_dir::MISSING_FILES,
             "Extra.jar.disabled",
             "Needed.jar",
             "Own.jar",

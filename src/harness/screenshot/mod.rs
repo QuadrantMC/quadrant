@@ -16,6 +16,7 @@ mod actions;
 mod camera;
 #[cfg(feature = "launcher")]
 mod entry_tabs;
+mod favorites;
 mod files;
 #[cfg(feature = "launcher")]
 mod game_settings;
@@ -34,11 +35,18 @@ mod log_text;
 mod log_window;
 #[cfg(feature = "launcher")]
 mod minecraft;
+#[cfg(feature = "launcher")]
+mod mod_search;
 mod modpacks;
 mod mods;
 mod mods_tab;
 mod motion;
+mod moves;
+mod notes;
 mod pack_content;
+mod pack_history;
+#[cfg(feature = "launcher")]
+mod pack_server;
 #[cfg(feature = "launcher")]
 mod play;
 mod samples;
@@ -89,6 +97,8 @@ enum Scene {
     /// The mods of a modpack with everything that is done to them.
     ModsTab,
     PackContent,
+    /// What was changed in a modpack, and the question before it goes back.
+    PackHistory,
     /// Search for modpacks, the page of one, and the files only the player can
     /// download.
     Packs,
@@ -102,6 +112,10 @@ enum Scene {
     Reach,
     /// The "Install to" picker for resource packs.
     InstallTo,
+    /// The favorites in Search, and several of them for a modpack.
+    Favorites,
+    /// Notes and tags wherever they are shown, and the dialog for them.
+    Notes,
     Settings,
     /// The settings that change the whole window.
     Prefs,
@@ -111,6 +125,8 @@ enum Scene {
     InstalledContent,
     /// Files dropped on the window, what they are, and the export dialog.
     Files,
+    /// A modpack taken to another version, and compared with another one.
+    Moves,
     Account,
     /// The Play page and what it opens, with games made for it.
     #[cfg(feature = "launcher")]
@@ -131,12 +147,18 @@ enum Scene {
     /// The Log tab, its dialogs, and a crash wherever it is told of.
     #[cfg(feature = "launcher")]
     LogTab,
+    /// The search for a broken mod.
+    #[cfg(feature = "launcher")]
+    ModSearch,
     /// The log in a window of its own.
     #[cfg(feature = "launcher")]
     LogWindow,
     /// The worlds, servers and data packs of a game.
     #[cfg(feature = "launcher")]
     Worlds,
+    /// A modpack that is for a server, and the server that is made of one.
+    #[cfg(feature = "launcher")]
+    PackServer,
     /// The pictures taken in a game.
     #[cfg(feature = "launcher")]
     Screenshots,
@@ -176,18 +198,22 @@ impl Scene {
         Scene::Mods,
         Scene::ModsTab,
         Scene::PackContent,
+        Scene::PackHistory,
         Scene::Packs,
         Scene::Widths,
         Scene::Busy,
         Scene::Details,
         Scene::Reach,
         Scene::InstallTo,
+        Scene::Favorites,
+        Scene::Notes,
         Scene::Settings,
         Scene::Prefs,
         Scene::Themes,
         Scene::Fonts,
         Scene::InstalledContent,
         Scene::Files,
+        Scene::Moves,
         Scene::Account,
         #[cfg(feature = "launcher")]
         Scene::Play,
@@ -202,9 +228,13 @@ impl Scene {
         #[cfg(feature = "launcher")]
         Scene::LogTab,
         #[cfg(feature = "launcher")]
+        Scene::ModSearch,
+        #[cfg(feature = "launcher")]
         Scene::LogWindow,
         #[cfg(feature = "launcher")]
         Scene::Worlds,
+        #[cfg(feature = "launcher")]
+        Scene::PackServer,
         #[cfg(feature = "launcher")]
         Scene::Screenshots,
         #[cfg(feature = "launcher")]
@@ -231,18 +261,22 @@ impl Scene {
             Scene::Mods => "mods",
             Scene::ModsTab => "mods-tab",
             Scene::PackContent => "pack-content",
+            Scene::PackHistory => "pack-history",
             Scene::Packs => "packs",
             Scene::Widths => "widths",
             Scene::Busy => "busy",
             Scene::Details => "details",
             Scene::Reach => "reach",
             Scene::InstallTo => "install-to",
+            Scene::Favorites => "favorites",
+            Scene::Notes => "notes",
             Scene::Settings => "settings",
             Scene::Prefs => "prefs",
             Scene::Themes => "themes",
             Scene::Fonts => "fonts",
             Scene::InstalledContent => "installed-content",
             Scene::Files => "files",
+            Scene::Moves => "moves",
             Scene::Account => "account",
             #[cfg(feature = "launcher")]
             Scene::Play => "play",
@@ -257,9 +291,13 @@ impl Scene {
             #[cfg(feature = "launcher")]
             Scene::LogTab => "log-tab",
             #[cfg(feature = "launcher")]
+            Scene::ModSearch => "mod-search",
+            #[cfg(feature = "launcher")]
             Scene::LogWindow => "log-window",
             #[cfg(feature = "launcher")]
             Scene::Worlds => "worlds",
+            #[cfg(feature = "launcher")]
+            Scene::PackServer => "pack-server",
             #[cfg(feature = "launcher")]
             Scene::Screenshots => "screenshots",
             #[cfg(feature = "launcher")]
@@ -288,8 +326,10 @@ impl Scene {
                 | Scene::Start
                 | Scene::Log
                 | Scene::LogTab
+                | Scene::ModSearch
                 | Scene::LogWindow
                 | Scene::Worlds
+                | Scene::PackServer
                 | Scene::Screenshots
                 | Scene::SignIn
                 | Scene::LauncherOnly
@@ -325,18 +365,22 @@ impl Scene {
             Scene::Mods => mods::pages(stage, camera).await,
             Scene::ModsTab => mods_tab::tab(stage, camera).await,
             Scene::PackContent => pack_content::pages(stage, camera).await,
+            Scene::PackHistory => pack_history::dialogs(stage, camera).await,
             Scene::Packs => mods::packs(stage, camera).await,
             Scene::Widths => mods::widths(stage, camera).await,
             Scene::Busy => mods::busy(stage, camera).await,
             Scene::Details => modpacks::details(stage, camera).await,
             Scene::Reach => modpacks::reach(stage, camera).await,
             Scene::InstallTo => mods::install_to(stage, camera).await,
+            Scene::Favorites => favorites::pages(stage, camera).await,
+            Scene::Notes => notes::pages(stage, camera).await,
             Scene::Settings => settings::page(stage, camera).await,
             Scene::Prefs => settings::prefs(stage, camera).await,
             Scene::Themes => settings::themes(stage, camera).await,
             Scene::Fonts => settings::fonts(stage, camera).await,
             Scene::InstalledContent => installed_content::page(stage, camera).await,
             Scene::Files => files::page(stage, camera).await,
+            Scene::Moves => moves::dialogs(stage, camera).await,
             Scene::Account => account::page(stage, camera).await,
             #[cfg(feature = "launcher")]
             Scene::Play => play::page(stage, camera).await,
@@ -351,9 +395,13 @@ impl Scene {
             #[cfg(feature = "launcher")]
             Scene::LogTab => log_tab::tab(stage, camera).await,
             #[cfg(feature = "launcher")]
+            Scene::ModSearch => mod_search::dialog(stage, camera).await,
+            #[cfg(feature = "launcher")]
             Scene::LogWindow => log_window::window(stage, camera).await,
             #[cfg(feature = "launcher")]
             Scene::Worlds => entry_tabs::worlds(stage, camera).await,
+            #[cfg(feature = "launcher")]
+            Scene::PackServer => pack_server::page(stage, camera).await,
             #[cfg(feature = "launcher")]
             Scene::Screenshots => entry_tabs::screenshots(stage, camera).await,
             #[cfg(feature = "launcher")]

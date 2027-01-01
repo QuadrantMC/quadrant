@@ -67,8 +67,8 @@ impl SettingsStore for MemorySettings {
 }
 
 /// The events of whatever was handed it, in their order.
-#[derive(Default)]
-pub(crate) struct CollectingEvents(Mutex<Vec<HostEvent>>);
+#[derive(Clone, Default)]
+pub(crate) struct CollectingEvents(std::sync::Arc<Mutex<Vec<HostEvent>>>);
 
 impl CollectingEvents {
     pub(crate) fn all(&self) -> Vec<HostEvent> {
@@ -233,6 +233,7 @@ pub(crate) fn incoming(mods: Vec<InstalledMod>) -> InstalledModpack {
         version: "1.20.1".to_string(),
         mod_loader: ModLoader::Fabric,
         mods,
+        server: None,
     }
 }
 
@@ -266,6 +267,7 @@ pub(crate) fn seed_pack_named(
         version: "1.20.1".to_string(),
         mod_loader: ModLoader::Fabric,
         mods,
+        server: None,
     })
     .unwrap();
     std::fs::write(folder.join("modConfigV2.json"), &manifest).unwrap();

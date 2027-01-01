@@ -96,6 +96,7 @@ pub enum Named {
     QuickPlay,
     Graphics,
     GraphicsCard,
+    BackUpWorlds,
 }
 
 #[derive(Debug, Args, Default)]
@@ -145,6 +146,9 @@ pub struct Choices {
     /// default, or fast for the fast one of a computer that has two
     #[arg(long, value_parser = graphics_card)]
     graphics_card: Option<GraphicsCard>,
+    /// on, or off to start with changed mods without backing up the worlds
+    #[arg(long, value_name = "on|off", value_parser = on_or_off)]
+    back_up_worlds: Option<bool>,
     /// Follow the settings again for these options.
     #[arg(long, value_name = "OPTION", value_delimiter = ',')]
     unset: Vec<Named>,
@@ -171,6 +175,14 @@ fn graphics(raw: &str) -> Result<GraphicsChoice, String> {
         "default" => Ok(GraphicsChoice::Default),
         "zink" => Ok(GraphicsChoice::Zink),
         _ => Err("expected default or zink".to_string()),
+    }
+}
+
+fn on_or_off(raw: &str) -> Result<bool, String> {
+    match raw {
+        "on" => Ok(true),
+        "off" => Ok(false),
+        _ => Err("expected on or off".to_string()),
     }
 }
 
@@ -236,6 +248,7 @@ impl Choices {
                 Named::QuickPlay => options.quick_play = None,
                 Named::Graphics => options.graphics = None,
                 Named::GraphicsCard => options.graphics_card = None,
+                Named::BackUpWorlds => options.back_up_worlds = None,
             }
         }
         if let Some(raw) = &self.java {
@@ -282,6 +295,7 @@ impl Choices {
         choose(&mut options.quick_play, &quick_play);
         choose(&mut options.graphics, &self.graphics);
         choose(&mut options.graphics_card, &self.graphics_card);
+        choose(&mut options.back_up_worlds, &self.back_up_worlds);
         options.check()
     }
 }

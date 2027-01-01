@@ -24,7 +24,7 @@ use crate::{
     i18n::{compact_count, t},
     installs::Running,
     motion::{self, CardId, Entrance},
-    pages::{content_words::kind_name, mod_grid::CardSlot},
+    pages::{content_words::kind_name, heart, mod_grid::CardSlot},
     prefs::Prefs,
     remote_images,
     theme::{self, Colors, Tone},
@@ -241,6 +241,8 @@ fn mod_card<P: 'static>(
 ) -> Glow {
     let item = &card.project;
     let actions = card_actions(card, status.installed, status.finished);
+    let heart_button = card_icon_button(("heart", index), cx);
+    let heart = heart::heart(heart_button, card.records().cloned().collect(), cx);
     let press = |what: CardPress| {
         let on_press = on_press.clone();
         let card = card.clone();
@@ -268,10 +270,12 @@ fn mod_card<P: 'static>(
                 .into_any_element(),
         );
     }
+    buttons.extend(heart.map(IntoElement::into_any_element));
     if actions.open_web {
         let url = item.url.clone();
         buttons.push(
-            card_icon_button(("open-web", index), MdIcon::OpenInNew, cx)
+            card_icon_button(("open-web", index), cx)
+                .child(Icon::new(MdIcon::OpenInNew).size_4())
                 .tooltip(t("openInTheWeb"))
                 .on_click(move |_, _, cx| crate::web::open_external(&url, cx))
                 .into_any_element(),
@@ -446,8 +450,8 @@ fn card_button(
         .child(h_flex().gap_1p5().text_xs().child(label.into()).child(icon))
 }
 
-/// The round "open in the web" button on a mod card.
-fn card_icon_button(id: impl Into<ElementId>, icon: MdIcon, cx: &App) -> Button {
+/// A round button on a mod card, for an icon.
+fn card_icon_button(id: impl Into<ElementId>, cx: &App) -> Button {
     let p = theme::palette();
     let mut colors = Tone::Neutral.colors();
     // A shade of `text`, so it suits this fill only where `text` does.
@@ -459,7 +463,6 @@ fn card_icon_button(id: impl Into<ElementId>, icon: MdIcon, cx: &App) -> Button 
         // A fixed `w-[38px]`; the button's own rem padding would squeeze
         // the icon out of it at a larger UI scale.
         .p_0()
-        .child(Icon::new(icon).size_4())
 }
 
 /// Marks a file its author doesn't call finished.

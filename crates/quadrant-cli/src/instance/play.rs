@@ -9,7 +9,9 @@ use quadrant_core::{
         MinecraftError,
         secret::{Password, PasswordRefusal},
     },
-    events::{GameEnd, HostEvent, InstanceChange, PlayingAs, RunningGame},
+    events::{
+        GameEnd, HostEvent, InstanceChange, InstanceEvent, NotBackedUp, PlayingAs, RunningGame,
+    },
     launcher::java::WrongJava,
     models::QuickPlay,
 };
@@ -17,7 +19,10 @@ use quadrant_host::{
     launcher::{Launcher, PlayError, PlayOptions, Stop},
     minecraft::PlayAs,
 };
-use tokio::sync::broadcast::{Receiver, error::RecvError};
+use tokio::sync::broadcast::{
+    Receiver,
+    error::{RecvError, TryRecvError},
+};
 use uuid::Uuid;
 
 use super::{
@@ -28,6 +33,7 @@ use crate::{
     Ctx,
     minecraft::find_player,
     output::{Report, plain},
+    pack_server::to_join,
     world::find_world,
 };
 
@@ -44,6 +50,31 @@ pub struct PlayArgs {
     /// Play the modpack with a new instance.
     #[arg(long, requires = "modpack", conflicts_with = "instance")]
     new: bool,
+    #[command(flatten)]
+    how: How,
+    /// Go straight into this world, by its folder or name. Works since
+    /// Minecraft 1.20.
+    #[arg(long, value_name = "WORLD", conflicts_with = "server")]
+    world: Option<String>,
+    /// Join this server straight away.
+    #[arg(long, value_name = "ADDRESS")]
+    server: Option<String>,
+    /// Join the server that the modpack is for straight away.
+    #[arg(long, conflicts_with_all = ["world", "server"])]
+    join: bool,
+    /// Have Java record what the game does with its time and memory, for JDK
+    /// Mission Control.
+    #[arg(long)]
+    record: bool,
+    /// Don't back up the worlds that were last played with other mods or another
+    /// version first.
+    #[arg(long)]
+    no_backup: bool,
+}
+
+/// How any game is played.
+#[derive(Debug, Args)]
+pub struct How {
     /// Play the demo, which the game itself limits. It needs no account.
     #[arg(long)]
     demo: bool,
@@ -55,20 +86,9 @@ pub struct PlayArgs {
     /// on this computer first.
     #[arg(long, conflicts_with_all = ["demo", "password_stdin"])]
     offline: bool,
-    /// Go straight into this world, by its folder or name. Works since
-    /// Minecraft 1.20.
-    #[arg(long, value_name = "WORLD", conflicts_with = "server")]
-    world: Option<String>,
-    /// Join this server straight away.
-    #[arg(long, value_name = "ADDRESS")]
-    server: Option<String>,
     /// Start with the chosen Java although it can't run the Minecraft version.
     #[arg(long)]
     any_java: bool,
-    /// Have Java record what the game does with its time and memory, for JDK
-    /// Mission Control.
-    #[arg(long)]
-    record: bool,
     /// Return when the game has started and leave it running. What it prints
     /// and a command after it are lost then.
     #[arg(long)]
@@ -80,25 +100,12 @@ pub struct PlayArgs {
 
 pub async fn run(args: PlayArgs, ctx: &Ctx) -> Result<Report> {
     let launcher = ctx.host.launcher();
-    if !args.demo {
-        ctx.require_account_build()?;
-    }
+    require_account_build(&args.how, ctx)?;
     let id = chosen(&args, launcher).await?;
-    let account = match &args.account {
-        Some(account) => Some(find_player(ctx.host.minecraft(), account).await?),
-        None => None,
-    };
-    if args.password_stdin {
-        let mut typed = String::new();
-        std::io::stdin().read_to_string(&mut typed)?;
-        let typed = typed.trim_end_matches(['\r', '\n']).to_string();
-        let password = Password::new(typed).map_err(|refusal| match refusal {
-            PasswordRefusal::Empty => anyhow!("the password is empty"),
-            PasswordRefusal::TooLong => anyhow!("the password is too long"),
-        })?;
-        unlock(ctx, &id, account, password).await?;
-    }
     let straight_into = match (&args.world, &args.server) {
+        _ if args.join => Some(QuickPlay::Server {
+            address: to_join(ctx, &launcher.get(&id)?).await?,
+        }),
         (Some(world), _) => Some(QuickPlay::World {
             folder: find_world(launcher, &id, world).await?,
         }),
@@ -108,41 +115,19 @@ pub async fn run(args: PlayArgs, ctx: &Ctx) -> Result<Report> {
         (None, None) => None,
     };
     let options = PlayOptions {
-        demo: args.demo,
         straight_into,
-        any_java: args.any_java,
         record: args.record,
-        player: PlayAs {
-            account,
-            offline: args.offline,
-        },
+        skip_backups: args.no_backup,
+        ..Default::default()
     };
-    let events = ctx.host.subscribe_events();
-    let started = {
-        let _progress = ctx.out.track_progress(&ctx.host);
-        tokio::select! {
-            started = launcher.play(&id, options) => started,
-            _ = tokio::signal::ctrl_c() => Err(PlayError::Cancelled),
+    let end = match play(&id, &id, options, args.how, ctx).await? {
+        Played::Runs(game) => {
+            let log = launcher.game_folder(&id)?.join("logs").join("latest.log");
+            let log = log.display();
+            return Report::new(&game, |_| format!("{id} runs. Its log is {log}."));
         }
+        Played::Ended(end) => end,
     };
-    let game = started.map_err(|error| in_words(error, &id, args.offline))?;
-    let made_up = ctx.host.minecraft().offline_names().unwrap_or_default();
-    let is_made_up = made_up
-        .iter()
-        .any(|player| matches!(&game.player, PlayingAs::Offline { name } if *name == player.name));
-    ctx.out.note(describe(&game, args.offline || is_made_up));
-    if args.detach {
-        let log = launcher.game_folder(&id)?.join("logs").join("latest.log");
-        let log = log.display();
-        return Report::new(&game, |_| format!("{id} runs. Its log is {log}."));
-    }
-
-    let end = tokio::select! {
-        end = follow(ctx, &id, events) => end,
-        end = interrupted(ctx, &id) => end?,
-    };
-    // Without an end nobody can say how it went.
-    let end = end.ok_or_else(|| anyhow!("lost track of the game"))?;
     let failure = end.is_crash().then(|| match &end.crash_report {
         Some(report) => anyhow!("the game crashed; its report is {}", report.display()),
         None => anyhow!("the game failed; `quadrantmc instance logs {id}` has what it printed"),
@@ -151,6 +136,81 @@ pub async fn run(args: PlayArgs, ctx: &Ctx) -> Result<Report> {
         format!("Played for {}.", duration(end.seconds_played))
     })?;
     Ok(report.failing_with(failure))
+}
+
+pub(super) fn require_account_build(how: &How, ctx: &Ctx) -> Result<()> {
+    match how.demo {
+        true => Ok(()),
+        false => ctx.require_account_build(),
+    }
+}
+
+/// What came of a start.
+pub(super) enum Played {
+    /// It was left running.
+    Runs(RunningGame),
+    Ended(GameEnd),
+}
+
+/// Plays the instance `id`, which the user knows as `named`, until the game ends
+/// or is left alone.
+pub(super) async fn play(
+    id: &str,
+    named: &str,
+    options: PlayOptions,
+    how: How,
+    ctx: &Ctx,
+) -> Result<Played> {
+    let launcher = ctx.host.launcher();
+    let account = match &how.account {
+        Some(account) => Some(find_player(ctx.host.minecraft(), account).await?),
+        None => None,
+    };
+    if how.password_stdin {
+        let mut typed = String::new();
+        std::io::stdin().read_to_string(&mut typed)?;
+        let typed = typed.trim_end_matches(['\r', '\n']).to_string();
+        let password = Password::new(typed).map_err(|refusal| match refusal {
+            PasswordRefusal::Empty => anyhow!("the password is empty"),
+            PasswordRefusal::TooLong => anyhow!("the password is too long"),
+        })?;
+        unlock(ctx, id, account, password).await?;
+    }
+    let options = PlayOptions {
+        demo: how.demo,
+        any_java: how.any_java,
+        player: PlayAs {
+            account,
+            offline: how.offline,
+        },
+        ..options
+    };
+    let events = ctx.host.subscribe_events();
+    let of_start = ctx.host.subscribe_events();
+    let started = {
+        let _progress = ctx.out.track_progress(&ctx.host);
+        tokio::select! {
+            started = launcher.play(id, options) => started,
+            _ = tokio::signal::ctrl_c() => Err(PlayError::Cancelled),
+        }
+    };
+    let game = started.map_err(|error| in_words(error, named, how.offline))?;
+    warn_of_backups(ctx, of_start);
+    let made_up = ctx.host.minecraft().offline_names().unwrap_or_default();
+    let is_made_up = made_up
+        .iter()
+        .any(|player| matches!(&game.player, PlayingAs::Offline { name } if *name == player.name));
+    ctx.out.note(describe(&game, how.offline || is_made_up));
+    if how.detach {
+        return Ok(Played::Runs(game));
+    }
+    let end = tokio::select! {
+        end = follow(ctx, id, events) => end,
+        end = interrupted(ctx, id) => end?,
+    };
+    // Without an end nobody can say how it went.
+    let end = end.ok_or_else(|| anyhow!("lost track of the game"))?;
+    Ok(Played::Ended(end))
 }
 
 /// The id of the instance to play, which has its modpack already.
@@ -232,6 +292,28 @@ pub(super) fn in_words(error: PlayError, id: &str, chose_offline: bool) -> anyho
             "the Minecraft password is needed on this computer; unlock the account in the Quadrant app, or pass the password with --password-stdin"
         ),
         error => error.into(),
+    }
+}
+
+/// Says which backups failed, which the game started without.
+fn warn_of_backups(ctx: &Ctx, mut events: Receiver<HostEvent>) {
+    loop {
+        match events.try_recv() {
+            Ok(HostEvent::Instance(InstanceEvent {
+                change: InstanceChange::NotBackedUp(failed),
+                ..
+            })) => ctx.out.warn(not_backed_up(&failed)),
+            Ok(_) | Err(TryRecvError::Lagged(_)) => {}
+            Err(_) => return,
+        }
+    }
+}
+
+fn not_backed_up(failed: &NotBackedUp) -> String {
+    let worlds = failed.worlds.join(", ");
+    match failed.no_room {
+        true => format!("There is no room on the drive to back up {worlds}."),
+        false => format!("{worlds} couldn't be backed up; the game's log says why."),
     }
 }
 

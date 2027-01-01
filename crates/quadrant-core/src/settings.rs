@@ -338,6 +338,12 @@ settings! {
     /// Whether the log shows as soon as a game starts.
     #[cfg(feature = "launcher")]
     LAUNCHER_OPEN_LOG: bool = Setting::new("launcherOpenLog", || false).left_unset();
+    /// Whether a world is backed up before a game starts with other mods than it
+    /// was last played with.
+    #[cfg(feature = "launcher")]
+    LAUNCHER_BACK_UP_WORLDS: bool = Setting::new("launcherBackUpWorlds", || true).left_unset();
+    /// Whether Discord shows the game that runs. See quadrant-host's `discord`.
+    DISCORD: bool = Setting::new("discord", || false).left_unset();
     /// The program of VisualVM on this computer.
     #[cfg(feature = "launcher")]
     LAUNCHER_VISUALVM: Option<String> = Setting::new("launcherVisualvm", || None);
@@ -375,6 +381,8 @@ settings! {
     /// on this computer, so it may never be synced.
     #[cfg(feature = "launcher")]
     PACK_PLACES: Values = Setting::new("packPlaces", Values::new).left_unset();
+    /// What the user likes, for `favorites`, which says why it isn't synced.
+    FAVORITES: Vec<Value> = Setting::new("favorites", Vec::new).left_unset();
     SEARCH_FILTERS: SavedFilters =
         Setting::new("searchFilters", SavedFilters::default).left_unset();
 }
@@ -611,6 +619,8 @@ mod tests {
             "launcherOnly",
             "javaFolders",
             "launcherOnlyOffered",
+            "launcherBackUpWorlds",
+            "discord",
         ] {
             assert!(!synced(key), "{key}");
         }

@@ -1,17 +1,21 @@
 //! A copy of a modpack that goes its own way from then on.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::{
     Result,
     error::ErrorCode,
     fs::{folders::copy_folder, write_file_atomically},
-    pack_dir::{COPYING, LEGACY_MANIFEST, MANIFEST, PackDir, SYNC_INFO, validate_new_modpack_name},
+    models::{ContentKind, InstalledModpack},
+    pack_dir::{
+        COPYING, LEGACY_MANIFEST, MANIFEST, PackDir, PacksLock, SYNC_INFO, history,
+        validate_new_modpack_name,
+    },
 };
 
 /// Makes the modpack `name` with the mods of `of`, those that are off and what
-/// was said about single ones. It is in no game and not in Quadrant Sync. This
-/// can take a while, and nothing is there under its name until all of it is.
+/// was said about single ones. It is in no game, not in Quadrant Sync and has no
+/// history. This can take a while, and nothing is there under its name until all of it is.
 pub fn duplicate_modpack(mc_folder: &Path, of: &str, name: &str) -> Result<()> {
     validate_new_modpack_name(name)?;
     let pack = PackDir::open(mc_folder, of)?;
@@ -19,26 +23,63 @@ pub fn duplicate_modpack(mc_folder: &Path, of: &str, name: &str) -> Result<()> {
     log::info!("Duplicating modpack \"{of}\" as \"{name}\"");
     let lock = pack.lock()?;
     let manifest = pack.manifest()?.ok_or(ErrorCode::ModpackMissing)?;
+    make_copy(&lock, &pack, &copy, &|_| false, |_| Ok(manifest))
+}
+
+/// Copies the files of `pack`, except for those at the paths in it that `skip`
+/// names, and gives them the name of `copy` once `finish` has changed them as it
+/// likes and said what their manifest is. Nothing is left of it on a failure.
+pub(crate) fn make_copy(
+    _lock: &PacksLock,
+    pack: &PackDir,
+    copy: &PackDir,
+    skip: &dyn Fn(&Path) -> bool,
+    finish: impl FnOnce(&PackDir) -> Result<InstalledModpack>,
+) -> Result<()> {
     if copy.is_taken()? {
         return Err(ErrorCode::ModpackExists.into());
     }
     // There is only ever one, as the lock is held until it has its name.
-    let partial = PackDir::at(mc_folder, COPYING).path();
-    remove(&partial)?;
-    let copied = copy_folder(&pack.path(), &partial, &|path| {
-        let own = [MANIFEST, LEGACY_MANIFEST, SYNC_INFO];
-        own.iter().any(|name| path == Path::new(name))
-    })
-    .map_err(crate::Error::from)
-    .and_then(|()| {
-        write_file_atomically(partial.join(MANIFEST), copy.manifest_text(manifest)?)?;
-        Ok(std::fs::rename(&partial, copy.path())?)
+    let partial = PackDir::at(pack.mc_folder(), COPYING);
+    remove(&partial.path())?;
+    let copied = copy_files(&pack.path(), &partial.path(), skip).and_then(|()| {
+        let manifest = finish(&partial)?;
+        let text = copy.manifest_text(manifest)?;
+        write_file_atomically(partial.path().join(MANIFEST), text)?;
+        Ok(std::fs::rename(partial.path(), copy.path())?)
     });
     if copied.is_err() {
-        let _ = remove(&partial);
+        let _ = remove(&partial.path());
     }
-    drop(lock);
     copied
+}
+
+/// A folder for resource packs or shaders can be a link to one elsewhere. The
+/// copy gets a real one, since what is changed in it would change there.
+fn copy_files(from: &Path, to: &Path, skip: &dyn Fn(&Path) -> bool) -> Result<()> {
+    let mut linked = Vec::new();
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let is_content = ContentKind::ALL
+            .iter()
+            .any(|kind| name.eq_ignore_ascii_case(kind.folder()));
+        if is_content && entry.file_type()?.is_symlink() && entry.path().is_dir() {
+            linked.push(PathBuf::from(name));
+        }
+    }
+    copy_folder(from, to, &|path| {
+        let own = [MANIFEST, LEGACY_MANIFEST, SYNC_INFO, history::FOLDER];
+        own.iter().any(|name| path == Path::new(name))
+            || linked.iter().any(|folder| path == folder)
+            || skip(path)
+    })?;
+    for folder in &linked {
+        copy_folder(&from.join(folder), &to.join(folder), &|path| {
+            skip(&folder.join(path))
+        })?;
+    }
+    Ok(())
 }
 
 fn remove(folder: &Path) -> std::io::Result<()> {
@@ -110,6 +151,29 @@ mod tests {
 
         std::fs::write(copied.join("a.jar"), "changed").unwrap();
         assert_eq!(std::fs::read_to_string(folder.join("a.jar")).unwrap(), "a");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_folder_for_packs_is_not_shared_with_the_copy() {
+        let mc = tempfile::tempdir().unwrap();
+        let mc = mc.path();
+        create_modpack(mc, "Alpha", "1.21.1", ModLoader::Fabric).unwrap();
+        let shared = mc.join("shared");
+        std::fs::create_dir(&shared).unwrap();
+        std::fs::write(shared.join("Look.zip"), "look").unwrap();
+        let link = mc.join("modpacks/Alpha/resourcepacks");
+        std::os::unix::fs::symlink(&shared, &link).unwrap();
+
+        duplicate_modpack(mc, "Alpha", "Beta").unwrap();
+        let copied = mc.join("modpacks/Beta/resourcepacks");
+        assert!(!copied.is_symlink());
+        std::fs::write(copied.join("Look.zip"), "changed").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(shared.join("Look.zip")).unwrap(),
+            "look"
+        );
+        assert!(link.is_symlink());
     }
 
     #[test]

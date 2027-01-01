@@ -13,6 +13,7 @@ mod crash;
 mod deep_link;
 mod dialog;
 mod events;
+mod favorites;
 mod fonts;
 #[cfg(feature = "launcher")]
 mod game_crash;
@@ -31,6 +32,8 @@ mod local_packs;
 mod log_window;
 mod minecraft_versions;
 mod mod_catalog;
+#[cfg(feature = "launcher")]
+mod mod_search;
 mod motion;
 mod notifications;
 #[cfg(feature = "launcher")]

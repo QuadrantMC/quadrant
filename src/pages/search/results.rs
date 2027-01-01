@@ -30,6 +30,7 @@ use super::{
 use crate::{
     assets::MdIcon,
     backend::Backend,
+    favorites::FavoriteStore,
     i18n::{t, t_with},
     installs::{InstallRequest, Installs, ModOp},
     loadable::Loadable,
@@ -91,6 +92,7 @@ impl SearchResults {
         let sort_picker =
             cx.new(|cx| SelectState::new(SearchableVec::new(sorts.to_vec()), None, window, cx));
         let installs = Installs::global(cx);
+        FavoriteStore::follow(cx);
         let ops = InFlight::global(cx);
         let content = InFlight::global(cx);
         let packs = LocalPacks::global(cx);

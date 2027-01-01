@@ -107,6 +107,17 @@ impl Folders {
         output::read_all(&self.run)
     }
 
+    fn explain(&self, name: &str) -> Result<Explanation> {
+        let run = self.find(name)?;
+        let lines = self.read(&run)?;
+        let mods = self.game.join("mods");
+        if run.is_report() {
+            return Ok(crash::explain(Some(&lines), &[], &mods));
+        }
+        let report = self.read_report_of(&run)?;
+        Ok(crash::explain(report.as_deref(), &lines, &mods))
+    }
+
     /// The report of the crash that `run` ended with.
     fn read_report_of(&self, run: &Run) -> Result<Option<Vec<LogLine>>> {
         let Some(report) = &run.report else {
@@ -153,17 +164,13 @@ impl Launcher {
     /// came from. It is empty when nothing is known, or it wasn't a crash.
     pub async fn explain_crash(&self, id: &str, name: &str) -> Result<Explanation> {
         let name = name.to_string();
-        self.read_in(id, move |folders| {
-            let run = folders.find(&name)?;
-            let lines = folders.read(&run)?;
-            let mods = folders.game.join("mods");
-            if run.is_report() {
-                return Ok(crash::explain(Some(&lines), &[], &mods));
-            }
-            let report = folders.read_report_of(&run)?;
-            Ok(crash::explain(report.as_deref(), &lines, &mods))
-        })
-        .await
+        self.read_in(id, move |folders| folders.explain(&name))
+            .await
+    }
+
+    /// [`Self::explain_crash`] of the last game, on this thread.
+    pub(super) fn explain_last_crash(&self, id: &str) -> Result<Explanation> {
+        self.folders(id)?.explain(LAST_RUN)
     }
 
     /// The text that [`Self::share`] would make public of the run `name`, which

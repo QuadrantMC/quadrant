@@ -22,7 +22,16 @@ pub(crate) struct Level(Nbt);
 
 impl Level {
     pub fn open(world: &Path) -> Result<Self> {
-        let level = Nbt::open(&world.join(LEVEL)).context(ErrorCode::WorldUnreadable)?;
+        Self::new(Nbt::open(&world.join(LEVEL)))
+    }
+
+    /// The contents of such a file.
+    pub fn read(raw: &[u8]) -> Result<Self> {
+        Self::new(Nbt::read(raw))
+    }
+
+    fn new(level: Result<Nbt>) -> Result<Self> {
+        let level = level.context(ErrorCode::WorldUnreadable)?;
         if level.root.compound(DATA).is_none() {
             return Err(ErrorCode::WorldUnreadable.into());
         }

@@ -31,6 +31,8 @@ use quadrant_core::{
         worlds::world_path,
     },
     models::{GraphicsChoice, InstallProgress, LogLevel, QuickPlay},
+    modpacks::history::finish,
+    pack_dir::PackDir,
     ports::SettingsStore as _,
     settings::LAUNCHER_JAVA,
 };
@@ -62,6 +64,8 @@ pub struct PlayOptions {
     pub any_java: bool,
     /// Has Java record what the game does. See [`Launcher::recordings`].
     pub record: bool,
+    /// Starts it without backing up the worlds that other mods were played with.
+    pub skip_backups: bool,
     /// Who plays this once. Without an account in it the instance's own plays,
     /// or else the default one.
     pub player: PlayAs,
@@ -237,7 +241,9 @@ impl Launcher {
             .prepare(slot, &instance, &options, Check::Quick)
             .await?;
         graphics_cards::choose(options.graphics_card, &mut prepared.graphics.env).await;
-        // A download can outlast a session.
+        let wanted = options.back_up_worlds && !play.skip_backups;
+        let mut backed_up = self.back_up_changed(slot, &instance, wanted).await;
+        // A download or a backup can outlast a session.
         if let Some(Player::Online(session)) = &player
             && !session.is_fresh()
         {
@@ -250,6 +256,7 @@ impl Launcher {
         let Prepared { game, graphics, .. } = &prepared;
         game.game.assets.place(&game_folder).await?;
         let absent = self.give_content(&instance, game).await?;
+        self.prepare_round(&instance).await?;
         let run_folder = instances.run_folder(id)?;
         let recording = play.record.then(|| {
             let name = Local::now().format("%Y-%m-%d_%H-%M-%S").to_string();
@@ -282,6 +289,9 @@ impl Launcher {
         for warning in warnings(&info, &options, &prepared) {
             lines.note(LogLevel::Warning, warning).await;
         }
+        for (level, text) in std::mem::take(&mut backed_up.notes) {
+            lines.note(level, text).await;
+        }
         for file in absent.kept_out {
             let text = format!("The game has another {file} than its modpack, and that one stays");
             lines.note(LogLevel::Warning, text).await;
@@ -305,6 +315,7 @@ impl Launcher {
         }
 
         log::info!("Starting {id:?}: {command:?}");
+        self.note_setup(id, backed_up);
         // Before it runs, or a report it writes at once would be an older game's.
         let started = Instant::now();
         let child = spawn(&command)?;
@@ -399,7 +410,7 @@ impl Launcher {
     }
 
     /// Gives the game the resource packs and shaders of its modpack, and switches
-    /// on the new ones. Returns those it still doesn't have, and starts all the
+    /// on the new ones, and its server. Returns those it still doesn't have, and starts all the
     /// same.
     async fn give_content(
         &self,
@@ -411,7 +422,17 @@ impl Launcher {
         let minecraft = instance.minecraft_version.clone();
         let client_jar = game.game.client_jar.clone();
         let loader = game.loader.as_ref().map(|loader| loader.kind);
+        let (launcher, id) = (self.clone(), instance.id().to_string());
+        // Half of one modpack and half of another shouldn't start. Another instance
+        // can have it open.
+        if let Some(modpack) = game_dir.applied_pack(&mc_folder)
+            && self.require_stopped(&modpack).is_ok()
+        {
+            let pack = PackDir::open(&mc_folder, &modpack)?;
+            tokio::task::spawn_blocking(move || finish(&pack)).await??;
+        }
         let give = tokio::task::spawn_blocking(move || {
+            launcher.give_server(&id);
             let version = GameVersion {
                 minecraft: &minecraft,
                 client_jar: &client_jar,
@@ -470,7 +491,7 @@ impl Launcher {
         {
             return Ok(());
         }
-        let instances = list.instances.iter();
+        let instances = list.instances.iter().chain(&list.stand_ins);
         let used: Vec<_> = instances
             .filter_map(|instance| {
                 let loader = instance.loader.as_ref()?;
@@ -479,7 +500,7 @@ impl Launcher {
             .collect();
         let shared = self.shared();
         let loaders = loaders::delete_replaced(shared, &used);
-        let chosen = list.instances.iter();
+        let chosen = list.instances.iter().chain(&list.stand_ins);
         let mut chosen: Vec<_> = chosen
             .filter_map(|instance| instance.options.java.clone())
             .collect();

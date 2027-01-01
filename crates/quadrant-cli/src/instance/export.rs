@@ -122,7 +122,7 @@ pub async fn run(args: ExportArgs, ctx: &Ctx) -> Result<Report> {
     Report::new(&to, |to| format!("Exported to {}", to.display()))
 }
 
-fn name_of(part: &ExportPart) -> String {
+pub(crate) fn name_of(part: &ExportPart) -> String {
     let name = match part {
         ExportPart::Settings => "settings",
         ExportPart::Commands => "commands",
@@ -132,13 +132,14 @@ fn name_of(part: &ExportPart) -> String {
         ExportPart::ResourcePacks => "resourcepacks",
         ExportPart::ShaderPacks => "shaderpacks",
         ExportPart::Screenshots => "screenshots",
+        ExportPart::WorldBackups => "backups",
         ExportPart::GameOptions => "options",
         ExportPart::Other(name) => name,
     };
     name.to_string()
 }
 
-fn is_named(part: &ExportPart, typed: &str) -> bool {
+pub(crate) fn is_named(part: &ExportPart, typed: &str) -> bool {
     let is_world = matches!(part, ExportPart::World(_));
     is_world && matches!(typed, "worlds" | "saves") || name_of(part) == typed
 }

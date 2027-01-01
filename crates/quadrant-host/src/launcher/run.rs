@@ -120,14 +120,19 @@ impl Launcher {
         {
             following.abort();
         }
-        let launcher = self.clone();
-        slot.farewell = Some(InstanceChange::Ended(GameEnd {
+        let end = GameEnd {
             exit_code,
             stopped,
             crash_report,
             seconds_played: seconds,
-        }));
+        };
+        let (launcher, has_crashed) = (self.clone(), end.is_crash());
+        // Whoever hears of the end finds the round answered, if it can be.
+        let noted = tokio::task::spawn_blocking(move || launcher.round_ended(&id, has_crashed));
+        let _ = noted.await;
+        slot.farewell = Some(InstanceChange::Ended(end));
         drop(slot);
+        let launcher = self.clone();
         let tidied = tokio::task::spawn_blocking(move || launcher.tidy()).await;
         if let Ok(Err(error)) = tidied {
             log::warn!("Couldn't delete what updates have replaced: {error:#}");

@@ -1,0 +1,370 @@
+//! The user's own notes: how a card, a page and a row show the note and the
+//! tags of a modpack or of a mod in it, and the dialog that writes them.
+
+use std::rc::Rc;
+
+use gpui::{
+    App, AppContext as _, Context, Div, ElementId, Entity, FontWeight, InteractiveElement as _,
+    IntoElement, MouseButton, ParentElement as _, Render, ScrollHandle, SharedString, Styled as _,
+    Window, div, prelude::FluentBuilder as _, px, rems,
+};
+use gpui_component::{
+    Icon, WindowExt as _,
+    dialog::DialogId,
+    h_flex,
+    input::{InputEvent, InputState, Textarea, TextareaState},
+    v_flex,
+};
+use quadrant_core::{
+    models::{LocalModpack, Note, each_tag, is_same_tag},
+    modpacks::items::PackItem,
+};
+
+use crate::{
+    assets::MdIcon,
+    backend::Backend,
+    dialog::{self, Ask, Ready},
+    i18n::{describe, t, t_with},
+    local_packs::LocalPacks,
+    pages::pack_ui::{field, muted, text_input},
+    snackbar::{self, SnackbarKind},
+    theme::{self, Colors},
+    widgets,
+};
+
+/// How many lines of a note a page shows. All of it is in the dialog.
+const LINES: usize = 4;
+/// How many of the tags that are in use the dialog offers.
+const OFFERED: usize = 12;
+
+/// Finds what has the tag it is given.
+pub type Find = Rc<dyn Fn(&SharedString, &mut Window, &mut App)>;
+
+/// The `tags` side by side, if there are any. With `find`, a press on one finds
+/// what else has it. `of` tells them from those of the others on the screen.
+pub fn tags(of: &str, tags: &[String], find: Option<&Find>, cx: &App) -> Option<Div> {
+    if tags.is_empty() {
+        return None;
+    }
+    let p = theme::palette();
+    let shown = tags.iter().map(|tag| {
+        let Some(find) = find else {
+            let badge = widgets::badge(tag.clone(), Some(MdIcon::Label), p.control, p.text_soft);
+            return badge.max_w_full().into_any_element();
+        };
+        let id = ElementId::Name(format!("tag:{of}:{tag}").into());
+        let selector = format!("tag-{tag}");
+        let (find, tag) = (find.clone(), SharedString::from(tag.clone()));
+        let name = t_with("findTag", &[("tag", &tag)]);
+        widgets::colored(id, Colors::new(p.control, p.control_hover, p.text_soft), cx)
+            .debug_selector(move || selector)
+            .h_6()
+            .px_2()
+            .gap_1()
+            .max_w_full()
+            .rounded(theme::radius_pill())
+            .child(Icon::new(MdIcon::Label).size_3())
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_xs()
+                    .font_weight(FontWeight::BOLD)
+                    .child(tag.clone()),
+            )
+            .accessibility_label(name.clone())
+            .tooltip(name)
+            .on_click(move |_, window, cx| find(&tag, window, cx))
+            .into_any_element()
+    });
+    let row = h_flex()
+        .flex_wrap()
+        .gap_1()
+        // What they are on may open something itself.
+        .when(find.is_some(), |this| {
+            this.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        });
+    Some(row.children(shown))
+}
+
+/// What a mod's row says of its `note`: the tags, then the start of the text.
+pub fn in_row(of: &str, note: &Note, find: Option<&Find>, cx: &App) -> Option<Div> {
+    if note.is_empty() {
+        return None;
+    }
+    let start = note.text.lines().next().filter(|line| !line.is_empty());
+    let text = start.map(|line| {
+        muted(line.to_string())
+            .debug_selector(|| "row-note".into())
+            .flex_1()
+            .flex_basis(rems(10.))
+            .min_w_0()
+            .truncate()
+    });
+    Some(
+        h_flex()
+            .flex_wrap()
+            .min_w_0()
+            .pt_1()
+            .gap_x_2()
+            .gap_y_1()
+            .children(tags(of, &note.tags, find, cx))
+            .children(text),
+    )
+}
+
+/// The note of `modpack` on its page, which a press on it changes.
+pub fn on_page(modpack: &LocalModpack, cx: &App) -> Option<Div> {
+    let note = &modpack.notes.pack;
+    if note.is_empty() {
+        return None;
+    }
+    let p = theme::palette();
+    let name = modpack.name.clone();
+    let change = widgets::colored(
+        "change-note",
+        Colors::new(p.control, p.control_hover, p.text),
+        cx,
+    )
+    .debug_selector(|| "change-note".into())
+    .flex_none()
+    .size_8()
+    .p_0()
+    .rounded(theme::radius_pill())
+    .child(Icon::new(MdIcon::Edit).size_4())
+    .accessibility_label(t("noteAndTags"))
+    .tooltip(t("noteAndTags"))
+    .on_click(move |_, window, cx| open(&name, None, window, cx));
+    let text = (!note.text.is_empty()).then(|| {
+        div()
+            .debug_selector(|| "page-note".into())
+            .text_sm()
+            .line_clamp(LINES)
+            .text_ellipsis()
+            .child(note.text.clone())
+    });
+    let written = v_flex()
+        .flex_1()
+        .min_w_0()
+        .gap_2()
+        .children(text)
+        .children(tags("page", &note.tags, None, cx));
+    Some(
+        h_flex()
+            .debug_selector(|| "pack-note".into())
+            .mt_2()
+            .items_start()
+            .gap_2()
+            .child(written)
+            .child(change),
+    )
+}
+
+/// A mod whose note is changed, and what it is called.
+pub type OfMod = (PackItem, SharedString);
+
+struct NoteForm {
+    modpack: String,
+    item: Option<PackItem>,
+    text: Entity<TextareaState>,
+    tags: Entity<InputState>,
+    /// What others have, so that one thing gets one tag.
+    in_use: Vec<String>,
+    /// What is typed, or why it can't be kept.
+    written: Result<Note, SharedString>,
+    saves: bool,
+    scroll: ScrollHandle,
+}
+
+impl NoteForm {
+    fn new(
+        modpack: &str,
+        item: Option<PackItem>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let packs = LocalPacks::global(cx);
+        let packs = packs.read(cx);
+        let pack = packs.named(modpack);
+        let (note, in_use) = match &item {
+            None => {
+                let note = pack.map(|pack| pack.notes.pack.clone());
+                let all = packs.listed().flat_map(|pack| &pack.notes.pack.tags);
+                (note, each_tag(all))
+            }
+            Some(item) => {
+                let mut mods = pack.into_iter().flat_map(|pack| &pack.mods);
+                let entry = mods.find(|entry| PackItem::of(entry) == *item);
+                let note = pack
+                    .zip(entry)
+                    .and_then(|(pack, entry)| pack.notes.of(entry));
+                let all = pack.map(|pack| pack.mod_tags()).unwrap_or_default();
+                (note.cloned(), all)
+            }
+        };
+        let note = note.unwrap_or_default();
+        let written = Ok(note.clone());
+        let text = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(4, 7)
+                .placeholder(t("notePlaceholder"))
+                .default_value(note.text)
+        });
+        let tags = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(t("tagsPlaceholder"))
+                .default_value(note.tags.join(", "))
+        });
+        let changed = |this: &mut Self, event: &InputEvent, cx: &mut Context<Self>| {
+            if matches!(event, InputEvent::Change) {
+                this.read(cx);
+            }
+        };
+        cx.subscribe(&text, move |this, _, event, cx| changed(this, event, cx))
+            .detach();
+        cx.subscribe(&tags, move |this, _, event, cx| changed(this, event, cx))
+            .detach();
+        Self {
+            modpack: modpack.to_string(),
+            item,
+            text,
+            tags,
+            in_use,
+            written,
+            saves: false,
+            scroll: ScrollHandle::new(),
+        }
+    }
+
+    fn read(&mut self, cx: &mut Context<Self>) {
+        let note = Note {
+            text: self.text.read(cx).value().to_string(),
+            tags: vec![self.tags.read(cx).value().to_string()],
+        };
+        self.written = note.cleaned().map_err(describe);
+        cx.notify();
+    }
+
+    fn ready(&self) -> Ready {
+        match (self.saves, &self.written) {
+            (true, _) => Ready::Working,
+            (false, Ok(_)) => Ready::Yes,
+            (false, Err(_)) => Ready::No,
+        }
+    }
+
+    fn save(&mut self, dialog: DialogId, window: &mut Window, cx: &mut Context<Self>) {
+        let Ok(written) = self.written.clone() else {
+            return;
+        };
+        self.saves = true;
+        cx.notify();
+        let (modpack, item) = (self.modpack.clone(), self.item.clone());
+        let task = Backend::global(cx).run(cx, move |host| async move {
+            host.change_note(&modpack, item.as_ref(), |note| *note = written)
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.saves = false;
+                match result {
+                    Ok(_) => {
+                        LocalPacks::changed(cx);
+                        window.close_dialog_by_id(dialog, cx);
+                    }
+                    Err(error) => snackbar::show(cx, SnackbarKind::Error, describe(error)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The tags in use that aren't written yet, each of which a press writes.
+    fn offers(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let typed = self.tags.read(cx).value();
+        let typed: Vec<_> = typed.split(',').map(str::trim).collect();
+        let is_new = |tag: &&String| !typed.iter().any(|typed| is_same_tag(typed, tag));
+        let offered: Vec<_> = self.in_use.iter().filter(is_new).cloned().collect();
+        let form = cx.weak_entity();
+        let add: Find = Rc::new(move |tag, window, cx| {
+            let _ = form.update(cx, |form, cx| form.add(tag, window, cx));
+        });
+        let offered = &offered[..offered.len().min(OFFERED)];
+        Some(tags("offered", offered, Some(&add), cx)?.debug_selector(|| "offered-tags".into()))
+    }
+
+    fn add(&mut self, tag: &SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        self.tags.update(cx, |tags, cx| {
+            let typed = tags.value();
+            let typed = typed.trim().trim_end_matches(',');
+            let all = match typed.is_empty() {
+                true => tag.to_string(),
+                false => format!("{typed}, {tag}"),
+            };
+            tags.set_value(all, window, cx);
+        });
+        self.read(cx);
+    }
+}
+
+impl Render for NoteForm {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = theme::palette();
+        let length = self.text.read(cx).value().trim().chars().count();
+        let count = div()
+            .debug_selector(|| "note-length".into())
+            .pt_1()
+            .text_xs()
+            .text_right()
+            .text_color(match length > Note::MAX_TEXT {
+                true => p.text_danger,
+                false => p.text_muted,
+            })
+            .child(format!("{length} / {}", Note::MAX_TEXT));
+        let text = div().debug_selector(|| "note-text".into()).child(
+            theme::field(
+                Textarea::new(&self.text)
+                    .aria_label(t("note"))
+                    .appearance(false)
+                    .rounded(theme::radius_tile()),
+            )
+            .py_2(),
+        );
+        let wrong = self.written.clone().err();
+        let wrong = wrong.map(|why| widgets::note(why).debug_selector(|| "wrong-note".into()));
+        let tags = text_input("note-tags", t("tags"), &self.tags);
+        let tags = v_flex()
+            .gap_2()
+            .child(tags)
+            .child(muted(t("tagsHint")).text_size(px(12.)))
+            .children(self.offers(cx));
+        let parts = v_flex()
+            .gap_4()
+            .child(muted(t("notesStayHere")))
+            .child(field(t("note"), v_flex().child(text).child(count)))
+            .child(field(t("tags"), tags))
+            .children(wrong);
+        dialog::scrolling("note-form", &self.scroll, dialog::room(window), [parts])
+    }
+}
+
+/// Asks for the note and the tags of `modpack`, or of a mod in it.
+pub fn open(modpack: &str, of_mod: Option<OfMod>, window: &mut Window, cx: &mut App) {
+    let (item, name) = match of_mod {
+        Some((item, name)) => (Some(item), name),
+        None => (None, modpack.to_string().into()),
+    };
+    let form = cx.new(|cx| NoteForm::new(modpack, item, window, cx));
+    let (shown, asked) = (form.clone(), form.clone());
+    Ask::new(t_with("noteOf", &[("name", &name)]), t("save")).open_form(
+        move |_, _| shown.clone(),
+        move |cx| asked.read(cx).ready(),
+        move |dialog, window, cx| form.update(cx, |form, cx| form.save(dialog, window, cx)),
+        window,
+        cx,
+    );
+}
+
+#[cfg(test)]
+mod tests;

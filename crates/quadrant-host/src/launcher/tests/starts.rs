@@ -251,6 +251,7 @@ async fn the_instances_move_unless_one_of_them_plays() {
             games.launcher.inner.events.clone(),
             games.minecraft.clone(),
             games.launcher.inner.features.clone(),
+            Discord::new(None),
         )
     };
     games.launcher = real(&games);

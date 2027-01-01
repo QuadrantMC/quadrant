@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context as _, Result, anyhow};
 use gpui::App;
 use quadrant_core::settings::{CHANNEL, Values};
-use quadrant_host::{QuadrantHost, QuadrantHostOptions, single_instance, updates};
+use quadrant_host::{
+    DISCORD_APPLICATION_ID, QuadrantHost, QuadrantHostOptions, single_instance, updates,
+};
 
 use crate::{
     APP_IDENTIFIER, app,
@@ -220,6 +222,7 @@ pub fn host_options(
     // The host persists this as the `mcFolder` setting in the data folder.
     options.mc_folder = mc_folder;
     options.api_base_url = api_url;
+    options.discord_application_id = Some(DISCORD_APPLICATION_ID.to_string());
     // The host's defaults name its own crate's version; telemetry, the API's
     // User-Agent and the manifests the app writes name this app's.
     options.app_version = env!("CARGO_PKG_VERSION").to_string();

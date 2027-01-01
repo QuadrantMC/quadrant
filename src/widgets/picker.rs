@@ -73,6 +73,8 @@ impl<V: Clone + PartialEq> SelectItem for Choice<V> {
 pub struct Picker<V: Clone + PartialEq + 'static> {
     state: Entity<SelectState<SearchableVec<Choice<V>>>>,
     choices: Vec<Choice<V>>,
+    /// The string key of what it says while nothing is picked.
+    asks: Option<&'static str>,
     _picked: Subscription,
 }
 
@@ -120,7 +122,16 @@ impl<V: Clone + PartialEq + 'static> Picker<V> {
         Self {
             state,
             choices,
+            asks: None,
             _picked,
+        }
+    }
+
+    /// The picker with the string `key` in it while nothing is picked.
+    pub fn asking(self, key: &'static str) -> Self {
+        Self {
+            asks: Some(key),
+            ..self
         }
     }
 
@@ -160,11 +171,15 @@ impl<V: Clone + PartialEq + 'static> Picker<V> {
     }
 
     pub fn field(&self) -> Div {
-        div().w_full().max_w(rems(20.)).child(
-            theme::field(Select::new(&self.state).appearance(false))
-                .h_10()
-                .rounded(theme::radius_pill()),
-        )
+        let select = Select::new(&self.state).appearance(false);
+        let select = match self.asks {
+            Some(key) => select.placeholder(t(key)),
+            None => select,
+        };
+        div()
+            .w_full()
+            .max_w(rems(20.))
+            .child(theme::field(select).h_10().rounded(theme::radius_pill()))
     }
 
     /// [`Self::field`] as low as a row of the settings.

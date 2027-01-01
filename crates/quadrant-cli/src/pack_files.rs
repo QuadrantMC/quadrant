@@ -10,6 +10,7 @@ use quadrant_core::{
     install::{ProjectRef, modpack::PackImport},
     local_files::{Already, FoundFile, Misfit},
     models::{ModSource, ModType},
+    modpacks::export::Extras,
     pack_export::{ExportFormat, ExportOptions, ExportPlan, Way},
     pack_file::{PackFile, missing::MissingFile},
     providers::{FileQuery, newest_release},
@@ -23,6 +24,7 @@ use crate::{
     i18n,
     modpack::{find_modpack, valid_name},
     output::{Report, confirm, table},
+    pack_server::{note_received, note_shared},
 };
 
 /// What an import of a file does beside making the modpack.
@@ -91,6 +93,10 @@ pub struct ExportArgs {
     /// format, and are optional in the others.
     #[arg(long)]
     pub with_off: bool,
+    /// Leave the name and address of the modpack's server out of Quadrant's own
+    /// format, the only one that has them.
+    #[arg(long, hide = true)]
+    pub without_server: bool,
     /// Overwrite an existing file at the archive path without asking.
     #[arg(long, short)]
     pub yes: bool,
@@ -145,7 +151,7 @@ pub struct MissingArgs {
 }
 
 /// `work`, which Ctrl+C gives up and leaves nothing of.
-async fn until_interrupted<T>(work: impl Future<Output = Result<T>>) -> Result<T> {
+pub async fn until_interrupted<T>(work: impl Future<Output = Result<T>>) -> Result<T> {
     tokio::select! {
         done = work => done,
         _ = tokio::signal::ctrl_c() => bail!("Cancelled."),
@@ -217,6 +223,7 @@ async fn import(
         Some(name) => valid_name(&name)?,
         None => host.free_pack_name(&pack.name)?,
     };
+    note_received(ctx, pack.server.as_ref());
     if pack.unlisted > 0 {
         ctx.out.note(format!(
             "This modpack brings {} along that no website is named for.",
@@ -367,6 +374,7 @@ pub async fn export(ctx: &Ctx, request: ExportArgs) -> Result<Report> {
         format,
         output,
         with_off,
+        without_server,
         yes,
         options,
     } = request;
@@ -393,7 +401,14 @@ pub async fn export(ctx: &Ctx, request: ExportArgs) -> Result<Report> {
     let mut left_out = Vec::new();
     match plan {
         None => {
-            host.export_modpack_with(name, destination.clone(), with_off)
+            let extras = Extras {
+                off: with_off,
+                server: !without_server,
+            };
+            if extras.server {
+                note_shared(ctx, &name).await?;
+            }
+            host.export_modpack_with(name, destination.clone(), extras)
                 .await?;
         }
         Some(plan) => {
@@ -663,6 +678,7 @@ mod tests {
             format: Format::Quadrant,
             output: Some(file.clone()),
             with_off: false,
+            without_server: false,
             yes: false,
             options: OtherFormat {
                 plan: false,

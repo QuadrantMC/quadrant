@@ -106,6 +106,7 @@ pub fn find_field(
         .when(!is_empty, |this| {
             this.suffix(
                 widgets::clear_search("clear-find")
+                    .debug_selector(|| "clear-find".into())
                     .on_click(move |_, window, cx| clear(window, cx)),
             )
         })

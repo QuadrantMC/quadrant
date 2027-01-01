@@ -35,6 +35,7 @@ use quadrant_host::AbsentIn;
 use crate::{
     backend::Backend,
     events::HostEvents,
+    favorites::FavoriteStore,
     i18n::{describe, t},
     installs::{Installs, ModOp},
     loadable::Reload,
@@ -62,7 +63,7 @@ mod op;
 #[cfg(feature = "screenshot")]
 mod preview;
 mod rows;
-mod text;
+pub mod text;
 mod toolbar;
 mod unlisted;
 mod updates;
@@ -74,7 +75,8 @@ mod tests;
 #[cfg(feature = "screenshot")]
 pub use preview::Press;
 
-use op::{Change, PackOp};
+use op::Change;
+pub use op::PackOp;
 use rows::{ModRow, Part};
 use unlisted::Unlisted;
 use updates::Updates;
@@ -184,6 +186,7 @@ impl ModsTab {
             this.name_search(window, cx);
         })
         .detach();
+        FavoriteStore::follow(cx);
         let packs = LocalPacks::global(cx);
         cx.observe_in(&packs, window, |this, _, window, cx| {
             this.take_pack(window, cx);

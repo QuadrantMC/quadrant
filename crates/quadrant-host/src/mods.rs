@@ -36,6 +36,9 @@ impl QuadrantHost {
         if let (FileChoice::Resolved(_), Some(modpack)) = (&file, &changed) {
             self.require_stopped(modpack)?;
         }
+        if let Some(modpack) = &changed {
+            self.finish_going_back(modpack).await?;
+        }
         install(project, file, target, &inner.config_store, &inner.events).await?;
         if let Some(modpack) = changed {
             self.modpack_changed(&modpack).await;
@@ -54,6 +57,7 @@ impl QuadrantHost {
     }
 
     pub async fn register_mod(&self, mod_: InstalledMod, modpack: String) -> Result<()> {
+        self.finish_going_back(&modpack).await?;
         register_mod(&self.get_minecraft_folder()?, &modpack, mod_).await?;
         self.modpack_changed(&modpack).await;
         Ok(())
@@ -61,6 +65,7 @@ impl QuadrantHost {
 
     pub async fn delete_mod(&self, modpack_name: String, mod_id: String) -> Result<()> {
         self.require_stopped(&modpack_name)?;
+        self.finish_going_back(&modpack_name).await?;
         delete_mod(&self.get_minecraft_folder()?, &modpack_name, &mod_id)?;
         self.modpack_changed(&modpack_name).await;
         Ok(())

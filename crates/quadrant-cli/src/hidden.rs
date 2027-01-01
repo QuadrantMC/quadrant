@@ -27,6 +27,7 @@ impl Feature {
         Self::Social,
     ];
 
+    /// Those of `quadrantmc modpack` with that before them.
     fn commands(self) -> &'static [&'static str] {
         match self {
             #[cfg(feature = "launcher")]
@@ -37,6 +38,8 @@ impl Feature {
                 "server",
                 "screenshot",
                 "datapack",
+                "modpack server",
+                "modpack export-server",
             ],
             Self::Social => &["friends"],
         }
@@ -45,6 +48,15 @@ impl Feature {
     fn with_command(name: &str) -> Option<Self> {
         let mut all = Self::ALL.iter().copied();
         all.find(|feature| feature.commands().contains(&name))
+    }
+
+    /// Whose the command called `name` is, wherever it is.
+    fn with_name(name: &str) -> Option<Self> {
+        let mut all = Self::ALL.iter().copied();
+        all.find(|feature| {
+            let mut names = feature.commands().iter();
+            names.any(|it| it.split(' ').next_back() == Some(name))
+        })
     }
 
     /// Whether a host with `options` begins by showing it. Asks nobody.
@@ -96,7 +108,7 @@ pub fn explain(error: clap::Error, words: &[OsString]) -> Result<clap::Error> {
     let again = with_the_commands(&shown).try_get_matches_from(words);
     let mut error = again.err().unwrap_or(error);
     let is_hidden = |name: &str| {
-        let feature = Feature::with_command(name);
+        let feature = Feature::with_name(name);
         feature.is_some_and(|feature| !shown.contains(&feature))
     };
     for kind in [
@@ -113,7 +125,8 @@ pub fn explain(error: clap::Error, words: &[OsString]) -> Result<clap::Error> {
     Ok(error)
 }
 
-/// The command and the options that `words` name, as far as they make sense.
+/// The command, for a modpack's with its own after it, and the options that
+/// `words` name, as far as they make sense.
 fn understood(words: &[OsString]) -> Result<(Option<String>, GlobalArgs)> {
     // clap's own flags would end this with the help or the version, wherever
     // they are, as in `-vh`.
@@ -125,15 +138,20 @@ fn understood(words: &[OsString]) -> Result<(Option<String>, GlobalArgs)> {
         .arg(help.action(ArgAction::Count))
         .ignore_errors(true)
         .try_get_matches_from(words.iter().filter(|word| *word != "help"))?;
-    let command = matches.subcommand_name().map(str::to_string);
+    let command = matches.subcommand().map(|(name, matches)| {
+        let of_a_modpack = matches.subcommand_name().filter(|_| name == "modpack");
+        of_a_modpack.map_or_else(|| name.to_string(), |it| format!("{name} {it}"))
+    });
     Ok((command, GlobalArgs::from_arg_matches(&matches)?))
 }
 
 /// `quadrantmc` as its help shows it with `shown`.
 fn with_the_commands(shown: &[Feature]) -> clap::Command {
     let names = shown.iter().flat_map(|feature| feature.commands());
-    names.fold(Cli::command(), |cli, name| {
-        cli.mut_subcommand(name, |command| command.hide(false))
+    let show = |command: clap::Command| command.hide(false);
+    names.fold(Cli::command(), |cli, name| match name.split_once(' ') {
+        Some((group, name)) => cli.mut_subcommand(group, |it| it.mut_subcommand(name, show)),
+        None => cli.mut_subcommand(name, show),
     })
 }
 
@@ -200,6 +218,8 @@ mod tests {
             "worl",
             "datapac",
             "friend",
+            "modpack --help",
+            "modpack serve",
         ] {
             let text = answer(&new, words).unwrap();
             assert!(!names_them(&text), "{words}: {text}");
@@ -221,6 +241,8 @@ mod tests {
             "datapack --help",
             "friends --help",
             "help friends",
+            "modpack server --help",
+            "help modpack server",
         ] {
             let refusal = answer(&told_no, words).unwrap_err().to_string();
             assert!(refusal.contains("isn't available to you yet"), "{words}");
@@ -236,6 +258,8 @@ mod tests {
         let help = answer(dir.path(), "--help").unwrap();
         assert!(names_of(Feature::Launcher, &help), "{help}");
         assert!(!names_of(Feature::Social, &help), "{help}");
+        let help = answer(dir.path(), "modpack --help").unwrap();
+        assert!(help.contains("\n  server "), "{help}");
         for words in ["instance --help", "help instance", "instance bogus"] {
             let text = answer(dir.path(), words).unwrap();
             assert!(text.contains("quadrantmc instance"), "{words}: {text}");

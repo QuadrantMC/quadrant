@@ -20,11 +20,15 @@ mod modpacks;
 mod mods;
 mod network;
 mod notifications;
+mod pack_compare;
 mod pack_files;
+mod pack_history;
 mod pack_mods;
+mod pack_moves;
 mod pack_pushes;
 #[cfg(feature = "launcher")]
 pub mod pack_repairs;
+mod pack_server;
 mod pack_updates;
 mod places;
 #[cfg(feature = "launcher")]
@@ -69,6 +73,7 @@ use uuid::Uuid;
 pub use content::AbsentIn;
 pub use entries::PackCopy;
 pub use keyring::KeyringSecretStore;
+pub use pack_compare::PackRef;
 pub use pack_files::MadePack;
 pub use pack_mods::{CheckedMod, UpdateOffer};
 pub use places::OtherLaunchers;
@@ -109,9 +114,19 @@ pub struct QuadrantHostOptions {
     pub app_version: String,
     pub os_name: String,
     pub user_agent: String,
+    /// What Quadrant is to Discord ([`DISCORD_APPLICATION_ID`]), without which
+    /// games are never shown there.
+    pub discord_application_id: Option<String>,
     /// Features to show whatever the server says, by their names.
     pub features: Vec<String>,
 }
+
+/// Quadrant's application in Discord's developer portal, which is public. Its
+/// name is what Discord says is played.
+pub const DISCORD_APPLICATION_ID: &str = match option_env!("QUADRANT_DISCORD_APP_ID") {
+    Some(id) if !id.is_empty() => id,
+    _ => "1581589058851708991",
+};
 
 impl QuadrantHostOptions {
     pub fn new(
@@ -132,6 +147,7 @@ impl QuadrantHostOptions {
             app_version: env!("CARGO_PKG_VERSION").to_string(),
             os_name: std::env::consts::OS.to_uppercase(),
             user_agent: get_user_agent(),
+            discord_application_id: None,
             features: development_features(),
         }
     }
@@ -247,6 +263,7 @@ impl QuadrantHost {
             events.clone(),
             minecraft.clone(),
             features.clone(),
+            launcher::Discord::new(options.discord_application_id.clone()),
         );
         let places = Places::new(
             config_store.clone(),
@@ -431,8 +448,9 @@ impl QuadrantHost {
     /// newest.
     pub fn change_settings(&self, change: impl FnOnce(&mut Values)) -> Result<()> {
         self.inner.config_store.change(change)?;
-        // It tells who follows it.
-        self.inner.places.is_launcher_only().map(drop)
+        #[cfg(feature = "launcher")]
+        self.inner.launcher.settings_changed()?;
+        Ok(())
     }
 
     pub fn get_config_value(&self, key: &str) -> Result<Option<Value>> {
@@ -472,7 +490,8 @@ impl QuadrantHost {
     }
 
     /// Prunes the shared mod cache by the `cacheKeepAlive` setting (days), and
-    /// deletes for good what was deleted long ago or never got finished.
+    /// deletes for good what was deleted long ago or never got finished, and
+    /// the points of modpacks' histories that are old.
     /// Hosts run it once in the background at launch; lookups never prune.
     pub async fn prune_mod_cache(&self) -> Result<()> {
         if let Err(error) = self.empty_recently_deleted().await {
@@ -481,6 +500,9 @@ impl QuadrantHost {
         let mc_folder = self.get_minecraft_folder();
         if let Err(error) = mc_folder.and_then(|it| delete_unfinished_modpacks(&it)) {
             log::warn!("Couldn't delete what is left of imports: {error:#}");
+        }
+        if let Err(error) = self.tidy_histories().await {
+            log::warn!("Couldn't tidy the histories of the modpacks: {error:#}");
         }
         settle_games(&self.inner.config_store);
         if let Err(error) = self.prune_pictures() {

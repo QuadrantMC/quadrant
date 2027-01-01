@@ -36,7 +36,8 @@
 //! - [`on_off`]: files that are turned off by their name, and where a file is now
 //! - [`rules`]: which updates of a mod or pack the user wants to be offered
 //! - [`identify`]: what a file is that somebody picked or dropped
-//! - [`pack_dir`]: one modpack's folder, manifest and sync metadata on disk
+//! - [`pack_dir`]: one modpack's folder, manifest and sync metadata on disk,
+//!   with what it was before each change
 //! - [`recently_deleted`]: what was deleted, kept for 30 days to be put back
 //! - [`game_dir`]: a folder Minecraft runs from and what applying a modpack puts there
 //! - [`prism`]: Prism Launcher instance discovery and modpack application
@@ -48,13 +49,17 @@
 //! What a user does with them:
 //!
 //! - [`twins`]: a mod that both providers have, and which one the user prefers
+//! - [`favorites`]: the mods and packs the user likes
 //! - [`install_defaults`]: the modpack, game version and loader a mod is installed for
-//! - [`modpacks`]: listing, applying, editing and exporting the local modpacks
+//! - [`modpacks`]: listing, applying, editing and exporting the local modpacks, and
+//!   going back in their history
 //! - [`pack_file`]: modpacks as one file, from Modrinth, CurseForge or Quadrant
 //! - [`export_parts`]: what of a game's folder can be in an export, and what never is
 //! - [`pack_export`]: a modpack as a file for Modrinth's and CurseForge's launchers
 //! - [`missing_files`]: what an imported modpack needs and only the player can get
-//! - [`install`]: installing a mod, a resource or shader pack, or a whole modpack
+//! - [`install`]: installing a mod, a resource or shader pack, or a whole modpack, and
+//!   moving one to another version
+//! - [`compare`]: what another modpack has that one doesn't, wherever it is
 //! - [`loose`]: whose a pack is that no manifest lists, and its newer files
 //! - [`content`]: installed resource packs and shader packs per game directory
 //! - [`local_files`]: adding files from this computer to a modpack or a game
@@ -131,6 +136,7 @@
 pub mod account;
 pub mod archive;
 pub mod cache;
+pub mod compare;
 pub mod config;
 pub mod content;
 pub mod download;
@@ -138,6 +144,7 @@ pub mod entries;
 pub mod error;
 pub mod events;
 pub mod export_parts;
+pub mod favorites;
 pub mod fs;
 pub mod game_dir;
 pub mod give_up;

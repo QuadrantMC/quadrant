@@ -20,6 +20,7 @@ use quadrant_core::{
     rules::Rules,
 };
 
+use super::Back;
 use crate::{
     assets::MdIcon,
     backend::Backend,
@@ -46,15 +47,12 @@ use crate::{
 };
 use finder::Finder;
 use op::Act;
-pub use op::Op;
+pub use op::{Op, is_any};
 
 mod finder;
 mod op;
 #[cfg(feature = "screenshot")]
 mod preview;
-
-/// The button back to the worlds was pressed.
-pub struct Back;
 
 /// About one row, for the scrollbar until rows are measured.
 const ROW_HINT: Pixels = px(72.);

@@ -4,7 +4,10 @@ use std::path::PathBuf;
 
 use anyhow::{Result, bail};
 use clap::Subcommand;
-use quadrant_core::launcher::worlds::{Difficulty, GameMode, World, fit::WorldFit};
+use quadrant_core::{
+    launcher::worlds::{Difficulty, GameMode, World, backups::Backup, fit::WorldFit},
+    recently_deleted::DAYS_KEPT,
+};
 use quadrant_host::launcher::Launcher;
 
 use crate::{
@@ -48,6 +51,29 @@ pub enum WorldCommand {
     },
     /// Pack a world into a zip among the backups of its instance.
     Backup { instance: String, world: String },
+    /// List the backups of an instance's worlds, those of deleted ones too, the
+    /// newest first.
+    Backups {
+        instance: String,
+        /// Only those of this world, by its folder or its name.
+        world: Option<String>,
+    },
+    /// Bring a world back from a backup, as a new world next to the others.
+    Restore {
+        instance: String,
+        /// The backup, as `world backups` lists it.
+        backup: String,
+        /// Put it where the world was. What is there now moves to what was
+        /// recently deleted.
+        #[arg(long)]
+        in_place: bool,
+        /// What to call the new world [default: the same]
+        #[arg(long, conflicts_with = "in_place")]
+        name: Option<String>,
+        /// Don't ask before another world makes room.
+        #[arg(long, short)]
+        yes: bool,
+    },
     /// Bring the worlds of a zip or a folder into an instance.
     Import { instance: String, path: PathBuf },
     /// Delete a world. It can be put back for 30 days.
@@ -114,6 +140,57 @@ pub async fn run(command: WorldCommand, ctx: &Ctx) -> Result<Report> {
             let backup = launcher.back_up_world(&id, &world).await?;
             Report::new(&backup, |backup| {
                 format!("Backed {world} up to {}.", backup.display())
+            })
+        }
+        WorldCommand::Backups { instance, world } => {
+            let id = find(launcher, &instance)?;
+            let mut backups = launcher.world_backups(&id, None).await?;
+            if let Some(world) = world {
+                let is_named = |backup: &Backup| {
+                    backup.world == world || backup.name.eq_ignore_ascii_case(&world)
+                };
+                backups.retain(is_named);
+            }
+            Report::new(&backups, |backups| list_backups(backups))
+        }
+        WorldCommand::Restore {
+            instance,
+            backup,
+            in_place: false,
+            name,
+            ..
+        } => {
+            let id = find(launcher, &instance)?;
+            let world = launcher.restore_world_as_new(&id, &backup, name.as_deref());
+            let world = world.await?;
+            Report::new(&world, |world| {
+                format!("{backup} is the world {world} now.")
+            })
+        }
+        WorldCommand::Restore {
+            instance,
+            backup,
+            yes,
+            ..
+        } => {
+            let id = find(launcher, &instance)?;
+            let question = format!(
+                "Put the world of {backup} back? The one that is there now can be restored for {DAYS_KEPT} days."
+            );
+            confirm(&question, yes)?;
+            let back = launcher.restore_world(&id, &backup).await?;
+            Report::new(&back, |back| {
+                let replaced = back.replaced.as_ref().map(|replaced| {
+                    format!(
+                        " What was there until now is deleted: {}",
+                        way_back(replaced)
+                    )
+                });
+                format!(
+                    "{} is as it was in {backup}.{}",
+                    back.folder,
+                    replaced.unwrap_or_default()
+                )
             })
         }
         WorldCommand::Import { instance, path } => {
@@ -193,6 +270,30 @@ fn list(worlds: &[World]) -> String {
                 mode(world),
                 format_size(world.size),
                 world.last_played.map_or_else(unknown, date),
+            ]
+        })
+        .collect();
+    table(&rows)
+}
+
+fn list_backups(backups: &[Backup]) -> String {
+    if backups.is_empty() {
+        return "No backups yet.".to_string();
+    }
+    let rows: Vec<_> = backups
+        .iter()
+        .map(|backup| {
+            [
+                backup.file.clone(),
+                backup.world.clone(),
+                backup.name.clone(),
+                backup.version.clone().unwrap_or_else(|| "?".to_string()),
+                format_size(backup.size),
+                date(backup.made),
+                match backup.is_automatic {
+                    true => "automatic".to_string(),
+                    false => String::new(),
+                },
             ]
         })
         .collect();
@@ -280,5 +381,49 @@ pub mod tests {
             .await
             .unwrap();
         assert!(list.contains("1.20.1") && !list.contains("Away"), "{list}");
+    }
+
+    #[tokio::test]
+    async fn a_world_comes_back_from_a_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = Ctx::in_dir(dir.path());
+        instance(&ctx, "Isles", "1.20.1");
+        let run = async |command| {
+            let report = run(command, &ctx).await?;
+            Ok::<_, anyhow::Error>((report.rendered(true)?.unwrap(), report.rendered(false)?))
+        };
+        let isles = || "Isles".to_string();
+        let backups = |world: Option<&str>| WorldCommand::Backups {
+            instance: isles(),
+            world: world.map(str::to_string),
+        };
+        let (_, none) = run(backups(None)).await.unwrap();
+        assert_eq!(none.unwrap(), "No backups yet.");
+        let backup = WorldCommand::Backup {
+            instance: isles(),
+            world: "home".to_string(),
+        };
+        run(backup).await.unwrap();
+        let (json, shown) = run(backups(Some("home"))).await.unwrap();
+        let listed: Vec<serde_json::Value> = serde_json::from_str(&json).unwrap();
+        let file = listed[0]["file"].as_str().unwrap();
+        assert!(shown.unwrap().starts_with(file));
+        assert_eq!(listed[0]["isAutomatic"], false);
+        assert_eq!(run(backups(Some("no"))).await.unwrap().0, "[]");
+
+        let restore = |in_place, yes| WorldCommand::Restore {
+            instance: isles(),
+            backup: file.to_string(),
+            in_place,
+            name: None,
+            yes,
+        };
+        let refused = run(restore(true, false)).await.unwrap_err();
+        assert!(refused.to_string().contains("--yes"), "{refused}");
+        let (_, back) = run(restore(true, true)).await.unwrap();
+        assert!(back.unwrap().contains("deleted restore"));
+        run(restore(false, false)).await.unwrap();
+        let id = find(ctx.host.launcher(), "Isles").unwrap();
+        assert_eq!(ctx.host.launcher().worlds(&id).unwrap().len(), 2);
     }
 }

@@ -14,7 +14,7 @@ use serde::Serialize;
 
 use crate::{
     Result,
-    models::ContentKind,
+    models::{ContentKind, InstalledMod, ModLoader},
     modpacks::{items::PackItem, jars::unlisted},
     on_off::entry_file,
     pack_dir::{PackDir, files::pack_files},
@@ -23,10 +23,16 @@ use crate::{
 #[cfg(feature = "launcher")]
 mod fit;
 mod jar_mod;
+#[cfg(feature = "launcher")]
+mod linked;
+#[cfg(feature = "launcher")]
+mod together;
 
 #[cfg(feature = "launcher")]
 pub(crate) use fit::{Fit, Wanted};
 use jar_mod::{JarMod, Need, read_jar};
+#[cfg(feature = "launcher")]
+pub use linked::LinkedMod;
 
 /// A mod of the pack that has to do with another one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -81,6 +87,7 @@ impl PackMod {
 }
 
 /// The mods of a pack with what each needs and brings.
+#[derive(Default)]
 pub struct PackNeeds {
     mods: Vec<PackMod>,
     /// Where its resource packs and shaders are, which need nothing.
@@ -94,21 +101,29 @@ impl PackNeeds {
         tokio::task::spawn_blocking(move || Self::read_now(&pack)).await?
     }
 
-    fn read_now(pack: &PackDir) -> Result<Self> {
+    pub(crate) fn read_now(pack: &PackDir) -> Result<Self> {
         let manifest = pack.manifest_or_empty()?;
-        let (folder, loader) = (pack.path(), manifest.mod_loader);
-        let (listed, packs): (Vec<_>, Vec<_>) = manifest
-            .mods
+        Self::of_folder(&pack.path(), manifest.mod_loader, &manifest.mods)
+    }
+
+    /// What the mods in `folder` need of each other, of which `entries` are
+    /// listed. With those of a game without a modpack none is.
+    pub(crate) fn of_folder(
+        folder: &Path,
+        loader: ModLoader,
+        entries: &[InstalledMod],
+    ) -> Result<Self> {
+        let (listed, packs): (Vec<_>, Vec<_>) = entries
             .iter()
             .partition(|entry| ContentKind::of(entry.content_type()).is_none());
         let packs = packs.into_iter();
         let mut others: Vec<_> = packs
-            .filter_map(|entry| Some((PackItem::of(entry), entry_file(&folder, entry)?.path)))
+            .filter_map(|entry| Some((PackItem::of(entry), entry_file(folder, entry)?.path)))
             .collect();
         let mut mods: Vec<_> = listed
             .into_iter()
             .filter_map(|entry| {
-                let file = entry_file(&folder, entry)?;
+                let file = entry_file(folder, entry)?;
                 let jar = read_jar(&file.path, loader);
                 Some(PackMod {
                     items: vec![PackItem::of(entry)],
@@ -119,7 +134,7 @@ impl PackNeeds {
                 })
             })
             .collect();
-        let files = unlisted(&folder, pack_files(&folder)?, &manifest.mods);
+        let files = unlisted(folder, pack_files(folder)?, entries);
         for file in files {
             if file.file.kind.is_some() {
                 others.push((PackItem::File(file.file.to_string()), file.path));
@@ -346,6 +361,39 @@ mod tests {
             r#"{"id":"mine","name":"Mine","depends":{"iris":"*"}}"#,
         );
         PackDir::open(mc_folder, "alpha").unwrap()
+    }
+
+    #[cfg(feature = "launcher")]
+    #[tokio::test]
+    async fn the_mods_that_are_on_know_which_of_them_they_need() {
+        let (_dir, mc_folder) = setup_mc_folder();
+        let named = |needs: PackNeeds| {
+            let linked = needs.linked();
+            let named = linked.iter().map(|it| {
+                let needs = it.needs.iter().map(|need| linked[*need].name.clone());
+                (it.name.clone(), needs.collect::<Vec<_>>().join(", "))
+            });
+            named.collect::<Vec<_>>()
+        };
+        let pairs = |list: &[(&str, &str)]| -> Vec<(String, String)> {
+            let list = list.iter();
+            list.map(|(a, b)| (a.to_string(), b.to_string())).collect()
+        };
+        let on = named(PackNeeds::read(&pack(&mc_folder)).await.unwrap());
+        assert_eq!(on.len(), 5);
+        assert_eq!(on[..2], pairs(&[("Fabric API", ""), ("Iris", "Sodium")]));
+        assert!(on.contains(&("Mine".into(), "Iris".into())));
+
+        let folder = mc_folder.join("modpacks/alpha");
+        std::fs::rename(
+            folder.join("sodium.jar"),
+            folder.join("sodium.jar.disabled"),
+        )
+        .unwrap();
+        let pack = PackDir::open(&mc_folder, "alpha").unwrap();
+        let on = named(PackNeeds::read(&pack).await.unwrap());
+        assert_eq!(on.len(), 4);
+        assert!(on.contains(&("Iris".into(), String::new())));
     }
 
     fn names(related: &[RelatedMod]) -> Vec<(&str, String)> {

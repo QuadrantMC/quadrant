@@ -5,7 +5,6 @@
 //! none is made while the game runs: it would write its own list over it.
 //! [`ping`] asks a server how it is.
 
-mod address;
 mod dns;
 pub mod ping;
 
@@ -22,8 +21,11 @@ use super::{
     nbt::{Compound, List, Nbt, Tag},
     png,
 };
-use crate::{Result, error::ErrorCode};
-use address::Address;
+use crate::{
+    Result,
+    error::ErrorCode,
+    models::{Address, PackServer},
+};
 
 const SERVERS: &str = "servers";
 const NAME: &str = "name";
@@ -72,6 +74,27 @@ pub fn add(game_folder: &Path, name: &str, address: &str) -> Result<()> {
     let end = list.values().len();
     list.list_mut()?.insert(end, server)?;
     list.save()
+}
+
+/// Adds `server` unless its address is in the list. One with the address
+/// `before` takes the new one instead.
+pub fn give(game_folder: &Path, server: &PackServer, before: Option<&str>) -> Result<()> {
+    let listed = list(game_folder)?;
+    let at = |address: &str| {
+        let mut listed = listed.iter();
+        listed.position(|it| it.address.trim().eq_ignore_ascii_case(address))
+    };
+    if at(server.address()).is_some() {
+        return Ok(());
+    }
+    match before.and_then(at) {
+        Some(index) => {
+            let address = listed[index].address.clone();
+            let row = ServerRow { index, address };
+            edit(game_folder, &row, server.name(), server.address())
+        }
+        None => add(game_folder, server.name(), server.address()),
+    }
 }
 
 /// Changes the name and address of a server. What the player chose for its

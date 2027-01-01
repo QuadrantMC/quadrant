@@ -40,6 +40,7 @@ pub use self::{
     pack::PackInstallView,
 };
 use crate::{
+    favorites::FavoriteStore,
     i18n::t,
     installs::{InstallRequest, Installs, ModOp, Progress},
     loadable::Loadable,
@@ -51,7 +52,6 @@ use crate::{
         install_location::{Place, is_pack},
         mod_grid,
     },
-    prefs::Prefs,
     widgets::{self, Choice},
 };
 
@@ -156,6 +156,7 @@ impl ModInstallView {
             cx.new(|cx| SelectState::new(SearchableVec::new(Vec::new()), None, window, cx));
         let packs = LocalPacks::global(cx);
         let versions = MinecraftVersions::refresh(cx);
+        FavoriteStore::follow(cx);
         let installs = Installs::global(cx);
         let ops = InFlight::<ModOp>::global(cx);
         let subscriptions = vec![
@@ -400,7 +401,7 @@ impl Render for ModInstallView {
         if self.transition.over() {
             cx.emit(InstallViewEvent::Close);
         }
-        let details = self.render_details(window_width, Prefs::global(cx).clip_icons);
+        let details = self.render_details(window_width, cx);
         let wide = mod_grid::at_least(window_width, 64.);
         let cancel = h_flex().child(
             widgets::cancel_button("cancel", t("cancel"), cx)

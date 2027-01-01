@@ -92,6 +92,13 @@ pub fn add_to(modpack: String, content: ContentType, window: &mut Window, cx: &m
     });
 }
 
+/// Opens the favorites in Search, to choose some for `modpack`.
+pub fn add_favorites_to(modpack: String, window: &mut Window, cx: &mut App) {
+    on_search(window, cx, move |page, _, cx| {
+        page.favorites_into(modpack, cx)
+    });
+}
+
 /// Opens `route`, once what is under way with the window is done.
 pub fn go_to(route: Route, window: &mut Window, cx: &mut App) {
     in_app(window, cx, move |app, window, cx| {

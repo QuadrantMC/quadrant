@@ -20,13 +20,18 @@ use crate::{
     jar::has_jar_extension,
     models::{ContentKind, FileInPack, InstalledMod, ModType},
     on_off::{file_of, find_file},
-    pack_dir::PackDir,
+    pack_dir::{PackDir, history::Reason},
     placing::put_copy,
 };
 
 /// Adds `files`, each by itself, so that one that can't be added keeps none of
 /// the others out. A file that changed since it was looked at isn't added.
 pub fn add(files: Vec<FoundFile>, target: &AddTarget) -> Vec<AddedFile> {
+    let pack = target.pack.as_ref();
+    let target = &AddTarget {
+        pack: pack.map(|pack| pack.as_one(Reason::AddedFiles)),
+        ..target.clone()
+    };
     let files = files.into_iter().map(|file| AddedFile {
         result: add_one(&file, target).inspect_err(|error| {
             log::warn!("Can't add {}: {error:#}", file.path.display());
@@ -86,7 +91,8 @@ fn copy_into_pack(
     pack: &PackDir,
 ) -> Result<FileInPack> {
     let wanted = FileInPack::new(mod_type, name).ok_or(ErrorCode::InvalidRequest)?;
-    let _lock = pack.lock()?;
+    let lock = pack.lock()?;
+    pack.change(&lock, Reason::AddedFiles);
     let name = put_copy(from, &wanted.folder_in(&pack.path()), &wanted.name, sha512)?;
     Ok(wanted.renamed(name))
 }

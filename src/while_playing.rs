@@ -14,8 +14,15 @@ use quadrant_core::{
 use quadrant_host::launcher::AppMeanwhile;
 
 use crate::{
-    backend::Backend, dialog::Ask, i18n::t, instances::Op, log_window, ops::InFlight, taskbar,
-    theme::Tone, tray, widgets,
+    backend::Backend,
+    dialog::Ask,
+    i18n::t,
+    instances::{Instances, Op},
+    log_window,
+    ops::InFlight,
+    taskbar,
+    theme::Tone,
+    tray, widgets,
 };
 
 #[derive(Default)]
@@ -67,6 +74,13 @@ fn started(id: String, cx: &mut App) {
 }
 
 fn make_room(id: String, wanted: AppMeanwhile, cx: &mut App) {
+    if Instances::global(cx).read(cx).search_in(&id).is_some() {
+        // The app has something to ask once it ends.
+        if matches!(wanted.app, WhilePlaying::Tray | WhilePlaying::Quit) {
+            wait_in_tray(cx);
+        }
+        return;
+    }
     if wanted.open_log {
         log_window::open(id.clone(), cx);
     }

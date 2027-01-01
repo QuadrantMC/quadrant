@@ -19,8 +19,10 @@ use std::path::PathBuf;
 
 mod choose;
 pub mod modpack;
+pub mod moving;
 mod place;
 pub mod plan;
+pub mod several;
 
 use choose::{Chosen, choose};
 use place::put_in_game_dir;
@@ -242,8 +244,12 @@ mod tests {
         cache::file_hash,
         download::download_file_name,
         fs::sha512_hex,
-        models::InstalledModpack,
-        modpacks::items::{PackItem, RulesChange, set_rules},
+        models::{InstalledModpack, Note},
+        modpacks::{
+            items::{PackItem, RulesChange, set_rules},
+            notes::change_note,
+        },
+        pack_dir::history,
         test_support::{
             CollectingEvents, MemorySettings, ProviderServer, game_with_packs, set_cache_dir,
             without_its_modpack,
@@ -275,7 +281,7 @@ mod tests {
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
         names.sort();
-        assert_eq!(names, ["mod.jar", "modConfigV2.json"]);
+        assert_eq!(names, [history::FOLDER, "mod.jar", "modConfigV2.json"]);
     }
 
     #[tokio::test]
@@ -349,7 +355,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_file_of_a_mod_that_is_off_stays_off_and_keeps_its_rules() {
+    fn a_new_file_of_a_mod_that_is_off_stays_off_and_keeps_its_rules_and_note() {
         let dir = tempfile::tempdir().unwrap();
         let old = mod_entry("sodium", ModSource::Modrinth, "sodium", "sodium-old.jar");
         seed_modpack(dir.path(), "alpha", vec![old.clone()]);
@@ -359,6 +365,8 @@ mod tests {
             ..RulesChange::default()
         };
         set_rules(&pack, &[PackItem::of(&old)], lock).unwrap();
+        let why = |note: &mut Note| note.text = "For the old laptop".into();
+        change_note(&pack, Some(&PackItem::of(&old)), why).unwrap();
         installed_jar(dir.path(), "alpha", "sodium-old.jar.disabled");
 
         // The same mod from the other provider, under its own id.
@@ -374,6 +382,8 @@ mod tests {
         assert_eq!(names, ["sodium-new.jar.disabled"]);
         assert_eq!(updated.mods.len(), 1);
         assert!(pack.rules_of(&updated.mods[0]).locked);
+        let note = pack.notes().of(&updated.mods[0]).cloned().unwrap();
+        assert_eq!(note.text, "For the old laptop");
 
         // The same file again, and then one that was never there.
         install_into_alpha(dir.path(), updated.mods[0].clone());

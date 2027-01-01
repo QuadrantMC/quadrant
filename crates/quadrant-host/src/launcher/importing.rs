@@ -69,7 +69,9 @@ impl Launcher {
             if applied.is_err() {
                 instances.erase(instance.id())?;
             }
-            applied.map(|()| instance.id().to_string())
+            applied?;
+            self.give_server(instance.id());
+            Ok(instance.id().to_string())
         });
         if finished.is_err() {
             erase_modpack(&mc_folder, None, modpack)?;

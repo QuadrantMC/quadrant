@@ -33,7 +33,7 @@ impl ExportForm {
 pub fn preview_running(runs: bool, cx: &mut App) {
     let what = What::Whole {
         modpack: String::new(),
-        with_off: false,
+        extras: Default::default(),
     };
     let export = runs.then(|| Export::new(what, PathBuf::new()));
     InFlight::<Export>::global(cx).update(cx, |ops, cx| ops.preview(export, cx));

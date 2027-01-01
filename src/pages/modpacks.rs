@@ -2,8 +2,9 @@
 //! a file with its own state: the list (`list`) of modpacks (`cards`, with the
 //! menus of `menu` and `prism`), the account's cloud packs (`cloud`) and what
 //! a pack's Details say of its copy there (`sync_panel`), the dialogs that make
-//! and edit a modpack (`form`), installing one (`install`, `review`), and the
-//! changes they all start (`op`).
+//! and edit a modpack (`form`), the server it is for (`server`), installing one
+//! (`install`, `review`), and the changes they all start (`op`). A modpack goes
+//! to another version in `moving`, and is compared with another one in `compare`.
 //!
 //! While the launcher is shown it is the Play page: the list is of all that can
 //! be played (`entry_cards`), each with a button that plays it or puts it where
@@ -37,6 +38,7 @@ use crate::{
 
 mod cards;
 mod cloud;
+pub mod compare;
 mod details;
 mod duplicate;
 #[cfg(feature = "launcher")]
@@ -52,6 +54,7 @@ mod look;
 #[cfg(feature = "launcher")]
 mod main_button;
 pub(super) mod menu;
+pub mod moving;
 mod op;
 mod order_menu;
 #[cfg(feature = "launcher")]
@@ -61,10 +64,12 @@ mod preview;
 mod prism;
 pub mod review;
 #[cfg(feature = "launcher")]
+mod server;
+#[cfg(feature = "launcher")]
 mod starts;
-mod sync_panel;
+pub mod sync_panel;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 use cards::OpenMods;
 use cloud::CloudPack;
@@ -76,10 +81,10 @@ pub use entry::Tab;
 pub use form::create;
 use install::Installer;
 use list::{ModpackList, Shown};
-pub use op::is_installing;
 use op::{Op, Outcome};
+pub use op::{is_installing, is_moving};
 #[cfg(feature = "launcher")]
-pub(super) use places::in_words;
+pub use places::in_words;
 #[cfg(all(feature = "launcher", feature = "screenshot"))]
 pub use preview::Dialog as ListDialog;
 

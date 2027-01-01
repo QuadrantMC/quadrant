@@ -482,6 +482,7 @@ impl EntryPage {
                 is_busy,
                 motion::PART,
             ))
+            .children(head.server.map(|server| div().pt_4().child(server)))
             .children(header_notes(notes))
     }
 
