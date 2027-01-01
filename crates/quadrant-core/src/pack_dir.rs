@@ -30,6 +30,10 @@ pub(crate) mod importing;
 pub(crate) mod notes;
 pub(crate) mod rules;
 
+/// For how many days something deleted can come back: a modpack or a world, a
+/// point in a history, and the note about a mod.
+pub const DAYS_KEPT: i64 = 30;
+
 pub(crate) const MANIFEST: &str = "modConfigV2.json";
 /// The manifest of packs last saved before `modConfigV2.json`.
 pub(crate) const LEGACY_MANIFEST: &str = "modConfig.json";
@@ -271,6 +275,7 @@ impl PackDir {
         let lock = self.lock()?;
         let mut manifest = self.manifest()?.ok_or(ErrorCode::ModpackMissing)?;
         let result = change(&mut manifest)?;
+        self.tidy_notes_before_writing(&lock);
         self.write_manifest(&Changing::nothing(&lock), manifest)?;
         Ok(result)
     }
@@ -284,6 +289,7 @@ impl PackDir {
         let lock = self.lock()?;
         let mut manifest = self.manifest_or_empty()?;
         let result = change(&mut manifest)?;
+        self.tidy_notes_before_writing(&lock);
         self.write_manifest(&self.change(&lock, Reason::Edited), manifest)?;
         Ok(result)
     }

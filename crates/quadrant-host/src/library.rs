@@ -6,6 +6,9 @@
 //! The background work syncs when it starts, a moment after something was
 //! written or a modpack was linked, and every two minutes. A process without
 //! that work calls [`QuadrantHost::sync_library`] by itself.
+//!
+//! The notes about mods that were deleted long ago go whether or not anybody is
+//! signed in.
 
 use std::{
     sync::{
@@ -39,6 +42,8 @@ use crate::{
 };
 
 const INTERVAL: Duration = Duration::from_secs(120);
+/// How often old notes are looked for.
+const TIDY_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 /// So that several changes one after another are synced together.
 const AFTER_A_CHANGE: Duration = Duration::from_secs(3);
 /// Signing out and the end of a command wait this long for the account to get the last changes.
@@ -117,6 +122,24 @@ impl LibrarySync {
         }
     }
 
+    pub(crate) async fn keep_tidy(&self) {
+        loop {
+            self.tidy().await;
+            sleep(TIDY_INTERVAL).await;
+        }
+    }
+
+    /// Deletes the notes about mods that left their modpack long ago.
+    async fn tidy(&self) {
+        let (library, config) = (self.library.clone(), self.config.clone());
+        let tidy =
+            move || library.delete_old_notes(&config.minecraft_folder()?, chrono::Utc::now());
+        let tidied = tokio::task::spawn_blocking(tidy).await;
+        if let Err(error) = tidied.map_err(Into::into).flatten() {
+            log::warn!("Couldn't look for old notes: {error:#}");
+        }
+    }
+
     async fn wait_for_a_change(&self) {
         let mut events = self.events.subscribe();
         let linked = async {
@@ -181,6 +204,7 @@ impl LibrarySync {
             mc_folder: self.config.minecraft_folder()?,
             login: login.unwrap_or_default(),
             is_current,
+            now: chrono::Utc::now(),
         };
         let _syncing = self.syncing.lock().await;
         self.is_pending.store(false, Ordering::SeqCst);
@@ -320,6 +344,7 @@ impl QuadrantHost {
     /// user has that on. At an API from before that it does nothing, which
     /// [`Self::library_state`] tells.
     pub async fn sync_library(&self) -> Result<()> {
+        self.inner.library.tidy().await;
         self.inner.library.sync().await
     }
 
