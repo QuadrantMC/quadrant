@@ -30,6 +30,7 @@ use crate::{
     launcher,
     loadable::{Loadable, Reload},
     local_packs::LocalPacks,
+    mod_search,
     ops::InFlight,
     snackbar::{self, SnackbarKind},
     taskbar::{self, Job},
@@ -43,6 +44,7 @@ pub mod mismatch;
 mod op;
 pub mod play;
 mod players;
+mod searches;
 #[cfg(test)]
 mod tests;
 
@@ -449,14 +451,20 @@ impl Instances {
     }
 
     fn set_state(&mut self, id: &str, state: InstanceState) -> bool {
+        let mut searches = self.found.searches.iter_mut();
+        if let Some(search) = searches.find(|search| search.stand_in == id) {
+            search.state = state;
+            return true;
+        }
         let mut known = self.found.instances.iter_mut();
         let known = known.find(|info| info.instance.id() == id);
         known.map(|info| info.state = state).is_some()
     }
 
     /// What the user knows the instance by: the modpack it is played for, or
-    /// its own name.
+    /// its own name. The game of a search goes by what the search is for.
     pub fn name_of(&self, id: &str) -> Option<String> {
+        let id = self.search_in(id).map_or(id, |search| &search.of);
         let info = self.get(id)?;
         let name = self.plays(id).unwrap_or(&info.instance.name);
         Some(name.to_string())
@@ -479,6 +487,13 @@ impl Instances {
         };
         if !matches!(state, InstanceState::Installing { .. }) {
             taskbar::clear(cx, Job::GameInstall);
+        }
+        if let InstanceChange::Ended(_) = &event.change
+            && let Some(search) = Self::global(cx).read(cx).search_in(id)
+        {
+            // Until the search is read again, its round seems to go on. It is no
+            // crash to tell of either.
+            return mod_search::round_ended(search.of.clone(), cx);
         }
         let name = Self::global(cx).update(cx, |this, cx| {
             this.meanwhile.insert(id.clone(), state.clone());

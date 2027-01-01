@@ -375,11 +375,16 @@ pub fn face(name: &str, face: Face, busy: bool, cx: &App) -> Button {
 
 /// What the instance does now.
 pub fn activity_line(info: &InstanceInfo, cx: &App) -> Option<AnyElement> {
-    match &info.state {
+    state_line(info.instance.id(), &info.state, cx)
+}
+
+/// [`activity_line`] of the instance `id` in this `state`.
+pub fn state_line(id: &str, state: &InstanceState, cx: &App) -> Option<AnyElement> {
+    match state {
         InstanceState::Idle => None,
         InstanceState::Installing { progress } => {
             let percent = progress.map_or(0, |progress| progress.transfer.progress().percent());
-            let id = SharedString::from(format!("install:{}", info.instance.id()));
+            let id = SharedString::from(format!("install:{id}"));
             let bar = v_flex()
                 .w_full()
                 .gap_1p5()

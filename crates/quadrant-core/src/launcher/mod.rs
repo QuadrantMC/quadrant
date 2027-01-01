@@ -12,6 +12,7 @@
 //! To cancel something, drop its future.
 
 pub mod assets;
+pub mod broken_mod;
 pub mod command;
 pub mod crash;
 pub mod destinations;

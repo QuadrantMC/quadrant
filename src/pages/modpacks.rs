@@ -82,7 +82,7 @@ use list::{ModpackList, Shown};
 pub use op::is_installing;
 use op::{Op, Outcome};
 #[cfg(feature = "launcher")]
-pub(super) use places::in_words;
+pub use places::in_words;
 #[cfg(all(feature = "launcher", feature = "screenshot"))]
 pub use preview::Dialog as ListDialog;
 

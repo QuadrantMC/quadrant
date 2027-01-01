@@ -198,6 +198,13 @@ quadrantmc instance logs ID [--run NAME] [--errors] [--search TEXT] [-n LINES]
 quadrantmc instance logs ID --list
 quadrantmc instance logs ID --folder
 quadrantmc instance crash ID [--run NAME]
+quadrantmc instance find-broken-mod ID [status]
+quadrantmc instance find-broken-mod ID start [--world WORLD]
+quadrantmc instance find-broken-mod ID play [--account ACCOUNT] [--offline | --password-stdin | --demo] [--any-java] [--detach]
+quadrantmc instance find-broken-mod ID answer yes|no|unsure
+quadrantmc instance find-broken-mod ID undo
+quadrantmc instance find-broken-mod ID turn-off|other-version [MOD]
+quadrantmc instance find-broken-mod ID stop
 quadrantmc instance share-log ID [--run NAME] [--no-report] [--preview | --yes]
 quadrantmc instance shared-logs
 quadrantmc instance unshare-log LINK
@@ -228,6 +235,10 @@ The arguments and commands can have `$NAME` or `${NAME}` in them for `INST_NAME`
 `logs` prints what the last game that Quadrant started printed. `--list` names everything else there is to read, the newest first: the game's own logs, packed ones too, its crash reports and Java's. A game that crashed says so and, in JSON, has the name of its crash report in `report`. `--run` takes one of those names, here and in the commands below. `--errors` leaves only errors and their stack traces, `--search` only lines with a text, and `-n` only the end of what is left. Of a log over 25 MB, the middle is left out.
 
 `crash` says what it finds in the log and the crash report: the reasons that the game or Java names itself, such as too little memory, another Java, a mod that is missing or is there twice, or the graphics driver, each with what to do about it (`causes` in JSON, with a `nextStep`, with `names` and `files`, the jars, for the ids of mods), and the mods that are named in the crash (`suspects`). A suspect often is the cause but not always.
+
+`find-broken-mod` finds the mod that causes a problem which `crash` can't explain. `start` makes a temporary copy of the instance with its mods, configuration and packs, and without its worlds. `--world` puts a copy of one in, which each round gets as it was at first. The instance and its modpack don't change until the end. `play` starts the game with some of the mods, always with those that they need: in the first round with all, then with none, then with about half of those that are left. When it has ended, `answer yes` says that the problem is still there, `no` that it is gone, and `unsure` that you can't tell. The crash of the first round answers the later ones by itself, and then `play` can follow `play`. `undo` takes back the last answer, one that a crash gave too. A search stays until `turn-off`, `other-version` or `stop`, also over a restart of the computer.
+
+Each step prints what comes next, and in JSON the `state`: `play` (play the round), `playing`, `answer` (`crash` is there if the game crashed), `over` (see `verdict`), or `none` without a search. `round` has its `number`, its `kind` (`withAll`, `withNone`, `withSome` or `alone`) and its `mods`, and `roundsLeft` says about how many there are, with this one. The `kind` of the `verdict` is `found`, with the mods that cause the problem together in `mods` and what they need in `needs`; `oneOf`, when nobody could tell which of `mods` it is; `notTheMods`, when the problem is there without any; or `notHere`, when it wasn't there with all. `turn-off` turns the mod off where you play with it, with those that need it, and `other-version` installs another version if it is one of a modpack.
 
 `share-log` puts a log and the crash report that belongs to it on [mclo.gs](https://mclo.gs), where anyone with the link can read it, and prints the link. It asks first, unless `--yes` is given. Before anything is sent, your sign-in, the names and IDs of your Minecraft accounts, the user name in paths, IP addresses, the addresses of servers and e-mail addresses are taken out on this computer. Chat messages and the names of other players stay. `--preview` prints exactly what would be sent and sends nothing. The site takes 25,000 lines and 10 MB, so a longer log loses its middle, and it deletes a log 90 days after somebody last read it. `shared-logs` lists what was shared from this computer, and `unshare-log` deletes one from the site, which only works from here.
 

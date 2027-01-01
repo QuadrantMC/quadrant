@@ -36,6 +36,7 @@ use crate::{
     i18n::{describe, t, t_with},
     instances::{Change, Group, Instances, Op},
     local_packs::LocalPacks,
+    mod_search::samples::make_pack,
     ops::InFlight,
     pages::{
         ModpacksPage,
