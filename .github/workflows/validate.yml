@@ -57,7 +57,7 @@ jobs:
           - os: macos-latest
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Install the toolchain of rust-toolchain.toml
         run: rustup toolchain install --no-self-update

@@ -57,7 +57,7 @@ jobs:
       MANIFEST_ROOT: .github/winget/manifests/q/QuadrantMC/Quadrant
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Derive version
         id: versions
