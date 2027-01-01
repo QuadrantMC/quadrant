@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use quadrant_core::{
     Result,
     error::ErrorCode,
@@ -179,8 +179,8 @@ impl Launcher {
         })
     }
 
-    /// Notes what the worlds are played with, once the game is about to run.
-    pub(super) fn note_setup(&self, id: &str, backed_up: BackedUp) {
+    /// Notes what the worlds are played with since the game was `started`.
+    pub(super) fn note_setup(&self, id: &str, backed_up: BackedUp, started: DateTime<Utc>) {
         let Some(setup) = backed_up.setup else {
             return;
         };
@@ -188,9 +188,17 @@ impl Launcher {
             .inner
             .instances
             .folder(id)
-            .and_then(|folder| Setups::note(&folder, setup, Utc::now()));
+            .and_then(|folder| Setups::note(&folder, setup, started));
         if let Err(error) = noted {
             log::warn!("Couldn't note what {id:?} is played with: {error:#}");
+        }
+    }
+
+    /// Notes that the worlds aren't played with that any more.
+    pub(super) fn note_end(&self, id: &str, end: DateTime<Utc>) {
+        let folder = self.inner.instances.folder(id);
+        if let Err(error) = folder.and_then(|folder| Setups::note_end(&folder, end)) {
+            log::warn!("Couldn't note when the game of {id:?} ended: {error:#}");
         }
     }
 

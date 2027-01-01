@@ -312,10 +312,10 @@ impl Launcher {
         }
 
         log::info!("Starting {id:?}: {command:?}");
-        self.note_setup(id, backed_up);
         // Before it runs, or a report it writes at once would be an older game's.
-        let started = Instant::now();
+        let (started, since) = (Instant::now(), Utc::now());
         let child = spawn(&command)?;
+        self.note_setup(id, backed_up, since);
         let game = RunningGame {
             started: Utc::now(),
             player: match &player {

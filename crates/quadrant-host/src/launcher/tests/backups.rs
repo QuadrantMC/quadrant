@@ -21,6 +21,11 @@ impl Games {
         fs::write(world.join("level.dat"), level_played("1.21.1", played)).unwrap();
     }
 
+    fn last_game(&self) -> DateTime<Utc> {
+        let instance = self.launcher.inner.instances.get("a").unwrap();
+        instance.last_played.unwrap()
+    }
+
     fn has_mod(&self, name: &str) {
         let mods = self.game().join("mods");
         fs::create_dir_all(&mods).unwrap();
@@ -63,8 +68,8 @@ async fn a_world_is_backed_up_before_other_mods_open_it() {
     let mut games = Games::new();
     games.has_mod("one.jar");
     games.plays_demo().await;
-    games.plays_world("Home", Utc::now());
-    games.plays_world("Away", Utc::now());
+    games.plays_world("Home", games.last_game());
+    games.plays_world("Away", games.last_game());
     games.plays_demo().await;
     assert!(games.backed_up().await.is_empty(), "nothing changed");
 
@@ -77,12 +82,24 @@ async fn a_world_is_backed_up_before_other_mods_open_it() {
     assert!(text.contains("The world Home was last played"), "{text}");
 
     // Only one of them was played meanwhile, and the other one is as it was.
-    games.plays_world("Home", Utc::now());
+    games.plays_world("Home", games.last_game());
     games.has_mod("three.jar");
     games.plays_demo().await;
     let backups = games.backed_up().await;
     assert_eq!(backups.len(), 3, "{backups:?}");
     assert_eq!(backups[0], "Home");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_world_from_elsewhere_is_backed_up_too() {
+    let mut games = Games::new();
+    games.has_mod("one.jar");
+    games.plays_demo().await;
+    games.plays_world("Home", games.last_game());
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    games.plays_world("Elsewhere", Utc::now());
+    games.plays_demo().await;
+    assert_eq!(games.backed_up().await, ["Elsewhere"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
