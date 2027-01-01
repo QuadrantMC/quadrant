@@ -184,6 +184,7 @@ mod tests {
             out: crate::output::Output {
                 json: false,
                 quiet: true,
+                remarks: None,
             },
         }
     }

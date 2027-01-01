@@ -4,11 +4,7 @@ use quadrant_core::{account::id::AccountInfo, links::SignInLink};
 use quadrant_host::sign_in::{AnswerPages, PORTS, SignInError};
 use url::Url;
 
-use crate::{
-    Ctx, NO_ACCOUNT,
-    i18n::Language,
-    output::{Report, table},
-};
+use crate::{Ctx, NO_ACCOUNT, i18n::Language, look::facts, output::Report};
 
 const ACCOUNT_URL: &str = "https://mrquantumoff.dev/account";
 const REGISTER_URL: &str = "https://mrquantumoff.dev/account/register";
@@ -75,7 +71,7 @@ fn info_table(info: &AccountInfo) -> String {
         ],
         ["unread notifications".to_string(), unread.to_string()],
     ]);
-    table(&rows)
+    facts(&rows)
 }
 
 fn browse(ctx: &Ctx, url: &str) -> Report {

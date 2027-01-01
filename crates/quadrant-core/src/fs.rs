@@ -42,6 +42,46 @@ pub fn write_file_atomically(
     write_atomically(path.as_ref(), |file| file.write_all(contents.as_ref()))
 }
 
+/// [`write_file_atomically`] for a file of another program, which had the text
+/// `was`, or none while it isn't there. It keeps who may read it, which is the
+/// user alone for a new one, and where it is a link, it stays one. When the
+/// other program has written it since, this fails with `ResourceBusy`.
+pub fn replace_file(path: &Path, was: &str, contents: &str) -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind};
+
+    let is_link = std::fs::symlink_metadata(path).is_ok_and(|about| about.is_symlink());
+    let path = match std::fs::canonicalize(path) {
+        Ok(path) => path,
+        // A rename would put a file in the place of the link.
+        Err(error) if is_link => return Err(error),
+        Err(_) => path.to_path_buf(),
+    };
+    let permissions = std::fs::metadata(&path).map(|about| about.permissions());
+    write_atomically(&path, |file| {
+        // Before there is anything to read.
+        if let Ok(permissions) = permissions {
+            file.set_permissions(permissions)?;
+        } else {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+            }
+        }
+        file.write_all(contents.as_bytes())?;
+        file.sync_all()?;
+        let now = match std::fs::read(&path) {
+            Ok(now) => now,
+            Err(error) if error.kind() == ErrorKind::NotFound => Vec::new(),
+            Err(error) => return Err(error),
+        };
+        match now == was.as_bytes() {
+            true => Ok(()),
+            false => Err(Error::from(ErrorKind::ResourceBusy)),
+        }
+    })
+}
+
 /// Fills a sibling temp file with `write` and renames it over `path`, so the
 /// destination is either the old file or the whole new one. Streaming callers
 /// use this instead of [`write_file_atomically`] to avoid holding the contents

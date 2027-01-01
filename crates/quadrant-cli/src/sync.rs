@@ -13,8 +13,9 @@ use serde::Serialize;
 use crate::{
     Ctx,
     content::note_absent,
+    look::table,
     modpack::{confirm_replace, confirm_unverifiable_files, find_modpack, valid_name},
-    output::{Report, confirm, date, table},
+    output::{Report, confirm, date},
 };
 
 #[derive(Debug, Subcommand)]
@@ -124,7 +125,7 @@ pub async fn run(command: SyncCommand, ctx: &Ctx) -> Result<Report> {
                         ]
                     })
                     .collect();
-                table(&rows)
+                table(["Name", "ID", "Made for", "Synced", "Here"], &rows)
             })
         }
         SyncCommand::Push { modpack, force } => {
@@ -176,7 +177,7 @@ pub async fn run(command: SyncCommand, ctx: &Ctx) -> Result<Report> {
                         ]
                     })
                     .collect();
-                table(&rows)
+                table(["Member", "Role"], &rows)
             })
         }
         SyncCommand::Invite {
@@ -310,6 +311,7 @@ mod tests {
             out: crate::output::Output {
                 json: false,
                 quiet: true,
+                remarks: None,
             },
         };
         let error = dispatch(parsed("").unwrap().command, &ctx).await;

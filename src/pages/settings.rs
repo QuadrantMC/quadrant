@@ -9,6 +9,7 @@
 //! folder of the games aren't only settings, so their parts of the page change
 //! them through the host. How games start is the launcher's own form.
 
+mod assistants;
 #[cfg(feature = "launcher")]
 mod folder;
 mod fonts;
@@ -281,6 +282,7 @@ pub struct SettingsPage {
     fonts: Entity<fonts::Fonts>,
     preferred_provider: Picker<Provider>,
     network: Entity<network::Network>,
+    assistants: Entity<assistants::AssistantSwitches>,
     #[cfg(feature = "launcher")]
     launcher: Entity<super::instances::defaults::LauncherDefaults>,
     #[cfg(feature = "launcher")]
@@ -425,6 +427,8 @@ impl SettingsPage {
         );
         let fonts = cx.new(|cx| fonts::Fonts::new(window, cx));
         cx.observe(&fonts, |_, _, cx| cx.notify()).detach();
+        let assistants = cx.new(assistants::AssistantSwitches::new);
+        cx.observe(&assistants, |_, _, cx| cx.notify()).detach();
         #[cfg(feature = "launcher")]
         let launcher = cx.new(super::instances::defaults::LauncherDefaults::new);
         #[cfg(feature = "launcher")]
@@ -441,6 +445,7 @@ impl SettingsPage {
             fonts,
             preferred_provider,
             network: cx.new(|cx| network::Network::new(window, cx)),
+            assistants,
             #[cfg(feature = "launcher")]
             launcher,
             #[cfg(feature = "launcher")]
@@ -481,6 +486,7 @@ impl SettingsPage {
     pub fn revalidate(&mut self, cx: &mut Context<Self>) {
         self.reload(true, cx);
         self.network.update(cx, |network, cx| network.reload(cx));
+        self.assistants.update(cx, |it, cx| it.reload(cx));
         #[cfg(feature = "launcher")]
         self.games_import
             .update(cx, |import, cx| import.refresh(cx));
@@ -691,6 +697,7 @@ impl SettingsPage {
                 }
                 rows
             }
+            Section::Assistants => self.assistants.update(cx, |it, cx| it.rows(cx)),
             Section::System => {
                 let mut rows = Vec::new();
                 if let Some(on) = self.autostart {

@@ -5,6 +5,7 @@ mod app;
 mod args;
 mod arrangement;
 mod assets;
+mod assistants;
 mod autostart;
 mod backend;
 mod color_theme;
@@ -288,7 +289,33 @@ fn run(app: Application, services: Services, drive: impl FnOnce(&mut App) + 'sta
     });
 }
 
+/// An AppImage is one file, which starts the app. An assistant that was told to
+/// start the MCP server gets the `quadrantmc` in it instead.
+#[cfg(target_os = "linux")]
+fn pass_on_to_command() -> Option<ExitCode> {
+    use std::os::unix::process::CommandExt as _;
+
+    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    if args.first()? != "mcp" {
+        return None;
+    }
+    let command = std::env::current_exe()
+        .map_err(Into::into)
+        .and_then(|exe| quadrant_host::assistants::command_beside(&exe));
+    let error = match command {
+        // Returns only when it fails.
+        Ok(command) => std::process::Command::new(command).args(args).exec().into(),
+        Err(error) => error,
+    };
+    eprintln!("Couldn't start quadrantmc: {error:#}");
+    Some(ExitCode::FAILURE)
+}
+
 fn main() -> ExitCode {
+    #[cfg(target_os = "linux")]
+    if let Some(code) = pass_on_to_command() {
+        return code;
+    }
     // Before any thread starts: it edits the environment.
     let launched = Launch::take();
     let restarted_at = crash::take_restart_marker();

@@ -323,7 +323,9 @@ impl Session {
 
     fn spawn_work(self: &Arc<Self>) -> JoinHandle<()> {
         let session = Arc::clone(self);
-        tokio::spawn(async move { session.work().await })
+        tokio::spawn(async move {
+            tokio::join!(session.work(), session.library.keep_tidy());
+        })
     }
 
     /// Works for whoever is signed in. That can also change without a call

@@ -14,7 +14,7 @@ Every desktop package ships `quadrantmc` next to the app.
 | Flatpak | `flatpak run --command=quadrantmc dev.mrquantumoff.mcmodpackmanager`. It runs inside the sandbox and works on the Flatpak app's data. |
 | Windows installer | `quadrantmc`. The installer adds its install folder (`%LOCALAPPDATA%\Quadrant` by default) to your user `PATH`, so it works in terminals opened after installing. Uninstalling removes the entry. |
 | Microsoft Store | `quadrantmc`, an app execution alias. Windows lists it under Settings > Apps > Advanced app settings > App execution aliases. |
-| AppImage | Bundled at `usr/bin/quadrantmc` inside the image but not on `PATH`. Run `./Quadrant*.AppImage --appimage-extract` and call `squashfs-root/usr/bin/quadrantmc` by path. |
+| AppImage | Bundled at `usr/bin/quadrantmc` inside the image but not on `PATH`. Run `./Quadrant*.AppImage --appimage-extract` and call `squashfs-root/usr/bin/quadrantmc` by path. `./Quadrant*.AppImage mcp …` runs the `mcp` command without that. |
 | macOS | Bundled at `Quadrant.app/Contents/MacOS/quadrantmc` but not on `PATH`. Call it by that path or link it into a folder on your `PATH`. |
 
 ## Building
@@ -33,14 +33,29 @@ The packages carry it beside the app: `scripts/stage-sidecars.sh` builds it and 
 
 | Option | Meaning |
 |---|---|
-| `--json` | Print the result as JSON on stdout. Progress and notes stay on stderr. |
+| `--json` | Print the result as JSON on stdout. Progress and notes stay on stderr, and so does a failure of the command, as JSON too. |
+| `--color WHEN` | `auto`, `always` or `never`. `auto` colors what a terminal shows, unless `NO_COLOR` is set. |
 | `-q`, `--quiet` | Hide progress and notes. Warnings about part of a command failing still show. |
 | `-v`, `--verbose` | Show backend logs on stderr. Repeat for more detail. `RUST_LOG` overrides it. |
 | `--data-dir DIR` | Use another data folder instead of the desktop app's (`<data dir>/dev.mrquantumoff.mcmodpackmanager`). |
 | `--api-url URL` | Quadrant API base URL. Also read from `QUADRANT_API_BASE_URL`. |
 | `--keyring-service NAME` | Keep the Quadrant ID login under another OS keyring service. Also read from `QUADRANT_KEYRING_SERVICE`. |
 
-Errors print on stderr and exit with status 1. Errors the backend classifies print in the same wording the app uses.
+Errors print on stderr and exit with status 1, and arguments that make no sense with 2, always as text. Errors the backend classifies print in the same wording the app uses. A modpack's name that is nearly right gets the right one suggested.
+
+`quadrantmc completions bash|elvish|fish|powershell|zsh` prints completions for that shell, for example `quadrantmc completions fish > ~/.config/fish/completions/quadrantmc.fish`.
+
+### Output for scripts
+
+In a terminal, a list is a table with headings that fits the window. Long texts are shortened there, but never ids, and columns that nothing is in are left out. Into a pipe or a file, a list has no headings and no colors, a tab between its columns, all columns even when they are empty, and whole texts. So `quadrantmc modpack list | cut -f1` prints the names.
+
+For anything more, use `--json`:
+
+- A command that lists or shows something prints that as JSON.
+- One that only does something prints `{"message": "…"}`.
+- A failure prints `{"error": {"message": "…", "code": "…"}}` on stderr. `code` is the same in every version, such as `errorModpackMissing`, or `null` where there is none.
+
+Up to 27.1.1-preview.14, `--json` printed `null` for what only did something and failures as plain text, and lists had two or more spaces between their columns everywhere.
 
 A sandbox that must not touch real data needs three things: `--data-dir` pointing at an empty folder, the Minecraft folder moved with `settings mc-folder <scratch folder>` before any modpack command, and `--keyring-service` set, since the keyring is not inside the data folder.
 
@@ -459,6 +474,27 @@ Versions up to 27.1.0-preview.8 also had `quadrantmc invoke COMMAND [JSON]`, whi
 | `share_modpack`, `get_quadrant_share_modpack` | `modpack share`, `modpack import` |
 | `answer_invite` | `notifications accept`, `notifications decline` |
 | `get_quadrant_settings`, `submit_quadrant_settings` | `settings pull`, `settings push` |
+
+### AI assistants
+
+```sh
+quadrantmc mcp status
+quadrantmc mcp enable claude|codex|opencode... | --all
+quadrantmc mcp disable claude|codex|opencode... | --all
+quadrantmc mcp serve
+```
+
+Claude Code, Codex and opencode can use Quadrant through its MCP server. `enable` adds an entry called `quadrant` to the assistant's own file, as its switch in the app under Settings > AI assistants does, and `disable` removes it. The rest of the file stays as it is. Restart the assistant afterwards. `--data-dir`, `--api-url` and `--keyring-service` go into the entry, so `quadrantmc --data-dir DIR mcp enable claude` gives it a sandbox.
+
+| Assistant | File |
+|---|---|
+| Claude Code | `~/.claude.json`, or `.claude.json` in `CLAUDE_CONFIG_DIR` |
+| Codex | `~/.codex/config.toml`, or `config.toml` in `CODEX_HOME` |
+| opencode | `~/.config/opencode/opencode.jsonc` or `opencode.json`, or in `XDG_CONFIG_HOME` |
+
+Another assistant that starts MCP servers over stdio can be told to run `quadrantmc mcp serve` by hand.
+
+An assistant can search mods, read and change modpacks, and with the launcher look into instances, their logs and crashes, and play them. Each tool is one of the commands here and answers with its JSON. Tools that change something say so, and the assistant decides by its own settings whether it asks you first. Deleted modpacks go where `deleted` lists them, and mods come back with `modpack go-back`. What a command asks a person about, such as a file nobody can verify or an import over an existing modpack, the server refuses: do that yourself. It has no tools for sharing, Sync, uploads, friends, accounts and settings. A modpack that is in Quadrant Sync already is pushed after a change, as after any other, while `autoQuadrantSync` is on. The server tells the assistant to ask you first. Passwords in an instance's variables and commands aren't shown to it.
 
 ## Examples
 

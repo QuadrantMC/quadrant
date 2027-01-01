@@ -87,6 +87,7 @@ fn go_back_locked(pack: &PackDir, lock: &PacksLock, number: u32) -> Result<Optio
     let link = history.link_at(number)?;
     let became_another = matches!(link, Link::Becomes(_));
     let from = history.keep(Reason::WentBack, became_another)?;
+    pack.tidy_notes_before_writing(lock);
     let going = GoingBack {
         to: number,
         link,
@@ -99,6 +100,8 @@ fn go_back_locked(pack: &PackDir, lock: &PacksLock, number: u32) -> Result<Optio
     if let Err(error) = history.prune_now() {
         log::warn!("Can't delete old points: {error:#}");
     }
+    // Again, as a mod can have been back before it went with this.
+    pack.tidy_notes_before_writing(lock);
     Ok(from)
 }
 

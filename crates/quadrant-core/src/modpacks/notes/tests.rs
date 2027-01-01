@@ -242,7 +242,10 @@ fn what_is_in_the_file_is_only_lost_when_it_is_changed() {
     // For when the mod comes back.
     let of_sodium = serde_json::json!({ "source": sodium().source, "id": "AANobbMI", "text": "why", "tags": ["a"] });
     expected["mods"].as_array_mut().unwrap().push(of_sodium);
-    let now: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    let mut now: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    let gone = now["mods"][1].as_object_mut().unwrap().remove("gone");
+    assert!(gone.unwrap()["seen"][0]["at"].is_string());
     assert_eq!(now, expected);
 }
 
@@ -265,4 +268,51 @@ fn a_damaged_file_is_set_aside_and_one_that_cant_be_read_stops_the_change() {
     assert!(change_note(&pack, None, |note| note.text = "more".into()).is_err());
     assert!(delete_mods(&pack, &[PackItem::of(&sodium())]).is_err());
     assert!(file.exists() && pack.path().join("sodium.jar").exists());
+}
+
+#[test]
+fn a_mod_that_was_back_unseen_leaves_its_note_for_the_whole_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let pack = pack_with_sodium(dir.path());
+    let item = PackItem::of(&sodium());
+    write(&pack, Some(&item), "why", "a").unwrap();
+    let file = pack.path().join(".quadrantNotes.json");
+    let read =
+        || -> serde_json::Value { serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap() };
+    delete_mods(&pack, std::slice::from_ref(&item)).unwrap();
+    let mut gone = read()["mods"][0]["gone"].clone();
+    gone["seen"][0]["away"] = (31 * 24 * 60 * 60).into();
+    gone["told"] = true.into();
+    let go_back = || {
+        let point = history::history(&pack).unwrap()[0].point;
+        history::go_back(&pack, point).unwrap();
+    };
+    go_back();
+    // As it was before the mod came back.
+    let was_away = || {
+        let mut notes = read();
+        notes["mods"][0]["gone"] = gone.clone();
+        std::fs::write(&file, notes.to_string()).unwrap();
+    };
+    let is_there = || {
+        let lock = pack.lock().unwrap();
+        pack.tidy_notes(&lock, now()).unwrap();
+        let is_told = std::fs::read_to_string(&file).unwrap().contains("told");
+        pack.notes().mods.len() == 1 && !is_told
+    };
+    was_away();
+    delete_mods(&pack, &[item]).unwrap();
+    assert!(is_there());
+    go_back();
+    was_away();
+    go_back();
+    assert!(pack.manifest().unwrap().unwrap().mods.is_empty());
+    assert!(is_there());
+
+    let lock = pack.lock().unwrap();
+    was_away();
+    pack.carry_rules(&lock, &[sodium()], &[]).unwrap();
+    drop(lock);
+    assert!(std::fs::read_to_string(&file).unwrap().contains("seen"));
+    assert!(is_there());
 }

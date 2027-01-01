@@ -9,7 +9,8 @@ use quadrant_core::{
 
 use crate::{
     Ctx,
-    output::{Report, date, table},
+    look::table,
+    output::{Report, date},
 };
 
 #[derive(Debug, Subcommand)]
@@ -119,7 +120,7 @@ fn describe(friends: &Friends) -> String {
     }
     match rows.is_empty() {
         true => "No friends yet. Ask somebody with `quadrantmc friends add USERNAME`.".to_string(),
-        false => table(&rows),
+        false => table(["Username", "Name", "State"], &rows),
     }
 }
 
@@ -153,10 +154,10 @@ mod tests {
         assert_eq!(friendship(&friends, "max"), None);
         assert_eq!(
             describe(&friends),
-            "sam   SAM   friend since 2026-12-01 00:00 UTC\n\
-             kim   KIM   asks you\n\
-             alex  ALEX  asked by you\n\
-             max   MAX   blocked"
+            "sam\tSAM\tfriend since 2026-12-01 00:00 UTC\n\
+             kim\tKIM\tasks you\n\
+             alex\tALEX\tasked by you\n\
+             max\tMAX\tblocked"
         );
     }
 }

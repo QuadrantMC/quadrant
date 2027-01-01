@@ -32,7 +32,7 @@ use super::{
 use crate::{
     Ctx,
     minecraft::find_player,
-    output::{Report, plain},
+    output::{Report, for_stderr},
     pack_server::to_join,
     world::find_world,
 };
@@ -191,7 +191,7 @@ pub(super) async fn play(
         let _progress = ctx.out.track_progress(&ctx.host);
         tokio::select! {
             started = launcher.play(id, options) => started,
-            _ = tokio::signal::ctrl_c() => Err(PlayError::Cancelled),
+            _ = crate::output::interrupted() => Err(PlayError::Cancelled),
         }
     };
     let game = started.map_err(|error| in_words(error, named, how.offline))?;
@@ -362,7 +362,7 @@ async fn follow(ctx: &Ctx, id: &str, mut events: Receiver<HostEvent>) -> Option<
             Ok(HostEvent::Instance(event)) if event.instance == id => match event.change {
                 InstanceChange::Printed(lines) => {
                     for line in lines.iter().filter(|_| !ctx.out.quiet) {
-                        eprintln!("{}", plain(&indented(line)));
+                        eprintln!("{}", for_stderr(&indented(line)));
                     }
                 }
                 InstanceChange::Ended(ended) => return Some(ended),
@@ -380,7 +380,7 @@ async fn follow(ctx: &Ctx, id: &str, mut events: Receiver<HostEvent>) -> Option<
 
 /// The first Ctrl+C asks the game to end, and the next one doesn't ask.
 async fn interrupted(ctx: &Ctx, id: &str) -> Result<Option<GameEnd>> {
-    tokio::signal::ctrl_c().await?;
+    crate::output::interrupted().await?;
     ctx.out
         .note("Stopping the game. Ctrl+C again ends it without saving.");
     let launcher = ctx.host.launcher();
@@ -389,7 +389,7 @@ async fn interrupted(ctx: &Ctx, id: &str) -> Result<Option<GameEnd>> {
         stopped.map(|()| end)
     };
     let by_force = async {
-        tokio::signal::ctrl_c().await?;
+        crate::output::interrupted().await?;
         let (stopped, end) = tokio::join!(launcher.stop(id, Stop::ByForce), launcher.over(id));
         stopped.map(|()| end)
     };

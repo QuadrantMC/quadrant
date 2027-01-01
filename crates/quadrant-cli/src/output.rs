@@ -1,17 +1,18 @@
 use std::{
-    fmt::Display,
+    fmt::{self, Display, Formatter},
     io::{IsTerminal, Write},
+    sync::{Arc, Mutex, PoisonError},
     thread::JoinHandle,
 };
 
 use anyhow::{Error, Result, bail};
 use chrono::{DateTime, Utc};
-use quadrant_core::events::{HostEvent, ModProgress, ModStage};
+use quadrant_core::events::{HostEvent, ModProgress, ModStage, Progress};
 #[cfg(feature = "launcher")]
 use quadrant_core::{events::InstanceChange, models::Step};
 use quadrant_host::QuadrantHost;
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::{
     runtime::Handle,
     sync::{
@@ -19,6 +20,8 @@ use tokio::{
         oneshot,
     },
 };
+
+use crate::look::{self, Paint, render};
 
 /// What a command produced: the value `--json` prints and the text a person
 /// reads otherwise, plus the failure a command that partly succeeded still
@@ -39,17 +42,19 @@ impl Report {
         })
     }
 
-    /// A command with no result value, which prints `null` under `--json`.
+    /// A command with no result but what it says, which `--json` prints as
+    /// `{"message": ...}`.
     pub fn message(text: impl Into<String>) -> Self {
+        let human = text.into();
         Self {
-            json: Some(Value::Null),
-            human: text.into(),
+            json: Some(json!({ "message": render(&human, false) })),
+            human,
             failure: None,
         }
     }
 
     /// A command that streamed its output, so nothing is left to print, not
-    /// even the `null` that stands for "no value" under `--json`.
+    /// even a message under `--json`.
     pub fn streamed() -> Self {
         Self {
             json: None,
@@ -63,6 +68,12 @@ impl Report {
         Self { failure, ..self }
     }
 
+    /// The result for who called the command from within this program, and why
+    /// it failed if it did.
+    pub fn into_result(self) -> (Value, Option<Error>) {
+        (self.json.unwrap_or_default(), self.failure)
+    }
+
     /// The text stdout gets, if any.
     pub fn rendered(&self, json: bool) -> Result<Option<String>> {
         Ok(if json {
@@ -71,15 +82,18 @@ impl Report {
                 .map(serde_json::to_string_pretty)
                 .transpose()?
         } else {
-            Some(plain(self.human.trim_end())).filter(|text| !text.trim().is_empty())
+            Some(for_stdout(self.human.trim_end_matches('\n')))
+                .filter(|text| !text.trim().is_empty())
         })
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Default)]
 pub struct Output {
     pub json: bool,
     pub quiet: bool,
+    /// Keeps what would go to stderr for the one who asked, as `mcp serve` does.
+    pub remarks: Option<Arc<Mutex<Vec<String>>>>,
 }
 
 impl Output {
@@ -96,14 +110,24 @@ impl Output {
     /// A side remark on stderr, so it never mixes into `--json` output.
     pub fn note(&self, text: impl Display) {
         if !self.quiet {
-            eprintln!("{}", plain(&text.to_string()));
+            self.say(&Paint::Faint.on(&text.to_string()));
         }
     }
 
     /// Something that failed while the command carried on. Unlike a note it
     /// shows under `--quiet`, since it is an error, not chatter.
     pub fn warn(&self, text: impl Display) {
-        eprintln!("{}", plain(&text.to_string()));
+        self.say(&format!("{} {text}", Paint::Careful.on("Warning:")));
+    }
+
+    fn say(&self, text: &str) {
+        match &self.remarks {
+            Some(remarks) => {
+                let mut remarks = remarks.lock().unwrap_or_else(PoisonError::into_inner);
+                remarks.push(render(text, false));
+            }
+            None => eprintln!("{}", for_stderr(text)),
+        }
     }
 
     /// Shows the host's progress events on stderr until the returned guard is
@@ -153,27 +177,30 @@ async fn show_progress(
             event = events.recv() => event,
             _ = &mut stopped => break,
         };
-        let (line, done) = match event.as_ref().map(progress_line) {
+        let (label, progress) = match event.as_ref().map(progress_of) {
             Ok(Some(shown)) => shown,
             Ok(None) | Err(RecvError::Lagged(_)) => continue,
             Err(RecvError::Closed) => break,
         };
         // Progress that can't be shown is no reason to fail the command.
         if interactive {
-            let _ = write!(out, "\r{line}\x1b[K");
+            let percent = progress.percent();
+            let line = format!("{} {percent:>3}%  {label}", look::bar(percent));
+            let _ = write!(out, "\r{}\x1b[K", for_stderr(&line));
             drew = true;
-        } else if done {
-            let _ = writeln!(out, "{line}");
+        } else if progress.is_done() {
+            let _ = writeln!(out, "{}: 100%", for_stderr(&label));
         }
     }
+    // The bar makes room for the result.
     if drew {
-        let _ = writeln!(out);
+        let _ = write!(out, "\r\x1b[K");
     }
 }
 
-/// The line a progress event is shown as, and whether it reports completion.
-fn progress_line(event: &HostEvent) -> Option<(String, bool)> {
-    let (label, progress) = match event {
+/// What a progress event is about, and how far that is.
+fn progress_of(event: &HostEvent) -> Option<(String, Progress)> {
+    Some(match event {
         HostEvent::ModProgress(ModProgress {
             mod_id,
             stage,
@@ -184,33 +211,22 @@ fn progress_line(event: &HostEvent) -> Option<(String, bool)> {
                 ModStage::Download => "Downloading",
                 ModStage::Install => "Installing",
             };
-            (format!("{verb} {mod_id}"), progress)
+            (format!("{verb} {mod_id}"), *progress)
         }
         HostEvent::ModpackDownloadProgress { progress, .. } => {
-            ("Downloading modpack".to_string(), progress)
+            ("Downloading modpack".to_string(), *progress)
         }
-        HostEvent::ExportProgress(progress) => ("Exporting".to_string(), progress),
+        HostEvent::ExportProgress(progress) => ("Exporting".to_string(), *progress),
         #[cfg(feature = "launcher")]
-        HostEvent::GameImport(import) => {
-            let progress = import.progress();
-            let label = format!("Copying {}", plain(&import.name));
-            return Some((
-                format!("{label}: {}%", progress.percent()),
-                progress.is_done(),
-            ));
-        }
+        HostEvent::GameImport(import) => (format!("Copying {}", import.name), import.progress()),
         #[cfg(feature = "launcher")]
-        HostEvent::Instance(event) => return install_line(&event.change),
+        HostEvent::Instance(event) => return install_progress(&event.change),
         _ => return None,
-    };
-    Some((
-        format!("{}: {}%", plain(&label), progress.percent()),
-        progress.is_done(),
-    ))
+    })
 }
 
 #[cfg(feature = "launcher")]
-fn install_line(change: &InstanceChange) -> Option<(String, bool)> {
+fn install_progress(change: &InstanceChange) -> Option<(String, Progress)> {
     let InstanceChange::Installing(progress) = change else {
         return None;
     };
@@ -224,25 +240,46 @@ fn install_line(change: &InstanceChange) -> Option<(String, bool)> {
         Step::Backup => "Backing up worlds",
     };
     let transfer = progress.transfer;
-    // Nothing is missing, or it isn't known yet what is.
-    if transfer.files == 0 {
-        return None;
-    }
-    let progress = transfer.progress();
-    Some((
-        format!("{label}: {}%", progress.percent()),
-        progress.is_done(),
-    ))
+    // With no files, nothing is missing, or it isn't known yet what is.
+    (transfer.files > 0).then(|| (label.to_string(), transfer.progress()))
 }
 
-/// Text for a terminal. Mod titles, pack names and notification text come
-/// from other people, and a raw escape sequence in one could rewrite what
-/// the terminal shows, such as the line a confirmation asks about. Line
-/// breaks stay; every other control character goes.
-pub fn plain(text: &str) -> String {
-    text.chars()
-        .filter(|ch| *ch == '\n' || !ch.is_control())
-        .collect()
+/// Text as stderr shows it.
+pub fn for_stderr(text: &str) -> String {
+    render(text, look::on_stderr().color)
+}
+
+/// Text as stdout shows it.
+pub fn for_stdout(text: &str) -> String {
+    render(text, look::on_stdout().color)
+}
+
+/// Why a command did nothing: only a person can answer what it asks.
+#[derive(Debug)]
+pub struct Unconfirmed(pub String);
+
+impl Display for Unconfirmed {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        write!(f, "{} Pass --yes to confirm.", self.0)
+    }
+}
+
+impl std::error::Error for Unconfirmed {}
+
+tokio::task_local! {
+    /// Told when whoever asked for a command takes that back.
+    pub static TAKEN_BACK: Arc<tokio::sync::Notify>;
+}
+
+/// Waits for Ctrl+C, or for an assistant to take a call back.
+pub async fn interrupted() -> std::io::Result<()> {
+    match TAKEN_BACK.try_with(Arc::clone) {
+        Ok(taken_back) => {
+            taken_back.notified().await;
+            Ok(())
+        }
+        Err(_) => tokio::signal::ctrl_c().await,
+    }
 }
 
 pub fn date(at: DateTime<Utc>) -> String {
@@ -256,43 +293,16 @@ pub fn confirm(question: &str, yes: bool) -> Result<()> {
         return Ok(());
     }
     if !std::io::stdin().is_terminal() {
-        bail!("{question} Pass --yes to confirm.");
+        return Err(Unconfirmed(question.to_string()).into());
     }
-    eprint!("{} [y/N] ", plain(question));
+    let question = format!("{question} {} ", Paint::Faint.on("[y/N]"));
+    eprint!("{}", for_stderr(&question));
     let mut answer = String::new();
     std::io::stdin().read_line(&mut answer)?;
     match answer.trim().to_lowercase().as_str() {
         "y" | "yes" => Ok(()),
         _ => bail!("Cancelled."),
     }
-}
-
-/// Pads rows into left-aligned columns separated by two spaces.
-pub fn table<const N: usize>(rows: &[[String; N]]) -> String {
-    let mut widths = [0usize; N];
-    for row in rows {
-        for (width, cell) in widths.iter_mut().zip(row) {
-            *width = (*width).max(cell.chars().count());
-        }
-    }
-    rows.iter()
-        .map(|row| {
-            let cells: Vec<String> = row
-                .iter()
-                .zip(widths)
-                .enumerate()
-                .map(|(index, (cell, width))| {
-                    if index + 1 == N {
-                        cell.clone()
-                    } else {
-                        format!("{cell:<width$}")
-                    }
-                })
-                .collect();
-            cells.join("  ").trim_end().to_string()
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
 }
 
 #[cfg(test)]
@@ -302,44 +312,37 @@ mod tests {
     use super::*;
 
     #[test]
-    fn progress_lines_name_the_mod_and_flag_completion() {
+    fn progress_names_the_mod_and_its_stage() {
         let of_mod = |stage, progress| {
-            progress_line(&HostEvent::ModProgress(ModProgress {
+            progress_of(&HostEvent::ModProgress(ModProgress {
                 mod_id: "sodium".to_string(),
                 modpack: Some("Alpha".to_string()),
                 stage,
                 progress,
             }))
         };
-        let line = |text: &str, done| Some((text.to_string(), done));
+        let shown = |text: &str, progress| Some((text.to_string(), progress));
+        let half = Progress::new(0.5);
         assert_eq!(
-            of_mod(ModStage::Download, Progress::new(0.4)),
-            line("Downloading sodium: 40%", false)
+            of_mod(ModStage::Download, half),
+            shown("Downloading sodium", half)
         );
         assert_eq!(
             of_mod(ModStage::Install, Progress::DONE),
-            line("Installing sodium: 100%", true)
+            shown("Installing sodium", Progress::DONE)
         );
-        assert_eq!(
-            progress_line(&HostEvent::ExportProgress(Progress::new(0.5))),
-            line("Exporting: 50%", false)
-        );
-        assert_eq!(
-            progress_line(&HostEvent::ModpackDownloadProgress {
-                modpack: "Alpha".to_string(),
-                progress: Progress::DONE,
-            }),
-            line("Downloading modpack: 100%", true)
-        );
-        assert_eq!(progress_line(&HostEvent::AccountChanged), None);
+        assert_eq!(progress_of(&HostEvent::AccountChanged), None);
     }
 
     #[tokio::test]
     async fn progress_sent_before_the_stop_is_still_shown() {
-        for (interactive, shown) in [
-            (false, "Exporting: 100%\n"),
-            (true, "\rExporting: 50%\x1b[K\rExporting: 100%\x1b[K\n"),
-        ] {
+        let bars = format!(
+            "\r{}{}  50%  Exporting\x1b[K\r{} 100%  Exporting\x1b[K\r\x1b[K",
+            "━".repeat(12),
+            "─".repeat(12),
+            "━".repeat(24)
+        );
+        for (interactive, shown) in [(false, "Exporting: 100%\n"), (true, &bars)] {
             let (events, receiver) = broadcast::channel(4);
             let (stop, stopped) = oneshot::channel();
             for progress in [Progress::new(0.5), Progress::DONE] {
@@ -353,20 +356,19 @@ mod tests {
     }
 
     #[test]
-    fn json_prints_null_for_a_message_and_nothing_after_a_stream() {
+    fn json_prints_an_object_for_a_message_and_nothing_after_a_stream() {
         let message = Report::message("Done.");
-        assert_eq!(message.rendered(true).unwrap().as_deref(), Some("null"));
+        assert_eq!(
+            message.rendered(true).unwrap().as_deref(),
+            Some("{\n  \"message\": \"Done.\"\n}")
+        );
         assert_eq!(message.rendered(false).unwrap().as_deref(), Some("Done."));
         assert_eq!(Report::streamed().rendered(true).unwrap(), None);
         assert_eq!(Report::streamed().rendered(false).unwrap(), None);
     }
 
     #[test]
-    fn terminal_text_loses_control_characters_but_keeps_lines() {
-        assert_eq!(
-            plain("Pack\x1b]0;x\x07\r\nnext\tline"),
-            "Pack]0;x\nnextline"
-        );
+    fn a_report_loses_control_characters() {
         let report = Report::message("Install \x1b[2K\x1b[1AOK?");
         assert_eq!(
             report.rendered(false).unwrap().as_deref(),
@@ -376,10 +378,7 @@ mod tests {
 
     #[test]
     fn a_partly_failed_report_prints_then_fails() {
-        let out = Output {
-            json: false,
-            quiet: true,
-        };
+        let out = Output::default();
         let report =
             Report::message("").failing_with(Some(anyhow::anyhow!("couldn't check 1 mod")));
         assert_eq!(
@@ -389,12 +388,11 @@ mod tests {
         assert!(out.print(Report::message("")).is_ok());
     }
 
-    #[test]
-    fn table_aligns_every_column_but_the_last() {
-        let rows = [
-            ["a".to_string(), "long".to_string(), "x".to_string()],
-            ["bbb".to_string(), "s".to_string(), "".to_string()],
-        ];
-        assert_eq!(table(&rows), "a    long  x\nbbb  s");
+    /// Told before anybody waits, it still counts.
+    #[tokio::test]
+    async fn a_call_that_was_taken_back_stops_what_waits_for_it() {
+        let taken_back = Arc::new(tokio::sync::Notify::new());
+        taken_back.notify_one();
+        TAKEN_BACK.scope(taken_back, interrupted()).await.unwrap();
     }
 }

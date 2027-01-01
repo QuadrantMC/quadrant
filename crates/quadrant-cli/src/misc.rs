@@ -1,10 +1,7 @@
 use anyhow::Result;
 use clap::Subcommand;
 
-use crate::{
-    Ctx,
-    output::{Report, table},
-};
+use crate::{Ctx, look::facts, output::Report};
 
 pub async fn versions() -> Result<Report> {
     let versions = quadrant_core::providers::get_versions().await?;
@@ -53,7 +50,7 @@ pub async fn telemetry(command: TelemetryCommand, ctx: &Ctx) -> Result<Report> {
             let info = ctx.host.get_telemetry_info().await?;
             let hardware_id = info.hardware_id.clone();
             Report::new(&info, |info| {
-                table(&[
+                facts(&[
                     ["version".to_string(), info.version.clone()],
                     ["os".to_string(), info.os.clone()],
                     ["country".to_string(), info.country.clone()],

@@ -19,7 +19,7 @@ use std::{io::ErrorKind, marker::PhantomData, path::PathBuf};
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 
-use super::{PackDir, PacksLock};
+use super::{DAYS_KEPT, PackDir, PacksLock};
 use crate::{
     Result,
     error::ErrorCode,
@@ -40,7 +40,6 @@ pub(crate) use state::{Seen, SeenFile};
 pub(crate) const FOLDER: &str = ".quadrantHistory";
 
 pub const POINTS_KEPT: usize = 30;
-pub const DAYS_KEPT: i64 = 30;
 /// With less space than this on the drive, only the last points stay.
 const NEARLY_FULL: u64 = 2 << 30;
 const POINTS_KEPT_THEN: usize = 5;

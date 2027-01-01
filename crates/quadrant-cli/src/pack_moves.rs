@@ -11,8 +11,9 @@ use quadrant_core::{
 
 use crate::{
     Ctx, args, i18n,
+    look::table,
     modpack::{find_modpack, valid_name},
-    output::{Report, table},
+    output::Report,
     pack_files::until_interrupted,
     updates::release_mark,
 };
@@ -157,7 +158,11 @@ fn describe_plan(plan: &MovePlan) -> String {
             .filter(|it| heading_of(&it.fate) == heading);
         let rows: Vec<_> = of_group.map(row).collect();
         if !rows.is_empty() {
-            parts.push(format!("{heading}: {}\n{}", rows.len(), table(&rows)));
+            parts.push(format!(
+                "{heading}: {}\n{}",
+                rows.len(),
+                table(["Name", "File", "State"], &rows)
+            ));
         }
     }
     if !plan.needed.is_empty() {
@@ -169,7 +174,11 @@ fn describe_plan(plan: &MovePlan) -> String {
                 [file.details.name.clone(), needed_by]
             })
             .collect();
-        parts.push(format!("Comes along: {}\n{}", rows.len(), table(&rows)));
+        parts.push(format!(
+            "Comes along: {}\n{}",
+            rows.len(),
+            table(["Name", "Why"], &rows)
+        ));
     }
     let notes = notes(plan);
     if !notes.is_empty() {
@@ -289,10 +298,10 @@ mod tests {
             let report = move_modpack(&ctx, typed(&words).unwrap()).await;
             report.map(|report| report.rendered(false).unwrap().unwrap())
         };
-        let plan = "For 1.21.4 on Fabric\n\nCan't be told: 1\nLink  a link";
+        let plan = "For 1.21.4 on Fabric\n\nCan't be told: 1\nLink\ta link\t";
         assert_eq!(
             run(&["--plan"]).await.unwrap(),
-            format!("{plan}  its file is missing")
+            format!("{plan}its file is missing")
         );
         let folder = dir.path().join("mc/modpacks/Pack 1.20.1");
         std::fs::write(folder.join("link.jar"), "jar").unwrap();

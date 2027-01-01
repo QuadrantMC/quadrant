@@ -25,7 +25,8 @@ base64 = "0.22.1"
 bytes = "1.12.2"
 chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["alloc", "zeroize"] }
 chrono = { version = "0.4.45", features = ["serde"] }
-clap = { version = "4.6.7", features = ["derive", "env"] }
+clap = { version = "4.6.7", features = ["derive", "env", "string", "wrap_help"] }
+clap_complete = "4.6.12"
 colog = "1.4.0"
 dbus-secret-service-keyring-store = { version = "1.0.1", features = [
     "crypto-rust",
@@ -47,6 +48,8 @@ hyper-util = { version = "0.1.20", default-features = false, features = [
     "client-proxy",
     "client-proxy-system",
 ] }
+# Changes one entry of a file that people write comments into.
+jsonc-parser = { version = "0.34.2", features = ["cst", "serde_json"] }
 keyring-core = { version = "1.0.1" }
 log = "0.4.35"
 md-5 = "0.11.0"
@@ -70,8 +73,10 @@ reqwest = { version = "0.13.5", features = [
     "stream",
 ] }
 reqwest-middleware = "0.5.2"
+rmcp = { version = "3.17.0", default-features = false, features = ["base64", "server", "transport-io"] }
 rss = "2.1.2"
 rustix = { version = "1", features = ["fs"] }
+schemars = "1.2.3"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.157"
 sha1 = "0.11.0"
@@ -83,12 +88,17 @@ sys-locale = "0.3.2"
 sysinfo = { version = "0.31.4", default-features = false, features = ["system"] }
 tar = { version = "0.4.46", default-features = false }
 tempfile = "3.27.0"
+# Already in the tree through clap.
+strsim = "0.11"
+terminal_size = "0.4.4"
 tokio = { version = "1.54.1", features = ["full"] }
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = [
     "handshake",
 ] }
 toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }
+toml_edit = "0.25.22"
 unicode-normalization = "0.1.26"
+unicode-width = "0.2.3"
 url = { version = "2.5.8", features = ["serde", "std"] }
 urlencoding = "2.1.3"
 uuid = { version = "1.29.0", features = ["serde", "v4", "v7"] }

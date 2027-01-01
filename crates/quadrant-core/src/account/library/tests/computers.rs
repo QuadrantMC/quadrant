@@ -1,12 +1,13 @@
 //! Computers and the account between them, with the API's own rules.
 
 use std::{
+    cell::Cell,
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
     sync::{Arc, Mutex},
 };
 
-use chrono::{DateTime, TimeDelta};
+use chrono::{DateTime, TimeDelta, Utc};
 use httpmock::{
     HttpMockResponse,
     Method::{DELETE, GET, POST},
@@ -14,7 +15,7 @@ use httpmock::{
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-use super::super::*;
+use super::{super::*, Settings};
 use crate::{
     account::client::{
         Pinned,
@@ -23,10 +24,9 @@ use crate::{
     favorites::{Favorite, Favorites},
     models::{InstalledMod, ModSource, ModType, Note, modpack_path},
     modpacks::{items::PackItem, notes::change_note},
-    pack_dir::PackDir,
+    pack_dir::{PackDir, notes::TEST_CLOCK},
     providers::Project,
     settings::Values,
-    test_support::MemorySettings,
 };
 
 pub const PACK: &str = "0190a0a0-0000-7000-8000-000000000001";
@@ -41,6 +41,8 @@ pub struct Kept {
     pub revision: i64,
     pub cleared: Option<i64>,
     pub epoch: Option<String>,
+    /// What time it is for the API.
+    pub now: DateTime<Utc>,
     /// How many changes are refused with this status.
     pub fail_with: Option<u16>,
     pub left: BTreeMap<String, i64>,
@@ -175,6 +177,7 @@ impl Cloud {
             room: 500,
             revision: 1,
             epoch: Some("first".into()),
+            now: Utc::now(),
             ..Kept::default()
         }));
         let of = kept.clone();
@@ -187,7 +190,10 @@ impl Cloud {
                 if has.iter().any(|(name, value)| {
                     name.eq_ignore_ascii_case("if-none-match") && *value == etag
                 }) {
-                    return HttpMockResponse::builder().status(304).build();
+                    return HttpMockResponse::builder()
+                        .status(304)
+                        .header("date", kept.now.to_rfc2822())
+                        .build();
                 }
                 kept.gets += 1;
                 let items = kept.items.iter().map(|((kind, key), (value, revision))| {
@@ -201,6 +207,7 @@ impl Cloud {
                 HttpMockResponse::builder()
                     .status(200)
                     .header("etag", etag)
+                    .header("date", kept.now.to_rfc2822())
                     .body(body.to_string())
                     .build()
             });
@@ -259,23 +266,6 @@ impl Cloud {
     }
 }
 
-#[derive(Clone)]
-pub struct Settings(Arc<MemorySettings>);
-
-impl SettingsStore for Settings {
-    fn get_value(&self, key: &str) -> Result<Option<Value>> {
-        self.0.get_value(key)
-    }
-
-    fn entries(&self) -> Result<Values> {
-        self.0.entries()
-    }
-
-    fn edit(&self, change: impl FnOnce(&mut Values)) -> Result<()> {
-        self.0.edit(change)
-    }
-}
-
 pub struct Computer {
     pub library: Library,
     pub settings: Settings,
@@ -283,6 +273,13 @@ pub struct Computer {
     pub dir: TempDir,
     /// That of the sign-in.
     pub login: String,
+    clock: Cell<DateTime<Utc>>,
+}
+
+impl Drop for Computer {
+    fn drop(&mut self) {
+        TEST_CLOCK.set(None);
+    }
 }
 
 pub fn named_mod(id: &str) -> InstalledMod {
@@ -304,10 +301,11 @@ impl Computer {
         let dir = tempfile::tempdir().unwrap();
         let it = Self {
             library: Library::new(dir.path()),
-            settings: Settings(Arc::new(MemorySettings::default())),
+            settings: Settings::default(),
             account: client(&MemorySecrets::signed_in()).pinned().unwrap(),
             dir,
             login: "login".into(),
+            clock: Cell::new(Utc::now()),
         };
         it.install();
         it
@@ -342,6 +340,7 @@ impl Computer {
             mc_folder: self.dir.path().to_path_buf(),
             login: self.login.clone(),
             is_current: move || is_current,
+            now: self.clock.get(),
         }
     }
 
@@ -378,7 +377,9 @@ impl Computer {
             .place_of(self.dir.path(), &self.open(), item.as_ref())
     }
 
+    /// What is done with it happens at the time of this computer.
     pub fn open(&self) -> PackDir {
+        TEST_CLOCK.set(Some(self.clock.get()));
         PackDir::open(self.dir.path(), "pack").unwrap()
     }
 
@@ -401,6 +402,12 @@ impl Computer {
                 .of(&named_mod(id))
                 .map_or(String::new(), |it| it.text.clone()),
         }
+    }
+
+    /// What the host does from time to time.
+    pub fn tidy(&self, now: DateTime<Utc>) {
+        self.clock.set(now);
+        self.library.delete_old_notes(self.dir.path(), now).unwrap();
     }
 
     pub fn favorites(&self) -> Vec<String> {

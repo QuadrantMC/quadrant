@@ -16,7 +16,8 @@ use uuid::Uuid;
 
 use crate::{
     Ctx,
-    output::{Report, confirm, date, table},
+    look::facts,
+    output::{Report, confirm, date},
 };
 
 #[derive(Debug, Subcommand)]
@@ -245,7 +246,7 @@ fn describe_one(account: &ConnectedAccount) -> String {
     if connection.is_default {
         rows.insert(1, ["default", "yes"].map(str::to_string));
     }
-    let mut text = table(&rows);
+    let mut text = facts(&rows);
     if connection.needs_reconnect {
         text.push_str(
             "\nMicrosoft no longer accepts the saved sign-in. Connect it again in the Quadrant app.",

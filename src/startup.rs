@@ -13,6 +13,7 @@ use quadrant_host::{
 use crate::{
     APP_IDENTIFIER, app,
     args::{Args, Relaunch},
+    assistants::AssistantSetup,
     autostart::Autostart,
     backend::Backend,
     color_theme::{self, Themes},
@@ -34,6 +35,8 @@ pub struct Services {
     themes: Themes,
     /// The login item for this data folder, if the platform has one.
     autostart: Option<Autostart>,
+    /// The AI assistants of the user, if this run is the user's.
+    assistants: Option<AssistantSetup>,
 }
 
 impl Services {
@@ -65,11 +68,12 @@ impl Services {
             autostart: login_item(args)
                 .inspect_err(|error| log::warn!("No launch at login: {error:#}"))
                 .ok(),
+            assistants: AssistantSetup::of_run(args),
             ..Self::new(host)?
         })
     }
 
-    /// `host` as it is, without a login item.
+    /// `host` as it is, without a login item or assistants.
     pub fn new(host: QuadrantHost) -> Result<Self> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
@@ -81,6 +85,7 @@ impl Services {
             themes: Themes::scan(&color_theme::folder(&host.options().data_dir)),
             backend: Backend::new(host, runtime),
             autostart: None,
+            assistants: None,
         })
     }
 
@@ -92,6 +97,9 @@ impl Services {
         cx.set_global(self.backend);
         if let Some(autostart) = self.autostart {
             cx.set_global(autostart);
+        }
+        if let Some(assistants) = self.assistants {
+            cx.set_global(assistants);
         }
         cx.set_global(self.themes);
         events::install(cx);
@@ -164,6 +172,15 @@ pub fn start_background_jobs(args: &Args, cx: &mut App) {
     if reports_usage(args) {
         backend.run_logged(cx, "send the usage report", |host| async move {
             host.send_telemetry().await
+        });
+    }
+    // As with the login item, a debug build would point them into `target/`.
+    if !cfg!(debug_assertions)
+        && let Some(AssistantSetup(assistants)) = AssistantSetup::global(cx).cloned()
+    {
+        backend.run_logged(cx, "look after the AI assistants", |_| async move {
+            assistants.repair();
+            Ok(())
         });
     }
     backend.run_logged(cx, "record the mods' file hashes", |host| async move {

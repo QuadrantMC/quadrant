@@ -9,11 +9,7 @@ use quadrant_core::{
     rules::Rules,
 };
 
-use crate::{
-    Ctx,
-    args::source_name,
-    output::{Report, table},
-};
+use crate::{Ctx, args::source_name, look::table, output::Report};
 
 /// What to decide about a pack.
 #[derive(Debug, Args)]
@@ -108,7 +104,7 @@ pub fn report(found: &LooseFiles, ctx: &Ctx) -> Result<Report> {
                 [file.file_name.clone(), project, update]
             })
             .collect();
-        table(&rows)
+        table(["File", "Project", "Update"], &rows)
     })
 }
 
