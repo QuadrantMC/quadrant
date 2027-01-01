@@ -12,6 +12,7 @@ mod events;
 mod keyring;
 #[cfg(feature = "launcher")]
 pub mod launcher;
+mod library;
 mod loopback;
 #[cfg(feature = "launcher")]
 pub mod minecraft;
@@ -64,6 +65,7 @@ use uuid::Uuid;
 pub use content::AbsentIn;
 pub use entries::PackCopy;
 pub use keyring::KeyringSecretStore;
+pub use library::{LibraryState, NotesPlace};
 pub use pack_files::MadePack;
 pub use pack_mods::{CheckedMod, UpdateOffer};
 pub use places::OtherLaunchers;
@@ -74,6 +76,7 @@ use config_store::ConfigStore;
 use content::{InstalledContent, settle_games};
 use events::Events;
 use keyring::Account;
+use library::LibrarySync;
 use notifications::Notifications;
 use pack_pushes::PackPushes;
 use pack_updates::PackUpdates;
@@ -154,6 +157,7 @@ struct QuadrantHostInner {
     content: InstalledContent,
     pushes: Arc<PackPushes>,
     notifications: Arc<Notifications>,
+    library: Arc<LibrarySync>,
     account: Arc<Account>,
     events: Events,
     #[cfg(feature = "launcher")]
@@ -249,6 +253,12 @@ impl QuadrantHost {
             connection_id,
         ));
 
+        let library = Arc::new(LibrarySync::new(
+            account.clone(),
+            config_store.clone(),
+            events.clone(),
+        ));
+
         Ok(Self {
             inner: Arc::new(QuadrantHostInner {
                 content,
@@ -260,6 +270,7 @@ impl QuadrantHost {
                     config_store.clone(),
                     events.clone(),
                     notifications.clone(),
+                    library.clone(),
                     #[cfg(feature = "launcher")]
                     minecraft.clone(),
                     #[cfg(feature = "launcher")]
@@ -270,6 +281,7 @@ impl QuadrantHost {
                 #[cfg(feature = "launcher")]
                 launcher,
                 notifications,
+                library,
                 account,
                 events,
                 config_store,
@@ -369,7 +381,24 @@ impl QuadrantHost {
     /// that edits a synced setting, settings sync takes the copy here as the
     /// newest.
     pub fn change_settings(&self, change: impl FnOnce(&mut Values)) -> Result<()> {
-        self.inner.config_store.change(change)?;
+        let (mut is_library, mut is_off) = (false, false);
+        self.inner.config_store.change(|values| {
+            let library = |values: &Values| {
+                let on = settings::SYNC_LIBRARY.read(values);
+                (on, settings::FAVORITES.read(values))
+            };
+            let before = library(values);
+            change(values);
+            let after = library(values);
+            is_library = before != after;
+            is_off = before.0 && !after.0;
+        })?;
+        if is_off {
+            // What changes until it is on again isn't known to be new or deleted.
+            self.inner.library.forget()?;
+        } else if is_library {
+            self.inner.library.changed();
+        }
         // It tells who follows it.
         self.inner.places.is_launcher_only().map(drop)
     }
