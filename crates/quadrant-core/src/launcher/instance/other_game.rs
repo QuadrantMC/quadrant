@@ -89,6 +89,8 @@ pub(super) struct GameFiles {
     pub root: PathBuf,
     /// What is in there but isn't the game's.
     pub left_out: Vec<PathBuf>,
+    /// What isn't copied from anywhere, even if a link leads there.
+    pub never: Vec<PathBuf>,
     /// The copy shall do without this folder, so links to there are followed.
     pub without: PathBuf,
     /// Why nothing of it may be copied.
@@ -149,6 +151,7 @@ impl OtherGame {
                     but: self.modpack.as_ref().map(|_| Path::new("mods")),
                 }
             },
+            never: &files.never,
             is_lenient: false,
         };
         then(files.root.is_dir().then_some(&tree))

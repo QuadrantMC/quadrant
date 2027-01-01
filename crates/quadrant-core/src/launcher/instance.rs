@@ -333,6 +333,7 @@ impl Instances {
                     })
             },
             links: Links::Same,
+            never: &[],
             is_lenient: false,
         };
         tree.copy(&partial.folder, &mut |_| Ok(()))?;

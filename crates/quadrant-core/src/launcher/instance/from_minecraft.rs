@@ -35,7 +35,7 @@ const FILES: [&str; 2] = [
 
 /// What the Minecraft folder has besides the game's own files: what the
 /// launcher installs and keeps, and Quadrant's modpacks.
-const NOT_THE_GAMES: [&str; 9] = [
+const NOT_THE_GAMES: [&str; 8] = [
     "assets",
     "bin",
     "libraries",
@@ -44,7 +44,6 @@ const NOT_THE_GAMES: [&str; 9] = [
     "versions",
     "webcache",
     "webcache2",
-    "clientId.txt",
 ];
 
 #[derive(Deserialize)]
@@ -163,6 +162,7 @@ impl OtherGame {
                 sharing_with: None,
                 files: GameFiles {
                     left_out: places.left_out(&folder),
+                    never: places.never(&folder),
                     without: root.to_path_buf(),
                     root: root.to_path_buf(),
                     refused,
@@ -224,13 +224,31 @@ impl Places {
         // There can be another one's than the one whose profiles these are.
         if root == self.mc_folder || FILES.iter().any(|name| root.join(name).exists()) {
             left_out.extend(NOT_THE_GAMES.map(PathBuf::from));
-            // Who is signed in is in some of these.
-            let names = std::fs::read_dir(root).into_iter().flatten().flatten();
-            let names = names.map(|entry| PathBuf::from(entry.file_name()));
-            left_out.extend(names.filter(|name| name.to_string_lossy().starts_with("launcher_")));
         }
         left_out
     }
+
+    /// What no copy of `root` has, wherever it is.
+    fn never(&self, root: &Path) -> Vec<PathBuf> {
+        let mut never = launchers_own(&self.mc_folder);
+        never.extend(launchers_own(root));
+        // A profile can also play in one of them.
+        if !root.starts_with(&self.instances) {
+            never.push(self.instances.clone());
+        }
+        never
+    }
+}
+
+/// The files in `folder` that the launcher keeps for itself. Who is signed in
+/// is in some of them.
+pub(super) fn launchers_own(folder: &Path) -> Vec<PathBuf> {
+    let entries = std::fs::read_dir(real(folder)).into_iter().flatten();
+    let entries = entries.flatten().filter(|entry| {
+        let name = entry.file_name().to_string_lossy().to_lowercase();
+        name.starts_with("launcher_") || name == "clientid.txt"
+    });
+    entries.map(|entry| entry.path()).collect()
 }
 
 /// By their keys. A profile that can't be read doesn't hide the others.
@@ -592,7 +610,8 @@ mod tests {
         let dir = folders.dir.path();
         let instances = dir.join("data/instances");
         std::fs::create_dir_all(&instances).unwrap();
-        for folder in [dir, &dir.join("data"), &instances, Path::new("/")] {
+        let drive = dir.ancestors().last().unwrap();
+        for folder in [dir, &dir.join("data"), &instances, drive] {
             let mut wide = profile("Wide", "1.21.1", "2026-05-01");
             wide["gameDir"] = json!(folder);
             folders.write(FILES[0], &json!({"profiles": {"a": wide}}).to_string());
@@ -645,6 +664,8 @@ mod tests {
         folders.write("libraries/a.jar", "x");
         folders.write("profiles/own/saves/World/level.dat", "world");
         symlink(own.join("saves"), folders.mc().join("saves")).unwrap();
+        let accounts = folders.mc().join("launcher_accounts.json");
+        symlink(accounts, folders.mc().join("accounts.json")).unwrap();
 
         let games = folders.list();
         let mine = games.iter().find(|game| game.name == "Mine").unwrap();
@@ -672,7 +693,9 @@ mod tests {
         symlink(&instances, folders.mc().join("around")).unwrap();
         let (_, names) = folders.copy(&folders.list()[0]);
         assert!(names.contains(&"options.txt".to_string()), "{names:?}");
-        assert!(!names.contains(&"instances".to_string()), "{names:?}");
+        for name in ["instances", "around"] {
+            assert!(!names.contains(&name.to_string()), "{names:?}");
+        }
     }
 
     #[test]

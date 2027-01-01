@@ -250,6 +250,7 @@ fn walk(
         root: game_folder,
         // Which worlds are wanted shows only inside.
         skip: &|path| path != Path::new("saves") && !is_wanted(path),
+        never: &[],
         links: Links::Same,
         is_lenient,
     };

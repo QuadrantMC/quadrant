@@ -11,6 +11,8 @@ pub(crate) struct Tree<'a> {
     pub root: &'a Path,
     /// Which paths in it to leave out.
     pub skip: &'a dyn Fn(&Path) -> bool,
+    /// What no copy has, whichever link leads there. Without links in them.
+    pub never: &'a [PathBuf],
     pub links: Links<'a>,
     /// Goes on without what can't be read, instead of failing.
     pub is_lenient: bool,
@@ -130,8 +132,14 @@ impl Tree<'_> {
                     continue;
                 }
                 let mut source = entry.path();
+                let is_never = |path: &Path| self.never.iter().any(|never| path.starts_with(never));
+                let is_link = entry.file_type()?.is_symlink();
+                let leads_to = || source.canonicalize();
+                if is_never(&source) || is_link && leads_to().is_ok_and(|real| is_never(&real)) {
+                    continue;
+                }
                 let mut through = folder.through.clone();
-                if entry.file_type()?.is_symlink() {
+                if is_link {
                     if matches!(self.links, Links::Inside)
                         && !source
                             .canonicalize()

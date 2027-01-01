@@ -195,6 +195,7 @@ fn zip_folder(folder: &Path, to: &Path) -> Result<()> {
         root: folder,
         skip: &|_| false,
         links: Links::Inside,
+        never: &[],
         is_lenient: false,
     };
     let mut files = Vec::new();

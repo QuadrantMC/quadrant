@@ -7,6 +7,7 @@ use chrono::DateTime;
 use super::{
     InstanceLoader, Instances, LoaderVersion,
     folders::Leftover,
+    from_minecraft::launchers_own,
     other_game::{GameFiles, GameId, OtherGame},
 };
 use crate::{
@@ -68,6 +69,8 @@ impl OtherGame {
             files: GameFiles {
                 root: GameDir::prism(folder).root().to_path_buf(),
                 left_out: Vec::new(),
+                // Its game folder can be a link to the Minecraft folder.
+                never: launchers_own(mc_folder),
                 // Prism can make instances whose files are links to another
                 // one's, and a copy has to outlive both.
                 without: folder.parent().unwrap_or(folder).to_path_buf(),
@@ -410,6 +413,23 @@ mod tests {
         assert_eq!(text(copy.join("saves/World/level.dat")), "world");
         assert_eq!(text(copy.join("servers.dat")), "servers");
         assert!(!copy.join("saves").is_symlink());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn who_is_signed_in_stays_behind_if_it_plays_in_the_minecraft_folder() {
+        let folders = Folders::new();
+        folders.write_vanilla("a");
+        folders.write("../../mc/launcher_accounts.json", "secret");
+        folders.write("../../mc/options.txt", "x");
+        let mc_folder = folders.prism().join("../../mc").canonicalize().unwrap();
+        let game = folders.prism().join("a/minecraft");
+        std::os::unix::fs::symlink(&mc_folder, game).unwrap();
+        let game = OtherGame::prism(&folders.prism().join("a"), &mc_folder).unwrap();
+        let made = folders.instances.import(&game, &mut |_| Ok(())).unwrap();
+        let copy = folders.instances.game_dir(made.id()).unwrap();
+        assert!(copy.root().join("options.txt").is_file());
+        assert!(!copy.root().join("launcher_accounts.json").exists());
     }
 
     #[cfg(unix)]
