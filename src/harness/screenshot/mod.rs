@@ -18,6 +18,7 @@ mod camera;
 mod entry_tabs;
 mod favorites;
 mod files;
+mod friends;
 #[cfg(feature = "launcher")]
 mod game_settings;
 #[cfg(windows)]
@@ -128,6 +129,9 @@ enum Scene {
     /// A modpack taken to another version, and compared with another one.
     Moves,
     Account,
+    /// The Friends page, the dialogs about playing together, and friends
+    /// wherever else they are.
+    Friends,
     /// The Play page and what it opens, with games made for it.
     #[cfg(feature = "launcher")]
     Play,
@@ -215,6 +219,7 @@ impl Scene {
         Scene::Files,
         Scene::Moves,
         Scene::Account,
+        Scene::Friends,
         #[cfg(feature = "launcher")]
         Scene::Play,
         #[cfg(feature = "launcher")]
@@ -278,6 +283,7 @@ impl Scene {
             Scene::Files => "files",
             Scene::Moves => "moves",
             Scene::Account => "account",
+            Scene::Friends => "friends",
             #[cfg(feature = "launcher")]
             Scene::Play => "play",
             #[cfg(feature = "launcher")]
@@ -382,6 +388,7 @@ impl Scene {
             Scene::Files => files::page(stage, camera).await,
             Scene::Moves => moves::dialogs(stage, camera).await,
             Scene::Account => account::page(stage, camera).await,
+            Scene::Friends => friends::page(stage, camera).await,
             #[cfg(feature = "launcher")]
             Scene::Play => play::page(stage, camera).await,
             #[cfg(feature = "launcher")]

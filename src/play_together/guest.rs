@@ -87,7 +87,10 @@ pub fn show(window: &mut Window, cx: &mut App) {
         .open_form(
             move |_, _| view.clone(),
             move |cx| match ready.read(cx).next(cx) {
-                Next::Wait => Ready::Working,
+                Next::Wait if InFlight::<Op>::is_any(cx, |op| matches!(op, Op::Play(_))) => {
+                    Ready::Working
+                }
+                Next::Wait => Ready::No,
                 _ => Ready::Yes,
             },
             move |id, window, cx| confirm(confirmed.read(cx).next(cx), id, window, cx),

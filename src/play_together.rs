@@ -192,7 +192,7 @@ pub fn heard(change: &PlayTogetherChange, cx: &mut App) {
 
 /// Offers to let friends into a world that was just opened. It stays for a
 /// while, since the user is in the game at that moment.
-fn offer(world: OpenWorld, cx: &mut App) {
+pub fn offer(world: OpenWorld, cx: &mut App) {
     let snack = Snack {
         kind: SnackbarKind::Neutral,
         message: t_with("worldOpened", &[("name", &world.name)]).into(),

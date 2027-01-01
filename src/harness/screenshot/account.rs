@@ -42,7 +42,7 @@ pub async fn page(stage: &Stage, camera: &Camera) -> Result<()> {
     stage.sign_out()
 }
 
-fn streamer_mode(stage: &Stage, streamer_mode: bool) -> Result<()> {
+pub fn streamer_mode(stage: &Stage, streamer_mode: bool) -> Result<()> {
     stage.update(|_, cx| {
         let prefs = Prefs::global(cx).clone();
         Prefs {

@@ -30,7 +30,7 @@ use crate::{
     ops::{InFlight, op_button},
     prefs::Prefs,
     snackbar::{self, HistoryEntry, Snackbar, SnackbarKind},
-    social::person,
+    social::{self, person},
     theme::{self, Tone},
     widgets::{self, Round},
 };
@@ -226,7 +226,7 @@ impl NotificationsPanel {
             Body::Friend {
                 about: FriendNotice::Request { friend_id, .. },
                 ..
-            } => {
+            } if social::is_shown(cx) => {
                 let answer = |accept| Op::Friend {
                     friend_id: friend_id.clone(),
                     notification_id: notification_id.clone(),
@@ -241,7 +241,7 @@ impl NotificationsPanel {
             Body::Play {
                 about: PlayNotice::Request { guest_id, .. },
                 ..
-            } => {
+            } if social::can_play_together(cx) => {
                 let answer = |accept| Op::Guest {
                     guest_id: guest_id.clone(),
                     notification_id: notification_id.clone(),
@@ -261,7 +261,7 @@ impl NotificationsPanel {
                         ..
                     },
                 ..
-            } => {
+            } if social::can_play_together(cx) => {
                 let session = session_id.clone();
                 let join = button("accept", Tone::Positive, "join", MdIcon::Check, cx);
                 let declines = Op::DeclineWorld {

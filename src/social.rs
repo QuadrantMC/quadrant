@@ -8,6 +8,8 @@ use crate::backend::Backend;
 
 pub mod friends;
 pub mod person;
+#[cfg(any(test, feature = "screenshot"))]
+pub mod samples;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 struct Shown {

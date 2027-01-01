@@ -423,6 +423,44 @@ pub fn show_states(stage: &Stage, made: &InstanceInfos) -> Result<()> {
     show_step(stage, made, Step::Assets)
 }
 
+fn running() -> RunningGame {
+    RunningGame {
+        started: Utc::now(),
+        player: PlayingAs::Player {
+            name: "Alex".into(),
+        },
+        minecraft_version: "26.1".into(),
+        loader: Some(RunningLoader {
+            kind: ModLoader::Fabric,
+            version: "0.17.0".into(),
+            is_fallback: false,
+        }),
+        java: 25,
+    }
+}
+
+/// Makes an instance of its own whose game seems to run, and returns its id.
+pub async fn run_one(stage: &Stage) -> Result<String> {
+    let made = on_host(stage, |host| async move {
+        let isles = NewInstance {
+            name: "Isles".into(),
+            minecraft_version: "26.1".into(),
+            loader: None,
+            options: InstanceOptions::default(),
+        };
+        let id = host.launcher().create(isles)?.id().to_string();
+        let mut infos = host.launcher().list()?;
+        infos.instances.retain(|info| info.instance.id() == id);
+        Ok((id, infos))
+    });
+    let (id, mut infos) = made.await?;
+    for info in &mut infos.instances {
+        info.state = InstanceState::Running { game: running() };
+    }
+    preview(stage, infos)?;
+    Ok(id)
+}
+
 /// [`show_states`] with the second one at this step of its start.
 fn show_step(stage: &Stage, made: &InstanceInfos, step: Step) -> Result<()> {
     let states = [
@@ -438,21 +476,7 @@ fn show_step(stage: &Stage, made: &InstanceInfos, step: Step) -> Result<()> {
                 },
             }),
         },
-        InstanceState::Running {
-            game: RunningGame {
-                started: Utc::now(),
-                player: PlayingAs::Player {
-                    name: "Alex".into(),
-                },
-                minecraft_version: "26.1".into(),
-                loader: Some(RunningLoader {
-                    kind: ModLoader::Fabric,
-                    version: "0.17.0".into(),
-                    is_fallback: false,
-                }),
-                java: 25,
-            },
-        },
+        InstanceState::Running { game: running() },
     ];
     let mut infos = made.clone();
     infos.instances[1].modpack = Some(BETA_PACK.to_string());

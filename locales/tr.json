@@ -1855,7 +1855,7 @@
   "goOn": "Devam et",
   "hostNoteTitle": "Arkadaşlarınızı davet etmeden önce",
   "hostNoteContinue": "Devam et",
-  "hostNoteFriends": "İçeri aldığınız arkadaşlar dünyanızda oynar ve onu değiştirebilir.",
+  "hostNoteFriends": "İçeri aldığınız arkadaşlar dünyanızda oynar.",
   "hostNoteServer": "Bağlantı, Quadrant'ın Türkiye'deki sunucusundan geçer; sunucu içeriği okuyamaz.",
   "hostNoteAddress": "Arkadaşlarınız IP adresinizi görmez.",
   "hostTitle": "{{name}} dünyasındaki arkadaşlar",

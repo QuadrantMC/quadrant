@@ -178,17 +178,29 @@ impl HostDialog {
             .w_full()
             .gap_3()
             .justify_between()
-            .child(person::live_line(count))
+            .child(match session.is_connected {
+                true => person::live_line(count),
+                false => person::line(count),
+            })
             .child(stop);
         let lost = (!session.is_connected)
             .then(|| widgets::note(t("hostLost")).debug_selector(|| "host-lost".into()));
+        let (asking, others): (Vec<_>, Vec<_>) = session
+            .guests
+            .iter()
+            .partition(|guest| guest.state == GuestState::Asking);
+        let asking = (!asking.is_empty()).then(|| {
+            let rows: Vec<_> = asking.iter().map(|it| self.render_guest(it, cx)).collect();
+            v_flex().w_full().gap_2().children(rows)
+        });
         let parts = [
             Some(state),
             lost,
+            asking,
             Some(self.render_link(session, cx)),
             Some(self.render_visibility(session.visibility)),
         ];
-        let people = self.render_people(session, cx);
+        let people = self.render_people(session, others, cx);
         parts.into_iter().flatten().chain([people]).collect()
     }
 
@@ -201,13 +213,12 @@ impl HostDialog {
                 snackbar::show(cx, SnackbarKind::Success, t("uploadedModLinkCopied"));
             },
         );
-        h_flex()
+        theme::card(h_flex())
+            .rounded(theme::radius_card())
             .w_full()
             .flex_wrap()
             .gap_3()
             .p_3()
-            .rounded(theme::radius_card())
-            .bg(theme::palette().card)
             .child(
                 v_flex()
                     .flex_1()
@@ -255,15 +266,17 @@ impl HostDialog {
         v_flex().w_full().children(rows)
     }
 
-    /// Everybody there is something to do about: who asks comes first, and
-    /// friends who aren't in any list yet last.
-    fn render_people(&self, session: &OpenSession, cx: &mut Context<Self>) -> Div {
-        let mut guests: Vec<_> = session.guests.iter().collect();
+    /// The `guests` who don't wait for the user, and the friends who are none.
+    fn render_people(
+        &self,
+        session: &OpenSession,
+        mut guests: Vec<&Guest>,
+        cx: &mut Context<Self>,
+    ) -> Div {
         guests.sort_by_key(|guest| match guest.state {
-            GuestState::Asking => 0,
-            GuestState::Accepted => 1,
-            GuestState::Invited => 2,
-            GuestState::Refused => 3,
+            GuestState::Accepted => 0,
+            GuestState::Asking | GuestState::Invited => 1,
+            GuestState::Refused => 2,
         });
         let is_guest = |friend: &&Friend| {
             let mut guests = session.guests.iter();
@@ -278,7 +291,7 @@ impl HostDialog {
                     .filter(|friend| !is_guest(friend))
                     .cloned()
                     .collect();
-                let none = free.is_empty() && guests.is_empty();
+                let none = free.is_empty() && session.guests.is_empty();
                 (none.then(|| muted(t("hostNoFriends"))), free)
             }
             Loadable::Failed(error) => (Some(muted(error.clone())), Vec::new()),
