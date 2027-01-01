@@ -109,7 +109,7 @@ fn is_unfinished(name: &str) -> bool {
 
 /// What Java leaves when it crashes has its command line, or all its memory.
 /// Both have the token that the player is signed in with.
-fn is_of_a_crash(name: &str) -> bool {
+pub(crate) fn is_of_a_crash(name: &str) -> bool {
     let starts = [
         "hs_err_pid",
         "replay_pid",

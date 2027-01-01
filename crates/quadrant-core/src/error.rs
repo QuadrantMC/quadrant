@@ -114,6 +114,8 @@ error_codes! {
     InvalidArguments => "errorInvalidArguments",
     InvalidProxy => "errorInvalidProxy",
     InstanceRunning => "errorInstanceRunning",
+    /// None of the mods to search among is on.
+    NoModsOn => "errorNoModsOn",
     /// The modpack an instance plays with is gone.
     InstanceModpackMissing => "errorInstanceModpackMissing",
     /// The file is no picture that Minecraft takes as a skin.

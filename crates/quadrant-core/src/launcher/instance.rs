@@ -12,6 +12,7 @@ mod moving;
 mod other_game;
 mod place;
 mod prepared;
+mod stand_in;
 
 use std::{
     collections::BTreeSet,
@@ -44,6 +45,7 @@ pub use other_game::{GameId, OtherGame};
 pub use place::Chosen;
 use place::free_id;
 pub use prepared::PreparedInstance;
+pub use stand_in::ModSearch;
 
 const FILE: &str = "instance.json";
 const RUN: &str = "run";
@@ -103,6 +105,9 @@ pub struct Instance {
     /// The key of the Minecraft Launcher profile it was copied from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     minecraft_profile: Option<String>,
+    /// For a temporary one, the id of the instance that is searched in it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stands_in_for: Option<String>,
     /// The Java that the user wants although it isn't the right one. Another
     /// one, or another Minecraft version, is asked about again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -131,6 +136,7 @@ impl Instance {
             options: new.options,
             prism_instance: None,
             minecraft_profile: None,
+            stands_in_for: None,
             accepted_java: None,
             created: Utc::now(),
             last_played: None,
@@ -153,8 +159,12 @@ impl Instance {
         self.bound_modpacks.iter().any(|bound| bound == pack)
     }
 
-    /// Counts a game that ran from `started` for `seconds`.
+    /// Counts a game that ran from `started` for `seconds`, unless that was to
+    /// find a broken mod.
     pub fn played(&mut self, started: DateTime<Utc>, seconds: u64) {
+        if self.stands_in_for.is_some() {
+            return;
+        }
         self.last_played = Some(self.last_played.map_or(started, |last| last.max(started)));
         self.seconds_played = self.seconds_played.saturating_add(seconds);
     }
@@ -195,6 +205,18 @@ pub struct InstanceList {
     pub instances: Vec<Instance>,
     /// The ids of those whose file can't be read.
     pub unreadable: Vec<String>,
+    /// The temporary ones to find a broken mod in, which aren't shown as
+    /// instances. See [`Instance::stands_in_for`].
+    pub stand_ins: Vec<Instance>,
+}
+
+impl InstanceList {
+    /// Every folder with a game that could run.
+    pub fn ids(&self) -> impl Iterator<Item = &str> {
+        let readable = self.instances.iter().chain(&self.stand_ins);
+        let unreadable = self.unreadable.iter().map(String::as_str);
+        readable.map(Instance::id).chain(unreadable)
+    }
 }
 
 impl Instances {
@@ -243,6 +265,7 @@ impl Instances {
         let mut list = InstanceList::default();
         for id in self.ids()? {
             match self.get(&id) {
+                Ok(instance) if instance.stands_in_for.is_some() => list.stand_ins.push(instance),
                 Ok(instance) => list.instances.push(instance),
                 Err(error) => {
                     log::warn!("The instance {id:?} can't be read: {error:#}");
@@ -343,7 +366,11 @@ impl Instances {
     /// Makes the folder `partial` the instance `new`, which gets its id here.
     fn take_in(&self, partial: Leftover, mut new: Instance) -> Result<Instance> {
         let lock = self.lock()?;
-        new.id = free_id(&lock.root, &new.name)?;
+        let wanted = match new.stands_in_for {
+            Some(_) => stand_in::NAME,
+            None => &new.name,
+        };
+        new.id = free_id(&lock.root, wanted)?;
         std::fs::write(partial.folder.join(FILE), serde_json::to_vec_pretty(&new)?)?;
         std::fs::rename(&partial.folder, lock.root.join(&new.id))?;
         Ok(new)

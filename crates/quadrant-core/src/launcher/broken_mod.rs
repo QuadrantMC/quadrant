@@ -16,6 +16,7 @@
 //!   Over             Over
 //! ```
 
+mod rounds;
 mod suspects;
 #[cfg(test)]
 mod tests;
@@ -24,6 +25,7 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
+pub use rounds::{Rounds, Waits};
 pub use suspects::{Suspect, Suspects};
 
 /// How a round went.

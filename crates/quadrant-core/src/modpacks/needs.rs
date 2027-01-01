@@ -98,7 +98,7 @@ impl PackNeeds {
         tokio::task::spawn_blocking(move || Self::read_now(&pack)).await?
     }
 
-    fn read_now(pack: &PackDir) -> Result<Self> {
+    pub(crate) fn read_now(pack: &PackDir) -> Result<Self> {
         let manifest = pack.manifest_or_empty()?;
         Self::of_folder(&pack.path(), manifest.mod_loader, &manifest.mods)
     }

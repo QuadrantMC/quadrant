@@ -261,3 +261,38 @@ fn only_the_same_crash_answers_by_itself() {
     yes(&mut search, None);
     assert_eq!(search.answer_of(&again), None);
 }
+
+#[test]
+fn a_crash_answers_its_round_and_can_be_answered_otherwise() {
+    let crash = |error: &str| {
+        Some(Crash {
+            error: Some(error.to_string()),
+        })
+    };
+    let mut rounds = Rounds::new(suspects(8, &[]));
+    assert!(rounds.answer(Answer::Gone).is_err(), "nothing was played");
+    assert!(rounds.undo().is_err());
+    rounds.ended(crash("a.Problem: 1"));
+    assert_eq!(rounds.waits(), &Waits::ForTheGame);
+    assert_eq!(rounds.search().round().unwrap().kind, RoundKind::WithNone);
+    // Another crash than the one that is looked for, which the user is asked of.
+    rounds.ended(crash("another.Problem"));
+    let asks = Waits::ForAnAnswer {
+        crash: crash("another.Problem"),
+    };
+    assert_eq!(rounds.waits(), &asks);
+    let kept = serde_json::to_string(&rounds).unwrap();
+    assert_eq!(serde_json::from_str::<Rounds>(&kept).unwrap(), rounds);
+    rounds.answer(Answer::Gone).unwrap();
+    rounds.ended(crash("a.Problem: 2"));
+    assert_eq!(rounds.search().told().len(), 3);
+    rounds.undo().unwrap();
+    assert_eq!(
+        rounds.waits(),
+        &Waits::ForAnAnswer {
+            crash: crash("a.Problem: 2")
+        }
+    );
+    rounds.answer(Answer::Gone).unwrap();
+    assert_eq!(rounds.search().told()[2].answer, Answer::Gone);
+}
