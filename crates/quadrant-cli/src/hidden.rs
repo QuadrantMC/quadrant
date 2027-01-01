@@ -239,6 +239,8 @@ mod tests {
             let text = answer(&new, words).unwrap();
             assert!(!names_them(&text), "{words}: {text}");
         }
+        let text = answer(&new, "notifications --help").unwrap();
+        assert!(!text.to_lowercase().contains("friend"), "{text}");
         assert!(!new.exists(), "help makes no data folder");
 
         let told_no = dir.path().join("no");

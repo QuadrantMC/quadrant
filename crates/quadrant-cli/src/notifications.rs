@@ -32,9 +32,9 @@ pub enum NotificationsCommand {
     },
     /// Mark a notification as read.
     Read { id: String },
-    /// Accept the invite or the friend request a notification carries.
+    /// Say yes to what a notification asks.
     Accept { id: String },
-    /// Decline the invite or the friend request a notification carries.
+    /// Say no to what a notification asks.
     Decline { id: String },
     /// Print notifications until Ctrl+C or a sign-out while running the
     /// desktop app's background workers, which sync settings and can update
