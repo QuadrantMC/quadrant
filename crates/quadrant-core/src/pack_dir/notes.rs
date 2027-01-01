@@ -14,12 +14,14 @@ use crate::{
         folders::{free_path, numbered},
         write_file_atomically,
     },
-    models::{InstalledMod, ModNote, Note, PackNotes},
+    models::{InstalledMod, ModNote, ModSource, Note, PackNotes},
 };
 
 const NOTES: &str = ".quadrantNotes.json";
 /// In the file, [`NotesFile::synced`].
 const SYNCED: &str = "synced";
+/// In the file, [`NotesFile::gone`].
+const GONE: &str = "gone";
 
 /// The file as it is, so that what this Quadrant can't read stays in it.
 pub(crate) struct NotesFile {
@@ -70,6 +72,34 @@ impl NotesFile {
             Some(synced) => drop(self.root.insert(SYNCED.into(), synced.into())),
             None => drop(self.root.remove(SYNCED)),
         }
+    }
+
+    /// The mods that took a synced note with them since the last sync. Nobody
+    /// deleted those notes: the mod can be back by now, such as from the history.
+    pub fn gone(&self) -> impl Iterator<Item = (ModSource, String)> {
+        let gone = self.root.get(GONE).and_then(Value::as_array);
+        gone.into_iter().flatten().filter_map(read_as)
+    }
+
+    pub fn forget_gone(&mut self) {
+        self.root.remove(GONE);
+    }
+
+    /// Whether there is a note of the pack that this Quadrant can't read.
+    pub fn is_pack_unread(&self) -> bool {
+        let pack = self.root.get("pack");
+        pack.is_some_and(|it| read_as::<Note>(it).is_none())
+    }
+
+    /// The ids of the mods whose notes this Quadrant can't read. `None` if there
+    /// is no telling what mod one is about.
+    pub fn unread_mods(&self) -> Option<Vec<String>> {
+        let mods = self.root.get("mods").and_then(Value::as_array);
+        let unread = mods.into_iter().flatten();
+        let unread = unread.filter(|it| read_as::<ModNote>(it).is_none());
+        unread
+            .map(|it| it.get("id")?.as_str().map(str::to_string))
+            .collect()
     }
 
     pub fn pack(&self) -> Note {
@@ -131,10 +161,27 @@ impl NotesFile {
         let Some(notes) = self.root.get_mut("mods").and_then(Value::as_array_mut) else {
             return;
         };
-        let is_there = |it: &ModNote| mods.iter().any(|entry| it.is_of(entry));
-        notes.retain(|it| read_as(it).is_none_or(|it| is_there(&it)));
+        let mut gone = Vec::new();
+        notes.retain(|it| {
+            let Some(note) = read_as::<ModNote>(it) else {
+                return true;
+            };
+            let is_there = mods.iter().any(|entry| note.is_of(entry));
+            if !is_there {
+                gone.push(json!([note.source, note.id]));
+            }
+            is_there
+        });
         if notes.is_empty() {
             self.root.remove("mods");
+        }
+        if gone.is_empty() || self.synced().is_none() {
+            return;
+        }
+        let all = self.root.entry(GONE).or_insert_with(|| json!([]));
+        if let Some(all) = all.as_array_mut() {
+            gone.retain(|it| !all.contains(it));
+            all.extend(gone);
         }
     }
 }

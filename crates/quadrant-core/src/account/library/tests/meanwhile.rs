@@ -1,6 +1,7 @@
 //! What happens while a sync waits for the account.
 
 use super::*;
+use crate::modpacks::items::{PackItem, delete_mods};
 
 #[tokio::test]
 async fn what_is_written_during_a_sync_joins_what_it_brings() {
@@ -87,4 +88,26 @@ async fn a_change_during_a_sync_stays() {
     assert_eq!(one.text(None), "From two\n\nMeanwhile");
     assert_eq!(cloud.note(PACK).unwrap()["text"], "From two\n\nMeanwhile");
     assert!(cloud.favorites().is_empty() && one.favorites().is_empty());
+}
+
+#[tokio::test]
+async fn a_mod_that_goes_and_comes_during_a_sync_keeps_its_note() {
+    let cloud = Cloud::start();
+    let computer = Computer::new();
+    computer.write(Some("a"), "Precious", &[]);
+    computer.sync().await;
+    computer.like("x", 1);
+    let pack = computer.open();
+    cloud.with(|kept| {
+        kept.meanwhile = Some(Box::new(move |_| {
+            let manifest = std::fs::read(pack.path().join("modConfigV2.json")).unwrap();
+            let a = PackItem::of(&named_mod("a"));
+            delete_mods(&pack, &[a]).unwrap();
+            std::fs::write(pack.path().join("modConfigV2.json"), manifest).unwrap();
+        }));
+    });
+    computer.sync().await;
+    computer.sync().await;
+    assert_eq!(computer.text(Some("a")), "Precious");
+    assert!(cloud.note(&mod_key("a")).is_some());
 }

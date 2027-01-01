@@ -8,9 +8,9 @@ use super::{
     cloud::{Change, CloudLibrary, Refused},
     here::{Here, Outcome},
     item::{Item, Key, Kind, resolve},
-    memory::Known,
+    memory::{Known, Memory, digest_of},
 };
-use crate::{Result, account::client::AccountClient, favorites::Favorites, ports::SecretStore};
+use crate::{Error, account::client::AccountClient, favorites::Favorites, ports::SecretStore};
 
 /// How much one request changes, of the 500 items and 2 MiB that the API takes.
 const MAX_CHANGES: usize = 500;
@@ -26,17 +26,34 @@ pub struct Plan {
     /// What to remember if no change is made.
     pub known: BTreeMap<Key, Known>,
     pub unsent: Unsent,
+    /// [`Memory::invalid`], as far as that is still so.
+    pub invalid: Vec<(Key, String)>,
+}
+
+/// What became of the changes.
+#[derive(Default)]
+pub struct Sent {
+    /// Of the account's library, if anything was applied.
+    pub revision: i64,
+    /// Whether somebody else changed one of the items since.
+    pub has_conflicts: bool,
+    /// Why the rest wasn't sent, or maybe was and nobody said so.
+    pub failed: Option<Error>,
 }
 
 impl Plan {
-    pub fn of(here: &Here, there: &CloudLibrary, of_account: &BTreeMap<Key, Known>) -> Self {
+    pub fn of(here: &Here, there: &CloudLibrary, memory: &Memory) -> Self {
+        let of_account = memory.items();
         let mut before = of_account.clone();
         here.keep_valid(&mut before);
         // The account lost these without the user deleting them.
         before.retain(|key, known| {
             let left = key.modpack_id().and_then(|id| there.left.get(id));
-            left.is_none_or(|left| known.revision >= *left)
+            let lost = left.copied().max(there.cleared);
+            lost.is_none_or(|lost| known.revision >= lost) && !here.is_gone(key)
         });
+        let values = there.items.iter().map(|it| (&it.key, &it.value));
+        let values: BTreeMap<_, _> = values.collect();
         let mut theirs = BTreeMap::new();
         let mut unread = BTreeSet::new();
         for it in &there.items {
@@ -51,11 +68,7 @@ impl Plan {
         }
 
         let mut plan = Self::default();
-        let of_unreadable = |key: &Key| {
-            key.modpack_id()
-                .is_some_and(|id| here.unreadable.contains(id))
-        };
-        let untouched = of_account.iter().filter(|(key, _)| of_unreadable(key));
+        let untouched = of_account.iter().filter(|(key, _)| here.doubts(key));
         plan.known
             .extend(untouched.map(|(key, known)| (key.clone(), known.clone())));
         let all: BTreeSet<_> = here
@@ -65,7 +78,7 @@ impl Plan {
             .chain(before.keys())
             .collect();
         for key in all {
-            if !here.knows(key) || unread.contains(key) {
+            if !here.knows(key) || here.doubts(key) || unread.contains(key) {
                 continue;
             }
             let (ours, theirs) = (here.items.get(key), theirs.get(key));
@@ -73,14 +86,19 @@ impl Plan {
             let their_item = theirs.map(|known| &known.item);
             let item = resolve(before, ours, their_item);
             if item.as_ref() != their_item {
-                if item.as_ref().is_none_or(Item::fits) {
+                let their_value = values.get(key).copied();
+                let value = item.as_ref().map(|item| item.value_over(their_value));
+                let named = value.as_ref().map(|it| (key.clone(), digest_of(it)));
+                if item.as_ref().is_some_and(|item| !item.fits()) {
+                    plan.unsent.too_long += 1;
+                } else if let Some(invalid) = named.filter(|it| memory.invalid.contains(it)) {
+                    plan.invalid.push(invalid);
+                } else {
                     plan.changes.push(Change {
                         key: key.clone(),
-                        value: item.as_ref().map(Item::value),
+                        value,
                         base: theirs.map(|known| known.revision),
                     });
-                } else {
-                    plan.unsent.too_long += 1;
                 }
             }
             plan.known
@@ -133,33 +151,36 @@ impl Plan {
             || self.changes.iter().any(|it| it.key.modpack_id().is_some())
     }
 
-    /// Sends `changes` and notes what the account has then. Returns its revision,
-    /// or `None` if somebody else changed one of the items since.
+    /// Sends `changes` and notes what the account has then.
     pub async fn send<S: SecretStore>(
         &mut self,
         account: &AccountClient<S>,
         mut changes: Vec<Change>,
-    ) -> Result<Option<i64>> {
+    ) -> Sent {
         // What is deleted makes room, and what is new needs it.
         changes.sort_by_key(|change| (change.value.is_some(), change.base.is_none()));
         let mut waiting = in_parts(changes);
         waiting.reverse();
-        let (mut revision, mut is_current, mut requests) = (0, true, 0);
+        let (mut sent, mut requests) = (Sent::default(), 0);
         while let Some(mut part) = waiting.pop() {
             if requests >= MAX_REQUESTS {
                 self.unsent.is_full = true;
                 break;
             }
             requests += 1;
-            let changed = match account.change_library(&part).await? {
-                Ok(changed) => changed,
+            let changed = match account.change_library(&part).await {
+                Ok(Ok(changed)) => changed,
+                Err(error) => {
+                    sent.failed = Some(error);
+                    break;
+                }
                 // It took none of them because of one.
-                Err(_) if part.len() > 1 => {
+                Ok(Err(_)) if part.len() > 1 => {
                     let rest = part.split_off(part.len() / 2);
                     waiting.extend([rest, part]);
                     continue;
                 }
-                Err(Refused::Full) => {
+                Ok(Err(Refused::Full)) => {
                     self.unsent.is_full = true;
                     // Trying the rest of its kind too would use up the requests
                     // that the account may make, with every sync.
@@ -173,13 +194,16 @@ impl Plan {
                     waiting.retain(|part| !part.is_empty());
                     continue;
                 }
-                Err(Refused::Invalid) => {
+                Ok(Err(Refused::Invalid)) => {
+                    let values = part.into_iter().filter_map(|it| Some((it.key, it.value?)));
+                    self.invalid
+                        .extend(values.map(|(key, value)| (key, digest_of(&value))));
                     log::warn!("The Quadrant ID doesn't take one of the favorites or notes");
                     continue;
                 }
             };
-            revision = revision.max(changed.revision);
-            is_current &= changed.conflicts.is_empty();
+            sent.revision = sent.revision.max(changed.revision);
+            sent.has_conflicts |= !changed.conflicts.is_empty();
             for applied in changed.applied {
                 let outcome = self.outcomes.get(&applied.key);
                 match outcome.and_then(|outcome| outcome.item.clone()) {
@@ -191,7 +215,7 @@ impl Plan {
                 }
             }
         }
-        Ok(is_current.then_some(revision))
+        sent
     }
 }
 

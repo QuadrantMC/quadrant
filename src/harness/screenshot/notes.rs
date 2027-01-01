@@ -119,6 +119,11 @@ async fn shoot(stage: &Stage, camera: &Camera, suffix: &str) -> Result<()> {
             NotesPlace::OnlyHereUntilSynced,
             "Ask Maria first.",
         ),
+        (
+            "dialog-so-far",
+            NotesPlace::OnlyHereSoFar,
+            "Ask Maria first.",
+        ),
         ("dialog-synced", NotesPlace::Synced, "Ask Maria first."),
         ("dialog-not-synced", NotesPlace::Synced, &merged),
     ] {

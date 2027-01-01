@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use anyhow::Result;
-use quadrant_core::account::library::Unsent;
+use quadrant_core::{account::library::Unsent, settings::WhyOff};
 use quadrant_host::LibraryState;
 
 use super::{Camera, Stage, mods::search_resource_packs};
@@ -28,7 +28,13 @@ pub async fn page(stage: &Stage, camera: &Camera) -> Result<()> {
 /// them.
 async fn library(stage: &Stage, camera: &Camera) -> Result<()> {
     let base = stage.update(|_, cx| Prefs::global(cx).clone())?;
+    let off = |why| LibraryState {
+        is_there: Some(true),
+        why_off: Some(why),
+        ..LibraryState::default()
+    };
     let unsent = |is_full, too_long| LibraryState {
+        is_there: Some(true),
         unsent: Unsent { is_full, too_long },
         ..LibraryState::default()
     };
@@ -47,6 +53,8 @@ async fn library(stage: &Stage, camera: &Camera) -> Result<()> {
             ("synced", unsent(false, 0)),
             ("full", unsent(true, 0)),
             ("too-long", unsent(false, 2)),
+            ("other-account", off(WhyOff::OtherAccount)),
+            ("cleared", off(WhyOff::Cleared)),
         ] {
             stage.settings(|page, _, cx| page.preview_library(library, cx))?;
             camera

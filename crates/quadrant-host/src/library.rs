@@ -17,13 +17,14 @@ use std::{
 
 use quadrant_core::{
     Result,
-    account::library::{Library, SyncFor, Synced, Unsent},
+    account::library::{Library, Place, SyncFor, Synced, Unsent},
     error::{ErrorCode, is_signed_out},
     events::HostEvent,
     models::ModSource,
     modpacks::items::PackItem,
+    pack_dir::PackDir,
     ports::{EventSink as _, SettingsStore as _},
-    settings::SYNC_LIBRARY,
+    settings::{LIBRARY_OF, SYNC_LIBRARY, WhyOff},
 };
 use tokio::{
     sync::{Mutex as AsyncMutex, Notify, broadcast::error::RecvError},
@@ -46,9 +47,12 @@ const LAST_SYNC_TIMEOUT: Duration = Duration::from_secs(5);
 /// What the last sync found.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct LibraryState {
-    /// The API is from before the library, so nothing may be said of it.
-    pub is_unavailable: bool,
+    /// Whether the API has a library, once it has said so. Nothing may be said of
+    /// syncing before that, or at one from before the library.
+    pub is_there: Option<bool>,
     pub unsent: Unsent,
+    /// Why it is off, unless the user turned it off.
+    pub why_off: Option<WhyOff>,
 }
 
 /// Where else the notes of a modpack and its mods are.
@@ -58,6 +62,8 @@ pub enum NotesPlace {
     OnlyHere,
     /// Nowhere until the modpack is in the user's Quadrant Sync.
     OnlyHereUntilSynced,
+    /// Nowhere until the next sync, or for as long as the account is full.
+    OnlyHereSoFar,
     /// With the Quadrant ID.
     Synced,
 }
@@ -96,6 +102,9 @@ impl LibrarySync {
 
     pub(crate) async fn keep_synced(&self) {
         loop {
+            if !self.is_on() && self.state().is_there.is_none() {
+                self.look().await;
+            }
             match self.sync().await {
                 Err(error) if is_signed_out(&error) => log::debug!("Nobody's library to sync"),
                 Err(error) => log::warn!("Couldn't sync the favorites and notes: {error:#}"),
@@ -129,6 +138,24 @@ impl LibrarySync {
         {}
     }
 
+    /// Finds out whether the API has a library while the switch for it is off,
+    /// which only shows where there is one.
+    async fn look(&self) {
+        let looked = match self.account.pinned() {
+            Ok(account) => self.library.look(&account).await,
+            Err(error) => Err(error),
+        };
+        let is_there = match looked {
+            Ok(()) => true,
+            Err(error) if is_unavailable(&error) => false,
+            Err(error) => return log::debug!("Couldn't ask about the library: {error:#}"),
+        };
+        self.tell(LibraryState {
+            is_there: Some(is_there),
+            ..LibraryState::default()
+        });
+    }
+
     fn is_on(&self) -> bool {
         self.config.get(&SYNC_LIBRARY).unwrap_or(false)
     }
@@ -152,6 +179,7 @@ impl LibrarySync {
         let sync_for = SyncFor {
             settings: self.config.clone(),
             mc_folder: self.config.minecraft_folder()?,
+            login: login.unwrap_or_default(),
             is_current,
         };
         let _syncing = self.syncing.lock().await;
@@ -159,23 +187,27 @@ impl LibrarySync {
         let mut is_renewed = false;
         let synced = loop {
             let account = self.account.pinned()?;
-            match self.library.sync(&account, sync_for.clone()).await {
-                // Its token ran out. Doing it all again is fine, since what is
-                // done already is skipped.
-                Err(error) if is_signed_out(&error) && !is_renewed && (sync_for.is_current)() => {
-                    self.account.refresh().await?;
-                    is_renewed = true;
-                }
-                synced => break synced,
+            let synced = self.library.sync(&account, sync_for.clone()).await;
+            let failed = match &synced {
+                Ok(synced) => synced.failed.as_ref(),
+                Err(error) => Some(error),
+            };
+            let is_over = failed.is_some_and(is_signed_out);
+            if !is_over || is_renewed || !(sync_for.is_current)() {
+                break synced;
             }
+            // Its token ran out. Doing it all again is fine, since what is done
+            // already is skipped.
+            self.account.refresh().await?;
+            is_renewed = true;
         };
         self.note(&synced);
-        match synced {
+        match synced.and_then(|synced| synced.failed.map_or(Ok(()), Err)) {
             Err(error) if is_unavailable(&error) => {
                 log::debug!("The API keeps no favorites and notes: {error:#}");
                 Ok(())
             }
-            synced => synced.map(drop),
+            synced => synced,
         }
     }
 
@@ -183,20 +215,22 @@ impl LibrarySync {
     fn note(&self, synced: &Result<Synced>) {
         let found = match synced {
             Ok(synced) => LibraryState {
-                is_unavailable: false,
+                is_there: Some(true),
                 unsent: synced.unsent,
+                why_off: None,
             },
             Err(error) if is_unavailable(error) => LibraryState {
-                is_unavailable: true,
-                unsent: Unsent::default(),
+                is_there: Some(false),
+                ..LibraryState::default()
             },
             // It says nothing about the API or what it takes.
             Err(_) => self.state(),
         };
-        if let Ok(synced) = synced
-            && synced.is_cleared
+        if let Ok(Synced {
+            why_off: Some(why), ..
+        }) = synced
         {
-            log::info!("The favorites and notes were deleted from the Quadrant ID");
+            log::info!("Stopped syncing favorites and notes: {why:?}");
             let key = SYNC_LIBRARY.key.to_string();
             self.events.publish(HostEvent::SettingChanged(key));
         }
@@ -206,8 +240,19 @@ impl LibrarySync {
         }
     }
 
+    fn tell(&self, state: LibraryState) {
+        if self.set_state(state) {
+            self.events.publish(HostEvent::LibraryChanged);
+        }
+    }
+
     pub(crate) fn state(&self) -> LibraryState {
-        *self.state.lock().unwrap_or_else(PoisonError::into_inner)
+        let found = *self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let of = self.config.get(&LIBRARY_OF).unwrap_or_default();
+        LibraryState {
+            why_off: of.why_off.filter(|_| !self.is_on()),
+            ..found
+        }
     }
 
     fn set_state(&self, state: LibraryState) -> bool {
@@ -229,7 +274,12 @@ impl LibrarySync {
 
     /// Forgets what the account had. Everything here stays.
     pub(crate) fn forget(&self) -> Result<()> {
-        self.set_state(LibraryState::default());
+        // What the API is doesn't depend on who is signed in.
+        let is_there = self.state().is_there;
+        self.set_state(LibraryState {
+            is_there,
+            ..LibraryState::default()
+        });
         self.library.forget()
     }
 
@@ -242,17 +292,21 @@ impl LibrarySync {
         cleared
     }
 
-    fn place_of(&self, modpack_id: Option<&str>) -> NotesPlace {
-        if !self.is_on()
-            || self.state().is_unavailable
-            || !self.account.is_signed_in().unwrap_or(false)
-        {
-            return NotesPlace::OnlyHere;
+    pub(crate) fn is_signed_in(&self) -> bool {
+        self.account.is_signed_in().unwrap_or(false)
+    }
+
+    fn place_of(&self, pack: &PackDir, item: Option<&PackItem>) -> Result<NotesPlace> {
+        if !self.is_on() || self.state().is_there == Some(false) || !self.is_signed_in() {
+            return Ok(NotesPlace::OnlyHere);
         }
-        match modpack_id {
-            Some(id) if !self.library.is_not_ours(id) => NotesPlace::Synced,
-            _ => NotesPlace::OnlyHereUntilSynced,
-        }
+        let mc_folder = self.config.minecraft_folder()?;
+        Ok(match self.library.place_of(&mc_folder, pack, item) {
+            Place::Never => NotesPlace::OnlyHere,
+            Place::NotLinked => NotesPlace::OnlyHereUntilSynced,
+            Place::NotYet => NotesPlace::OnlyHereSoFar,
+            Place::Account => NotesPlace::Synced,
+        })
     }
 }
 
@@ -283,9 +337,7 @@ impl QuadrantHost {
     /// sync.
     pub async fn sync_changed_library(&self) {
         let library = &self.inner.library;
-        if library.is_pending.load(Ordering::SeqCst)
-            && library.account.is_signed_in().unwrap_or(false)
-        {
+        if library.is_pending.load(Ordering::SeqCst) && library.is_signed_in() {
             library.sync_in_time().await;
         }
     }
@@ -300,9 +352,7 @@ impl QuadrantHost {
         if is_from_nowhere {
             return Ok(NotesPlace::OnlyHere);
         }
-        let link = self.pack_dir(modpack)?.sync_info();
-        let id = link.and_then(|link| link.modpack_id);
-        Ok(self.inner.library.place_of(id.as_deref()))
+        self.inner.library.place_of(&self.pack_dir(modpack)?, item)
     }
 }
 

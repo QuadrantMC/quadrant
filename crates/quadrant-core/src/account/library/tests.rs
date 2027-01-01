@@ -2,7 +2,9 @@
 
 mod computers;
 mod limits;
+mod lost;
 mod meanwhile;
+mod random;
 
 use chrono::{DateTime, TimeDelta};
 use serde_json::json;
@@ -53,7 +55,7 @@ async fn what_one_computer_writes_is_on_the_other() {
     one.sync().await;
     two.sync().await;
     let before = cloud.with(|kept| (kept.posts, kept.gets, kept.lists));
-    assert_eq!((one.sync().await, two.sync().await), Default::default());
+    assert!(!one.sync().await.is_changed && !two.sync().await.is_changed);
     assert_eq!(
         cloud.with(|kept| (kept.posts, kept.gets, kept.lists)),
         before
@@ -234,8 +236,7 @@ async fn a_sync_that_was_cut_off_is_made_up_for() {
     two.write(None, "From two", &[]);
     two.write(Some("a"), "", &[]);
     cloud.with(|kept| kept.cut_answers = 1);
-    assert!(two.try_sync().await.is_err());
-    assert_eq!(two.text(None), "From two");
+    assert!(two.try_sync().await.unwrap().failed.is_some());
     two.sync().await;
     one.sync().await;
     for computer in [&one, &two] {
@@ -263,7 +264,7 @@ async fn a_modpack_that_the_account_leaves_keeps_its_notes_here() {
     cloud.with(|kept| kept.leave(PACK));
     assert!(!computer.sync().await.is_changed);
     assert_eq!(computer.text(None), "Pack");
-    assert!(computer.library.is_not_ours(PACK));
+    assert_eq!(computer.place(None), Place::NotLinked);
     computer.write(None, "Pack 2", &[]);
     computer.sync().await;
     assert_eq!(cloud.note(PACK), None);
@@ -271,7 +272,7 @@ async fn a_modpack_that_the_account_leaves_keeps_its_notes_here() {
     // As a member again it has the notes of this computer.
     cloud.with(|kept| kept.joined.insert(PACK.into()));
     computer.sync().await;
-    assert!(!computer.library.is_not_ours(PACK));
+    assert_eq!(computer.place(None), Place::Account);
     assert_eq!(cloud.note(PACK).unwrap()["text"], "Pack 2");
 
     // Also when it left and came back without this computer seeing it.
@@ -318,26 +319,39 @@ async fn a_modpack_that_comes_back_gets_its_notes() {
 }
 
 #[tokio::test]
-async fn another_account_gets_what_is_here_and_deletes_nothing() {
+async fn another_account_gets_nothing_until_the_user_turns_it_on() {
     let cloud = Cloud::start();
-    let computer = Computer::new();
+    let mut computer = Computer::new();
     computer.write(None, "First", &[]);
     computer.like("x", 1);
     computer.like("y", 2);
     computer.sync().await;
     computer.unlike("y");
+    computer.library.forget().unwrap();
+    computer.login = "second".into();
     cloud.with(|kept| {
         kept.account = "user-2".into();
         kept.items.clear();
         let favorite = Favorite::new(&Project::from(&named_mod("z")), DateTime::UNIX_EPOCH);
         kept.put("favorite", "modrinth:z", Some(json!(favorite)));
-        kept.cleared = Some(kept.revision);
+        kept.posts = 0;
     });
     let synced = computer.sync().await;
-    assert!(!synced.is_cleared);
+    assert_eq!(synced.why_off, Some(WhyOff::OtherAccount));
+    assert!(!computer.is_on());
+    assert_eq!(cloud.with(|kept| kept.posts), 0);
+    assert_eq!(computer.favorites(), ["x"]);
+
+    computer.turn_on();
+    assert!(computer.sync().await.why_off.is_none());
     assert_eq!(computer.favorites(), ["x", "z"]);
     assert_eq!(computer.text(None), "First");
     assert_eq!(cloud.favorites().len(), 2);
+    // That was about this account, and for as long as it is the last one.
+    cloud.with(|kept| kept.account = "user-1".into());
+    assert!(computer.sync().await.why_off.is_some());
+    computer.turn_on();
+    computer.sync().await;
 
     // Whoever signs out while it runs gets nothing of it.
     cloud.with(|kept| kept.put("favorite", "modrinth:x", None));
@@ -364,7 +378,7 @@ async fn deleting_everything_stops_every_computer_and_leaves_what_it_has() {
     assert!(!one.settings.get(&SYNC_LIBRARY).unwrap());
     assert!(cloud.with(|kept| kept.items.is_empty()));
     two.write(Some("a"), "New", &[]);
-    assert!(two.sync().await.is_cleared);
+    assert!(two.sync().await.why_off.is_some());
     assert!(!two.settings.get(&SYNC_LIBRARY).unwrap());
     assert!(cloud.with(|kept| kept.items.is_empty()));
     for computer in [&one, &two] {
@@ -372,43 +386,7 @@ async fn deleting_everything_stops_every_computer_and_leaves_what_it_has() {
         assert_eq!(computer.favorites(), ["x"]);
     }
     // Turned on again, it is there again.
-    assert!(!two.sync().await.is_cleared);
+    two.turn_on();
+    assert!(!two.sync().await.why_off.is_some());
     assert_eq!(cloud.favorites(), ["modrinth:x"]);
-}
-
-#[tokio::test]
-async fn a_server_brought_back_from_a_backup_gets_what_it_lost() {
-    let cloud = Cloud::start();
-    let [one, two] = [Computer::new(), Computer::new()];
-    one.write(None, "In the backup", &[]);
-    one.like("x", 1);
-    one.sync().await;
-    let (items, revision) = cloud.with(|kept| (kept.items.clone(), kept.revision));
-    one.like("y", 2);
-    one.write(None, "Edited", &[]);
-    one.write(Some("a"), "After it", &[]);
-    one.sync().await;
-    two.sync().await;
-    cloud.with(|kept| (kept.items, kept.revision) = (items, revision));
-    for computer in [&one, &two, &one] {
-        computer.sync().await;
-        assert_eq!(computer.favorites(), ["x", "y"]);
-        assert_eq!(computer.text(Some("a")), "After it");
-        assert!(computer.text(None).contains("Edited"));
-    }
-    assert_eq!(cloud.favorites(), ["modrinth:x", "modrinth:y"]);
-}
-
-#[tokio::test]
-async fn an_etag_is_only_sent_for_its_own_account() {
-    let cloud = Cloud::start();
-    let mut computer = Computer::new();
-    computer.sync().await;
-    computer.sync().await;
-    assert_eq!(cloud.with(|kept| kept.gets), 1);
-    let secrets = MemorySecrets::signed_in();
-    secrets.set_secret("accountToken", "another").unwrap();
-    computer.account = client(&secrets).pinned().unwrap();
-    computer.sync().await;
-    assert_eq!(cloud.with(|kept| kept.gets), 2);
 }

@@ -24,6 +24,10 @@ pub struct CloudLibrary {
     pub account_id: String,
     /// Rises with every change to any of it.
     pub revision: i64,
+    /// The same for every account, until the server is brought back from a
+    /// backup.
+    #[serde(default)]
+    pub epoch: Option<String>,
     /// When the user last deleted all of it.
     #[serde(default)]
     pub cleared: Option<i64>,

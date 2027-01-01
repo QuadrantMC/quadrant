@@ -284,6 +284,7 @@ impl NoteForm {
             _ if self.is_too_long_to_sync() => "notesStayHere",
             Some(NotesPlace::OnlyHere) => "notesStayHere",
             Some(NotesPlace::OnlyHereUntilSynced) => "notesStayUntilSynced",
+            Some(NotesPlace::OnlyHereSoFar) => "notesStaySoFar",
             Some(NotesPlace::Synced) | None => "notesSynced",
         };
         muted(t(text))
@@ -294,7 +295,11 @@ impl NoteForm {
     /// Whether the note would be synced if it were shorter.
     fn is_too_long_to_sync(&self) -> bool {
         let written = self.written.as_ref();
-        self.place == Some(NotesPlace::Synced) && written.is_ok_and(Note::is_too_long_to_sync)
+        let is_synced = matches!(
+            self.place,
+            Some(NotesPlace::Synced | NotesPlace::OnlyHereSoFar)
+        );
+        is_synced && written.is_ok_and(Note::is_too_long_to_sync)
     }
 
     /// What keeps the note from being saved, or from the user's other computers.
@@ -326,7 +331,7 @@ impl NoteForm {
         let (modpack, item) = (self.modpack.clone(), self.item.clone());
         let before = self.before.clone();
         let task = Backend::global(cx).run(cx, move |host| async move {
-            host.change_note(&modpack, item.as_ref(), |note| note.redo(&before, &written))
+            host.save_note(&modpack, item.as_ref(), &before, &written)
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;

@@ -74,7 +74,7 @@ async fn the_background_work_syncs_at_its_start_and_after_each_change() {
 }
 
 #[tokio::test]
-async fn signing_out_sends_the_last_change_and_the_next_account_deletes_nothing() {
+async fn signing_out_sends_the_last_change_and_the_next_account_gets_nothing_by_itself() {
     let fixture = Fixture::new();
     let fake = FakeLibrary::on(&fixture.server);
     fake.api()
@@ -97,6 +97,20 @@ async fn signing_out_sends_the_last_change_and_the_next_account_deletes_nothing(
         .await
         .unwrap();
     host.sync_library().await.unwrap();
+    assert!(!host.setting(&SYNC_LIBRARY).unwrap());
+    let state = host.library_state();
+    assert_eq!(state.is_there, Some(true));
+    assert_eq!(state.why_off, Some(WhyOff::OtherAccount));
+    assert!(fake.keys("second-access").is_empty());
+    assert_eq!(
+        host.place_of_notes(PACK, None).unwrap(),
+        NotesPlace::OnlyHere
+    );
+
+    host.change_settings(|values| SYNC_LIBRARY.write(values, true))
+        .unwrap();
+    host.sync_library().await.unwrap();
+    assert_eq!(host.library_state().why_off, None);
     assert_eq!(favorites(host), 2);
     assert_eq!(fake.keys("second-access").len(), 3);
     assert_eq!(fake.keys("access").len(), 3);
@@ -175,7 +189,7 @@ async fn the_notes_say_where_they_are() {
     fixture.folders.link(Some(CLOUD_PACK));
     fake.api().is_older = true;
     host.sync_library().await.unwrap();
-    assert!(host.library_state().is_unavailable);
+    assert_eq!(host.library_state().is_there, Some(false));
     assert_eq!(place(), NotesPlace::OnlyHere);
     fake.api().is_older = false;
     host.sync_library().await.unwrap();
@@ -213,4 +227,44 @@ async fn turned_off_nothing_is_asked_and_deleting_all_turns_it_off() {
     fake.api().asked.clear();
     host.sync_changed_library().await;
     assert!(fake.api().asked.is_empty(), "nothing was changed");
+}
+
+#[tokio::test]
+async fn turned_off_the_background_work_only_asks_whether_there_is_a_library() {
+    let fixture = Fixture::new();
+    let fake = FakeLibrary::on(&fixture.server);
+    let host = &fixture.host;
+    write(host, "Mine");
+    host.change_settings(|values| SYNC_LIBRARY.write(values, false))
+        .unwrap();
+    assert_eq!(host.library_state().is_there, None);
+    host.start_background_workers().await.unwrap();
+    until("the answer", || host.library_state().is_there == Some(true)).await;
+    host.stop_background_workers().await.unwrap();
+    assert_eq!(fake.api().asked, ["GET access"]);
+    assert!(fake.keys("access").is_empty());
+}
+
+#[tokio::test]
+async fn turning_it_on_while_signed_out_is_no_consent() {
+    let fixture = Fixture::new();
+    let fake = FakeLibrary::on(&fixture.server);
+    fake.api()
+        .accounts
+        .insert("second-access", Default::default());
+    fixture.accept_sign_in("second-access");
+    let host = &fixture.host;
+    write(host, "Mine");
+    host.sync_library().await.unwrap();
+    host.clear_account_token().await.unwrap();
+    for on in [false, true] {
+        host.change_settings(|values| SYNC_LIBRARY.write(values, on))
+            .unwrap();
+    }
+    host.oauth2_login("code".into(), "http://127.0.0.1:4000".into(), None)
+        .await
+        .unwrap();
+    host.sync_library().await.unwrap();
+    assert!(fake.keys("second-access").is_empty());
+    assert!(!host.setting(&SYNC_LIBRARY).unwrap());
 }

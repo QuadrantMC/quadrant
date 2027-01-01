@@ -209,5 +209,5 @@ fn the_dialog_says_where_the_note_is(cx: &mut TestAppContext) {
     wait_for(cx, "the shorter note", |cx| {
         note_of("Alpha", cx).0.len() == 2000
     });
-    says("notesSynced", cx);
+    says("notesStaySoFar", cx);
 }

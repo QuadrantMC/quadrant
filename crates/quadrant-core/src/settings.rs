@@ -6,13 +6,17 @@
 use crate::models::{EnvVar, GameWindow, GraphicsCard, GraphicsChoice, JavaChoice, WhilePlaying};
 use crate::{config::get_mc_folder, providers::Provider, proxy::ProxyChoice};
 use chrono::{DateTime, Days, Utc};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use serde_json::{Map, Number, Value, json};
+use serde::de::DeserializeOwned;
+use serde_json::{Map, Number, Value};
 use uuid::Uuid;
 
 mod channel;
+mod filters;
+mod library;
 
 pub use channel::Channel;
+pub use filters::SavedFilters;
+pub use library::{LibraryOf, WhyOff};
 
 /// The stored values by their keys.
 pub type Values = Map<String, Value>;
@@ -387,6 +391,7 @@ settings! {
     /// Which of `FAVORITES` the account had after the last sync, for
     /// `account::library`.
     FAVORITES_SYNCED: String = Setting::new("favoritesSynced", String::new).left_unset();
+    LIBRARY_OF: LibraryOf = Setting::new("libraryOf", LibraryOf::default).left_unset();
     SEARCH_FILTERS: SavedFilters =
         Setting::new("searchFilters", SavedFilters::default).left_unset();
 }
@@ -399,34 +404,6 @@ pub(crate) fn is_memory(megabytes: &Option<u64>) -> bool {
 
 fn is_short(text: &Option<String>) -> bool {
     text.as_ref().is_some_and(|text| text.len() <= 256)
-}
-
-/// The filters Search was left with, for this app and the Tauri app. A word
-/// a reader doesn't know counts as no choice.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct SavedFilters {
-    /// `Mod`, `ResourcePack` or `ShaderPack`, which older versions saved as
-    /// `Shader`.
-    pub content_type: String,
-    /// A [`SortBy::value`](crate::providers::SortBy::value).
-    pub sort_by: String,
-    /// `any` for every version.
-    pub version: String,
-    /// Empty for every loader.
-    pub loader: String,
-    /// The [keys](crate::search::MergedCategory::key) of the picked categories.
-    pub selected: Vec<String>,
-    pub open_source: bool,
-    /// The modpack results install into, empty for none.
-    pub target_modpack: String,
-    pub filters_collapsed: bool,
-}
-
-impl From<SavedFilters> for Value {
-    fn from(filters: SavedFilters) -> Self {
-        json!(filters)
-    }
 }
 
 /// The setting declared for `key`.

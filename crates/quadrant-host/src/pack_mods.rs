@@ -14,7 +14,7 @@ use quadrant_core::{
     modpacks::{
         items::{PackItem, RulesChange, delete_mods, entry_of_file, set_rules, switch_mods},
         needs::PackNeeds,
-        notes::change_note,
+        notes::{change_note, save_note},
     },
     pack_dir::{PackDir, history::Reason},
     providers::{Changelog, FileTarget, Project, Release, changelogs_since, newer_release},
@@ -135,6 +135,20 @@ impl QuadrantHost {
         change: impl FnOnce(&mut Note),
     ) -> Result<Note> {
         let note = change_note(&self.pack_dir(modpack)?, item, change)?;
+        self.inner.library.changed();
+        Ok(note)
+    }
+
+    /// [`Self::change_note`] by what somebody made of it in a form: it was
+    /// `before` when they began, and is `after` now. What came meanwhile stays.
+    pub fn save_note(
+        &self,
+        modpack: &str,
+        item: Option<&PackItem>,
+        before: &Note,
+        after: &Note,
+    ) -> Result<Note> {
+        let note = save_note(&self.pack_dir(modpack)?, item, before, after)?;
         self.inner.library.changed();
         Ok(note)
     }
