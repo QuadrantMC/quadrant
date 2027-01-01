@@ -176,9 +176,10 @@ impl NotesFile {
         }
     }
 
-    /// Says that the pack has only `mods` at `now`, by this `manifest`. The notes about others stay for [`DAYS_KEPT`] days, out of
-    /// sight, and are there again with the mod: after it was deleted by mistake, or
-    /// from the history. The oldest go earlier once they are too many.
+    /// Says that the pack has only `mods` at `now`, by this `manifest`. The notes
+    /// about others stay for [`DAYS_KEPT`] days, out of sight, and are there again
+    /// with the mod: after it was deleted by mistake, or from the history. The
+    /// oldest go earlier once they are too many.
     pub fn keep_only(&mut self, mods: &[InstalledMod], manifest: &Writing, now: DateTime<Utc>) {
         self.drop_old(mods, manifest, now);
         self.drop_too_many(mods);
