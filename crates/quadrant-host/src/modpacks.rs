@@ -22,7 +22,7 @@ use quadrant_core::{
             PackChange, backfill_mod_hashes, create_modpack, delete_modpack, erase_modpack,
             set_modpack_sync_date, update_modpack,
         },
-        export::export_modpack_to,
+        export::{Extras, export_modpack_to},
         get_modpack, get_modpacks, summarize_modpacks,
     },
     pack_dir::PackDir,
@@ -186,7 +186,8 @@ impl QuadrantHost {
         Ok(found.ok_or(ErrorCode::ModpackMissing)?.to_string())
     }
 
-    pub async fn install_modpack(&self, mod_config: InstalledModpack) -> Result<()> {
+    pub async fn install_modpack(&self, mut mod_config: InstalledModpack) -> Result<()> {
+        mod_config.server = self.server_to_take(mod_config.server);
         let name = mod_config.name.clone();
         install_modpack(
             &self.get_minecraft_folder()?,
@@ -258,19 +259,21 @@ impl QuadrantHost {
         self.frontend_apply_modpack(FREE_MODPACK.to_string())
     }
 
-    /// Exports a modpack without what is turned off.
+    /// Exports a modpack without what is turned off and without its server.
     pub async fn export_modpack_to(&self, modpack: String, destination: PathBuf) -> Result<()> {
-        self.export_modpack_with(modpack, destination, false).await
+        self.export_modpack_with(modpack, destination, Extras::default())
+            .await
     }
 
-    /// [`Self::export_modpack_to`] with or without what is turned off, which
-    /// stays off in the archive. Dropping the future gives up.
+    /// [`Self::export_modpack_to`] with what `extras` says. Dropping the future
+    /// gives up.
     pub async fn export_modpack_with(
         &self,
         modpack: String,
         destination: PathBuf,
-        with_off: bool,
+        extras: Extras,
     ) -> Result<()> {
+        let extras = self.extras_to_give(extras);
         let mc_folder = self.get_minecraft_folder()?;
         let event_sink = self.inner.events.clone();
         let give_up = GiveUp::default();
@@ -280,7 +283,7 @@ impl QuadrantHost {
                 &mc_folder,
                 &modpack,
                 &destination,
-                with_off,
+                extras,
                 &give_up,
                 &event_sink,
             )
@@ -316,25 +319,29 @@ impl QuadrantHost {
         )
     }
 
-    /// Shares a modpack without what is turned off.
+    /// Shares a modpack without what is turned off and without its server.
     pub async fn share_modpack(
         &self,
         modpack_name: String,
     ) -> Result<QuadrantShareSubmissionResponse> {
-        self.share_modpack_with(&modpack_name, false).await
+        self.share_modpack_with(&modpack_name, Extras::default())
+            .await
     }
 
-    /// [`Self::share_modpack`] with or without what is turned off. Whoever
-    /// installs it has all of it turned on.
+    /// [`Self::share_modpack`] with what `extras` says. Whoever installs it has
+    /// all of its mods turned on.
     pub async fn share_modpack_with(
         &self,
         modpack_name: &str,
-        with_off: bool,
+        extras: Extras,
     ) -> Result<QuadrantShareSubmissionResponse> {
         let mut modpack = require_modpack(&self.inner.config_store, modpack_name).await?;
         modpack.ensure_manifest_readable()?;
-        if !with_off {
+        if !extras.off {
             modpack.leave_out_off();
+        }
+        if !self.extras_to_give(extras).server {
+            modpack.server = None;
         }
         self.share_modpack_raw(modpack.into()).await
     }

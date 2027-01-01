@@ -61,6 +61,8 @@ mod preview;
 mod prism;
 mod review;
 #[cfg(feature = "launcher")]
+mod server;
+#[cfg(feature = "launcher")]
 mod starts;
 mod sync_panel;
 #[cfg(test)]

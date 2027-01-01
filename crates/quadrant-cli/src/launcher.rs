@@ -22,7 +22,10 @@ const COMMANDS: [&str; 6] = [
     "datapack",
 ];
 
-/// Whatever is asked of one of the [`COMMANDS`] begins here.
+/// Those of `quadrantmc modpack`.
+const OF_A_MODPACK: [&str; 1] = ["server"];
+
+/// Whatever is asked of one of these begins here.
 pub async fn require(host: &QuadrantHost) -> Result<()> {
     if !host.is_launcher_shown().await {
         bail!(
@@ -41,7 +44,7 @@ pub fn explain(mut error: clap::Error, words: &[OsString]) -> Result<clap::Error
     }
     let (command, global) = understood(words)?;
     let options = host_options(global.data_dir, global.api_url, global.keyring_service);
-    let is_shown = if command.is_some_and(|name| COMMANDS.contains(&name.as_str())) {
+    let is_shown = if command.is_some_and(|name| is_of_the_launcher(&name)) {
         let host = QuadrantHost::new(options?)?;
         tokio::runtime::Runtime::new()?.block_on(require(&host))?;
         true
@@ -58,7 +61,10 @@ pub fn explain(mut error: clap::Error, words: &[OsString]) -> Result<clap::Error
         ContextKind::ValidSubcommand,
     ] {
         if let Some(ContextValue::Strings(mut names)) = error.remove(kind) {
-            names.retain(|name| !COMMANDS.contains(&name.as_str()));
+            names.retain(|name| {
+                let name = name.as_str();
+                !COMMANDS.contains(&name) && !OF_A_MODPACK.contains(&name)
+            });
             if !names.is_empty() {
                 error.insert(kind, ContextValue::Strings(names));
             }
@@ -67,7 +73,15 @@ pub fn explain(mut error: clap::Error, words: &[OsString]) -> Result<clap::Error
     Ok(error)
 }
 
-/// The command and the options that `words` name, as far as they make sense.
+/// Whether `command`, as [`understood`] has it, is only there with the launcher.
+fn is_of_the_launcher(command: &str) -> bool {
+    match command.split_once(' ') {
+        Some(("modpack", name)) => OF_A_MODPACK.contains(&name),
+        _ => COMMANDS.contains(&command),
+    }
+}
+
+/// The command, for a modpack's with its own after it, and the options that `words` name, as far as they make sense.
 fn understood(words: &[OsString]) -> Result<(Option<String>, GlobalArgs)> {
     // clap's own flags would end this with the help or the version, wherever
     // they are, as in `-vh`.
@@ -79,15 +93,19 @@ fn understood(words: &[OsString]) -> Result<(Option<String>, GlobalArgs)> {
         .arg(help.action(ArgAction::Count))
         .ignore_errors(true)
         .try_get_matches_from(words.iter().filter(|word| *word != "help"))?;
-    let command = matches.subcommand_name().map(str::to_string);
+    let command = matches.subcommand().map(|(name, matches)| {
+        let of_a_modpack = matches.subcommand_name().filter(|_| name == "modpack");
+        of_a_modpack.map_or_else(|| name.to_string(), |it| format!("{name} {it}"))
+    });
     Ok((command, GlobalArgs::from_arg_matches(&matches)?))
 }
 
 /// `quadrantmc` as its help shows it while the launcher is shown.
 fn with_the_commands() -> clap::Command {
-    COMMANDS.iter().fold(Cli::command(), |cli, name| {
-        cli.mut_subcommand(name, |command| command.hide(false))
-    })
+    let show =
+        |cli: clap::Command, name: &&str| cli.mut_subcommand(*name, |command| command.hide(false));
+    let cli = COMMANDS.iter().fold(Cli::command(), show);
+    cli.mut_subcommand("modpack", |modpack| OF_A_MODPACK.iter().fold(modpack, show))
 }
 
 #[cfg(test)]
@@ -148,6 +166,8 @@ mod tests {
             "minecraf status",
             "worl",
             "datapac",
+            "modpack --help",
+            "modpack serve",
         ] {
             let text = answer(&new, words).unwrap();
             assert!(!names_them(&text), "{words}: {text}");
@@ -167,6 +187,8 @@ mod tests {
             "help server",
             "screenshot",
             "datapack --help",
+            "modpack server --help",
+            "help modpack server",
         ] {
             let refusal = answer(&told_no, words).unwrap_err().to_string();
             assert!(refusal.contains("isn't available to you yet"), "{words}");
@@ -181,6 +203,8 @@ mod tests {
         told(dir.path(), &["launcher"]);
         let help = answer(dir.path(), "--help").unwrap();
         assert!(names_them(&help), "{help}");
+        let help = answer(dir.path(), "modpack --help").unwrap();
+        assert!(help.contains("\n  server "), "{help}");
         for words in ["instance --help", "help instance", "instance bogus"] {
             let text = answer(dir.path(), words).unwrap();
             assert!(text.contains("quadrantmc instance"), "{words}: {text}");

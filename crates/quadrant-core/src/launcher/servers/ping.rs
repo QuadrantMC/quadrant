@@ -12,11 +12,8 @@ use tokio::{
     time::timeout,
 };
 
-use super::{
-    address::{Address, PORT},
-    dns, read_icon,
-};
-use crate::{Result, error::ErrorCode};
+use super::{dns, read_icon};
+use crate::{Result, error::ErrorCode, models::Address};
 
 const PATIENCE: Duration = Duration::from_secs(5);
 /// More than an answer with the largest icon has.
@@ -53,7 +50,7 @@ async fn ask(address: &Address) -> Result<ServerStatus> {
         Some(domain) => dns::find_server(domain).await,
         None => None,
     };
-    let port = address.port.unwrap_or(PORT);
+    let port = address.port.unwrap_or(Address::PORT);
     let target = named.unwrap_or_else(|| (address.host(), port));
     let mut server = BufReader::new(TcpStream::connect(target).await?);
     let _ = server.get_ref().set_nodelay(true);

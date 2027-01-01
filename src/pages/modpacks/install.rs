@@ -234,6 +234,7 @@ mod tests {
                     version: "1.21.1".into(),
                     mod_loader: ModLoader::Fabric,
                     mods: Vec::new(),
+                    server: None,
                 }),
                 link: None,
             };

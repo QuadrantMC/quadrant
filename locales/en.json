@@ -1534,5 +1534,17 @@
   "exportLosesArguments": "There are arguments for the game. Prism Launcher has no setting for them, so they stay behind.",
   "exportLosesJava": "Prism Launcher chooses Java itself, so the version that is set here stays behind.",
   "exportMissingLoader": "Exported, but Prism Launcher can't download {{loader}} at the moment. Choose another version of it there.",
-  "exportSize": "Up to {{size}}"
+  "exportSize": "Up to {{size}}",
+  "packServerMenu": "Server…",
+  "packServerTitle": "The modpack's server",
+  "packServerHint": "Whoever plays this modpack can join the server with one click. When you share the modpack, you choose whether the address goes along.",
+  "packServerRemove": "Remove the server",
+  "packServerSaved": "The modpack is for {{name}}",
+  "packServerRemoved": "The modpack has no server now",
+  "packServerReceived": "The modpack is for this server. It goes into the game's list of servers, and nothing connects to it until you do.",
+  "packServerIs": "For the server {{server}}.",
+  "playOnServer": "Play on {{name}}",
+  "shareNamed": "Share {{name}}",
+  "includeServer": "Include the server",
+  "includeServerHint": "Anyone with the code sees the address. If the server runs at your home, that is the address of your connection."
 }

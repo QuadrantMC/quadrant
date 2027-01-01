@@ -11,6 +11,8 @@ pub mod pinned;
 pub mod samples;
 #[cfg(feature = "launcher")]
 mod screenshots;
+#[cfg(feature = "launcher")]
+mod server_fields;
 #[cfg(all(feature = "launcher", test))]
 mod tests;
 #[cfg(feature = "launcher")]
@@ -19,4 +21,6 @@ mod ui;
 mod worlds;
 
 #[cfg(feature = "launcher")]
-pub use {log::LogTab, screenshots::Screenshots, ui::name, worlds::Worlds};
+pub use {
+    log::LogTab, screenshots::Screenshots, server_fields::ServerFields, ui::name, worlds::Worlds,
+};

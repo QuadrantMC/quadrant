@@ -86,6 +86,7 @@ mod tests {
             modpack_id: None,
             manifest_error: None,
             mod_states: Vec::new(),
+            server: None,
         }
     }
 

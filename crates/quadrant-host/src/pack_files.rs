@@ -54,9 +54,10 @@ impl QuadrantHost {
     /// nothing, also when the future is dropped.
     pub async fn import_modpack(
         &self,
-        import: PackImport,
+        mut import: PackImport,
         memory: Option<u64>,
     ) -> Result<MadePack> {
+        import.pack.server = self.server_to_take(import.pack.server);
         let mc_folder = self.get_minecraft_folder()?;
         let key = EntryKey::pack(&import.name);
         let kept = Kept::from_website(import.icon.clone());

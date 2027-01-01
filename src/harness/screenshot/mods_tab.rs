@@ -246,6 +246,7 @@ fn make_large(folder: &Path) -> Result<()> {
         version: "1.21.1".into(),
         mod_loader: ModLoader::Fabric,
         mods,
+        server: None,
     };
     std::fs::write(
         folder.join("modConfigV2.json"),

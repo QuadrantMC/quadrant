@@ -18,7 +18,8 @@ use crate::{
     error::ErrorCode,
     identify::{CURSEFORGE_MANIFEST, FileKind, MODRINTH_INDEX, QUADRANT_MANIFESTS, identify},
     models::{
-        FileInPack, InstalledMod, InstalledModpack, ModLoader, ModSource, ModType, stated_version,
+        FileInPack, InstalledMod, InstalledModpack, ModLoader, ModSource, ModType, PackServer,
+        stated_version,
     },
     on_off::{file_of, read_name},
     pack_dir::{files::is_of_a_pack, is_own_file},
@@ -38,6 +39,9 @@ pub struct PackFile {
     pub loader_version: Option<String>,
     /// How much memory it asks for, in MB.
     pub memory: Option<u64>,
+    /// The server it is for, which only Quadrant's own export says. Show its
+    /// address before the pack is installed.
+    pub server: Option<PackServer>,
     /// How many mods, resource packs and shaders come in the file itself without
     /// a website that they are from. Say so before the pack is installed.
     pub unlisted: usize,
@@ -193,6 +197,7 @@ fn read_quadrant(manifest: InstalledModpack, archive: SeenFile) -> PackFile {
         mod_loader: manifest.mod_loader,
         loader_version: None,
         memory: None,
+        server: manifest.server,
         unlisted: 0,
         files: PackFiles::Quadrant(manifest.mods),
         overrides: Vec::new(),

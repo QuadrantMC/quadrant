@@ -1534,5 +1534,17 @@
   "exportLosesArguments": "Oyun için argümanlar var. Prism Launcher'da bunların ayarı olmadığından arşive girmezler.",
   "exportLosesJava": "Prism Launcher Java'yı kendisi seçer, bu yüzden burada ayarlanan sürüm arşive girmez.",
   "exportMissingLoader": "Dışa aktarıldı, ancak Prism Launcher şu anda {{loader}} sürümünü indiremiyor. Orada başka bir sürüm seçin.",
-  "exportSize": "En fazla {{size}}"
+  "exportSize": "En fazla {{size}}",
+  "packServerMenu": "Sunucu…",
+  "packServerTitle": "Mod paketinin sunucusu",
+  "packServerHint": "Bu mod paketini oynayan herkes sunucuya tek tıkla katılabilir. Mod paketini paylaşırken adresin eklenip eklenmeyeceğine siz karar verirsiniz.",
+  "packServerRemove": "Sunucuyu kaldır",
+  "packServerSaved": "Mod paketi artık {{name}} için",
+  "packServerRemoved": "Mod paketinin artık sunucusu yok",
+  "packServerReceived": "Mod paketi bu sunucu için hazırlandı. Sunucu oyunun sunucu listesine eklenir ve siz katılmadan hiçbir şey ona bağlanmaz.",
+  "packServerIs": "{{server}} sunucusu için.",
+  "playOnServer": "{{name}} sunucusunda oyna",
+  "shareNamed": "Paylaş: {{name}}",
+  "includeServer": "Sunucuyu ekle",
+  "includeServerHint": "Kodu olan herkes adresi görür. Sunucu evinizde çalışıyorsa bu, internet bağlantınızın adresidir."
 }

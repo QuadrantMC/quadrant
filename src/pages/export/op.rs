@@ -3,7 +3,10 @@
 use std::{path::PathBuf, sync::Arc};
 
 use gpui::{App, SharedString};
-use quadrant_core::pack_export::{ExportOptions, ExportPlan};
+use quadrant_core::{
+    modpacks::export::Extras,
+    pack_export::{ExportOptions, ExportPlan},
+};
 use quadrant_host::QuadrantHost;
 use tokio::sync::Notify;
 
@@ -19,7 +22,7 @@ pub enum What {
     /// For Modrinth or CurseForge.
     Planned(Box<ExportPlan>, ExportOptions),
     /// Every file of the modpack.
-    Whole { modpack: String, with_off: bool },
+    Whole { modpack: String, extras: Extras },
 }
 
 /// Exports for Prism Launcher are the instances' own
@@ -70,8 +73,8 @@ impl Op for Export {
         let export = async {
             match self.what {
                 What::Planned(plan, options) => host.write_export(*plan, options, self.to).await,
-                What::Whole { modpack, with_off } => {
-                    host.export_modpack_with(modpack, self.to, with_off).await
+                What::Whole { modpack, extras } => {
+                    host.export_modpack_with(modpack, self.to, extras).await
                 }
             }
         };

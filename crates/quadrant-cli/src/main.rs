@@ -24,6 +24,7 @@ mod notifications;
 mod output;
 mod pack_files;
 mod pack_mods;
+mod pack_server;
 mod prism;
 mod proxy;
 #[cfg(feature = "launcher")]

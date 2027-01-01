@@ -27,6 +27,7 @@ use crate::{
         content_words,
         mod_cards::{ModCards, PackView},
         mod_ui::{ModCard, Offer},
+        pack_server,
         pack_ui::{Back, Badge, about, back_button, cloud_date, facts, header_bar, header_notes},
     },
     report::{PackOrigin, REPORT_EMAIL, report_link},
@@ -168,6 +169,7 @@ impl PackView for SharedPack {
             };
             this.child(loading_status(text, tally.found, tally.asked))
         })
+        .children(pack_server::received(modpack.server.as_ref(), cx).map(|server| server.pt_4()))
         .children(header_notes(review::warnings(
             "shared-review",
             &self.review,
@@ -262,6 +264,7 @@ mod tests {
             version: "1.21.1".into(),
             mod_loader: ModLoader::NeoForge,
             mods,
+            server: None,
         }
     }
 

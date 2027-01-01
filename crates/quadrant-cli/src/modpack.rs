@@ -8,7 +8,7 @@ use quadrant_core::{
     install::modpack::Replaced,
     links::{parse_share_code, share_link},
     models::{InstalledMod, LocalModpack, ModLoader, ModSource, ModType, PrereleaseChoice},
-    modpacks::{listing_order, review::review_incoming_mods},
+    modpacks::{export::Extras, listing_order, review::review_incoming_mods},
     pack_dir::clean_name,
     providers::{Project, get_versions},
 };
@@ -21,6 +21,7 @@ use crate::{
     deleted::way_back,
     output::{Report, confirm, date, table},
     pack_files::{self, AddFileArgs, ExportArgs, FileOptions, InstallPackArgs, MissingArgs},
+    pack_server::{in_words, note_received, note_shared},
     prism::require_others,
     updates::updates,
 };
@@ -106,6 +107,9 @@ pub enum ModpackCommand {
         /// Include what is turned off. Whoever installs it has it turned on.
         #[arg(long)]
         with_off: bool,
+        /// Leave out the name and address of the server that the modpack is for.
+        #[arg(long, hide = true)]
+        without_server: bool,
     },
     /// Install a modpack from a Quadrant Share code or link, or from a file.
     Import {
@@ -121,6 +125,11 @@ pub enum ModpackCommand {
         #[arg(long, short)]
         yes: bool,
     },
+    /// Show or set the server that the modpack is for. Who gets the modpack gets
+    /// its address too.
+    #[cfg(feature = "launcher")]
+    #[command(hide = true)]
+    Server(crate::pack_server::ServerArgs),
     /// Install a modpack from CurseForge or Modrinth.
     Install(InstallPackArgs),
     /// Add mods, resource packs and shaders from files on this computer.
@@ -164,7 +173,8 @@ pub async fn run(command: ModpackCommand, ctx: &Ctx) -> Result<Report> {
             })
         }
         ModpackCommand::Show { name, no_details } => {
-            let modpack = find_modpack(host, &name).await?;
+            let mut modpack = find_modpack(host, &name).await?;
+            modpack.server = modpack.server.filter(|_| host.shows_launcher());
             if no_details {
                 return Report::new(&modpack, |modpack| {
                     let mods: Vec<_> = modpack.mods.iter().map(Project::from).collect();
@@ -252,10 +262,21 @@ pub async fn run(command: ModpackCommand, ctx: &Ctx) -> Result<Report> {
             .await?;
             Ok(Report::message(format!("Registered {id} in {name}.")))
         }
-        ModpackCommand::Share { name, with_off } => {
+        ModpackCommand::Share {
+            name,
+            with_off,
+            without_server,
+        } => {
             ctx.require_account_build()?;
             ctx.require_api_key()?;
-            let response = host.share_modpack_with(&name, with_off).await?;
+            let extras = Extras {
+                off: with_off,
+                server: !without_server,
+            };
+            if extras.server {
+                note_shared(ctx, &name).await?;
+            }
+            let response = host.share_modpack_with(&name, extras).await?;
             let shared = Shared {
                 url: share_link(response.code),
                 code: response.code,
@@ -278,6 +299,8 @@ pub async fn run(command: ModpackCommand, ctx: &Ctx) -> Result<Report> {
                 import(ctx, &code, name, yes).await
             }
         }
+        #[cfg(feature = "launcher")]
+        ModpackCommand::Server(args) => crate::pack_server::run(args, ctx).await,
         ModpackCommand::Install(request) => pack_files::install(ctx, request).await,
         ModpackCommand::AddFile(request) => pack_files::add_file(ctx, request).await,
         ModpackCommand::Missing(request) => pack_files::missing(ctx, request).await,
@@ -463,6 +486,7 @@ pub async fn import(ctx: &Ctx, code: &str, name: Option<String>, yes: bool) -> R
         modpack.name = valid_name(&name)?;
     }
     let installed = modpack.name.clone();
+    note_received(ctx, modpack.server.as_ref());
     confirm_unverifiable_files(ctx, &modpack.mods, yes)?;
     confirm_replace(&ctx.host, &installed, yes)?;
     let _progress = ctx.out.track_progress(&ctx.host);
@@ -582,6 +606,9 @@ fn describe_modpack(modpack: &LocalModpack, projects: &[Project]) -> String {
         if flags.is_empty() { "" } else { "  " },
         mods_and_off(modpack)
     );
+    if let Some(server) = &modpack.server {
+        text.push_str(&format!("\nFor {}", in_words(server)));
+    }
     for (mod_type, heading) in [
         (ModType::Mod, ""),
         (ModType::ResourcePack, "Resource packs\n"),

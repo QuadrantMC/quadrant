@@ -26,6 +26,7 @@ use super::{
     main_button::{self, Subject},
     menu::instance_menu,
     places::{self, in_words},
+    server,
 };
 use crate::{
     arrangement::Arrangement,
@@ -114,6 +115,8 @@ pub struct Head {
     pub about: Div,
     pub buttons: Vec<AnyElement>,
     pub activity: Option<AnyElement>,
+    /// The server that the modpack is for.
+    pub server: Option<AnyElement>,
 }
 
 impl Cards {
@@ -261,6 +264,7 @@ impl Cards {
             about: beside(icon, about, Size::Large),
             buttons: parts.main.into_iter().chain([menu]).collect(),
             activity: parts.activity,
+            server: server::line(modpack, &self.prism, cx),
         }
     }
 
@@ -274,6 +278,7 @@ impl Cards {
             about: beside(icon, about, Size::Large),
             buttons: parts.main.into_iter().chain([menu]).collect(),
             activity: parts.activity,
+            server: None,
         }
     }
 }

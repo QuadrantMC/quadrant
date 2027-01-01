@@ -207,6 +207,7 @@ impl PackDir {
             version: NO_VERSION.to_string(),
             mod_loader: ModLoader::Unknown,
             mods: Vec::new(),
+            server: None,
         }
     }
 

@@ -8,6 +8,7 @@ mod file_in_pack;
 mod launcher;
 mod modpacks;
 mod mods;
+mod server;
 
 pub use account::{CloudLink, Notification, QuadrantShareSubmissionResponse};
 pub use file_in_pack::{ContentKind, FileInPack};
@@ -22,3 +23,4 @@ pub use modpacks::{
 };
 pub(crate) use modpacks::{UnreadableManifest, pack_matches};
 pub use mods::{InstalledMod, ModLoader, ModSource, ModType, RecordedType, UniversalModFile};
+pub use server::{Address, PackServer};

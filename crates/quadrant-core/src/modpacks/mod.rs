@@ -4,8 +4,8 @@ use crate::{
     Result,
     game_dir::GameDir,
     models::{
-        ContentKind, InstalledMod, LocalModpack, ModLoader, ModSource, NO_VERSION, UnlistedFile,
-        UnreadableManifest, pack_matches,
+        ContentKind, InstalledMod, LocalModpack, ModLoader, ModSource, NO_VERSION, PackServer,
+        UnlistedFile, UnreadableManifest, pack_matches,
     },
     modpacks::{
         enrich::{enrich_unnamed_mods, record_names},
@@ -107,6 +107,14 @@ pub async fn get_modpack(mc_folder: &Path, name: &str) -> Result<Option<LocalMod
     list_modpack(&pack).await
 }
 
+/// Says which server a modpack is for, or that it is for none.
+pub fn set_server(mc_folder: &Path, modpack: &str, server: Option<PackServer>) -> Result<()> {
+    PackDir::open(mc_folder, modpack)?.edit_or_create(|manifest| {
+        manifest.server = server;
+        Ok(())
+    })
+}
+
 /// What a frontend shows of a pack. Names the manifest lacks are fetched and
 /// written back to it, so this can wait for the network: a change to a pack
 /// reads its [`PackDir`] instead.
@@ -136,6 +144,7 @@ async fn list_modpack(pack: &PackDir) -> Result<Option<LocalModpack>> {
         unlisted: Vec::new(),
         manifest_error: None,
         mod_states: Vec::new(),
+        server: None,
     };
     let Some(manifest) = pack.manifest().transpose() else {
         listed.unlisted = unlisted_files(pack, files, &[]).await?;
@@ -177,6 +186,7 @@ async fn list_modpack(pack: &PackDir) -> Result<Option<LocalModpack>> {
     listed.version = manifest.version;
     listed.mod_loader = manifest.mod_loader;
     listed.mods = manifest.mods;
+    listed.server = manifest.server;
     Ok(Some(listed))
 }
 
@@ -260,6 +270,7 @@ mod tests {
                 version: "1.20.1".to_string(),
                 mod_loader: ModLoader::Fabric,
                 mods: Vec::new(),
+                server: None,
             })
             .unwrap(),
         )
@@ -474,6 +485,7 @@ mod tests {
             modpack_id: None,
             manifest_error: None,
             mod_states: Vec::new(),
+            server: None,
         };
         let mut packs = [
             pack("beta", 0, false),

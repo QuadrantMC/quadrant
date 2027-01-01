@@ -233,6 +233,7 @@ pub(crate) fn incoming(mods: Vec<InstalledMod>) -> InstalledModpack {
         version: "1.20.1".to_string(),
         mod_loader: ModLoader::Fabric,
         mods,
+        server: None,
     }
 }
 
@@ -266,6 +267,7 @@ pub(crate) fn seed_pack_named(
         version: "1.20.1".to_string(),
         mod_loader: ModLoader::Fabric,
         mods,
+        server: None,
     })
     .unwrap();
     std::fs::write(folder.join("modConfigV2.json"), &manifest).unwrap();

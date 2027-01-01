@@ -24,6 +24,7 @@ mod pack_mods;
 mod pack_pushes;
 #[cfg(feature = "launcher")]
 pub mod pack_repairs;
+mod pack_server;
 mod pack_updates;
 mod places;
 mod prism;

@@ -378,6 +378,7 @@ mod tests {
                 version: "1.20.1".to_string(),
                 mod_loader: ModLoader::Fabric,
                 mods: Vec::new(),
+                server: None,
             })
             .unwrap(),
         )

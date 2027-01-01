@@ -366,6 +366,8 @@ impl InstalledContent {
                     Err(error) => log::debug!("{id:?} follows when it starts: {error:#}"),
                 }
             }
+            #[cfg(feature = "launcher")]
+            self.launcher.give_server_of(modpack).await;
             Ok::<_, quadrant_core::Error>(())
         };
         if let Err(error) = refreshed.await {

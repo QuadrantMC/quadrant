@@ -274,8 +274,13 @@ async fn install_files(
             return Ok(CloudInstall::HeldBack);
         }
     }
-    let old_mods = current_mod_config.map_or_else(Vec::new, |old| old.mods);
     let is_own_copy = source.is_some_and(|source| is_copy_of(&pack, &source.link.modpack_id));
+    let (old_mods, old_server) =
+        current_mod_config.map_or_else(Default::default, |old| (old.mods, old.server));
+    if is_own_copy {
+        // The cloud copy can't say which server the pack is for.
+        mod_config.server = old_server;
+    }
     let mut files = FileSwap::new(&modpack_folder, &staging)?;
     move_files_in(
         &mut files,
@@ -427,11 +432,12 @@ mod tests {
     use super::*;
     use crate::{
         fs::sha512_hex,
-        models::{LocalModpack, ModLoader, ModType, modpack_path},
+        models::{LocalModpack, ModLoader, ModType, PackServer, modpack_path},
         modpacks::{
             edit::{create_modpack, set_modpack_sync_date},
             get_modpack, get_modpacks,
             items::{PackItem, RulesChange, set_rules},
+            set_server,
         },
         pack_dir::SYNC_INFO,
         settings,
@@ -478,6 +484,7 @@ mod tests {
                     mod_icon_url: String::new(),
                     sha512: None,
                 }],
+                server: None,
             },
             &store,
             &events,
@@ -542,6 +549,7 @@ mod tests {
                         server.url("/quadrant/uploads/files/abc/up.jar"),
                     )
                 }],
+                server: None,
             },
             &store,
             &CollectingEvents::default(),
@@ -586,6 +594,7 @@ mod tests {
                         server.url("/quadrant/uploads/files/abc/gone.jar"),
                     )
                 }],
+                server: None,
             },
             &store,
             &CollectingEvents::default(),
@@ -683,6 +692,7 @@ mod tests {
                     online_mod("one", "https://example.invalid/one/mod.jar".to_string()),
                     online_mod("two", "https://example.invalid/two/mod.jar".to_string()),
                 ],
+                server: None,
             },
             &MemorySettings::default(),
             &CollectingEvents::default(),
@@ -710,6 +720,7 @@ mod tests {
             version: "1.20.1".to_string(),
             mod_loader: ModLoader::Fabric,
             mods,
+            server: None,
         };
         let install = |pack: InstalledModpack| {
             let mc_folder = mc_folder.clone();
@@ -872,6 +883,7 @@ mod tests {
             version: "1.20.1".to_string(),
             mod_loader: ModLoader::Fabric,
             mods: Vec::new(),
+            server: None,
         };
         assert!(
             install_modpack(&mc_folder, unsafe_pack, &store, &events)
@@ -890,6 +902,7 @@ mod tests {
                 "unsafe",
                 format!("{}/..%2Fescape.jar", server.base_url()),
             )],
+            server: None,
         };
         assert!(
             install_modpack(&mc_folder, unsafe_file, &store, &events)
@@ -919,6 +932,7 @@ mod tests {
                 "old",
                 "https://example.invalid/old.jar".to_string(),
             )],
+            server: None,
         };
         let old_manifest = serde_json::to_string_pretty(&old_pack).unwrap();
         std::fs::write(pack_folder.join("modConfigV2.json"), &old_manifest).unwrap();
@@ -1125,6 +1139,7 @@ mod tests {
                 "slow",
                 format!("{}/slow.jar", server.base_url()),
             )],
+            server: None,
         };
         let store = MemorySettings::default();
         let events = CollectingEvents::default();
@@ -1203,6 +1218,7 @@ mod tests {
                 version: "1.20.1".to_string(),
                 mod_loader: ModLoader::Fabric,
                 mods,
+                server: None,
             },
             &store,
             &events,
@@ -1252,6 +1268,7 @@ mod tests {
             mods: ["here", "gone"]
                 .map(|id| online_mod(id, server.url(format!("/{id}.jar"))))
                 .to_vec(),
+            server: None,
         }
     }
 
@@ -1315,6 +1332,7 @@ mod tests {
             version: version.to_string(),
             mod_loader: ModLoader::Fabric,
             mods: Vec::new(),
+            server: None,
         };
         let link = CloudLink {
             modpack_id: "cloud".to_string(),
@@ -1550,10 +1568,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_packs_own_cloud_copy_leaves_off_what_is_off() {
+    async fn the_packs_own_cloud_copy_leaves_off_what_is_off_and_keeps_the_server() {
         let server = MockServer::start();
         let (_dir, mc_folder) = setup_mc_folder();
         let pack = pack_with_mods_off(&mc_folder, &server).await;
+        let ours = PackServer::new("Ours", "play.example.net").unwrap();
+        let was_changed = pack.changed_since_sync().unwrap();
+        set_server(&mc_folder, "pack", Some(ours.clone())).unwrap();
+        assert_eq!(pack.changed_since_sync().unwrap(), was_changed);
         let link = CloudLink {
             modpack_id: "cloud".to_string(),
             synced_at: chrono::DateTime::from_timestamp(1_700_000_100, 0).unwrap(),
@@ -1579,13 +1601,16 @@ mod tests {
             ]
         );
         assert_eq!(pack.rules().ids().count(), 1);
+        assert_eq!(pack.manifest().unwrap().unwrap().server, Some(ours));
     }
 
     #[tokio::test]
-    async fn another_pack_in_its_place_is_all_on() {
+    async fn another_pack_in_its_place_is_all_on_and_has_its_own_server() {
         let server = MockServer::start();
         let (_dir, mc_folder) = setup_mc_folder();
         let pack = pack_with_mods_off(&mc_folder, &server).await;
+        let ours = PackServer::new("Ours", "play.example.net").unwrap();
+        set_server(&mc_folder, "pack", Some(ours)).unwrap();
 
         install_modpack(
             &mc_folder,
@@ -1601,6 +1626,7 @@ mod tests {
             jars_of(&mc_folder),
             ["kept.jar", "mine.jar.disabled", "new.jar", "on.jar"]
         );
+        assert_eq!(pack.manifest().unwrap().unwrap().server, None);
         assert_eq!(pack.rules().ids().count(), 0);
     }
 

@@ -6,14 +6,14 @@ use gpui::{App, SharedString};
 use quadrant_core::{
     identify::FileKind,
     local_files::{Already, FoundFile, Misfit},
-    models::ModLoader,
+    models::{ModLoader, PackServer},
     pack_file::PackFile,
 };
 use quadrant_host::QuadrantHost;
 
 use crate::{
     i18n::{describe, t, t_count, t_with},
-    pages::{mod_ui::source_label, target::Target},
+    pages::{mod_ui::source_label, pack_server, target::Target},
 };
 
 /// Where the files would go, as it was when they were looked at.
@@ -116,7 +116,8 @@ impl Place {
         let (becomes, note) = match file.kind {
             kind if kind.is_modpack() => match host.read_pack_file(file.path.clone()).await {
                 Ok(pack) => {
-                    let note = about_pack(&pack);
+                    let server = pack.server.as_ref().filter(|_| self.is_launcher_shown);
+                    let note = about_pack(&pack, server);
                     (Becomes::Modpack(Box::new(pack)), note)
                 }
                 Err(error) => (Becomes::Nothing, describe(error)),
@@ -215,16 +216,20 @@ pub fn pack_facts(pack: &PackFile) -> String {
     facts.chain([files]).collect::<Vec<_>>().join(" · ")
 }
 
-fn about_pack(pack: &PackFile) -> SharedString {
+fn about_pack(pack: &PackFile, server: Option<&PackServer>) -> SharedString {
     let sites = pack.other_sites();
     let sites =
         (!sites.is_empty()).then(|| t_with("packOtherSites", &[("sites", &sites.join(", "))]));
     let unlisted = (pack.unlisted > 0).then(|| t_count("importFileUnlisted", pack.unlisted, &[]));
-    match (sites, unlisted) {
-        (Some(sites), Some(unlisted)) => format!("{sites} {unlisted}").into(),
-        (Some(warning), None) | (None, Some(warning)) => warning,
-        (None, None) => t_with("filesPack", &[("facts", &pack_facts(pack))]),
-    }
+    let warnings: Vec<_> = sites.into_iter().chain(unlisted).collect();
+    let about = match warnings.is_empty() {
+        false => warnings,
+        true => vec![t_with("filesPack", &[("facts", &pack_facts(pack))])],
+    };
+    let server = server.map(pack_server::in_words);
+    let server = server.map(|server| t_with("packServerIs", &[("server", &server)]));
+    let about: Vec<_> = about.into_iter().chain(server).collect();
+    about.join(" ").into()
 }
 
 fn about_part(file: &FoundFile, game: Option<&Game>) -> SharedString {

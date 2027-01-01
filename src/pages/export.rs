@@ -24,6 +24,8 @@ use gpui_component::{
 use quadrant_core::{
     error::ErrorCode,
     fs::file_name_for,
+    models::PackServer,
+    modpacks::export::Extras,
     pack_export::{ExportFormat, ExportOptions, ExportPlan, PlannedFile, Way},
     providers::Provider,
 };
@@ -35,7 +37,7 @@ use crate::{
     loadable::Loadable,
     local_packs::LocalPacks,
     ops::InFlight,
-    pages::{content_words, dialog_choice, pack_ui::muted, target::Target},
+    pages::{content_words, dialog_choice, pack_server, pack_ui::muted, target::Target},
     snackbar::{self, SnackbarKind},
     theme::{self, Colors, Tone},
     widgets::{self, Glow},
@@ -136,6 +138,9 @@ pub struct ExportForm {
     with_content: bool,
     with_off: bool,
     with_blocked: bool,
+    /// The server of the modpack, and whether its address goes along.
+    server: Option<PackServer>,
+    with_server: bool,
     #[cfg(feature = "launcher")]
     parts: Option<Entity<prism::PrismParts>>,
     /// Of the dialog, which has it at first: on a switch or on Cancel, Enter
@@ -211,6 +216,7 @@ impl ExportForm {
         let packs = LocalPacks::global(cx);
         let pack = target.modpack().and_then(|name| packs.read(cx).named(name));
         let has_packs = pack.is_some_and(|pack| content_words::holds_packs(pack));
+        let server = pack.and_then(|pack| pack_server::of(pack, cx)).cloned();
         let mut this = Self {
             target,
             has_packs,
@@ -223,6 +229,8 @@ impl ExportForm {
             with_content: true,
             with_off: false,
             with_blocked: false,
+            server,
+            with_server: true,
             #[cfg(feature = "launcher")]
             parts: None,
             focus: cx.focus_handle(),
@@ -355,7 +363,10 @@ impl ExportForm {
                 };
                 What::Whole {
                     modpack: modpack.to_string(),
-                    with_off: self.with_off,
+                    extras: Extras {
+                        off: self.with_off,
+                        server: self.with_server && self.server.is_some(),
+                    },
                 }
             }
         };
@@ -575,7 +586,18 @@ impl ExportForm {
                     true => "exportOffAnyFile",
                     false => "exportOffAny",
                 };
-                switches().child(self.render_off(t(off), Some(t("exportOffStays")), cx))
+                let server = self.server.as_ref().map(|server| {
+                    let press = cx.listener(|this: &mut Self, _: &ClickEvent, _, cx| {
+                        this.with_server = !this.with_server;
+                        cx.notify();
+                    });
+                    let address = Some(pack_server::in_words(server));
+                    let label = t("includeServer");
+                    switch("export-server", label, address, self.with_server, press)
+                });
+                switches()
+                    .child(self.render_off(t(off), Some(t("exportOffStays")), cx))
+                    .children(server)
             }
         }
     }
@@ -596,7 +618,7 @@ fn switches() -> Div {
 }
 
 /// `label` with `hint` beside it, and a switch after them. A press on any of it counts.
-fn switch(
+pub fn switch(
     id: &'static str,
     label: SharedString,
     hint: Option<SharedString>,

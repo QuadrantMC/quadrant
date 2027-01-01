@@ -135,7 +135,10 @@ mod pictures {
         /// Shows `name` as being shared, or nothing running with `None`. Nothing
         /// is shared.
         pub fn preview_sharing(&mut self, name: Option<&str>, cx: &mut Context<Self>) {
-            let op = name.map(|name| Op::Share(name.to_string()));
+            let op = name.map(|name| Op::Share {
+                name: name.to_string(),
+                with_server: false,
+            });
             InFlight::global(cx).update(cx, |ops, cx| ops.preview(op, cx));
         }
 
