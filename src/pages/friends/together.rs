@@ -65,7 +65,11 @@ pub fn panel(cx: &mut Context<FriendsPage>) -> Option<Div> {
                 let inside = guests.filter(|guest| guest.state == GuestState::Accepted);
                 let most = session.max_guests.to_string();
                 let text = t_count("hostGuests", inside.count(), &[("most", &most)]);
-                (person::live_line(text), "manageWorld")
+                let line = match session.is_connected {
+                    true => person::live_line(text),
+                    false => person::line(text),
+                };
+                (line, "manageWorld")
             }
             Some(_) => (person::line(t("hostOpening")), "manageWorld"),
             None => (person::line(t("openToLan")), "inviteFriends"),
