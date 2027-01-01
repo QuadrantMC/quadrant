@@ -59,7 +59,7 @@ pub async fn run(command: McpCommand, global: GlobalArgs, out: &Output) -> Resul
             server::serve(global).await?;
             Ok(Report::streamed())
         }
-        McpCommand::Status => status(&of_user(&global)?, out),
+        McpCommand::Status => status(&of_user(&global)?),
         McpCommand::Enable(which) => change(&of_user(&global)?, &which, true, out),
         McpCommand::Disable(which) => change(&of_user(&global)?, &which, false, out),
     }
@@ -96,35 +96,36 @@ struct Shown {
     is_enabled: bool,
     file: std::path::PathBuf,
     command: Option<Vec<String>>,
+    /// Why nobody can tell whether it is on.
+    error: Option<String>,
 }
 
-fn status(assistants: &Assistants, out: &Output) -> Result<Report> {
-    let mut shown = Vec::new();
-    for assistant in Assistant::ALL {
-        let access = match assistants.access(assistant) {
-            Ok(access) => access,
-            Err(error) => {
-                out.warn(i18n::describe(error));
-                continue;
-            }
+fn status(assistants: &Assistants) -> Result<Report> {
+    let shown = Assistant::ALL.map(|assistant| {
+        let access = assistants.access(assistant);
+        let (access, error) = match access {
+            Ok(access) => (Some(access), None),
+            Err(error) => (None, Some(i18n::describe(error))),
         };
-        shown.push(Shown {
+        Shown {
             assistant: assistant.id(),
             name: assistant.title(),
-            is_found: access != Access::NotFound,
-            is_enabled: matches!(access, Access::On(_)),
+            is_found: access != Some(Access::NotFound),
+            is_enabled: matches!(access, Some(Access::On(_))),
             file: assistants.file(assistant),
             command: match access {
-                Access::On(command) => Some(command),
-                Access::Off | Access::NotFound => None,
+                Some(Access::On(command)) => Some(command),
+                _ => None,
             },
-        });
-    }
+            error,
+        }
+    });
     Report::new(&shown, |shown| {
         let rows: Vec<_> = shown
             .iter()
             .map(|it| {
                 let state = match (it.is_found, it.is_enabled) {
+                    _ if it.error.is_some() => Paint::Bad.on("unknown"),
                     (false, _) => Paint::Faint.on("not on this computer"),
                     (true, true) => Paint::Good.on("on"),
                     (true, false) => "off".to_string(),
@@ -134,7 +135,7 @@ fn status(assistants: &Assistants, out: &Output) -> Result<Report> {
                     it.assistant.to_string(),
                     it.name.to_string(),
                     state,
-                    command,
+                    it.error.clone().unwrap_or(command),
                 ]
             })
             .collect();
@@ -201,7 +202,7 @@ mod tests {
             report.rendered(false).unwrap().unwrap(),
             "Codex can use Quadrant after a restart."
         );
-        let shown = status(&assistants, &out).unwrap().rendered(false).unwrap();
+        let shown = status(&assistants).unwrap().rendered(false).unwrap();
         assert_eq!(
             shown.unwrap(),
             "claude\tClaude Code\tnot on this computer\t\n\

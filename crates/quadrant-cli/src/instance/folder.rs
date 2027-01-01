@@ -57,7 +57,7 @@ pub async fn run(args: FolderArgs, ctx: &Ctx) -> Result<Report> {
     tokio::pin!(moving);
     let moved = tokio::select! {
         moved = &mut moving => moved?,
-        interrupted = tokio::signal::ctrl_c() => {
+        interrupted = crate::output::interrupted() => {
             interrupted?;
             ctx.out.note("Stopping. The instances stay where they are.");
             goes_on.store(false, Ordering::Relaxed);

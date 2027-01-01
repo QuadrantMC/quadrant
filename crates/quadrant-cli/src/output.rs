@@ -266,6 +266,22 @@ impl Display for Unconfirmed {
 
 impl std::error::Error for Unconfirmed {}
 
+tokio::task_local! {
+    /// Told when whoever asked for a command takes that back.
+    pub static TAKEN_BACK: Arc<tokio::sync::Notify>;
+}
+
+/// Waits for Ctrl+C, or for an assistant to take a call back.
+pub async fn interrupted() -> std::io::Result<()> {
+    match TAKEN_BACK.try_with(Arc::clone) {
+        Ok(taken_back) => {
+            taken_back.notified().await;
+            Ok(())
+        }
+        Err(_) => tokio::signal::ctrl_c().await,
+    }
+}
+
 pub fn date(at: DateTime<Utc>) -> String {
     at.format("%Y-%m-%d %H:%M UTC").to_string()
 }
@@ -370,5 +386,13 @@ mod tests {
             "couldn't check 1 mod"
         );
         assert!(out.print(Report::message("")).is_ok());
+    }
+
+    /// Told before anybody waits, it still counts.
+    #[tokio::test]
+    async fn a_call_that_was_taken_back_stops_what_waits_for_it() {
+        let taken_back = Arc::new(tokio::sync::Notify::new());
+        taken_back.notify_one();
+        TAKEN_BACK.scope(taken_back, interrupted()).await.unwrap();
     }
 }

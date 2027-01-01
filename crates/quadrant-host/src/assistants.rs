@@ -8,6 +8,8 @@
 
 use std::{
     fs,
+    io::ErrorKind,
+    ops::Range,
     path::{Path, PathBuf},
 };
 
@@ -17,8 +19,8 @@ use jsonc_parser::{
     cst::{CstInputValue, CstObject, CstRootNode},
     json,
 };
-use quadrant_core::fs::rewrite_file;
-use toml_edit::{Array, DocumentMut, Item, Table, TableLike, value};
+use quadrant_core::fs::replace_file;
+use toml_edit::{Array, Document, DocumentMut, Item, Table, TableLike, value};
 
 /// What the server is called in every assistant.
 pub const NAME: &str = "quadrant";
@@ -150,9 +152,10 @@ impl Assistants {
         }
         let file = self.file(assistant);
         let text = read(&file)?;
+        let (_, text) = without_mark(&text);
         let started = match assistant {
-            Assistant::Codex => started_by_toml(&text),
-            Assistant::Claude | Assistant::OpenCode => started_by_json(assistant, &text),
+            Assistant::Codex => started_by_toml(text),
+            Assistant::Claude | Assistant::OpenCode => started_by_json(assistant, text),
         };
         let started = started.with_context(|| unreadable(&file))?;
         Ok(started.map_or(Access::Off, Access::On))
@@ -164,54 +167,74 @@ impl Assistants {
         if !self.is_found(assistant) {
             bail!("{} wasn't found on this computer", assistant.title());
         }
+        self.change(assistant, on.then_some(self.server.as_slice()))
+    }
+
+    fn change(&self, assistant: Assistant, server: Option<&[String]>) -> Result<()> {
         let file = self.file(assistant);
-        let text = read(&file)?;
-        let server = on.then_some(self.server.as_slice());
-        let changed = match assistant {
-            Assistant::Codex => change_toml(&text, server),
-            Assistant::Claude | Assistant::OpenCode => change_json(assistant, &text, server),
-        };
-        let changed = changed.with_context(|| unreadable(&file))?;
-        if changed == text {
-            return Ok(());
+        // The assistant may write it at the same time.
+        for _ in 0..5 {
+            let text = read(&file)?;
+            let changed = changed(assistant, &text, server).with_context(|| unreadable(&file))?;
+            if changed == text {
+                return Ok(());
+            }
+            match replace_file(&file, &text, &changed) {
+                Err(error) if error.kind() == ErrorKind::ResourceBusy => {}
+                done => return done.with_context(|| format!("couldn't write {}", file.display())),
+            }
         }
-        // People link these files to where they keep their settings, and the one
-        // of Claude isn't for others to read.
-        Ok(rewrite_file(&file, changed)?)
+        bail!(
+            "{} keeps changing; try again once {} is closed",
+            file.display(),
+            assistant.title()
+        )
     }
 
     /// Has the assistants that start a Quadrant that is gone start this one: an
     /// AppImage was moved, or another package was installed.
     pub fn repair(&self) {
         for assistant in Assistant::ALL {
-            let is_gone = match self.access(assistant) {
-                Ok(Access::On(started)) => is_gone(&started),
-                Ok(Access::Off | Access::NotFound) => false,
+            let started = match self.access(assistant) {
+                Ok(Access::On(started)) => started,
+                Ok(Access::Off | Access::NotFound) => continue,
                 Err(error) => {
                     log::debug!("Couldn't look at {}: {error:#}", assistant.title());
-                    false
+                    continue;
                 }
             };
-            if is_gone && let Err(error) = self.set(assistant, true) {
+            if let Some(server) = self.repaired(&started)
+                && let Err(error) = self.change(assistant, Some(&server))
+            {
                 log::warn!("Couldn't repair {}: {error:#}", assistant.title());
             }
         }
     }
+
+    /// `started` with this Quadrant's program, if its own is gone. The options
+    /// stay: they can say that it isn't about the user's own data.
+    fn repaired(&self, started: &[String]) -> Option<Vec<String>> {
+        let program = Path::new(started.first()?);
+        // A Flatpak sees nothing of the system's programs.
+        let can_tell = flatpak().is_none() || program.starts_with(dirs::home_dir()?);
+        if !can_tell || !program.is_absolute() || program.exists() {
+            return None;
+        }
+        let options = &started[serve_in(started)?..];
+        let program = &self.server[..serve_in(&self.server)?];
+        Some([program, options].concat())
+    }
 }
 
-fn is_gone(started: &[String]) -> bool {
-    let Some((program, arguments)) = started.split_first() else {
-        return false;
-    };
-    let program = Path::new(program);
-    let is_ours = arguments.windows(SERVE.len()).any(|words| words == SERVE);
-    is_ours && program.is_absolute() && !program.exists()
+/// Where the words are that make `quadrantmc` the server.
+fn serve_in(words: &[String]) -> Option<usize> {
+    words.windows(SERVE.len()).position(|words| words == SERVE)
 }
 
 fn read(file: &Path) -> Result<String> {
     match fs::read_to_string(file) {
         Ok(text) => Ok(text),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(String::new()),
         Err(error) => Err(error).with_context(|| unreadable(file)),
     }
 }
@@ -220,10 +243,45 @@ fn unreadable(file: &Path) -> String {
     format!("couldn't understand {}", file.display())
 }
 
+/// The mark some Windows programs begin a text with, and the text.
+fn without_mark(text: &str) -> (&str, &str) {
+    const MARK: char = '\u{feff}';
+    text.split_at(text.len() - text.trim_start_matches(MARK).len())
+}
+
+/// `text` with the entry for `server`, or without one. Neither parser knows the
+/// mark, and the one for TOML changes how lines end.
+fn changed(assistant: Assistant, text: &str, server: Option<&[String]>) -> Result<String> {
+    let (mark, text) = without_mark(text);
+    let changed = match assistant {
+        Assistant::Codex if text.contains("\r\n") => {
+            let plain = text.replace("\r\n", "\n");
+            let changed = change_toml(&plain, server)?;
+            match changed == plain {
+                true => text.to_string(),
+                false => changed.replace('\n', "\r\n"),
+            }
+        }
+        Assistant::Codex => change_toml(text, server)?,
+        Assistant::Claude | Assistant::OpenCode => change_json(assistant, text, server)?,
+    };
+    Ok(format!("{mark}{changed}"))
+}
+
 /// The Flatpak's id, if this is it.
 fn flatpak() -> Option<String> {
     let id = std::env::var("FLATPAK_ID").ok();
     id.filter(|id| !id.is_empty())
+}
+
+/// The AppImage that `exe` is in. Whatever an AppImage starts inherits its
+/// variables, such as the terminal of an editor.
+fn app_image(exe: &Path) -> Option<PathBuf> {
+    let image = std::env::var_os("APPIMAGE").map(PathBuf::from)?;
+    let folder = std::env::var_os("APPDIR").map(PathBuf::from)?;
+    let folder = fs::canonicalize(folder).ok()?;
+    let exe = fs::canonicalize(exe).ok()?;
+    exe.starts_with(folder).then_some(image)
 }
 
 /// How a program outside of Quadrant starts the server of this install.
@@ -235,9 +293,9 @@ fn server(options: &[String]) -> Result<Vec<String>> {
             "--command=quadrantmc".to_string(),
             id,
         ]
-    } else if let Some(image) = std::env::var_os("APPIMAGE") {
+    } else if let Some(image) = app_image(&std::env::current_exe()?) {
         // The app in it passes this on to the command beside it.
-        vec![in_text(Path::new(&image))?]
+        vec![in_text(&image)?]
     } else {
         vec![in_text(&command_beside(&std::env::current_exe()?)?)?]
     };
@@ -346,18 +404,36 @@ fn change_json(assistant: Assistant, text: &str, server: Option<&[String]>) -> R
         return Ok(parsed.to_string());
     };
     let root = parsed.object_value_or_set();
-    let (key, entry) = match assistant {
-        Assistant::OpenCode => (
-            "mcp",
-            json!({ "type": "local", "command": (words(server)) }),
-        ),
-        Assistant::Claude | Assistant::Codex => {
-            let (program, arguments) = server.split_first().context("no server to start")?;
-            let program = program.clone();
-            let arguments = words(arguments);
-            let entry = json!({ "type": "stdio", "command": program, "args": arguments });
-            ("mcpServers", entry)
+    let (program, arguments) = server.split_first().context("no server to start")?;
+    let fields = match assistant {
+        Assistant::OpenCode => vec![("type", json!("local")), ("command", words(server))],
+        Assistant::Claude | Assistant::Codex => vec![
+            ("type", json!("stdio")),
+            ("command", CstInputValue::String(program.clone())),
+            ("args", words(arguments)),
+        ],
+    };
+    // What else the user wrote into the entry stays.
+    let mut places = places_in(assistant, &root).into_iter();
+    if let Some(entry) = places.find_map(|servers| servers.object_value(NAME)) {
+        for (name, value) in fields {
+            match entry.get(name) {
+                Some(field) => field.set_value(value),
+                None => {
+                    entry.append(name, value);
+                }
+            }
         }
+        for off in ["enabled", "disabled"] {
+            if let Some(field) = entry.get(off) {
+                field.remove();
+            }
+        }
+        return Ok(parsed.to_string());
+    }
+    let key = match assistant {
+        Assistant::OpenCode => "mcp",
+        Assistant::Claude | Assistant::Codex => "mcpServers",
     };
     let servers = match servers_in(assistant, &root) {
         Some(servers) => servers,
@@ -365,12 +441,14 @@ fn change_json(assistant: Assistant, text: &str, server: Option<&[String]>) -> R
             .object_value_or_create(key)
             .with_context(|| format!("{key} isn't an object"))?,
     };
-    for place in places_in(assistant, &root) {
-        if let Some(entry) = place.get(NAME) {
-            entry.remove();
-        }
+    // One that is no object.
+    if let Some(entry) = servers.get(NAME) {
+        entry.remove();
     }
-    servers.append(NAME, entry);
+    let fields = fields
+        .into_iter()
+        .map(|(name, value)| (name.to_string(), value));
+    servers.append(NAME, CstInputValue::Object(fields.collect()));
     Ok(parsed.to_string())
 }
 
@@ -408,13 +486,39 @@ fn started_by_toml(text: &str) -> Result<Option<Vec<String>>> {
 
 fn change_toml(text: &str, server: Option<&[String]>) -> Result<String> {
     let mut parsed: DocumentMut = text.parse()?;
-    let Some(server) = server else {
-        let servers = parsed.get_mut(SERVERS).and_then(Item::as_table_like_mut);
-        if let Some(servers) = servers {
-            servers.remove(NAME);
+    let servers = parsed.get(SERVERS).and_then(Item::as_table_like);
+    let is_there = servers.is_some_and(|servers| servers.contains_key(NAME));
+    match (server, is_there) {
+        (None, false) => return Ok(text.to_string()),
+        (None, true) => {
+            if let Some(cut) = cut_from_toml(text) {
+                return Ok(cut);
+            }
+            let servers = parsed.get_mut(SERVERS).and_then(Item::as_table_like_mut);
+            servers.and_then(|servers| servers.remove(NAME));
         }
-        return Ok(parsed.to_string());
-    };
+        (Some(server), false) => {
+            // Behind everything, which leaves every comment where it is.
+            let mut added = text.to_string();
+            if !text.is_empty() {
+                added.push_str(if text.ends_with('\n') { "\n" } else { "\n\n" });
+            }
+            let mut own = DocumentMut::new();
+            write_entry(&mut own, server)?;
+            added.push_str(&own.to_string());
+            if started_by_toml(&added).is_ok_and(|started| started.as_deref() == Some(server)) {
+                return Ok(added);
+            }
+            // The servers are one value, as in `mcp_servers = {}`.
+            write_entry(&mut parsed, server)?;
+        }
+        (Some(server), true) => write_entry(&mut parsed, server)?,
+    }
+    Ok(parsed.to_string())
+}
+
+/// Writes the entry into `parsed`. What else the user wrote there stays.
+fn write_entry(parsed: &mut DocumentMut, server: &[String]) -> Result<()> {
     let (program, arguments) = server.split_first().context("no server to start")?;
     let servers = parsed.entry(SERVERS).or_insert_with(|| {
         let mut servers = Table::new();
@@ -425,11 +529,77 @@ fn change_toml(text: &str, server: Option<&[String]>) -> Result<String> {
     let servers = servers
         .as_table_like_mut()
         .with_context(|| format!("{SERVERS} isn't a table"))?;
-    let mut entry = Table::new();
+    if servers.get(NAME).is_none_or(|entry| !entry.is_table_like()) {
+        servers.insert(NAME, Table::new().into());
+    }
+    let entry = servers.get_mut(NAME).and_then(Item::as_table_like_mut);
+    let entry = entry.context("no place for the server")?;
     entry.insert("command", value(program));
     entry.insert("args", value(arguments.iter().collect::<Array>()));
-    servers.insert(NAME, entry.into());
-    Ok(parsed.to_string())
+    entry.remove("enabled");
+    Ok(())
+}
+
+/// `text` without the lines of the entry. The library would take the comments
+/// above it along, which are about what comes before as often as not. `None`
+/// when it has no lines of its own.
+fn cut_from_toml(text: &str) -> Option<String> {
+    let parsed = Document::parse(text).ok()?;
+    let entry = parsed.get(SERVERS)?.as_table()?.get(NAME)?.as_table()?;
+    let mut lines = Vec::new();
+    lines_of(entry, text, &mut lines)?;
+    lines.sort_by_key(|lines: &Range<usize>| lines.start);
+    let mut kept = text.to_string();
+    for lines in lines.into_iter().rev() {
+        let gap = kept[..lines.start].ends_with("\n\n");
+        kept.replace_range(lines.start - usize::from(gap)..lines.end, "");
+    }
+    let mut expected: DocumentMut = text.parse().ok()?;
+    expected.get_mut(SERVERS)?.as_table_mut()?.remove(NAME);
+    let is_right = plain(&kept)? == plain(&expected.to_string())?;
+    is_right.then_some(kept)
+}
+
+/// What `text` says, without how it is written.
+fn plain(text: &str) -> Option<Vec<String>> {
+    fn of(table: &dyn TableLike, path: &str, found: &mut Vec<String>) {
+        for (name, item) in table.iter() {
+            let path = format!("{path}.{name:?}");
+            match item.as_table_like() {
+                Some(table) => of(table, &path, found),
+                None => found.push(format!("{path} = {}", item.to_string().trim())),
+            }
+        }
+    }
+    let parsed: DocumentMut = text.parse().ok()?;
+    let mut found = Vec::new();
+    of(parsed.as_table(), "", &mut found);
+    found.sort();
+    Some(found)
+}
+
+/// The lines from the heading of `table` to its last value, and those of the
+/// tables in it.
+fn lines_of(table: &Table, text: &str, found: &mut Vec<Range<usize>>) -> Option<()> {
+    if !table.is_implicit() {
+        let heading = table.span()?;
+        let mut end = heading.end;
+        for (_, item) in table.iter() {
+            match item {
+                Item::Value(value) => end = end.max(value.span()?.end),
+                Item::Table(inner) if !inner.is_dotted() => {}
+                _ => return None,
+            }
+        }
+        let start = text[..heading.start].rfind('\n').map_or(0, |at| at + 1);
+        if !text[start..].trim_start().starts_with('[') {
+            return None;
+        }
+        let end = text[end..].find('\n').map_or(text.len(), |at| end + at + 1);
+        found.push(start..end);
+    }
+    let mut inner = table.iter().filter_map(|(_, item)| item.as_table());
+    inner.try_for_each(|table| lines_of(table, text, found))
 }
 
 #[cfg(test)]
@@ -523,12 +693,82 @@ mod tests {
             let changed = change_json(Assistant::OpenCode, text, Some(&server)).unwrap();
             serde_json::from_str::<serde_json::Value>(&changed).unwrap()
         };
-        let newer = change(r#"{"mcp": {"servers": {}, "quadrant": {"type": "local"}}}"#);
+        let newer = change(r#"{"mcp": {"servers": {}}}"#);
         assert_eq!(newer["mcp"]["servers"]["quadrant"]["command"][0], server[0]);
-        assert!(newer["mcp"]["quadrant"].is_null());
+        let both = change(r#"{"mcp": {"servers": {}, "quadrant": {"timeout": 1}}}"#);
+        assert_eq!(both["mcp"]["quadrant"]["command"][0], server[0]);
+        assert_eq!(both["mcp"]["servers"], serde_json::json!({}));
         let called_that = change(r#"{"mcp": {"servers": {"type": "remote"}}}"#);
         assert_eq!(called_that["mcp"]["quadrant"]["command"][0], server[0]);
         assert_eq!(change("")["mcp"]["quadrant"]["type"], "local");
+    }
+
+    #[test]
+    fn what_the_user_added_to_the_entry_stays() {
+        let home = home();
+        let assistants = in_home(home.path());
+        let codex = "[mcp_servers.quadrant]\ncommand = '/gone/q' # old\nargs = ['mcp', 'serve', '--data-dir', '/box']\ndisabled_tools = ['delete_modpack']\n\n[mcp_servers.quadrant.env]\nA = '1'\n";
+        let claude = r#"{"mcpServers": {"quadrant": {"command": "/gone/q", "args": ["mcp", "serve", "--data-dir", "/box"], "env": {"A": "1"}}}}"#;
+        fs::write(assistants.file(Assistant::Codex), codex).unwrap();
+        fs::write(assistants.file(Assistant::Claude), claude).unwrap();
+        assistants.repair();
+        let expected = ["/opt/quadrantmc", "mcp", "serve", "--data-dir", "/box"];
+        for (assistant, kept) in [
+            (Assistant::Codex, ["disabled_tools", "A = '1'"]),
+            (Assistant::Claude, ["\"env\"", "\"A\": \"1\""]),
+        ] {
+            let now = Access::On(expected.map(str::to_string).into());
+            assert_eq!(assistants.access(assistant).unwrap(), now);
+            let text = fs::read_to_string(assistants.file(assistant)).unwrap();
+            assert!(kept.iter().all(|kept| text.contains(kept)), "{text}");
+        }
+        assistants.set(Assistant::Codex, false).unwrap();
+        let text = fs::read_to_string(assistants.file(Assistant::Codex)).unwrap();
+        assert_eq!(text.trim(), "");
+    }
+
+    #[test]
+    fn comments_around_the_entry_of_codex_stay() {
+        let server = ["/q", "mcp", "serve"].map(str::to_string);
+        let before = "# top\n[mcp_servers.other]\ncommand = 'a'\n# args = ['x']\n# keep me\n";
+        let after = "\n# about that\n[profiles.a]\nmodel = 'b'\n# tail\n";
+        let all = format!("{before}{after}");
+        let on = change_toml(&all, Some(&server)).unwrap();
+        assert!(on.starts_with(&all), "{on}");
+        assert_eq!(change_toml(&on, None).unwrap(), all);
+
+        let entry = "\n[mcp_servers.quadrant]\ncommand = 'old'\n";
+        let within = format!("{before}{entry}{after}");
+        let on = change_toml(&within, Some(&server)).unwrap();
+        for comment in ["# top", "# args", "# keep me", "# about that", "# tail"] {
+            assert!(on.contains(comment), "{on}");
+        }
+        assert_eq!(change_toml(&within, None).unwrap(), all);
+    }
+
+    #[test]
+    fn codex_keeps_servers_written_as_one_value() {
+        let server = ["/q", "mcp", "serve"].map(str::to_string);
+        let text = "mcp_servers = { other = { command = 'a' } }\n";
+        let on = change_toml(text, Some(&server)).unwrap();
+        assert_eq!(started_by_toml(&on).unwrap().unwrap(), server);
+        assert!(on.contains("other = { command = 'a' }"), "{on}");
+        let off = change_toml(&on, None).unwrap();
+        assert!(off.contains("other") && !off.contains(NAME), "{off}");
+    }
+
+    #[test]
+    fn a_file_from_windows_stays_one() {
+        let server = ["/q", "mcp", "serve"].map(str::to_string);
+        for (assistant, text) in [
+            (Assistant::Codex, "\u{feff}# mine\r\nmodel = 'a'\r\n"),
+            (Assistant::Claude, "\u{feff}{\r\n  \"a\": 1\r\n}\r\n"),
+        ] {
+            assert_eq!(changed(assistant, text, None).unwrap(), text);
+            let on = changed(assistant, text, Some(&server)).unwrap();
+            assert!(on.starts_with('\u{feff}') && on.contains(NAME), "{on:?}");
+            assert!(!on.replace("\r\n", "").contains('\n'), "{on:?}");
+        }
     }
 
     #[test]

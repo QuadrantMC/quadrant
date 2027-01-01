@@ -155,7 +155,7 @@ pub struct MissingArgs {
 pub async fn until_interrupted<T>(work: impl Future<Output = Result<T>>) -> Result<T> {
     tokio::select! {
         done = work => done,
-        _ = tokio::signal::ctrl_c() => bail!("Cancelled."),
+        _ = crate::output::interrupted() => bail!("Cancelled."),
     }
 }
 

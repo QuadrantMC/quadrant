@@ -14,7 +14,6 @@ use crate::{
     i18n::{describe, t},
     pages::setting_rows::{self, Row},
     snackbar::{self, SnackbarKind},
-    widgets,
 };
 
 /// What is known of one: its access, or why that can't be told.
@@ -95,7 +94,7 @@ impl AssistantSwitches {
             return Vec::new();
         }
         let hint = t("assistantsHint");
-        let about = Row::new([hint.clone()], widgets::note(hint).py_2());
+        let about = Row::new([hint.clone()], setting_rows::hint(hint).py_3());
         let each = self.known.iter().map(|known| Self::row(known, cx));
         std::iter::once(about).chain(each).collect()
     }

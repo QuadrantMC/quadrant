@@ -311,7 +311,7 @@ pub(crate) async fn until_given_up<T>(
     tokio::pin!(work);
     tokio::select! {
         done = &mut work => done,
-        _ = tokio::signal::ctrl_c() => {
+        _ = crate::output::interrupted() => {
             give_up.now();
             // It can have been too late for that.
             work.await.or_else(|_| bail!("Cancelled."))

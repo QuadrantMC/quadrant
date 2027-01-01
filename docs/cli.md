@@ -33,7 +33,7 @@ The packages carry it beside the app: `scripts/stage-sidecars.sh` builds it and 
 
 | Option | Meaning |
 |---|---|
-| `--json` | Print the result as JSON on stdout. Progress and notes stay on stderr, and so does a failure, as JSON too. |
+| `--json` | Print the result as JSON on stdout. Progress and notes stay on stderr, and so does a failure of the command, as JSON too. |
 | `--color WHEN` | `auto`, `always` or `never`. `auto` colors what a terminal shows, unless `NO_COLOR` is set. |
 | `-q`, `--quiet` | Hide progress and notes. Warnings about part of a command failing still show. |
 | `-v`, `--verbose` | Show backend logs on stderr. Repeat for more detail. `RUST_LOG` overrides it. |
@@ -41,7 +41,7 @@ The packages carry it beside the app: `scripts/stage-sidecars.sh` builds it and 
 | `--api-url URL` | Quadrant API base URL. Also read from `QUADRANT_API_BASE_URL`. |
 | `--keyring-service NAME` | Keep the Quadrant ID login under another OS keyring service. Also read from `QUADRANT_KEYRING_SERVICE`. |
 
-Errors print on stderr and exit with status 1. Errors the backend classifies print in the same wording the app uses. A modpack's name that is nearly right gets the right one suggested.
+Errors print on stderr and exit with status 1, and arguments that make no sense with 2, always as text. Errors the backend classifies print in the same wording the app uses. A modpack's name that is nearly right gets the right one suggested.
 
 `quadrantmc completions bash|elvish|fish|powershell|zsh` prints completions for that shell, for example `quadrantmc completions fish > ~/.config/fish/completions/quadrantmc.fish`.
 
@@ -494,7 +494,7 @@ Claude Code, Codex and opencode can use Quadrant through its MCP server. `enable
 
 Another assistant that starts MCP servers over stdio can be told to run `quadrantmc mcp serve` by hand.
 
-An assistant can search mods, read and change modpacks, and with the launcher look into instances, their logs and crashes, and play them. Each tool is one of the commands here and answers with its JSON. Tools that change something say so, and the assistant decides by its own settings whether it asks you first. Deleted modpacks go where `deleted` lists them, and mods come back with `modpack go-back`. What a command asks a person about, such as a file nobody can verify or an import over an existing modpack, the server refuses: do that yourself. It has no tools for sharing, Sync, uploads, friends, accounts and settings.
+An assistant can search mods, read and change modpacks, and with the launcher look into instances, their logs and crashes, and play them. Each tool is one of the commands here and answers with its JSON. Tools that change something say so, and the assistant decides by its own settings whether it asks you first. Deleted modpacks go where `deleted` lists them, and mods come back with `modpack go-back`. What a command asks a person about, such as a file nobody can verify or an import over an existing modpack, the server refuses: do that yourself. It has no tools for sharing, Sync, uploads, friends, accounts and settings. A modpack that is in Quadrant Sync already is pushed after a change, as after any other, while `autoQuadrantSync` is on. The server tells the assistant to ask you first. Passwords in an instance's variables and commands aren't shown to it.
 
 ## Examples
 

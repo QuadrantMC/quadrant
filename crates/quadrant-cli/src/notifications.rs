@@ -161,7 +161,7 @@ async fn watch(ctx: &Ctx) -> Result<Report> {
 
     loop {
         tokio::select! {
-            _ = tokio::signal::ctrl_c() => break,
+            _ = crate::output::interrupted() => break,
             event = events.recv() => match event {
                 Ok(HostEvent::NotificationsChanged(notifications)) => {
                     for notification in notifications {

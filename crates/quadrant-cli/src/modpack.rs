@@ -195,13 +195,19 @@ pub async fn run(command: ModpackCommand, ctx: &Ctx) -> Result<Report> {
         } => {
             let mut modpacks = host.get_modpacks(!include_free).await?;
             modpacks.sort_by(listing_order);
-            if let Some(query) = query {
+            for modpack in &mut modpacks {
+                modpack.server = modpack.server.take().filter(|_| host.shows_launcher());
+            }
+            if modpacks.is_empty() {
+                ctx.out
+                    .note("No modpacks yet; `quadrantmc modpack create` makes one.");
+            } else if let Some(query) = query {
                 modpacks.retain(|modpack| modpack.matches(&query));
+                if modpacks.is_empty() {
+                    ctx.out.note(format!("No modpack has \"{query}\" in it."));
+                }
             }
             Report::new(&modpacks, |modpacks| {
-                if modpacks.is_empty() {
-                    return "No modpacks; `quadrantmc modpack create` makes one.".to_string();
-                }
                 let rows: Vec<[String; 5]> = modpacks
                     .iter()
                     .map(|modpack| {
@@ -262,6 +268,7 @@ pub async fn run(command: ModpackCommand, ctx: &Ctx) -> Result<Report> {
             }
             let rename = rename.as_deref().map(valid_name).transpose()?;
             let new_name = rename.clone().unwrap_or_else(|| name.clone());
+            find_modpack(host, &name).await?;
             host.update_modpack(name, rename, version, loader).await?;
             Ok(Report::message(format!("Updated {new_name}.")))
         }

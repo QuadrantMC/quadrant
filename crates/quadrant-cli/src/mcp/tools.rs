@@ -4,7 +4,9 @@
 //! behind `--`, where it can't be taken for an option.
 //!
 //! Left out on purpose is what reaches other people (sharing, syncing,
-//! uploading, friends), what is about an account, and the settings.
+//! uploading, friends), what is about an account, and the settings. A modpack
+//! that is in Quadrant Sync already is pushed after a change as after any other,
+//! which the server tells the assistant.
 
 use std::{borrow::Cow, sync::Arc};
 
@@ -578,6 +580,27 @@ pub fn without_pictures(result: &mut Value) {
     }
 }
 
+/// The user's variables and commands around a game can have passwords in them.
+#[cfg(feature = "launcher")]
+fn without_secrets(instances: &mut Value) {
+    const HIDDEN: &str = "(set, not shown)";
+    if let Some(instances) = instances.as_array_mut() {
+        return instances.iter_mut().for_each(without_secrets);
+    }
+    let Some(options) = instances.get_mut("options") else {
+        return;
+    };
+    for command in ["wrapper", "preLaunch", "postExit"] {
+        if let Some(command) = options.get_mut(command) {
+            *command = HIDDEN.into();
+        }
+    }
+    let variables = options.get_mut("env").and_then(Value::as_array_mut);
+    for variable in variables.into_iter().flatten() {
+        variable["value"] = HIDDEN.into();
+    }
+}
+
 /// A list of modpacks says how many mods each has, not which.
 fn without_mods(modpacks: &mut Value) {
     for modpack in modpacks.as_array_mut().into_iter().flatten() {
@@ -751,19 +774,25 @@ pub const ALL: &[Offered] = &[
         "Have the user's Minecraft folder load no modpack.",
     ),
     #[cfg(feature = "launcher")]
-    of_launcher(tool::<ListInstances>(
-        "list_instances",
-        "List instances",
-        Effect::Reads,
-        "List the Minecraft instances that Quadrant plays, and which of them run.",
-    )),
+    Offered {
+        trim: without_secrets,
+        ..of_launcher(tool::<ListInstances>(
+            "list_instances",
+            "List instances",
+            Effect::Reads,
+            "List the Minecraft instances that Quadrant plays, and which of them run.",
+        ))
+    },
     #[cfg(feature = "launcher")]
-    of_launcher(tool::<ShowInstance>(
-        "show_instance",
-        "Show an instance",
-        Effect::Reads,
-        "Show everything about one instance and how it starts.",
-    )),
+    Offered {
+        trim: without_secrets,
+        ..of_launcher(tool::<ShowInstance>(
+            "show_instance",
+            "Show an instance",
+            Effect::Reads,
+            "Show one instance and how it starts.",
+        ))
+    },
     #[cfg(feature = "launcher")]
     of_launcher(tool::<ListLogs>(
         "list_logs",
@@ -863,6 +892,24 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[cfg(feature = "launcher")]
+    #[test]
+    fn an_instance_is_shown_without_what_may_be_secret() {
+        let text = r#"{"env": [{"name": "TOKEN", "value": "s3cret"}], "wrapper": "run s3cret",
+            "preLaunch": "s3cret", "postExit": "s3cret"}"#;
+        // As the instance's file has it.
+        let options: quadrant_core::launcher::options::InstanceOptions =
+            serde_json::from_str(text).unwrap();
+        let mut shown = json!([{ "name": "A", "options": options }]);
+        assert_eq!(shown.to_string().matches("s3cret").count(), 4);
+        without_secrets(&mut shown);
+        let shown = shown.to_string();
+        assert!(
+            shown.contains("TOKEN") && !shown.contains("s3cret"),
+            "{shown}"
+        );
     }
 
     #[test]
