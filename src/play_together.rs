@@ -1,7 +1,8 @@
 //! Playing in one world with friends (feature `launcher`): the worlds that are
 //! open on this computer, the one that friends are let into, and the one of a
 //! friend that the user is on the way to or in. The host has them; the views read
-//! [`Together`]. [`host`] and [`guest`] are the two dialogs about it.
+//! [`Together`]. [`host`] and [`guest`] are the two dialogs about it, and [`way`]
+//! is what is asked before the first.
 
 use std::{mem::discriminant, time::Duration};
 
@@ -36,6 +37,7 @@ use crate::{
 
 pub mod guest;
 pub mod host;
+mod way;
 
 #[cfg(test)]
 mod tests;
@@ -55,6 +57,7 @@ pub struct Together {
     host_dialog: Option<WeakEntity<host::HostDialog>>,
     /// The instance whose world the snackbar offers to invite friends into.
     offered: Option<(String, PutUp)>,
+    question: way::Question,
 }
 
 struct GlobalTogether(Entity<Together>);

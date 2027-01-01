@@ -10,10 +10,17 @@ use gpui_component::{WindowExt as _, dialog::DialogId, h_flex, v_flex};
 use quadrant_core::{account::play::JoinBy, error::ErrorCode, links::PlayCode};
 use quadrant_host::{
     launcher::PlayOptions,
-    play_together::joining::{JoinStep, Joining, PackHere, Plan, PlannedPack},
+    play_together::{
+        WayTaken,
+        joining::{JoinStep, Joining, PackHere, Plan, PlannedPack},
+    },
 };
 
-use super::{Op, Together, host::waiting};
+use super::{
+    Op, Together,
+    host::waiting,
+    way::{self, Plays},
+};
 use crate::{
     backend::Backend,
     dialog::{self, About, Ask, Ready},
@@ -34,8 +41,17 @@ use crate::{
 };
 
 /// Asks to come into a world, in place of any other, and opens the dialog about
-/// it.
+/// it. Whoever hasn't said how to connect to its host is asked first.
 pub fn join(by: JoinBy, window: &mut Window, cx: &mut App) {
+    way::settle(
+        Plays::InTheirWorld,
+        move |window, cx| start(by, window, cx),
+        window,
+        cx,
+    );
+}
+
+fn start(by: JoinBy, window: &mut Window, cx: &mut App) {
     let together = Together::global(cx);
     let open = together.update(cx, |together, _| {
         together.joined_by = Some(by.clone());
@@ -335,7 +351,7 @@ impl GuestDialog {
         notes
     }
 
-    fn render_ready(&self, plan: &Plan, cx: &mut Context<Self>) -> Div {
+    fn render_ready(&self, plan: &Plan, way: Option<WayTaken>, cx: &mut Context<Self>) -> Div {
         let text = match &plan.modpack {
             Some(pack) => {
                 let key = match pack.here {
@@ -358,10 +374,17 @@ impl GuestDialog {
         v_flex()
             .gap_4()
             .child(div().min_w_0().child(text))
+            .children(way.map(way_line))
             .child(elsewhere)
     }
 
-    fn render_address(&self, address: &str, plan: &Plan, cx: &mut Context<Self>) -> Div {
+    fn render_address(
+        &self,
+        address: &str,
+        plan: &Plan,
+        way: Option<WayTaken>,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let (label, can_play) = match self.next_with(plan) {
             Next::Play { installs: true } => ("installAndPlay", true),
             next => ("play", next != Next::Wait),
@@ -381,6 +404,7 @@ impl GuestDialog {
                     .min_w_0()
                     .child(t_with("guestAddress", &[("address", address)])),
             )
+            .children(way.map(way_line))
             .child(
                 h_flex()
                     .flex_wrap()
@@ -404,8 +428,8 @@ impl GuestDialog {
             JoinStep::Asking => waiting(t_with("guestAsking", &[("name", &host)])),
             JoinStep::Connecting => waiting(t_with("guestConnecting", &[("name", &host)])),
             JoinStep::Ready(plan) => match &joining.address {
-                Some(address) => self.render_address(address, plan, cx),
-                None => self.render_ready(plan, cx),
+                Some(address) => self.render_address(address, plan, joining.way, cx),
+                None => self.render_ready(plan, joining.way, cx),
             },
             JoinStep::Installing(_) => {
                 let installed = self.together.read(cx).installed;
@@ -428,6 +452,15 @@ impl GuestDialog {
                 .child(describe((*why).into())),
         }
     }
+}
+
+/// How the game gets to the host.
+fn way_line(way: WayTaken) -> Div {
+    let (part, text) = match way {
+        WayTaken::Direct => ("plays-directly", "playsDirectly"),
+        WayTaken::Relay => ("plays-through-server", "playsThroughServer"),
+    };
+    muted(t(text)).debug_selector(move || part.into())
 }
 
 fn copy_button(cx: &mut Context<GuestDialog>) -> Button {

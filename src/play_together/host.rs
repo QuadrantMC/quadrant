@@ -6,24 +6,25 @@ use gpui::{
     InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
     Styled as _, Window, div, rems,
 };
-use gpui_component::{Icon, WindowExt as _, h_flex, v_flex};
+use gpui_component::{WindowExt as _, h_flex, v_flex};
 use quadrant_core::{
     account::{
         play::{Guest, GuestState, Visibility},
         social::Friend,
     },
     error::ErrorCode,
-    settings::HOSTED_A_WORLD,
 };
 use quadrant_host::play_together::{
     hosting::{HostStep, OpenSession},
     worlds::OpenWorld,
 };
 
-use super::{Op, Together};
+use super::{
+    Op, Together,
+    way::{self, Plays},
+};
 use crate::{
     assets::MdIcon,
-    backend::Backend,
     dialog::{self, About, Ask, Ready},
     i18n::{describe, t, t_count, t_with},
     loadable::Loadable,
@@ -37,8 +38,8 @@ use crate::{
 };
 
 /// Lets friends into the world that is open in the game of `instance`, and opens
-/// the dialog about it. The first time, says what that means before anything
-/// happens.
+/// the dialog about it. Whoever hasn't said how to connect to them is asked
+/// first.
 pub fn open(instance: &str, window: &mut Window, cx: &mut App) {
     let together = Together::global(cx);
     let Some(world) = together.read(cx).world_of(instance).cloned() else {
@@ -51,57 +52,17 @@ pub fn open(instance: &str, window: &mut Window, cx: &mut App) {
     if together.read(cx).hosts(instance) {
         return show(world, window, cx);
     }
-    let is_known = Backend::global(cx).run(cx, |host| async move { host.setting(&HOSTED_A_WORLD) });
-    window
-        .spawn(cx, async move |cx| {
-            let is_known = is_known.await.unwrap_or_default();
-            let _ = cx.update(|window, cx| match is_known {
-                true => start(world, window, cx),
-                false => explain(world, window, cx),
-            });
-        })
-        .detach();
+    way::settle(
+        Plays::WithGuests,
+        move |window, cx| start(world, window, cx),
+        window,
+        cx,
+    );
 }
 
 fn start(world: OpenWorld, window: &mut Window, cx: &mut App) {
     InFlight::start(Op::Host(world.instance.clone()), cx);
     show(world, window, cx);
-}
-
-fn explain(world: OpenWorld, window: &mut Window, cx: &mut App) {
-    let body = |_: &mut Window, _: &mut App| {
-        let p = theme::palette();
-        let facts = [
-            (MdIcon::Group, "hostNoteFriends"),
-            (MdIcon::Public, "hostNoteServer"),
-            (MdIcon::Lock, "hostNoteAddress"),
-        ];
-        let facts = facts.map(|(icon, text)| {
-            h_flex()
-                .gap_3()
-                .child(
-                    Icon::new(icon)
-                        .size_5()
-                        .flex_none()
-                        .text_color(p.text_muted),
-                )
-                .child(div().flex_1().min_w_0().child(t(text)))
-        });
-        v_flex().gap_3().children(facts)
-    };
-    Ask::new(t("hostNoteTitle"), t("hostNoteContinue"))
-        .about(About::PlayingTogether)
-        .open(
-            body,
-            move |window, cx| {
-                Backend::global(cx).save(cx, "remember the note on playing together", |values| {
-                    HOSTED_A_WORLD.write(values, true)
-                });
-                start(world, window, cx);
-            },
-            window,
-            cx,
-        );
 }
 
 /// The dialog about `world`, which friends are let into or soon will be.

@@ -122,6 +122,10 @@ fn a_link_into_a_world_asks_before_it_is_followed(cx: &mut TestAppContext) {
     let host = cx.update(|_, cx| Backend::global(cx).host());
     assert!(host.joining().is_none() && !is_there("guest-ended", &mut cx));
     click(&mut cx, "confirm");
+    wait_for(&mut cx, "how to connect", |cx| is_there("way-server", cx));
+    click(&mut cx, "way-server");
+    assert!(host.joining().is_none());
+    click(&mut cx, "confirm");
     // Nobody is signed in, which ends the way at once.
     wait_for(&mut cx, "why it ended", |cx| is_there("guest-ended", cx));
 }
