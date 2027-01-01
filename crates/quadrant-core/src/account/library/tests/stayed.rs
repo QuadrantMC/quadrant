@@ -2,16 +2,10 @@
 //! signed in or syncing is off, and when one modpack is in the way.
 
 use super::{computers::Kept, *};
-use crate::{
-    models::ModLoader,
-    modpacks::{
-        edit::create_modpack,
-        history,
-        items::{PackItem, delete_mods},
-    },
+use crate::modpacks::{
+    history,
+    items::{PackItem, delete_mods},
 };
-
-const SECOND: &str = "0190a0a0-0000-7000-8000-000000000002";
 
 fn delete_and_undo(pack: &PackDir) {
     delete_mods(pack, &[PackItem::of(&named_mod("a"))]).unwrap();
@@ -101,7 +95,11 @@ async fn the_same_account_again_goes_on_where_it_was() {
 #[cfg(unix)]
 #[tokio::test]
 async fn one_modpack_that_cant_be_written_keeps_no_other_from_syncing() {
+    use crate::{models::ModLoader, modpacks::edit::create_modpack};
     use std::{fs::Permissions, os::unix::fs::PermissionsExt as _};
+
+    const SECOND: &str = "0190a0a0-0000-7000-8000-000000000002";
+
     let cloud = Cloud::start();
     let computer = Computer::new();
     cloud.with(|kept| kept.joined.insert(SECOND.into()));
