@@ -58,6 +58,8 @@ fn every_file_belongs_to_a_part() {
         "resourcepacks/pack.zip",
         "shaderpacks/pack.zip",
         "screenshots/one.png",
+        "backups/2026-12-31_10-00-00_Home.zip",
+        "backups/automatic/2026-12-31_10-00-00_Away.zip",
         "options.txt",
         "optionsof.txt",
         "servers.dat",
@@ -72,6 +74,7 @@ fn every_file_belongs_to_a_part() {
         unusual,
         [
             ExportPart::Screenshots,
+            ExportPart::WorldBackups,
             other("command_history.txt"),
             other("mods-backup-1")
         ]
@@ -86,6 +89,7 @@ fn every_file_belongs_to_a_part() {
             (ExportPart::ResourcePacks, 5),
             (ExportPart::ShaderPacks, 5),
             (ExportPart::Screenshots, 5),
+            (ExportPart::WorldBackups, 10),
             (ExportPart::GameOptions, 15),
             (other("command_history.txt"), 5),
             (other("journeymap"), 5),

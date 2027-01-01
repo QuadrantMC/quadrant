@@ -132,6 +132,7 @@ pub(crate) fn name_of(part: &ExportPart) -> String {
         ExportPart::ResourcePacks => "resourcepacks",
         ExportPart::ShaderPacks => "shaderpacks",
         ExportPart::Screenshots => "screenshots",
+        ExportPart::WorldBackups => "backups",
         ExportPart::GameOptions => "options",
         ExportPart::Other(name) => name,
     };

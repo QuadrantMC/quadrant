@@ -328,8 +328,8 @@ mod prism {
     use super::*;
     use crate::instances::{Instances, Op};
 
-    /// The dialog over an instance without a modpack that has a world, a mod
-    /// and a screenshot.
+    /// The dialog over an instance without a modpack that has a world, its
+    /// backup, a mod and a screenshot.
     fn open_survival(cx: &mut TestAppContext) -> App {
         let mut app = App::new(&MAP, cx);
         let host = app.cx.update(|_, cx| Backend::global(cx).host());
@@ -350,7 +350,12 @@ mod prism {
         };
         host.launcher().create(survival).unwrap();
         let game = host.launcher().game_folder("Survival").unwrap();
-        for path in ["saves/Home/level.dat", "mods/mod.jar", "screenshots/1.png"] {
+        for path in [
+            "saves/Home/level.dat",
+            "mods/mod.jar",
+            "screenshots/1.png",
+            "backups/automatic/2026-12-31_10-00-00_Home.zip",
+        ] {
             let path = game.join(path);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, vec![0; 1024]).unwrap();
@@ -364,7 +369,7 @@ mod prism {
     fn the_ticked_parts_are_exported(cx: &mut TestAppContext) {
         let mut app = open_survival(cx);
         assert!(!app.shows("format-Quadrant"), "it has no modpack");
-        assert!(app.shows("export-Commands"));
+        assert!(app.shows("export-Commands") && app.shows("export-WorldBackups"));
         app.click("export-Mods");
         let expected = [
             ".minecraft/saves/Home/level.dat",

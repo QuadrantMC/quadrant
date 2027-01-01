@@ -293,6 +293,9 @@ pub fn words(part: &ExportPart) -> (SharedString, Option<SharedString>) {
     let label = match part {
         ExportPart::Settings => return (t("exportSettings"), Some(t("exportSettingsHint"))),
         ExportPart::Commands => return (t("exportCommands"), Some(t("exportCommandsHint"))),
+        ExportPart::WorldBackups => {
+            return (t("exportWorldBackups"), Some(t("exportWorldBackupsHint")));
+        }
         ExportPart::World(name) => t_with("exportWorld", &[("name", name)]),
         ExportPart::Mods => t("mods"),
         ExportPart::Config => t("exportConfig"),

@@ -33,6 +33,8 @@ pub enum ExportPart {
     ResourcePacks,
     ShaderPacks,
     Screenshots,
+    /// Zips of worlds, with those in them that the user leaves out.
+    WorldBackups,
     /// Minecraft's own options and the list of servers.
     GameOptions,
     /// Anything else at the top of the game's folder, by its name.
@@ -81,6 +83,7 @@ impl ExportPart {
             ("resourcepacks", _) => Self::ResourcePacks,
             ("shaderpacks", _) => Self::ShaderPacks,
             ("screenshots", _) => Self::Screenshots,
+            ("backups", _) => Self::WorldBackups,
             ("servers.dat", _) => Self::GameOptions,
             (name, _) if name.starts_with("options") && name.ends_with(".txt") => Self::GameOptions,
             (name, _) => Self::Other(name.to_string()),
@@ -91,7 +94,7 @@ impl ExportPart {
     /// is set aside, and what mods only keep to be faster.
     pub fn is_usual(&self) -> bool {
         match self {
-            Self::Commands | Self::Screenshots => false,
+            Self::Commands | Self::Screenshots | Self::WorldBackups => false,
             Self::Other(name) => {
                 // People sign in to servers with commands.
                 let is_private = name == "command_history.txt";
