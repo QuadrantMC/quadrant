@@ -6,7 +6,7 @@ use std::cell::Cell;
 use gpui::{
     App, AppContext as _, ClickEvent, Context, FocusHandle, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, ScrollHandle, Styled as _, Task, Window, div,
-    prelude::FluentBuilder as _, rems,
+    prelude::FluentBuilder as _, relative, rems,
 };
 use gpui_component::{WindowExt as _, dialog::DialogId, v_flex};
 use quadrant_core::settings::PLAY_DIRECTLY;
@@ -151,13 +151,15 @@ impl Render for WayForm {
                 }
             })
         });
+        // All of it fits the smallest window in every language.
         let parts = v_flex()
-            .gap_2()
+            .gap_1()
+            .line_height(relative(1.4))
             .when(self.plays == Plays::WithGuests, |parts| {
                 parts.child(t("hostNoteFriends"))
             })
             .child(v_flex().mx(rems(-0.5)).children(choices))
-            .child(muted(t("playWayLater")));
+            .child(muted(t("playWayLater")).debug_selector(|| "way-later".into()));
         let room = dialog::room(window);
         div()
             .debug_selector(|| "play-way".into())
