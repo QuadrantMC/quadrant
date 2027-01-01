@@ -13,6 +13,10 @@ use super::{InstanceState, Launcher, Stop, lock, record::Record, run::PATIENCE};
 /// How often it is looked whether another process is done.
 pub(super) const LOOK_AGAIN: Duration = Duration::from_secs(1);
 
+/// After this long with the game of another process, this is no command that
+/// only looks at it.
+const SETTLED: Duration = Duration::from_secs(5);
+
 impl Launcher {
     pub fn state(&self, id: &str) -> Result<InstanceState> {
         let job = lock(&self.inner.jobs).get(id).cloned();
@@ -41,8 +45,13 @@ impl Launcher {
         }
         let (launcher, id, record) = (self.clone(), id.to_string(), record.clone());
         runtime.spawn(async move {
+            let (since, mut is_shown) = (Instant::now(), false);
             while record.is_running() {
                 tokio::time::sleep(LOOK_AGAIN).await;
+                if !is_shown && since.elapsed() > SETTLED {
+                    is_shown = true;
+                    launcher.show_in_discord(&id, &record.game);
+                }
             }
             lock(&launcher.inner.watched).remove(&id);
             let folder = launcher.inner.instances.run_folder(&id);

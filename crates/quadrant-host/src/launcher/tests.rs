@@ -1,6 +1,7 @@
 //! Whole games, with a script for Java and a stand-in for Mojang.
 
 mod backups;
+mod discord;
 mod files;
 mod logs;
 
@@ -217,6 +218,7 @@ fn launcher(folders: &Folders, base: &str, events: Events, minecraft: Arc<Minecr
         events,
         minecraft,
         &["launcher".to_string()],
+        Discord::new(None),
     )
 }
 
@@ -900,6 +902,7 @@ fn release(games: &Games) -> Launcher {
         games.launcher.inner.events.clone(),
         games.minecraft.clone(),
         &[],
+        Discord::new(None),
     )
 }
 
