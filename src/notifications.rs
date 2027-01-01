@@ -269,7 +269,7 @@ impl Notifications {
     }
 
     /// Shows fixed contents, for screenshots: no host is asked.
-    #[cfg(feature = "screenshot")]
+    #[cfg(any(test, feature = "screenshot"))]
     pub fn preview(
         &mut self,
         account: Vec<Notification>,

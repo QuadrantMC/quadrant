@@ -570,7 +570,7 @@ impl Instances {
     }
 
     /// Shows `infos` as if the host had answered them.
-    #[cfg(feature = "screenshot")]
+    #[cfg(any(test, feature = "screenshot"))]
     pub fn preview(&mut self, infos: InstanceInfos, cx: &mut Context<Self>) {
         self.reading = Reload::default();
         self.found = infos;

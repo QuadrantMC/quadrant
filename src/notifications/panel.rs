@@ -673,6 +673,115 @@ mod tests {
         assert_eq!(top("read-invite", &mut cx), None);
     }
 
+    /// The panel, open, with one notification of every kind about friends.
+    fn of_friends(
+        features: &[&str],
+        dir: &Path,
+        cx: &mut TestAppContext,
+    ) -> (Entity<NotificationsPanel>, VisualTestContext) {
+        let (panel, mut cx) =
+            crate::test_app::open_showing(features, dir, cx, |_, cx| NotificationsPanel::new(cx));
+        cx.simulate_resize(gpui::size(px(600.), px(1600.)));
+        crate::test_app::wait_for(&mut cx, "the host", crate::test_app::has_answers);
+        cx.update(|_, cx| {
+            let notices = social::samples::notifications();
+            let all = Notifications::global(cx);
+            all.update(cx, |all, cx| all.preview(notices, Vec::new(), cx));
+        });
+        panel.update(&mut cx, |panel, cx| panel.toggle(cx));
+        at_rest(&mut cx);
+        (panel, cx)
+    }
+
+    #[gpui::test]
+    fn friends_and_their_worlds_can_be_answered(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let all = ["launcher", "social", "p2p"];
+        let (panel, mut cx) = of_friends(&all, dir.path(), cx);
+        let mut ops = vec![
+            ("accept-friend_request", "Friend", true),
+            ("decline-friend_request", "Friend", false),
+        ];
+        #[cfg(feature = "launcher")]
+        ops.extend([
+            ("accept-play_join_request", "Guest", true),
+            ("decline-play_join_request", "Guest", false),
+            ("decline-play_invite", "DeclineWorld", false),
+        ]);
+        for (button, kind, accept) in ops {
+            // Nobody is signed in, so the answer fails and can be given again.
+            let at = cx.debug_bounds(button).expect(button).center();
+            cx.update(|window, cx| {
+                let following = InFlight::<Op>::global(cx);
+                assert!(!following.read(cx).any(|_| true), "{button}");
+                crate::test_app::press_now(at, window, cx);
+                let ran = following.read(cx).any(|op| {
+                    let op = format!("{op:?}");
+                    op.starts_with(kind)
+                        && (kind == "DeclineWorld" || op.contains(&accept.to_string()))
+                });
+                assert!(ran, "{button}");
+            });
+            crate::test_app::wait_for(&mut cx, button, |cx| {
+                cx.update(|_, cx| !InFlight::<Op>::global(cx).read(cx).any(|_| true))
+            });
+            at_rest(&mut cx);
+        }
+        for read in ["friend_accepted", "play_guest_joined", "play_join_answer"] {
+            let read: &'static str = format!("read-{read}").leak();
+            assert!(cx.debug_bounds(read).is_some(), "{read}");
+        }
+        #[cfg(feature = "launcher")]
+        {
+            crate::test_app::click(&mut cx, "accept-play_invite");
+            use gpui_component::WindowExt as _;
+            assert!(cx.update(|window, cx| window.has_active_dialog(cx)));
+            assert!(!panel.read_with(&cx, |panel, _| panel.open));
+        }
+        #[cfg(not(feature = "launcher"))]
+        let _ = panel;
+    }
+
+    #[gpui::test]
+    fn without_the_privilege_friends_can_only_be_read_of(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, mut cx) = of_friends(&[], dir.path(), cx);
+        for kind in ["friend_request", "play_join_request", "play_invite"] {
+            let [read, accept]: [&'static str; 2] =
+                ["read", "accept"].map(|part| &*format!("{part}-{kind}").leak());
+            assert!(cx.debug_bounds(read).is_some(), "{kind}");
+            assert!(cx.debug_bounds(accept).is_none(), "{kind}");
+        }
+    }
+
+    #[gpui::test]
+    fn friends_are_named_but_not_in_streamer_mode(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, mut cx) = crate::test_app::open(dir.path(), cx, |_, _| gpui::Empty);
+        let texts = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                let notices = social::samples::notifications();
+                let notices = notices.iter().map(Notice::from);
+                let texts = notices.map(|notice| text(&notice.body, cx).to_string());
+                texts.collect::<Vec<_>>()
+            })
+        };
+        let named = texts(&mut cx);
+        assert_eq!(named[0], "Ada wants to be your friend");
+        assert_eq!(named[1], "Sam invites you to play in Isles");
+        cx.update(|_, cx| {
+            let prefs = Prefs::global(cx).clone();
+            Prefs {
+                streamer_mode: true,
+                ..prefs
+            }
+            .apply(cx)
+        });
+        for text in texts(&mut cx) {
+            assert!(!text.contains("Ada") && !text.contains("Sam"), "{text}");
+        }
+    }
+
     #[gpui::test]
     fn the_panel_turns_back_midway_and_lets_clicks_through_as_it_closes(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();

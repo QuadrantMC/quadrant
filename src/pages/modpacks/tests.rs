@@ -1325,6 +1325,44 @@ fn enter_answers_a_dialog_like_its_first_button(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn a_friend_can_be_picked_to_invite(cx: &mut gpui::TestAppContext) {
+    use crate::social::{friends::FriendList, samples};
+
+    let dir = tempfile::tempdir().unwrap();
+    for features in [&["social"][..], &[]] {
+        let (_, mut cx) =
+            crate::test_app::open_showing(features, dir.path(), cx, |_, _| gpui::Empty);
+        let mut pack = cloud("Pack", "one", 0);
+        pack.owners = vec![ModpackOwner {
+            username: "sam".into(),
+            admin: true,
+        }];
+        cx.update(|window, cx| {
+            FriendList::global(cx).update(cx, |list, cx| list.preview(samples::friends(), cx));
+            sync_panel::ask_invite(&pack, window, cx);
+        });
+        crate::test_app::at_rest(&mut cx);
+        if features.is_empty() {
+            assert!(cx.debug_bounds("pick-f-dana").is_none());
+            continue;
+        }
+        assert!(
+            cx.debug_bounds("pick-f-sam").is_none(),
+            "Sam has it already"
+        );
+        crate::test_app::click(&mut cx, "pick-f-dana");
+        cx.update(|window, cx| {
+            press_enter(window, cx);
+            window.draw(cx).clear(cx);
+        });
+        assert_eq!(
+            running(&mut cx),
+            ["Invite { modpack_id: \"one\", username: \"dana\", admin: false }"]
+        );
+    }
+}
+
+#[gpui::test]
 fn every_sync_the_cloud_refused_is_asked_about(cx: &mut gpui::TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (_, mut cx) = crate::test_app::open(dir.path(), cx, ModpacksPage::new);

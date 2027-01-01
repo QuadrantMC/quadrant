@@ -439,8 +439,8 @@ fn running() -> RunningGame {
     }
 }
 
-/// Makes an instance of its own whose game seems to run, and returns its id.
-pub async fn run_one(stage: &Stage) -> Result<String> {
+/// Makes an instance of its own and returns its id.
+pub async fn make_one(stage: &Stage) -> Result<String> {
     let made = on_host(stage, |host| async move {
         let isles = NewInstance {
             name: "Isles".into(),
@@ -448,17 +448,26 @@ pub async fn run_one(stage: &Stage) -> Result<String> {
             loader: None,
             options: InstanceOptions::default(),
         };
-        let id = host.launcher().create(isles)?.id().to_string();
+        Ok(host.launcher().create(isles)?.id().to_string())
+    });
+    let id = made.await?;
+    stage.update(|_, cx| Instances::changed(cx))?;
+    stage.timer(Duration::from_secs(1)).await;
+    Ok(id)
+}
+
+/// Shows the game of the instance with this id as running.
+pub async fn run(stage: &Stage, id: String) -> Result<()> {
+    let infos = on_host(stage, |host| async move {
         let mut infos = host.launcher().list()?;
         infos.instances.retain(|info| info.instance.id() == id);
-        Ok((id, infos))
+        Ok(infos)
     });
-    let (id, mut infos) = made.await?;
+    let mut infos = infos.await?;
     for info in &mut infos.instances {
         info.state = InstanceState::Running { game: running() };
     }
-    preview(stage, infos)?;
-    Ok(id)
+    preview(stage, infos)
 }
 
 /// [`show_states`] with the second one at this step of its start.

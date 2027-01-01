@@ -700,6 +700,8 @@ impl Render for QuadrantApp {
     }
 }
 
+#[cfg(all(test, feature = "launcher"))]
+mod friends_tests;
 #[cfg(test)]
 mod tests {
     use std::time::Duration;

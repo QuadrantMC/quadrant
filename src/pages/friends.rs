@@ -69,8 +69,10 @@ impl FriendsPage {
         .detach();
         cx.observe_global_in::<Prefs>(window, |this, window, cx| {
             let streams = Prefs::global(cx).streamer_mode;
-            this.username
-                .update(cx, |input, cx| input.set_masked(streams, window, cx));
+            this.username.update(cx, |input, cx| {
+                input.set_placeholder(t("username"), window, cx);
+                input.set_masked(streams, window, cx);
+            });
             cx.notify();
         })
         .detach();

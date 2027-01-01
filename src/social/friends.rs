@@ -106,7 +106,7 @@ impl FriendList {
     }
 
     /// Shows `friends` without asking for them.
-    #[cfg(feature = "screenshot")]
+    #[cfg(any(test, feature = "screenshot"))]
     pub fn preview(&mut self, friends: Friends, cx: &mut Context<Self>) {
         self.found(friends, cx);
     }

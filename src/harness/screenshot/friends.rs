@@ -135,7 +135,7 @@ mod together {
 
     use super::*;
     use crate::{
-        harness::screenshot::play::{on_host, run_one},
+        harness::screenshot::play::{make_one, on_host, run},
         instances::Instances,
         pages::EntryTab,
         play_together::{Together, guest, host},
@@ -261,11 +261,13 @@ mod together {
 
     /// The page of the instance whose game has the world.
     pub async fn instance(stage: &Stage, camera: &Camera) -> Result<()> {
-        let id = run_one(stage).await?;
+        let id = make_one(stage).await?;
         let opened = id.clone();
         stage.modpacks(move |page, window, cx| {
             page.open_instance(opened, EntryTab::Worlds, window, cx)
         })?;
+        stage.timer(Duration::from_secs(1)).await;
+        run(stage, id.clone()).await?;
         let world = people::world(&id);
         stage.update(|_, cx| {
             Together::global(cx).update(cx, |this, cx| this.preview(vec![world], None, None, cx))

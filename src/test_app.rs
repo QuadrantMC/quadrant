@@ -372,6 +372,14 @@ pub fn press(cx: &mut VisualTestContext, part: &'static str) {
 }
 
 pub fn press_at(position: Point<Pixels>, cx: &mut VisualTestContext) {
+    // Both at once: an answer of the host in between can move the part away
+    // from under the click.
+    cx.update(|window, cx| press_now(position, window, cx));
+    cx.run_until_parked();
+}
+
+/// [`press_at`] for a test that looks at what it starts before that can end.
+pub fn press_now(position: Point<Pixels>, window: &mut Window, cx: &mut App) {
     let down = gpui::MouseDownEvent {
         position,
         button: gpui::MouseButton::Left,
@@ -384,13 +392,8 @@ pub fn press_at(position: Point<Pixels>, cx: &mut VisualTestContext) {
         click_count: 1,
         ..Default::default()
     };
-    // Both at once: an answer of the host in between can move the part away
-    // from under the click.
-    cx.update(|window, cx| {
-        window.dispatch_event(gpui::PlatformInput::MouseDown(down), cx);
-        window.dispatch_event(gpui::PlatformInput::MouseUp(up), cx);
-    });
-    cx.run_until_parked();
+    window.dispatch_event(gpui::PlatformInput::MouseDown(down), cx);
+    window.dispatch_event(gpui::PlatformInput::MouseUp(up), cx);
 }
 
 /// Gives the window its frames until it asks for none, so that all that moves
