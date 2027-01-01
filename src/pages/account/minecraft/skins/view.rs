@@ -46,11 +46,10 @@ fn figure(picture: &super::Picture, width: f32) -> impl IntoElement {
     picture.element().w(rems(width)).h(rems(height))
 }
 
-/// A round sign in an upper corner of a tile.
+/// A round sign beside the name of a tile.
 fn mark(icon: MdIcon, fill: Rgba, color: Rgba) -> Div {
     div()
-        .absolute()
-        .top_2()
+        .flex_none()
         .rounded_full()
         .bg(fill)
         .p_0p5()
@@ -284,7 +283,6 @@ impl SkinsPage {
             .debug_selector(move || format!("skin-{index}"))
             .role(Role::Button)
             .aria_label(label)
-            .relative()
             .w(rems(7.75))
             .p_2()
             .gap_2()
@@ -300,22 +298,26 @@ impl SkinsPage {
         widgets::glow(tile, colors)
             .child(figure(&kept.figure, SMALL_WIDTH))
             .child(
-                div()
-                    .w_full()
-                    .truncate()
-                    .text_center()
-                    .text_sm()
-                    .font_weight(FontWeight::BOLD)
-                    .child(kept.skin.name().to_string()),
+                h_flex()
+                    .max_w_full()
+                    .gap_1()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_sm()
+                            .font_weight(FontWeight::BOLD)
+                            .child(kept.skin.name().to_string()),
+                    )
+                    .when(is_synced, |this| {
+                        let mark = mark(MdIcon::Cloud, p.synced_badge_fill, p.synced_badge_text);
+                        let selector = format!("skin-synced-{index}");
+                        this.child(mark.debug_selector(move || selector))
+                    })
+                    .when(is_worn, |this| {
+                        this.child(mark(MdIcon::Check, p.positive, p.on_positive))
+                    }),
             )
-            .when(is_synced, |this| {
-                let mark = mark(MdIcon::Cloud, p.synced_badge_fill, p.synced_badge_text);
-                let selector = format!("skin-synced-{index}");
-                this.child(mark.left_2().debug_selector(move || selector))
-            })
-            .when(is_worn, |this| {
-                this.child(mark(MdIcon::Check, p.positive, p.on_positive).right_2())
-            })
     }
 
     fn render_library(&self, cx: &mut Context<Self>) -> Div {
