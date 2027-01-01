@@ -180,7 +180,7 @@ Whoever signed in with a version up to 27.1.1-preview.6 may have a token without
 
 Only while it is shown (see "Rollouts"). Somebody opens a world to LAN, lets friends in, and they get the same modpack and start straight into the world, without an open port. `quadrant-host`'s `play_together` does all of it, and its module docs say how:
 
-1. `follow_worlds` hears the announcements that Minecraft sends to `224.0.2.60:4445` and keeps those from this computer. A world is a running instance's if its `latest.log` says that it opened that port. Nothing leaves the computer until the user hosts one.
+1. `follow_worlds` hears the announcements that Minecraft sends to `224.0.2.60:4445` and keeps those from this computer. A world is a running instance's if its `latest.log` says that it opened that port. A firewall such as ufw keeps a computer from hearing its own games, so a port in the game's log that nobody was heard of on for 3 seconds counts as well, and the world has the instance's name then. Nothing leaves the computer until the user hosts one.
 2. `host_world` opens a session at the API (`/api/v3/play`), and with the key made for it a tunnel at the relay (`play-relay` in quadrant_api). The relay's port leads to a tunnel server of Quadrant's own on `127.0.0.1`. That one lets in the keys of accepted guests alone, and only to two ports: the world's and the modpack's.
 3. `join_world` sends a new key and waits until the host says yes. The guest's tunnel goes through the relay to the host's key, so the relay can't read it or pass for the host. Through it comes the modpack (`play_together/pack.rs`), which is as untrusted as a shared one.
 4. `play_joined_world` installs the modpack, or finds the one from the last time with that host (`playedTogether` in config.json), and starts the game into a port on `127.0.0.1` that leads to the world. If the user changed that copy since, the plan says so first (`PackHere::Changed`), because the change is lost. The tunnel lives as long as the game.
@@ -195,7 +195,13 @@ In the app, `src/social.rs` knows whether friends and playing together are shown
 - Streamer mode shows people as "Person 1" and hides the code (`src/social/person.rs`).
 - The scene `friends` takes the pictures, with made-up friends and worlds: `QUADRANT_FEATURES=launcher,social,p2p QUADRANT_NATIVE_SCREENSHOT_ONLY=friends scripts/screenshots-linux.sh <dir>`.
 
-`play_together/tests.rs` lets two Quadrants play through a real relay in the process, with a made-up API and games.
+`play_together/tests.rs` lets two Quadrants play through a real relay in the process, with a made-up API and games. `play_together/tests/live.rs` does it with the API and the relay of a quadrant_api checkout and a server of Minecraft, in about three minutes on Linux:
+
+```sh
+scripts/play-together-linux.sh ../quadrant_api <server.jar of 1.21.1> <java 21> <new folder>
+```
+
+Run it after a change to what the app, the API and the relay say to each other.
 
 ## Minecraft accounts
 

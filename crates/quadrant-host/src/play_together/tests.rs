@@ -41,6 +41,8 @@ use crate::{
     testing::{Fixture, Folders, PACK, next_event, notification, serve_version},
 };
 
+mod live;
+
 const ALL: [&str; 3] = ["launcher", "social", "p2p"];
 
 /// Runs until its file is gone.
@@ -457,22 +459,7 @@ impl Party {
         fixture.serve_account("access", &[]);
         guest.store_tokens("guest");
 
-        fixture.server.mock(|when, then| {
-            when.method("GET").path("/shared.jar");
-            then.status(200).body("jar of shared");
-        });
-        let shared = InstalledMod {
-            name: "shared".to_string(),
-            sha512: Some(sha512_hex(b"jar of shared")),
-            ..InstalledMod::minimal(
-                "shared".to_string(),
-                quadrant_core::models::ModSource::Modrinth,
-                fixture.server.url("/shared.jar"),
-            )
-        };
-        write_vanilla_pack(&fixture.folders, &[shared]);
-        fs::write(fixture.folders.pack_file("shared.jar"), b"jar of shared").unwrap();
-        fs::write(fixture.folders.pack_file("own.jar"), b"only here").unwrap();
+        write_hosts_pack(&fixture.server, &fixture.folders);
 
         let host = Computer::new(&fixture.folders, &fixture.server.base_url());
         let guest = Computer::new(guest, &fixture.server.base_url());
@@ -566,6 +553,26 @@ fn write_vanilla_pack(folders: &Folders, mods: &[InstalledMod]) {
     let mut pack: Value = serde_json::from_str(&text).unwrap();
     pack["modLoader"] = "Unknown".into();
     fs::write(manifest, pack.to_string()).unwrap();
+}
+
+/// One with a mod that `server` has, beside a file that nobody else can get.
+fn write_hosts_pack(server: &httpmock::MockServer, folders: &Folders) {
+    server.mock(|when, then| {
+        when.method("GET").path("/shared.jar");
+        then.status(200).body("jar of shared");
+    });
+    let shared = InstalledMod {
+        name: "shared".to_string(),
+        sha512: Some(sha512_hex(b"jar of shared")),
+        ..InstalledMod::minimal(
+            "shared".to_string(),
+            quadrant_core::models::ModSource::Modrinth,
+            server.url("/shared.jar"),
+        )
+    };
+    write_vanilla_pack(folders, &[shared]);
+    fs::write(folders.pack_file("shared.jar"), b"jar of shared").unwrap();
+    fs::write(folders.pack_file("own.jar"), b"only here").unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -779,6 +786,52 @@ async fn what_goes_wrong_is_told_by_its_code() {
         host.worlds().is_empty().then_some(())
     })
     .await;
+}
+
+/// A firewall can keep what a game says from everybody, also on its own computer.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_world_that_nobody_hears_of_is_found_in_the_log() {
+    let fixture = Fixture::new();
+    serve_version(&fixture.server);
+    let world = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let port = world.local_addr().unwrap().port();
+    let alex = Computer::new(&fixture.folders, &fixture.server.base_url());
+    let says = format!("echo '[12:00:00] [Server thread/INFO]: Started serving on {port}'\ntrap");
+    let game = GAME.replace("trap", &says);
+    fs::write(fixture.folders.path().join("java"), game).unwrap();
+    let new = NewInstance {
+        name: "a".to_string(),
+        minecraft_version: "1.21.1".to_string(),
+        loader: None,
+        options: InstanceOptions::default(),
+    };
+    let launcher = alex.quadrant.launcher();
+    let instance = launcher.create(new).unwrap().id().to_string();
+    let follow = || {
+        let quadrant = alex.quadrant.clone();
+        tokio::spawn(async move { quadrant.follow_worlds_on(free_port()).await })
+    };
+
+    let follows = follow();
+    launcher.play(&instance, demo()).await.unwrap();
+    until("the world", || (alex.worlds() == ["a"]).then_some(())).await;
+    follows.abort();
+    // It was open before anybody looked.
+    alex.quadrant
+        .inner
+        .play_together
+        .worlds
+        .send_replace(vec![]);
+    let follows = follow();
+    until("the world", || (alex.worlds() == ["a"]).then_some(())).await;
+
+    drop(world);
+    until("the world to close", || {
+        alex.worlds().is_empty().then_some(())
+    })
+    .await;
+    follows.abort();
+    launcher.stop(&instance, Stop::Politely).await.unwrap();
 }
 
 /// Nothing is heard, asked or shown.

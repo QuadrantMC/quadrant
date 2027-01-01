@@ -39,6 +39,7 @@ Business logic belongs here, not in the app. Layered:
 | Test without the launcher | `cargo test --workspace --no-default-features --features curseforge` too: a build without that feature has to work as well |
 | Lint, format | `cargo clippy --workspace --all-targets` with no features, `--features updater`, `screenshot`, `screenshot,updater` and `perf`, and with `--no-default-features` alone, with `--features curseforge` and with `--features launcher`; `cargo fmt --all` |
 | Install real versions | `cargo test -p quadrant-core --features launcher --test launcher_install -- --ignored --nocapture --test-threads 1` (from the real servers, 1.5 GB into the user's cache folder); then `--test launcher_loaders` with the same arguments for the mod loaders |
+| Play together for real | `scripts/play-together-linux.sh <quadrant_api checkout> <server.jar of 1.21.1> <java 21> <new folder>`: two Quadrants with the real API, relay and a server of Minecraft, all on this computer |
 | Start real games | `scripts/start-games-linux.sh <output folder> fabric:26.4.1 forge:1.20.1 …`: demos of what those tests installed, in a session of their own without network, sound or graphics card, with a log and a picture of each |
 | Play as a user would | `scripts/launcher-smoke-linux.sh <minecraft> <loader> [zink]`: the CLI creates, installs, plays (as a demo) and stops an instance in the same kind of session. `DETACH=1` lets the game outlive the CLI |
 | Fixture folders | `scripts/sandbox.sh <new folder>`, on Windows `scripts\sandbox.ps1` (writes `%TEMP%\quadrant-gpui-sandbox`) |
