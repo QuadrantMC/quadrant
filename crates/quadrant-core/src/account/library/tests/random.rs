@@ -177,7 +177,9 @@ async fn nothing_is_lost_whatever_three_computers_do() {
             assert_eq!(favorites, computers[0].favorites(), "seed {seed}");
         }
         // They know what the others know, so now a deletion is one.
-        SLOTS.map(|slot| computers[0].write(slot, "", &[]));
+        for slot in SLOTS {
+            computers[0].write(slot, "", &[]);
+        }
         for computer in &computers {
             computer.sync().await;
             let left = words(computer);
