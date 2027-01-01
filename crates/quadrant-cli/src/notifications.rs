@@ -6,7 +6,7 @@ use clap::Subcommand;
 use quadrant_core::{
     account::{
         id::{AccountInfo, NotificationCursor},
-        notice::{Body, Notice, Reader},
+        notice::{Body, FriendNotice, Notice, Reader},
     },
     error::is_signed_out,
     events::{HostEvent, ModpackSyncWarning},
@@ -32,9 +32,9 @@ pub enum NotificationsCommand {
     },
     /// Mark a notification as read.
     Read { id: String },
-    /// Accept the Quadrant Sync invite a notification carries.
+    /// Accept the invite or the friend request a notification carries.
     Accept { id: String },
-    /// Decline the Quadrant Sync invite a notification carries.
+    /// Decline the invite or the friend request a notification carries.
     Decline { id: String },
     /// Print notifications until Ctrl+C or a sign-out while running the
     /// desktop app's background workers, which sync settings and can update
@@ -56,6 +56,15 @@ struct Shown {
     notification: Notification,
     text: String,
     invite: Option<Invite>,
+    friend_request: Option<FriendRequest>,
+}
+
+/// Somebody who would like to be a friend.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FriendRequest {
+    friend_id: String,
+    username: String,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -74,7 +83,7 @@ pub async fn run(command: NotificationsCommand, ctx: &Ctx) -> Result<Report> {
             let show_updates = host.setting(&settings::SHOW_MODPACK_UPDATE_NOTIFICATIONS)?;
             let reader = Reader::from(&info);
             let shown = newest_first(history(ctx).await?, |notice| {
-                all || notice.is_for(&reader, show_updates)
+                host.shows_notice(notice) && (all || notice.is_for(&reader, show_updates))
             });
             Report::new(&shown, |shown| {
                 if shown.is_empty() {
@@ -118,8 +127,19 @@ async fn answer(ctx: &Ctx, id: String, accept: bool) -> Result<Report> {
         .iter()
         .find(|notification| notification.notification_id == id)
         .ok_or_else(|| anyhow!("no notification {id}"))?;
-    let invite =
-        invite(Notice::from(notification).body).ok_or_else(|| anyhow!("{id} is not an invite"))?;
+    let notice = Notice::from(notification);
+    if ctx.host.shows_notice(&notice)
+        && let Some(request) = friend_request(&notice.body)
+    {
+        return Ok(Report::message(if accept {
+            ctx.host.accept_friend(&request.friend_id).await?;
+            format!("You and {} are friends now.", request.username)
+        } else {
+            ctx.host.remove_friend(&request.friend_id).await?;
+            "Declined the friend request.".to_string()
+        }));
+    }
+    let invite = invite(notice.body).ok_or_else(|| anyhow!("{id} is not an invite"))?;
     ctx.host.answer_invite(invite.invite_id, id, accept).await?;
     Ok(Report::message(if accept {
         "Accepted the invite."
@@ -233,6 +253,7 @@ fn sync_warning_json(warning: &ModpackSyncWarning) -> Value {
 fn show(notification: Notification, body: Body) -> Shown {
     Shown {
         text: text(&body),
+        friend_request: friend_request(&body),
         invite: invite(body),
         notification,
     }
@@ -251,7 +272,7 @@ fn describe(shown: &Shown) -> String {
         created_at.map(date).unwrap_or_default(),
         shown.text
     );
-    if shown.invite.is_some() {
+    if shown.invite.is_some() || shown.friend_request.is_some() {
         text.push_str(&format!(
             "\n`quadrantmc notifications accept {id}` or `quadrantmc notifications decline {id}`",
             id = shown.notification.notification_id
@@ -262,7 +283,10 @@ fn describe(shown: &Shown) -> String {
 
 fn text(body: &Body) -> String {
     match body {
-        Body::Text(text) | Body::ModpackUpdate { text, .. } => text.clone(),
+        Body::Text(text)
+        | Body::ModpackUpdate { text, .. }
+        | Body::Friend { text, .. }
+        | Body::Play { text, .. } => text.clone(),
         Body::Invite { inviter, .. } => format!(
             "You have been invited to collaborate on a Quadrant Sync modpack by {}",
             inviter.as_deref().unwrap_or_default()
@@ -279,7 +303,20 @@ fn invite(body: Body) -> Option<Invite> {
             invite_id: modpack_id,
             inviter,
         }),
-        Body::Text(_) | Body::ModpackUpdate { .. } => None,
+        _ => None,
+    }
+}
+
+fn friend_request(body: &Body) -> Option<FriendRequest> {
+    match body {
+        Body::Friend {
+            about: FriendNotice::Request { friend_id, from },
+            ..
+        } => Some(FriendRequest {
+            friend_id: friend_id.clone(),
+            username: from.username.clone(),
+        }),
+        _ => None,
     }
 }
 
@@ -396,6 +433,33 @@ mod tests {
             ]
         );
         assert_eq!(newest_first(history(), |_| true).len(), 3);
+    }
+
+    #[test]
+    fn a_friend_request_carries_its_answer() {
+        let notification = Notification {
+            notification_id: "n1".to_string(),
+            user_id: "u1".to_string(),
+            notification_type: Some("friend_request".to_string()),
+            resource_id: Some("f1".to_string()),
+            message: json!({
+                "simple_message": "Bob would like to be your friend",
+                "friend_id": "f1",
+                "person": { "username": "bob", "display_name": "Bob" },
+            })
+            .to_string(),
+            created_at: String::new(),
+            created_at_unix: 0,
+            read: false,
+        };
+        let body = Notice::from(&notification).body;
+        let shown = show(notification, body);
+        assert!(describe(&shown).contains("quadrantmc notifications accept n1"));
+        let shown = serde_json::to_value(shown).unwrap();
+        assert_eq!(
+            shown["friendRequest"],
+            json!({ "friendId": "f1", "username": "bob" })
+        );
     }
 
     #[test]

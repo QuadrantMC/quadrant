@@ -14,7 +14,7 @@ use quadrant_core::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{config_store::ConfigStore, events::Events, keyring::LAST_LOGIN};
+use crate::{QuadrantHostOptions, config_store::ConfigStore, events::Events, keyring::LAST_LOGIN};
 
 /// Friends, blocks and invites.
 const SOCIAL: &str = "social";
@@ -197,6 +197,18 @@ impl Features {
     pub(crate) fn forget(&self) -> Result<()> {
         let forget = |values: &mut Values| FeaturesOf::ACCOUNT.setting().write(values, None);
         self.config.edit(forget)
+    }
+}
+
+impl QuadrantHostOptions {
+    /// Whether [`crate::QuadrantHost::shows_social`] begins with yes on a host with these.
+    /// Makes none, asks nobody and changes nothing. What can't be read counts as
+    /// a no.
+    pub fn shows_social(&self) -> bool {
+        let config = self.data_dir.join(&self.config_store_name);
+        let values = ConfigStore::read_values_from_disk(&config).unwrap_or_default();
+        let answer = FeaturesOf::ACCOUNT.kept(&values);
+        names(&self.features, SOCIAL) || answer.is_some_and(|answer| answer.names(SOCIAL))
     }
 }
 

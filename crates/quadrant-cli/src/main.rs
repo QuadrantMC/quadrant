@@ -7,13 +7,13 @@ mod content;
 mod datapack;
 mod deeplink;
 mod deleted;
+mod friends;
+mod hidden;
 mod i18n;
 #[cfg(feature = "launcher")]
 mod instance;
 #[cfg(target_os = "linux")]
 mod krunner;
-#[cfg(feature = "launcher")]
-mod launcher;
 mod loose;
 #[cfg(feature = "launcher")]
 mod minecraft;
@@ -43,7 +43,10 @@ use anyhow::{Context, Result, anyhow, bail};
 use clap::{ArgAction, Args, Parser, Subcommand};
 use quadrant_host::{QuadrantHost, QuadrantHostOptions};
 
-use crate::output::{Output, Report};
+use crate::{
+    hidden::Feature,
+    output::{Output, Report},
+};
 
 /// The desktop app's identifier, whose data folder the CLI shares.
 const APP_IDENTIFIER: &str = "dev.mrquantumoff.mcmodpackmanager";
@@ -137,6 +140,9 @@ enum Command {
     #[cfg(feature = "launcher")]
     #[command(name = "datapack", subcommand, hide = true)]
     DataPack(datapack::DataPackCommand),
+    /// Ask, accept and block friends of your Quadrant ID.
+    #[command(subcommand, hide = true)]
+    Friends(friends::FriendsCommand),
     /// Read and answer Quadrant ID notifications.
     #[command(subcommand)]
     Notifications(notifications::NotificationsCommand),
@@ -250,15 +256,11 @@ fn fail(error: anyhow::Error) -> ExitCode {
 
 /// Prints the help, or what is wrong with the arguments.
 fn without_a_command(error: clap::Error) -> ExitCode {
-    #[cfg(feature = "launcher")]
-    let error = {
-        quiet_backend_logs(0);
-        match launcher::explain(error, &std::env::args_os().collect::<Vec<_>>()) {
-            Ok(error) => error,
-            Err(error) => return fail(error),
-        }
-    };
-    error.exit()
+    quiet_backend_logs(0);
+    match hidden::explain(error, &std::env::args_os().collect::<Vec<_>>()) {
+        Ok(error) => error.exit(),
+        Err(error) => fail(error),
+    }
 }
 
 /// The host logs at info level to stderr, which would bury command output;
@@ -305,33 +307,37 @@ async fn dispatch(command: Command, ctx: &Ctx) -> Result<Report> {
         Command::Account(command) => account::run(command, ctx).await,
         #[cfg(feature = "launcher")]
         Command::Minecraft(command) => {
-            launcher::require(&ctx.host).await?;
+            Feature::Launcher.require(&ctx.host).await?;
             minecraft::run(command, ctx).await
         }
         #[cfg(feature = "launcher")]
         Command::Instance(command) => {
-            launcher::require(&ctx.host).await?;
+            Feature::Launcher.require(&ctx.host).await?;
             instance::run(command, ctx).await
         }
         #[cfg(feature = "launcher")]
         Command::World(command) => {
-            launcher::require(&ctx.host).await?;
+            Feature::Launcher.require(&ctx.host).await?;
             world::run(command, ctx).await
         }
         #[cfg(feature = "launcher")]
         Command::Server(command) => {
-            launcher::require(&ctx.host).await?;
+            Feature::Launcher.require(&ctx.host).await?;
             server::run(command, ctx).await
         }
         #[cfg(feature = "launcher")]
         Command::Screenshot(command) => {
-            launcher::require(&ctx.host).await?;
+            Feature::Launcher.require(&ctx.host).await?;
             screenshot::run(command, ctx).await
         }
         #[cfg(feature = "launcher")]
         Command::DataPack(command) => {
-            launcher::require(&ctx.host).await?;
+            Feature::Launcher.require(&ctx.host).await?;
             datapack::run(command, ctx).await
+        }
+        Command::Friends(command) => {
+            Feature::Social.require(&ctx.host).await?;
+            friends::run(command, ctx).await
         }
         Command::Notifications(command) => notifications::run(command, ctx).await,
         Command::Sync(command) => sync::run(command, ctx).await,

@@ -13,7 +13,7 @@ use crate::{Result, error::ErrorCode, models::Person, ports::SecretStore};
 const FRIENDS: &str = "social/friends";
 const BLOCKS: &str = "social/blocks";
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Friends {
     /// How many the account may have.
     pub limit: usize,
@@ -25,7 +25,7 @@ pub struct Friends {
     pub blocked: Vec<Acquaintance>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Friend {
     /// The friendship's.
     pub id: String,
@@ -38,7 +38,7 @@ pub struct Friend {
 }
 
 /// Somebody who isn't a friend.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Acquaintance {
     /// The request's or the block's.
     pub id: String,
@@ -47,7 +47,7 @@ pub struct Acquaintance {
 }
 
 /// A world that is open for friends.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Playing {
     pub session_id: String,
     pub world_name: String,

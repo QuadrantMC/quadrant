@@ -69,7 +69,39 @@ pub async fn open(link: OpenArgs, ctx: &Ctx) -> Result<Report> {
             modpack::run(ModpackCommand::Show { name, no_details }, ctx).await
         }
         Link::SignIn(link) => account::login_from_link(ctx, link).await,
+        Link::Play(_) if ctx.host.shows_play_together() => {
+            bail!("playing together is in the app; open this link with Quadrant")
+        }
         Link::Unsupported => bail!("Quadrant can't open this kind of link"),
-        Link::Foreign => bail!("not a Quadrant, CurseForge or Modrinth link"),
+        Link::Play(_) | Link::Foreign => bail!("not a Quadrant, CurseForge or Modrinth link"),
+    }
+}
+
+#[cfg(all(test, feature = "launcher"))]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_link_into_a_world_belongs_to_the_app() {
+        let dir = tempfile::tempdir().unwrap();
+        let refusal = async |features: &[&str]| {
+            let link = OpenArgs {
+                url: "quadrantnext://play?code=01ABCDEFGH".to_string(),
+                modpack: None,
+                version: None,
+                loader: None,
+                name: None,
+                yes: false,
+            };
+            let ctx = Ctx::showing(features, dir.path());
+            open(link, &ctx).await.err().unwrap().to_string()
+        };
+        assert!(
+            refusal(&["launcher", "social"])
+                .await
+                .contains("not a Quadrant")
+        );
+        let refusal = refusal(&["launcher", "social", "p2p"]).await;
+        assert!(refusal.contains("open this link with Quadrant"));
     }
 }

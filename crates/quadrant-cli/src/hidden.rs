@@ -1,6 +1,6 @@
-//! The commands for instances, what is in them and the Minecraft account while
-//! the launcher is shown, and `quadrantmc` without them while it is hidden: they
-//! aren't in the help, and calling one, for its help too, is refused.
+//! The commands that come with a feature of the account, and `quadrantmc`
+//! without them while it is hidden: they aren't in the help, and calling one,
+//! for its help too, is refused.
 
 use std::ffi::OsString;
 
@@ -9,56 +9,102 @@ use clap::{
     Arg, ArgAction, CommandFactory as _, FromArgMatches as _,
     error::{ContextKind, ContextValue, ErrorKind},
 };
-use quadrant_host::QuadrantHost;
+use quadrant_host::{QuadrantHost, QuadrantHostOptions};
 
 use crate::{Cli, GlobalArgs, host_options};
 
-const COMMANDS: [&str; 6] = [
-    "minecraft",
-    "instance",
-    "world",
-    "server",
-    "screenshot",
-    "datapack",
-];
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Feature {
+    #[cfg(feature = "launcher")]
+    Launcher,
+    Social,
+}
 
-/// Whatever is asked of one of the [`COMMANDS`] begins here.
-pub async fn require(host: &QuadrantHost) -> Result<()> {
-    if !host.is_launcher_shown().await {
-        bail!(
-            "this command isn't available to you yet; Quadrant IDs get it step by step, \
-             so sign in with `quadrantmc account login` or try again later"
-        );
+impl Feature {
+    const ALL: &[Self] = &[
+        #[cfg(feature = "launcher")]
+        Self::Launcher,
+        Self::Social,
+    ];
+
+    fn commands(self) -> &'static [&'static str] {
+        match self {
+            #[cfg(feature = "launcher")]
+            Self::Launcher => &[
+                "minecraft",
+                "instance",
+                "world",
+                "server",
+                "screenshot",
+                "datapack",
+            ],
+            Self::Social => &["friends"],
+        }
     }
-    Ok(())
+
+    fn with_command(name: &str) -> Option<Self> {
+        let mut all = Self::ALL.iter().copied();
+        all.find(|feature| feature.commands().contains(&name))
+    }
+
+    /// Whether a host with `options` begins by showing it. Asks nobody.
+    fn is_shown_with(self, options: &QuadrantHostOptions) -> bool {
+        match self {
+            #[cfg(feature = "launcher")]
+            Self::Launcher => options.shows_launcher(),
+            Self::Social => options.shows_social(),
+        }
+    }
+
+    /// Whatever is asked of one of the commands begins here.
+    pub async fn require(self, host: &QuadrantHost) -> Result<()> {
+        let is_shown = match self {
+            #[cfg(feature = "launcher")]
+            Self::Launcher => host.is_launcher_shown().await,
+            Self::Social => host.is_social_shown().await,
+        };
+        if !is_shown {
+            bail!(
+                "this command isn't available to you yet; Quadrant IDs get it step by step, \
+                 so sign in with `quadrantmc account login` or try again later"
+            );
+        }
+        Ok(())
+    }
 }
 
 /// What to print for `words` that clap couldn't make a command of, most often
 /// because they ask for help.
-pub fn explain(mut error: clap::Error, words: &[OsString]) -> Result<clap::Error> {
+pub fn explain(error: clap::Error, words: &[OsString]) -> Result<clap::Error> {
     if error.kind() == ErrorKind::DisplayVersion {
         return Ok(error);
     }
     let (command, global) = understood(words)?;
     let options = host_options(global.data_dir, global.api_url, global.keyring_service);
-    let is_shown = if command.is_some_and(|name| COMMANDS.contains(&name.as_str())) {
-        let host = QuadrantHost::new(options?)?;
-        tokio::runtime::Runtime::new()?.block_on(require(&host))?;
-        true
-    } else {
-        // Help for the rest needs nothing and nobody.
-        options.is_ok_and(|options| options.shows_launcher())
+    let asked = command.and_then(|name| Feature::with_command(&name));
+    // Help for the rest needs nothing and nobody.
+    let begins_with = |feature: &Feature| {
+        let options = options.as_ref();
+        options.is_ok_and(|options| feature.is_shown_with(options))
     };
-    if is_shown {
-        let again = with_the_commands().try_get_matches_from(words);
-        return Ok(again.err().unwrap_or(error));
+    let mut shown: Vec<_> = Feature::ALL.iter().copied().filter(begins_with).collect();
+    if let Some(feature) = asked {
+        let host = QuadrantHost::new(options?)?;
+        tokio::runtime::Runtime::new()?.block_on(feature.require(&host))?;
+        shown.push(feature);
     }
+    let again = with_the_commands(&shown).try_get_matches_from(words);
+    let mut error = again.err().unwrap_or(error);
+    let is_hidden = |name: &str| {
+        let feature = Feature::with_command(name);
+        feature.is_some_and(|feature| !shown.contains(&feature))
+    };
     for kind in [
         ContextKind::SuggestedSubcommand,
         ContextKind::ValidSubcommand,
     ] {
         if let Some(ContextValue::Strings(mut names)) = error.remove(kind) {
-            names.retain(|name| !COMMANDS.contains(&name.as_str()));
+            names.retain(|name| !is_hidden(name));
             if !names.is_empty() {
                 error.insert(kind, ContextValue::Strings(names));
             }
@@ -83,14 +129,15 @@ fn understood(words: &[OsString]) -> Result<(Option<String>, GlobalArgs)> {
     Ok((command, GlobalArgs::from_arg_matches(&matches)?))
 }
 
-/// `quadrantmc` as its help shows it while the launcher is shown.
-fn with_the_commands() -> clap::Command {
-    COMMANDS.iter().fold(Cli::command(), |cli, name| {
+/// `quadrantmc` as its help shows it with `shown`.
+fn with_the_commands(shown: &[Feature]) -> clap::Command {
+    let names = shown.iter().flat_map(|feature| feature.commands());
+    names.fold(Cli::command(), |cli, name| {
         cli.mut_subcommand(name, |command| command.hide(false))
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "launcher"))]
 mod tests {
     use std::path::Path;
 
@@ -132,7 +179,11 @@ mod tests {
     }
 
     fn names_them(text: &str) -> bool {
-        COMMANDS.iter().any(|name| {
+        names_of(Feature::Launcher, text) || names_of(Feature::Social, text)
+    }
+
+    fn names_of(feature: Feature, text: &str) -> bool {
+        feature.commands().iter().any(|name| {
             text.contains(&format!("\n  {name} ")) || text.contains(&format!("'{name}'"))
         })
     }
@@ -148,6 +199,7 @@ mod tests {
             "minecraf status",
             "worl",
             "datapac",
+            "friend",
         ] {
             let text = answer(&new, words).unwrap();
             assert!(!names_them(&text), "{words}: {text}");
@@ -167,6 +219,8 @@ mod tests {
             "help server",
             "screenshot",
             "datapack --help",
+            "friends --help",
+            "help friends",
         ] {
             let refusal = answer(&told_no, words).unwrap_err().to_string();
             assert!(refusal.contains("isn't available to you yet"), "{words}");
@@ -180,7 +234,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         told(dir.path(), &["launcher"]);
         let help = answer(dir.path(), "--help").unwrap();
-        assert!(names_them(&help), "{help}");
+        assert!(names_of(Feature::Launcher, &help), "{help}");
+        assert!(!names_of(Feature::Social, &help), "{help}");
         for words in ["instance --help", "help instance", "instance bogus"] {
             let text = answer(dir.path(), words).unwrap();
             assert!(text.contains("quadrantmc instance"), "{words}: {text}");
@@ -190,6 +245,19 @@ mod tests {
                 .unwrap()
                 .contains("'instance'")
         );
+    }
+
+    #[test]
+    fn friends_have_a_feature_of_their_own() {
+        let dir = tempfile::tempdir().unwrap();
+        told(dir.path(), &["social"]);
+        let help = answer(dir.path(), "--help").unwrap();
+        assert!(names_of(Feature::Social, &help), "{help}");
+        assert!(!names_of(Feature::Launcher, &help), "{help}");
+        let help = answer(dir.path(), "friends --help").unwrap();
+        assert!(help.contains("quadrantmc friends"), "{help}");
+        assert!(answer(dir.path(), "instance --help").is_err());
+        assert!(!names_them(&answer(dir.path(), "instanc").unwrap()));
     }
 
     /// Packaging checks an installed `quadrantmc` with it.
@@ -264,6 +332,7 @@ mod tests {
         let instance = || "Isles".to_string();
         let commands = || {
             [
+                crate::Command::Friends(crate::friends::FriendsCommand::List),
                 crate::Command::Instance(InstanceCommand::List),
                 crate::Command::Minecraft(MinecraftCommand::Status),
                 crate::Command::World(WorldCommand::List {
@@ -290,7 +359,7 @@ mod tests {
             assert!(refusal.to_string().contains("isn't available to you yet"));
         }
         let shown = Ctx::in_dir(dir.path());
-        let [list, ..] = commands();
+        let [_, list, ..] = commands();
         assert!(dispatch(list, &shown).await.is_ok());
     }
 
