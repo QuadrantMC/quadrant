@@ -1,7 +1,7 @@
 //! Searching for a broken mod with whole games.
 
 use quadrant_core::{
-    launcher::broken_mod::{Answer, RoundKind, Verdict, Waits},
+    launcher::broken_mod::{Answer, Crash, RoundKind, Verdict, Waits},
     recently_deleted::RecentlyDeleted,
 };
 
@@ -115,6 +115,22 @@ async fn an_answer_is_only_taken_after_a_game_and_can_be_taken_back() {
     assert_eq!(games.verdict(), Some(Verdict::NotHere));
     let over = launcher.play("mod-search", demo()).await;
     assert!(over.is_err(), "there is nothing left to play");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_game_that_only_ends_with_an_error_code_answers_nothing() {
+    let mut games = Games::with_mods("no-reason");
+    games.launcher.start_search("a", None).await.unwrap();
+    for told in 0..2 {
+        games.play_round().await;
+        let rounds = games.search().search.rounds;
+        assert_eq!(rounds.search().told().len(), told);
+        let crash = Some(Crash::default());
+        assert_eq!(rounds.waits(), &Waits::ForAnAnswer { crash });
+        let answered = games.launcher.answer_round("a", Answer::StillThere).await;
+        answered.unwrap();
+    }
+    assert_eq!(games.verdict(), Some(Verdict::NotTheMods));
 }
 
 #[tokio::test(flavor = "multi_thread")]

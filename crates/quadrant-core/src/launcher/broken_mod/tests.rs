@@ -258,6 +258,15 @@ fn only_the_same_crash_answers_by_itself() {
     assert_eq!(search.answer_of(&of_another), None);
     assert_eq!(search.answer_of(&Crash::default()), None);
 
+    // Two that don't say why can be different ones, and the first can be another
+    // than the problem that the user looks for.
+    let mut search = Search::new(suspects(8, &[]));
+    assert_eq!(search.answer_of(&Crash::default()), None);
+    yes(&mut search, Some(Crash::default()));
+    assert_eq!(search.answer_of(&Crash::default()), None);
+    assert_eq!(search.answer_of(&again), None);
+    assert_eq!(search.answered_by_crash(), None);
+
     // A problem that the user saw is another than any crash.
     let mut search = Search::new(suspects(8, &[]));
     yes(&mut search, None);

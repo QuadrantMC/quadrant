@@ -55,6 +55,7 @@ case "$PLAY" in
     printf -- '---- Minecraft Crash Report ----\nDescription: Ticking\n\njava.lang.IllegalStateException: Bad at %s\n\tat a.Mod.tick(Mod.java:1)\n' $$ >crash-reports/crash-$$.txt
     exit 255
   fi;;
+  no-reason) exit 1;;
   stubborn) trap '' TERM; echo ready; while [ -e "$0" ]; do sleep 0.05; done;;
 esac
 "#;

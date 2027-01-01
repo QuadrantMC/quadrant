@@ -2,7 +2,7 @@
 
 use gpui::SharedString;
 use quadrant_core::launcher::broken_mod::{
-    Answer, Crash, Round, RoundKind, Search, Suspect, Verdict, Waits,
+    Crash, Round, RoundKind, Search, Suspect, Verdict, Waits,
 };
 use quadrant_host::launcher::SearchInfo;
 
@@ -56,22 +56,20 @@ pub fn kind(round: &Round, search: &Search) -> SharedString {
 
 /// Why the app didn't ask about the last round.
 pub fn answered_itself(search: &Search) -> Option<SharedString> {
-    let (last, before) = search.told().split_last()?;
-    let crashed = last.crash.is_some() && last.answer == Answer::StillThere;
-    let key = match before.is_empty() {
-        true => "brokenModCrashedFirst",
-        false => "brokenModCrashedAgain",
-    };
-    crashed.then(|| t(key))
+    search.answered_by_crash()?;
+    Some(t(match search.told().len() {
+        1 => "brokenModCrashedFirst",
+        _ => "brokenModCrashedAgain",
+    }))
 }
 
 /// What to say before the question, if the game crashed.
 pub fn crash(crash: &Crash, search: &Search) -> SharedString {
-    let was_there = search.told().first().is_some_and(|it| it.crash.is_some());
-    match (was_there, &crash.error) {
-        (true, _) => t("brokenModOtherCrash"),
-        (false, Some(_)) => t("brokenModCrash"),
-        (false, None) => t("brokenModCrashUnknown"),
+    let first = search.told().first().and_then(|it| it.crash.as_ref());
+    match (&crash.error, first.and_then(|it| it.error.as_ref())) {
+        (Some(_), Some(_)) => t("brokenModOtherCrash"),
+        (Some(_), None) => t("brokenModCrash"),
+        (None, _) => t("brokenModCrashUnknown"),
     }
 }
 

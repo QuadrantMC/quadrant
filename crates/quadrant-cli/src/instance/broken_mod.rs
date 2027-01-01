@@ -35,7 +35,8 @@ pub enum Step {
         world: Option<String>,
     },
     /// Play the next round, or the last one again. Prints the game's log until it
-    /// ends. The crash that is looked for answers the round by itself.
+    /// ends. The crash that is looked for answers the round by itself, if it says
+    /// why.
     Play(play::How),
     /// Say whether the problem was there in the last round.
     Answer { answer: Said },

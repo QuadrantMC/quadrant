@@ -6,7 +6,7 @@
 //! plays the next round, and [`Launcher::stop`] and the log work with it too. A
 //! round is over when its game ends, whichever process sees that, so a search
 //! goes on where it was after Quadrant was closed. It waits for an answer then,
-//! unless the game crashed as it did at first. What was found can be looked at,
+//! unless the game crashed as it did at first and said why. What was found can be looked at,
 //! and the last answer taken back, until the search is ended.
 
 use quadrant_core::{
