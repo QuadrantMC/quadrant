@@ -71,6 +71,7 @@ fn local(name: &str, id: Option<&str>) -> Arc<LocalModpack> {
         modpack_id: id.map(Into::into),
         manifest_error: None,
         mod_states: Vec::new(),
+        notes: Default::default(),
     })
 }
 

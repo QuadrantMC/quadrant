@@ -1693,5 +1693,9 @@
   "exportLosesArguments": "Для гри задано аргументи. Prism Launcher не має для них налаштування, тому вони не потраплять в архів.",
   "exportLosesJava": "Prism Launcher сам обирає Java, тому вказана тут версія не потрапить в архів.",
   "exportMissingLoader": "Експортовано, але Prism Launcher зараз не може завантажити {{loader}}. Оберіть там іншу версію.",
-  "exportSize": "До {{size}}"
+  "exportSize": "До {{size}}",
+  "errorNoteTooLong": "Нотатка задовга. У ній може бути до 2000 символів.",
+  "errorTagTooLong": "У тегу може бути до 30 символів.",
+  "errorTooManyTags": "Тегів може бути не більше 10.",
+  "errorTooManyFavorites": "У вас уже 500 обраних, більше додати не можна. Спершу приберіть щось."
 }

@@ -59,7 +59,7 @@ pub fn switch_mods(pack: &PackDir, items: &[PackItem], on: bool) -> Result<usize
     for item in items {
         let file = match item {
             PackItem::Mod { .. } => {
-                let there = entry_file(&folder, listed(&manifest, item)?);
+                let there = entry_file(&folder, listed(&manifest.mods, item)?);
                 there.ok_or(ErrorCode::ModFileMissing)?.path
             }
             PackItem::File(name) => unlisted_file(pack, &manifest, name)?,
@@ -106,7 +106,7 @@ pub fn delete_mods(pack: &PackDir, items: &[PackItem]) -> Result<()> {
     let mut files = Vec::new();
     for item in items {
         match item {
-            PackItem::Mod { .. } => drop(listed(&manifest, item)?),
+            PackItem::Mod { .. } => drop(listed(&manifest.mods, item)?),
             PackItem::File(name) => files.push(unlisted_file(pack, &manifest, name)?),
         }
     }
@@ -135,6 +135,9 @@ pub fn delete_mods(pack: &PackDir, items: &[PackItem]) -> Result<()> {
     }
     if manifest.mods.len() < listed {
         pack.write_rules(&lock, pack.rules(), &manifest.mods)?;
+        let mut notes = pack.notes();
+        notes.keep_only(&manifest.mods);
+        pack.write_notes(&lock, &notes)?;
         pack.write_manifest(&lock, manifest)?;
     }
     failure.map_or(Ok(()), |error| Err(error.into()))
@@ -146,7 +149,7 @@ pub fn set_rules(pack: &PackDir, items: &[PackItem], change: RulesChange) -> Res
     let manifest = pack.manifest_or_empty()?;
     let mut rules = pack.rules();
     for item in items {
-        let entry = listed(&manifest, item)?;
+        let entry = listed(&manifest.mods, item)?;
         let mut changed = rules.of(&entry.source, &entry.id);
         changed.locked = change.locked.unwrap_or(changed.locked);
         changed.prereleases = change.prereleases.unwrap_or(changed.prereleases);
@@ -155,8 +158,8 @@ pub fn set_rules(pack: &PackDir, items: &[PackItem], change: RulesChange) -> Res
     pack.write_rules(&lock, rules, &manifest.mods)
 }
 
-fn listed<'a>(manifest: &'a InstalledModpack, item: &PackItem) -> Result<&'a InstalledMod> {
-    let mut mods = manifest.mods.iter();
+pub(super) fn listed<'a>(mods: &'a [InstalledMod], item: &PackItem) -> Result<&'a InstalledMod> {
+    let mut mods = mods.iter();
     Ok(mods
         .find(|entry| item.is(entry))
         .ok_or(ErrorCode::ModMissing)?)

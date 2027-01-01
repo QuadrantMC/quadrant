@@ -1534,5 +1534,9 @@
   "exportLosesArguments": "Oyun için argümanlar var. Prism Launcher'da bunların ayarı olmadığından arşive girmezler.",
   "exportLosesJava": "Prism Launcher Java'yı kendisi seçer, bu yüzden burada ayarlanan sürüm arşive girmez.",
   "exportMissingLoader": "Dışa aktarıldı, ancak Prism Launcher şu anda {{loader}} sürümünü indiremiyor. Orada başka bir sürüm seçin.",
-  "exportSize": "En fazla {{size}}"
+  "exportSize": "En fazla {{size}}",
+  "errorNoteTooLong": "Not çok uzun. En fazla 2000 karakter olabilir.",
+  "errorTagTooLong": "Bir etiket en fazla 30 karakter olabilir.",
+  "errorTooManyTags": "En fazla 10 etiket olabilir.",
+  "errorTooManyFavorites": "500 favoriniz var, sınır bu. Önce birkaçını çıkarın."
 }

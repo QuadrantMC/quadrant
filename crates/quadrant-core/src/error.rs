@@ -160,6 +160,10 @@ error_codes! {
     LocalFileChanged => "errorLocalFileChanged",
     /// A file is none of those that are missing.
     WrongFile => "errorWrongFile",
+    NoteTooLong => "errorNoteTooLong",
+    TagTooLong => "errorTagTooLong",
+    TooManyTags => "errorTooManyTags",
+    TooManyFavorites => "errorTooManyFavorites",
 }
 
 impl ErrorCode {

@@ -27,6 +27,7 @@ pub mod export;
 pub mod items;
 pub(crate) mod jars;
 pub mod needs;
+pub mod notes;
 pub mod review;
 
 /// The empty pack that is applied so that no mods are.
@@ -136,6 +137,7 @@ async fn list_modpack(pack: &PackDir) -> Result<Option<LocalModpack>> {
         unlisted: Vec::new(),
         manifest_error: None,
         mod_states: Vec::new(),
+        notes: pack.notes(),
     };
     let Some(manifest) = pack.manifest().transpose() else {
         listed.unlisted = unlisted_files(pack, files, &[]).await?;
@@ -174,6 +176,7 @@ async fn list_modpack(pack: &PackDir) -> Result<Option<LocalModpack>> {
     listed.unlisted = unlisted_files(pack, files, &manifest.mods).await?;
     listed.unknown_mods = !listed.unlisted.is_empty();
     listed.mod_states = mod_states(pack, &manifest.mods);
+    listed.notes.keep_only(&manifest.mods);
     listed.version = manifest.version;
     listed.mod_loader = manifest.mod_loader;
     listed.mods = manifest.mods;
@@ -474,6 +477,7 @@ mod tests {
             modpack_id: None,
             manifest_error: None,
             mod_states: Vec::new(),
+            notes: Default::default(),
         };
         let mut packs = [
             pack("beta", 0, false),

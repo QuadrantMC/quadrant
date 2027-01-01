@@ -48,6 +48,7 @@
 //! What a user does with them:
 //!
 //! - [`twins`]: a mod that both providers have, and which one the user prefers
+//! - [`favorites`]: the mods and packs the user likes
 //! - [`install_defaults`]: the modpack, game version and loader a mod is installed for
 //! - [`modpacks`]: listing, applying, editing and exporting the local modpacks
 //! - [`pack_file`]: modpacks as one file, from Modrinth, CurseForge or Quadrant
@@ -138,6 +139,7 @@ pub mod entries;
 pub mod error;
 pub mod events;
 pub mod export_parts;
+pub mod favorites;
 pub mod fs;
 pub mod game_dir;
 pub mod give_up;

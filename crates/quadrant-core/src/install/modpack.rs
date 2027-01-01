@@ -286,9 +286,8 @@ async fn install_files(
         &expected_files,
         is_own_copy,
     )?;
-    if is_own_copy {
-        pack.carry_rules(&lock, &old_mods, &mod_config.mods)?;
-    }
+    // Only the notes stay with another pack, as nobody can write them again.
+    pack.carry_rules(&lock, &old_mods, &mod_config.mods)?;
     if source.is_none() {
         // What another pack misses.
         files.remove(missing_files::FILE.as_ref())?;
@@ -427,11 +426,12 @@ mod tests {
     use super::*;
     use crate::{
         fs::sha512_hex,
-        models::{LocalModpack, ModLoader, ModType, modpack_path},
+        models::{LocalModpack, ModLoader, ModType, Note, modpack_path},
         modpacks::{
             edit::{create_modpack, set_modpack_sync_date},
             get_modpack, get_modpacks,
             items::{PackItem, RulesChange, set_rules},
+            notes::change_note,
         },
         pack_dir::SYNC_INFO,
         settings,
@@ -1586,6 +1586,8 @@ mod tests {
         let server = MockServer::start();
         let (_dir, mc_folder) = setup_mc_folder();
         let pack = pack_with_mods_off(&mc_folder, &server).await;
+        let note = |note: &mut Note| note.text = "Ours".into();
+        change_note(&pack, None, note).unwrap();
 
         install_modpack(
             &mc_folder,
@@ -1602,6 +1604,7 @@ mod tests {
             ["kept.jar", "mine.jar.disabled", "new.jar", "on.jar"]
         );
         assert_eq!(pack.rules().ids().count(), 0);
+        assert_eq!(pack.notes().pack.text, "Ours");
     }
 
     #[tokio::test]
