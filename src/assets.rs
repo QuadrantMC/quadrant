@@ -76,6 +76,10 @@ md_icons! {
     Cloud => "cloud",
     CloudDone => "cloud-done",
     PersonAdd => "person-add",
+    // Friends
+    Block => "block",
+    Group => "group",
+    PersonRemove => "person-remove",
     // Mod uploads
     CloudUpload => "cloud-upload",
     InfoOutline => "info-outline",

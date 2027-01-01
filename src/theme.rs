@@ -239,6 +239,8 @@ palette! {
     rail_current_modpack: hex(0x60a5fa),
     rail_search: hex(0x38bdf8),
     rail_installed_content: hex(0xa78bfa),
+    /// rose-400: the friends.
+    rail_friends: hex(0xfb7185),
     rail_account: hex(0xfb923c),
     /// slate-400
     rail_settings: hex(0x94a3b8),
@@ -267,6 +269,7 @@ pub const FOLLOWS: &[(&str, &str, &str)] = &[
     ("on_neutral", "text", "neutral"),
     ("rail_button", "neutral", ""),
     ("rail_button_active", "neutral_hover", ""),
+    ("rail_friends", "rail_account", ""),
     ("rail_settings", "text_muted", ""),
     ("on_primary", "on_accent", "primary"),
     ("action", "primary", ""),

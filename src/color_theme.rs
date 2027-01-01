@@ -1057,6 +1057,7 @@ mod tests {
                 ("hovered modpack", p.text, p.rail_current_modpack),
                 ("hovered search", p.text, p.rail_search),
                 ("hovered content", p.text, p.rail_installed_content),
+                ("hovered friends", p.text, p.rail_friends),
                 ("hovered account", p.text, p.rail_account),
                 ("hovered settings", p.text, p.rail_settings),
                 ("title", p.text, on(on(p.page, p.title_bar), p.title_fill)),

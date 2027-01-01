@@ -1,6 +1,6 @@
 use gpui::{App, ElementId, SharedString};
 
-use crate::{assets::MdIcon, i18n::t, launcher};
+use crate::{assets::MdIcon, i18n::t, launcher, social};
 
 /// A top-level page, in rail order.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -9,6 +9,7 @@ pub enum Route {
     CurrentModpack,
     Search,
     InstalledContent,
+    Friends,
     QuadrantId,
     Settings,
 }
@@ -19,15 +20,24 @@ impl Route {
         Route::CurrentModpack,
         Route::Search,
         Route::InstalledContent,
+        Route::Friends,
         Route::QuadrantId,
         Route::Settings,
     ];
 
-    /// The pages there are. Only another launcher has a current modpack.
+    /// The pages there are.
     pub fn offered(cx: &App) -> impl Iterator<Item = Route> {
-        let is_only = launcher::is_only(cx);
         let all = Self::ALL.iter().copied();
-        all.filter(move |route| !is_only || *route != Route::CurrentModpack)
+        all.filter(|route| route.is_offered(cx))
+    }
+
+    pub fn is_offered(self, cx: &App) -> bool {
+        match self {
+            // Only another launcher has one.
+            Route::CurrentModpack => !launcher::is_only(cx),
+            Route::Friends => social::is_shown(cx),
+            _ => true,
+        }
     }
 
     /// The page's name, as the `lastPageName` setting keeps it. It is also
@@ -39,6 +49,7 @@ impl Route {
             Route::CurrentModpack => "currentModpack",
             Route::Search => "search",
             Route::InstalledContent => "installedContent",
+            Route::Friends => "friends",
             Route::QuadrantId => "account",
             Route::Settings => "settings",
         }
@@ -70,6 +81,7 @@ impl Route {
             Route::CurrentModpack => MdIcon::Description,
             Route::Search => MdIcon::Search,
             Route::InstalledContent => MdIcon::Folder,
+            Route::Friends => MdIcon::Group,
             Route::QuadrantId => MdIcon::AccountCircle,
             Route::Settings => MdIcon::Settings,
         }
@@ -112,7 +124,6 @@ impl History {
     }
 
     /// Has `instead` wherever `gone` was, which is no page any more.
-    #[cfg(feature = "launcher")]
     pub fn replace(&mut self, gone: Route, instead: Route) {
         let entries = std::mem::take(&mut self.entries);
         let cursor = self.cursor;
@@ -202,6 +213,7 @@ mod tests {
                 "Current modpack",
                 "Search",
                 "Resource packs and shaders",
+                "Friends",
                 "Account",
                 "Settings"
             ]

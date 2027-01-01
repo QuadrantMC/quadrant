@@ -62,6 +62,10 @@ const icons = {
   cloud: "MdCloud",
   "cloud-done": "MdCloudDone",
   "person-add": "MdPersonAdd",
+  // Friends
+  block: "MdBlock",
+  group: "MdGroup",
+  "person-remove": "MdPersonRemove",
   // Mod uploads
   "cloud-upload": "MdCloudUpload",
   "info-outline": "MdInfoOutline",
