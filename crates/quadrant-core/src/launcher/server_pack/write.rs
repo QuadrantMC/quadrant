@@ -25,6 +25,7 @@ use crate::{
         manifest::is_older,
         natives::PartialFolder,
         shared::Shared,
+        version::Version,
     },
     models::{ModLoader, Transfer},
     ports::EventSink,
@@ -42,6 +43,15 @@ impl Destination {
     pub fn path(&self) -> &Path {
         match self {
             Self::Folder(path) | Self::Zip(path) => path,
+        }
+    }
+
+    /// Fails if there are files in the folder. An archive that is there is
+    /// replaced.
+    pub fn check(&self) -> Result<()> {
+        match self {
+            Self::Folder(folder) => require_empty(folder),
+            Self::Zip(_) => Ok(()),
         }
     }
 }
@@ -64,9 +74,7 @@ pub async fn write(
     to: &Destination,
     events: &(impl EventSink + Clone + Send + Sync + 'static),
 ) -> Result<()> {
-    if let Destination::Folder(folder) = to {
-        require_empty(folder)?;
-    }
+    to.check()?;
     log::info!(
         "Making a server of \"{}\" in {}",
         plan.modpack,
@@ -79,8 +87,9 @@ pub async fn write(
         let progress = Progress::new(climb.at(transfer) * WITH_SERVER);
         events.publish(HostEvent::ExportProgress(progress));
     };
+    let version = Version::load(shared, &plan.minecraft_version).await?;
     let loader = plan.loader();
-    let start = loaders::put_server(shared, &plan.version, &loader, &staging.0, &report).await?;
+    let start = loaders::put_server(shared, &version, &loader, &staging.0, &report).await?;
     let has_log = needs_log_config(plan);
     if has_log {
         let job = log_config(shared, staging.0.join(LOG_CONFIG));
@@ -107,7 +116,7 @@ pub async fn write(
         match &to {
             Destination::Folder(folder) => {
                 give_up.check()?;
-                require_empty(folder)?;
+                to.check()?;
                 let _ = std::fs::remove_dir(folder);
                 std::fs::rename(&staging.0, folder)?;
             }

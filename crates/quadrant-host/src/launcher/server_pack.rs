@@ -40,3 +40,28 @@ impl Launcher {
         give_up.or(write).await
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::testing::Folders;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_server_can_be_given_up() {
+        let folders = Folders::new();
+        let host = folders.host();
+        let launcher = host.launcher();
+        let plan: ServerPlan = serde_json::from_value(serde_json::json!({
+            "modpack": "Alpha", "minecraftVersion": "1.21.1", "modLoader": "Fabric",
+            "loaderVersion": "0.20.1", "java": 21, "mods": [], "missing": [], "silent": [],
+        }))
+        .unwrap();
+        let give_up = GiveUp::default();
+        give_up.now();
+        let to = Destination::Folder(folders.path().join("server"));
+        let made = launcher.write_server_pack(&plan, &plan.usual(), &to, give_up);
+        assert!(made.await.is_err());
+        assert!(!to.path().exists() && !launcher.is_copying());
+    }
+}

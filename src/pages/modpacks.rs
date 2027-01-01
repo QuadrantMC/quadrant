@@ -2,8 +2,8 @@
 //! a file with its own state: the list (`list`) of modpacks (`cards`, with the
 //! menus of `menu` and `prism`), the account's cloud packs (`cloud`) and what
 //! a pack's Details say of its copy there (`sync_panel`), the dialogs that make
-//! and edit a modpack (`form`), installing one (`install`, `review`), and the
-//! changes they all start (`op`).
+//! and edit a modpack (`form`), the server it is for (`server`), installing one
+//! (`install`, `review`), and the changes they all start (`op`).
 //!
 //! While the launcher is shown it is the Play page: the list is of all that can
 //! be played (`entry_cards`), each with a button that plays it or puts it where

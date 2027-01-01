@@ -4,12 +4,12 @@
 //! other too: what needs something that no server loads can't be there either,
 //! and what a mod of the server needs is there whatever a website says of it.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{models::Side, providers::Provider};
 
 /// Whether a mod goes into a server pack.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "verdict", content = "because")]
 pub enum Verdict {
     Runs(Reason),
@@ -18,7 +18,7 @@ pub enum Verdict {
     NobodySays,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Reason {
     /// Its jar says so.

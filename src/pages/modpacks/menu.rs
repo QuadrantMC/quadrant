@@ -488,6 +488,13 @@ fn worlds_entries(
             }
         }
     });
+    let make_server = entry("menu-make-server", "serverPackMenu", MdIcon::Archive, {
+        let name = name.clone();
+        move |window, cx| {
+            export::open_server(&name, window, cx);
+        }
+    })
+    .disabled(!changeable(modpack));
     let shortcut = instances::menu::shortcut_entry(Target::of_modpack(name, cx));
     menu.when(info.is_some(), |menu| {
         let shown = Shown::Local(name.clone());
@@ -495,6 +502,7 @@ fn worlds_entries(
     })
     .when_some(share, PopupMenu::item)
     .item(server.disabled(!changeable(modpack)))
+    .item(make_server)
     .item(shortcut)
     .when_some(info.as_ref(), |menu, info| {
         instances::menu::entries(menu, info, Some(name), cx)

@@ -5,6 +5,8 @@
 //! For the first two it says beforehand what can only go in as a copy, by the
 //! host's [`ExportPlan`]. It is made once per format, when that is picked.
 //!
+//! [`server`] asks what goes into a server with the modpack, in a dialog of its own.
+//!
 //! [`op`] runs what the dialog started. There is one export at a time, and while
 //! it runs the dialog offers to cancel it.
 
@@ -48,10 +50,16 @@ mod op;
 mod preview;
 #[cfg(feature = "launcher")]
 mod prism;
+#[cfg(feature = "launcher")]
+mod server;
 
 use op::{Export, What};
 #[cfg(feature = "screenshot")]
 pub use preview::preview_running;
+#[cfg(feature = "launcher")]
+pub use server::open as open_server;
+#[cfg(all(feature = "launcher", feature = "screenshot"))]
+pub use server::{ServerForm, preview::plan as sample_server};
 
 /// How high the row about an export that runs is.
 const RUNNING: Rems = rems(2.75);
@@ -701,6 +709,25 @@ fn stop(cx: &App) {
     });
 }
 
+/// The row about the export that runs, which can be ended here.
+fn render_running(cx: &App) -> Option<Div> {
+    is_exporting(cx).then(|| {
+        let cancel =
+            widgets::small_pill_button("cancel-export", Tone::Control, t("cancelExport"), None, cx);
+        h_flex()
+            .debug_selector(|| "export-running".into())
+            .h(RUNNING)
+            .gap_3()
+            .child(widgets::spinner())
+            .child(div().flex_1().min_w_0().child(t("exportRunning")))
+            .child(
+                cancel
+                    .debug_selector(|| "cancel-export".into())
+                    .on_click(|_, _, cx| stop(cx)),
+            )
+    })
+}
+
 impl Render for ExportForm {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rem = window.rem_size();
@@ -717,26 +744,7 @@ impl Render for ExportForm {
                 .gap_2()
                 .children(formats)
         });
-        let running = is_exporting(cx).then(|| {
-            let cancel = widgets::small_pill_button(
-                "cancel-export",
-                Tone::Control,
-                t("cancelExport"),
-                None,
-                cx,
-            );
-            h_flex()
-                .debug_selector(|| "export-running".into())
-                .h(RUNNING)
-                .gap_3()
-                .child(widgets::spinner())
-                .child(div().flex_1().min_w_0().child(t("exportRunning")))
-                .child(
-                    cancel
-                        .debug_selector(|| "cancel-export".into())
-                        .on_click(|_, _, cx| stop(cx)),
-                )
-        });
+        let running = render_running(cx);
         let mut room = dialog::room(window);
         if running.is_some() {
             room -= (RUNNING + rems(1.)).to_pixels(rem);

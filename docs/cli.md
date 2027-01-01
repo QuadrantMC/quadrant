@@ -57,11 +57,11 @@ quadrantmc modpack delete NAME [--yes]
 quadrantmc modpack apply NAME
 quadrantmc modpack clear
 quadrantmc modpack export NAME [--format quadrant|modrinth|curseforge] [-o PATH] [--with-off] [--yes]
-                      [--plan] [--pack-version V] [--no-settings] [--no-content] [--with-blocked]
+                      [--plan] [--pack-version V] [--no-settings] [--no-content] [--with-blocked] [--without-server]
 quadrantmc modpack updates NAME [--apply]
 quadrantmc modpack identify NAME
 quadrantmc modpack register NAME --id ID --source modrinth --download-url URL
-quadrantmc modpack share NAME [--with-off]
+quadrantmc modpack share NAME [--with-off] [--without-server]
 quadrantmc modpack import CODE_OR_LINK_OR_FILE [--name NAME] [--with-optional] [--memory MB] [--yes]
 quadrantmc modpack install ID --source S [--file-id F] [--name NAME] [--with-optional] [--memory MB] [--yes]
 quadrantmc modpack add-file NAME FILE... [--dry-run]
@@ -84,6 +84,24 @@ Some authors on CurseForge don't let other apps download their files. Quadrant t
 `add-file` copies mods, resource packs and shaders into the modpack and leaves the files where they are. It says of each what it is, whether it is made for another loader or Minecraft version, and what is there already. One that Modrinth or CurseForge has is listed in the modpack like any other mod; the rest stay on this computer, without updates, and aren't shared. `--dry-run` only looks. The command exits with status 1 when a file couldn't be added.
 
 `export --format` writes a file for other launchers. `--plan` first shows what goes in as a link and what has to go in as a file because nobody publishes it. A file that is only published on the other site is left out with a warning, unless `--with-blocked` puts a copy in, for which you need its author's permission if you publish the export. Mods that are turned off are left out; `--with-off` adds them as optional ones. The settings, and resource packs and shaders that the modpack doesn't have, come from the game that plays it; `--no-content` leaves out all resource packs and shaders. The same modpack gives the same file, byte for byte.
+
+#### Modpacks and servers
+
+Only with the [launcher](#instances).
+
+```sh
+quadrantmc modpack server NAME [--set ADDRESS [--name NAME] | --remove]
+quadrantmc modpack export-server NAME [--plan] [-o PATH] [--zip] [--leave-out MOD]... [--keep MOD]...
+                      [--with PART]... [--without PART]... [--memory MB] [--yes]
+```
+
+`server` says which server a modpack is for, or sets it. The instances that play the modpack get it in their list of servers, once: one that you delete there doesn't come back. `--remove` leaves it in those lists. The address goes along in share codes and in the archive that `export` writes without `--format`, and both commands say so. `--without-server` leaves it out. `import` shows the address that came with a modpack before it installs anything. Quadrant Sync doesn't carry it, so it stays as it is on each computer. `instance play --modpack NAME --join` starts the modpack and joins its server. Nothing else connects to it.
+
+`export-server` makes a folder that runs the modpack as a server, or a zip with `--zip` or a PATH that ends with `.zip`. It works for Fabric, Quilt, Forge and NeoForge. In it are the mods that servers run, parts of the game's folder, the server of Minecraft and the loader from where they are published, `start.sh` and `start.bat`, and a `README.txt`. A folder has to be new or empty.
+
+Mods that only players need stay out. First the mod's own file says so, then Modrinth or CurseForge. A mod of which nobody says it goes in, and the list names it. `--plan` only prints that list with who says what, and what each mod needs that the server wouldn't have. `--leave-out` and `--keep` change it, by the name of a mod or of its file. The settings of mods go along. A PART is one of those of `instance export`, and `--plan` names those there are. `--memory` is the most that the server takes; otherwise it is what Quadrant suggests for this computer.
+
+Nobody agrees to Minecraft's EULA for you. The server ends right after its first start until you do that in its `eula.txt`, as `README.txt` says. The folder has Mojang's server in it, so don't publish it.
 
 ### Mods and packs
 
@@ -181,8 +199,8 @@ quadrantmc instance versions [--all]
 quadrantmc instance loaders MINECRAFT [--loader LOADER]
 quadrantmc instance java [--check PATH]
 quadrantmc instance install ID [--repair]
-quadrantmc instance play ID [--modpack NAME] [--account ACCOUNT] [--offline | --password-stdin | --demo] [--world WORLD | --server ADDRESS] [--any-java] [--record] [--detach]
-quadrantmc instance play --modpack NAME [--new] [--account ACCOUNT] [--offline | --password-stdin | --demo] [--world WORLD | --server ADDRESS] [--any-java] [--record] [--detach]
+quadrantmc instance play ID [--modpack NAME] [--account ACCOUNT] [--offline | --password-stdin | --demo] [--world WORLD | --server ADDRESS | --join] [--any-java] [--record] [--detach]
+quadrantmc instance play --modpack NAME [--new] [--account ACCOUNT] [--offline | --password-stdin | --demo] [--world WORLD | --server ADDRESS | --join] [--any-java] [--record] [--detach]
 quadrantmc instance bind MODPACK ID
 quadrantmc instance unbind MODPACK
 quadrantmc instance stop ID [--force]

@@ -17,7 +17,7 @@ mod write;
 
 use std::{collections::BTreeSet, path::PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub use crate::export_parts::{ExportChoice, ExportPart};
 pub use sides::{Reason, Verdict};
@@ -48,7 +48,7 @@ use sides::{Known, decide};
 pub const MEMORY: std::ops::RangeInclusive<u64> = 512..=1024 * 1024;
 
 /// A mod of the modpack that is on.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServerMod {
     pub name: String,
@@ -68,7 +68,7 @@ pub struct ServerMod {
 }
 
 /// What a server pack would be made of.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServerPlan {
     pub modpack: String,
@@ -88,8 +88,6 @@ pub struct ServerPlan {
     pub silent: Vec<Provider>,
     #[serde(skip)]
     game_folder: Option<PathBuf>,
-    #[serde(skip)]
-    version: Box<Version>,
 }
 
 /// What the user wants in a server pack.
@@ -205,7 +203,6 @@ pub async fn plan(
         missing: gone.map(|entry| entry.name.clone()).collect(),
         silent: sides.silent,
         game_folder,
-        version: Box::new(version),
     })
 }
 
