@@ -112,8 +112,8 @@ pub(super) async fn bind(key: SecretKey, at: &Meeting) -> Result<Endpoint> {
 
 /// Ends all connections of `endpoint` so that the others know. It begins at once,
 /// and what is returned waits a moment for it. It goes on without that too,
-/// because an endpoint whose `close` is dropped keeps its sockets, and closing it
-/// again does nothing.
+/// because closing an endpoint again after its `close` was dropped does nothing.
+/// The sockets go with the last clone of it, so nobody may keep one.
 pub(super) fn hang_up(endpoint: Endpoint) -> impl Future<Output = ()> {
     let closes = tokio::spawn(async move { endpoint.close().await });
     let closed = timeout(GOODBYE, closes);

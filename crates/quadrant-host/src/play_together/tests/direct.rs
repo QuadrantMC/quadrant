@@ -365,10 +365,11 @@ async fn guest(case: &str) {
             // A tunnel that iroh's relay carries isn't a direct one.
             assert_eq!(met, agreed);
             is_relayed(&game).await;
+            assert_eq!(udp_sockets(), 0);
+            println!("== no UDP socket is left");
             if !agreed {
-                let seen = Seen::now();
-                assert_eq!((seen.between_homes, udp_sockets()), (0, 0));
-                println!("== nothing went between the homes, no UDP socket");
+                assert_eq!(Seen::now().between_homes, 0);
+                println!("== nothing went between the homes");
             }
         }
         _ => {
