@@ -273,6 +273,7 @@ impl ModpackView {
         self.part == Part::Manage
     }
 
+    #[cfg(any(feature = "launcher", feature = "screenshot"))]
     pub fn show_manage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.show_part(Part::Manage, window, cx);
     }

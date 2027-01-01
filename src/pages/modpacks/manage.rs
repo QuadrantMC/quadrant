@@ -140,6 +140,7 @@ enum Runs {
     Duplicate,
     Delete,
     Share,
+    #[cfg(feature = "launcher")]
     Server,
     Other,
 }
