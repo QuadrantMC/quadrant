@@ -96,16 +96,17 @@ fn copy_with<E: Into<anyhow::Error>>(
 
 /// Moves a world to what was recently deleted.
 pub fn delete(game_folder: &Path, folder: &str, from: &DeletedFrom) -> Result<DeletedItem> {
-    let world = world_path(game_folder, folder)?;
-    let session = SessionLock::take(&world)?;
-    let name = Level::open(&world).ok().and_then(|level| level.name());
+    delete_any(&world_path(game_folder, folder)?, folder, from)
+}
+
+/// [`delete`] for what is at `path`, whether or not that is still a world.
+pub(super) fn delete_any(path: &Path, folder: &str, from: &DeletedFrom) -> Result<DeletedItem> {
+    let is_folder = path.is_dir();
+    let session = is_folder.then(|| SessionLock::take(path)).transpose()?;
+    let name = Level::open(path).ok().and_then(|level| level.name());
     // Windows doesn't move a folder with an open file in it.
     drop(session);
-    from.put(
-        DeletedKind::World,
-        &world,
-        name.as_deref().unwrap_or(folder),
-    )
+    from.put(DeletedKind::World, path, name.as_deref().unwrap_or(folder))
 }
 
 /// The folder that a game's worlds are in, without what was cut short there.

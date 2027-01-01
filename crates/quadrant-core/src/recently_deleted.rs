@@ -10,7 +10,7 @@
 //! Where something was is kept relative to the folder this belongs to, so all of
 //! it can move together.
 
-mod empty;
+pub(crate) mod empty;
 mod from;
 mod packs;
 

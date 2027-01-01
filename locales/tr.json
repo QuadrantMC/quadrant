@@ -1796,7 +1796,7 @@
   "restoreInPlace": "Şimdiki dünyanın yerine…",
   "restoreAsNewTitle": "Yeni dünya olarak geri yükle",
   "restoreInPlaceTitle": "{{name}} geri yüklensin mi?",
-  "restoreInPlaceText": "Dünya bu yedekteki hâline döner: {{date}}. Şimdiki hâli 30 gün boyunca Son silinenler'de kalır.",
+  "restoreInPlaceText": "Dünya bu yedekteki hâline döner: {{date}}. Şimdiki hâli 30 gün boyunca, disk neredeyse doluysa daha kısa süre Son silinenler'de kalır.",
   "worldRestored": "{{name}} geri yüklendi",
   "backupName": "{{name}} (yedek)",
   "discord": "Oyununuzu Discord'da göster",
@@ -1809,5 +1809,6 @@
   "severalChoose": "Bir modpack seçin",
   "severalWhilePlaying": "Oyun çalıştığı için şunlar açılamaz: {{names}}. Önce oyunu durdurun.",
   "notePlaceholderMod": "Ne işe yarıyor?",
-  "kindMod": "Mod"
+  "kindMod": "Mod",
+  "errorBackupNames": "Bu yedekte, bu sistemin izin vermediği adlara sahip dosyalar var. Geri kalanını almak için zip dosyasını dünya olarak içe aktarın."
 }

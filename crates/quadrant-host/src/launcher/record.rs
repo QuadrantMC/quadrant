@@ -77,8 +77,11 @@ impl Launcher {
             let started = record.game.started;
             // It wrote its log until the end, more or less.
             let last = last_sign(&game_folder, &run_folder).max(end);
+            let last = last.map(chrono::DateTime::<chrono::Utc>::from);
+            if let Some(last) = last.filter(|last| *last > started) {
+                self.note_end(id, last);
+            }
             let seconds = last.map_or(0, |last| {
-                let last = chrono::DateTime::<chrono::Utc>::from(last);
                 u64::try_from((last - started).num_seconds()).unwrap_or(0)
             });
             self.edit(id, |instance| instance.played(started, seconds))?;

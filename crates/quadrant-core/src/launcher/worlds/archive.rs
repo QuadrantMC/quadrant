@@ -36,7 +36,7 @@ pub(super) const BACKUPS: &str = "backups";
 /// What the name of a backup begins with, as Minecraft has it.
 pub(super) const TIME: &str = "%Y-%m-%d_%H-%M-%S";
 /// What has to stay free on the drive.
-const SPARE: u64 = 512 * 1024 * 1024;
+pub(super) const SPARE: u64 = 512 * 1024 * 1024;
 
 /// Packs a world into a zip among the game's backups, the way Minecraft does,
 /// and returns its path. This can take a while.
@@ -85,10 +85,11 @@ pub(super) fn back_up_into(
     Ok(path)
 }
 
-/// Fails as a full drive does if `folder` has no room for `size` bytes.
-pub(super) fn require_room(folder: &Path, size: u64) -> Result<()> {
+/// Fails as a full drive does if `folder` has no room for `size` bytes and
+/// `spare` more.
+pub(super) fn require_room(folder: &Path, size: u64, spare: u64) -> Result<()> {
     let free = free_space(folder).unwrap_or(u64::MAX);
-    if size.saturating_add(SPARE) > free {
+    if size.saturating_add(spare) > free {
         return Err(std::io::Error::from(std::io::ErrorKind::StorageFull).into());
     }
     Ok(())
@@ -127,6 +128,8 @@ fn pack(world: &Path, folder: &str, to: &Path, packing: &Packing<'_>) -> Result<
                     zip.write_all(&buffer[..read])?;
                     (packing.on_bytes)(read as u64);
                 }
+            } else if kind.is_symlink() {
+                log::warn!("The backup of {folder:?} goes without the link {name:?}");
             }
         }
     }
@@ -228,7 +231,7 @@ impl Source {
 
     /// Writes the world at `root` to `to`, which isn't there yet.
     fn unpack(&mut self, root: &Root, to: &Path) -> Result<()> {
-        let room = |size| require_room(to.parent().unwrap_or(to), size);
+        let room = |size| require_room(to.parent().unwrap_or(to), size, SPARE);
         match self {
             Self::Folder(folder) => {
                 let world = root.iter().fold(folder.clone(), |path, it| path.join(it));

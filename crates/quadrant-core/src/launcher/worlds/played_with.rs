@@ -2,9 +2,9 @@
 //! played with: `setups.json` beside the `instance.json`. A world whose mods have
 //! changed since can lose what they put into it.
 //!
-//! It is noted when a game starts and not when it ends, as Quadrant can be
-//! closed by then, and a world made meanwhile counts too. Only the changes are
-//! kept, so that this stays small however often somebody plays.
+//! Each game is in it, from its start to its end. A world that says it was
+//! played at another time was played elsewhere, or while the clock was wrong, and
+//! nobody knows with what.
 
 use std::path::Path;
 
@@ -20,7 +20,7 @@ use crate::{
 };
 
 const FILE: &str = "setups.json";
-/// The most changes that are remembered.
+/// The most games that are remembered.
 const MOST: usize = 500;
 /// How deep in the mods folder some loaders look.
 const DEPTH: usize = 3;
@@ -72,11 +72,15 @@ fn find_mods(folder: &Path, within: &str, depth: usize, mods: &mut Vec<String>) 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 struct Since {
     since: DateTime<Utc>,
+    /// Older versions of Quadrant didn't note it, and nobody can have seen it.
+    /// Then it lasted until the next one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    until: Option<DateTime<Utc>>,
     #[serde(flatten)]
     setup: Setup,
 }
 
-/// How a game has been played.
+/// How an instance has been played, the last game last.
 #[derive(Debug, Clone, Default)]
 pub struct Setups(Vec<Since>);
 
@@ -93,42 +97,70 @@ impl Setups {
     /// Notes that the game in the instance's `folder` is played as `setup` from
     /// `now` on.
     pub fn note(folder: &Path, setup: Setup, now: DateTime<Utc>) -> Result<()> {
-        let Self(mut known) = Self::read(folder);
-        if known.last().is_some_and(|last| last.setup == setup) {
-            return Ok(());
-        }
-        known.push(Since { since: now, setup });
-        let old = known.len().saturating_sub(MOST);
-        known.drain(..old);
-        Ok(write_file_atomically(
-            folder.join(FILE),
-            serde_json::to_vec(&known)?,
-        )?)
+        let mut setups = Self::read(folder);
+        setups.0.push(Since {
+            since: now,
+            until: None,
+            setup,
+        });
+        let old = setups.0.len().saturating_sub(MOST);
+        setups.0.drain(..old);
+        setups.write(folder)
     }
 
-    fn at(&self, time: DateTime<Utc>) -> Option<&Setup> {
-        let mut latest = self.0.iter().rev();
-        latest.find(|it| it.since <= time).map(|it| &it.setup)
+    /// Notes when the last game of the instance in `folder` ended.
+    pub fn note_end(folder: &Path, end: DateTime<Utc>) -> Result<()> {
+        let mut setups = Self::read(folder);
+        match setups.0.last_mut() {
+            Some(last) if last.until.is_none() => last.until = Some(end),
+            _ => return Ok(()),
+        }
+        setups.write(folder)
+    }
+
+    fn write(&self, folder: &Path) -> Result<()> {
+        let text = serde_json::to_vec(&self.0)?;
+        Ok(write_file_atomically(folder.join(FILE), text)?)
+    }
+
+    /// Whether what was last played at `time` was played with `setup`. `None`
+    /// for a time from before anything was noted.
+    fn was_with(&self, setup: &Setup, time: DateTime<Utc>, now: DateTime<Utc>) -> Option<bool> {
+        // A world has no more than that.
+        let time = time.timestamp_millis();
+        let starts = self.0.iter().map(|it| it.since.timestamp_millis());
+        if starts.clone().min().is_none_or(|first| time < first) {
+            return None;
+        }
+        let next = starts.clone().skip(1).map(Some).chain([None]);
+        let mut games = self.0.iter().zip(starts).zip(next);
+        let mut then = Vec::new();
+        for ((game, start), next) in &mut games {
+            let end = game.until.map(|end| end.timestamp_millis()).or(next);
+            if start <= time && end.is_none_or(|end| time <= end) {
+                then.push(&game.setup);
+            }
+        }
+        let is_known = !then.is_empty() && time <= now.timestamp_millis();
+        // With a clock that was set back it can be in several.
+        Some(is_known && then.into_iter().all(|then| then == setup))
     }
 
     /// The worlds of the game in `game_folder` that were last played with
-    /// something else than `now`. One that Minecraft can't open isn't among
+    /// something else than `setup`, or nobody knows with what. One that Minecraft can't open isn't among
     /// them.
-    pub fn changed(&self, game_folder: &Path, now: &Setup) -> Vec<String> {
+    pub fn changed(&self, game_folder: &Path, setup: &Setup) -> Vec<String> {
         let has_changed = |folder: &String| {
             let Ok(level) = Level::open(&game_folder.join(SAVES).join(folder)) else {
                 return false;
             };
             let played = level.last_played().unwrap_or_default();
-            match self.at(played) {
-                Some(then) => then != now,
-                // From before this was noted, or from elsewhere.
-                None => {
-                    let version = level.version();
-                    version.is_some_and(|version| version != now.minecraft_version)
-                        || have_mods_changed(game_folder, played)
-                }
-            }
+            let was_same = self.was_with(setup, played, Utc::now());
+            !was_same.unwrap_or_else(|| {
+                let version = level.version();
+                version.is_none_or(|version| version == setup.minecraft_version)
+                    && !have_mods_changed(game_folder, played)
+            })
         };
         let mut worlds = worlds(game_folder);
         worlds.retain(has_changed);
@@ -169,6 +201,7 @@ mod tests {
         fn play(&self, world: &str, time: DateTime<Utc>) {
             Setups::note(self.0.path(), self.setup(), time).unwrap();
             self.was_played(world, time + TimeDelta::minutes(1));
+            Setups::note_end(self.0.path(), time + TimeDelta::minutes(2)).unwrap();
         }
 
         fn was_played(&self, world: &str, time: DateTime<Utc>) {
@@ -215,6 +248,38 @@ mod tests {
     }
 
     #[test]
+    fn only_the_games_of_this_instance_say_what_a_world_was_played_with() {
+        let game = Game::new();
+        let start = Utc::now() - TimeDelta::days(9);
+        game.play("Here", start);
+        game.was_played("Elsewhere", start + TimeDelta::days(1));
+        assert_eq!(game.changed(), ["Elsewhere"]);
+        game.play("Elsewhere", start + TimeDelta::days(2));
+        assert!(game.changed().is_empty());
+
+        // The clock was ahead while this was played, and then it wasn't.
+        game.play("Ahead", Utc::now() + TimeDelta::days(30));
+        assert_eq!(game.changed(), ["Ahead"]);
+        game.play("Here", start + TimeDelta::days(3));
+        assert_eq!(game.changed(), ["Ahead"]);
+    }
+
+    #[test]
+    fn a_game_nobody_saw_the_end_of_lasts_until_the_next() {
+        let game = Game::new();
+        let start = Utc::now() - TimeDelta::days(9);
+        // As older versions of Quadrant wrote it.
+        Setups::note(game.0.path(), game.setup(), start).unwrap();
+        let text = std::fs::read_to_string(game.0.path().join(FILE)).unwrap();
+        assert!(!text.contains("until"), "{text}");
+        game.was_played("Home", start + TimeDelta::days(1));
+        assert!(game.changed().is_empty());
+        game.mods("a.jar", "1");
+        game.play("Other", start + TimeDelta::days(2));
+        assert_eq!(game.changed(), ["Home"]);
+    }
+
+    #[test]
     fn versions_loaders_and_mods_that_are_on_count() {
         let game = Game::new();
         let path = game.0.path();
@@ -250,14 +315,12 @@ mod tests {
     }
 
     #[test]
-    fn only_changes_are_kept_and_not_all_of_them() {
+    fn not_every_game_is_remembered() {
         let game = Game::new();
         let path = game.0.path();
         for version in 0..MOST + 9 {
-            for _ in 0..2 {
-                let setup = Setup::now(path, &version.to_string(), None);
-                Setups::note(path, setup, Utc::now()).unwrap();
-            }
+            let setup = Setup::now(path, &version.to_string(), None);
+            Setups::note(path, setup, Utc::now()).unwrap();
         }
         let Setups(known) = Setups::read(path);
         assert_eq!(known.len(), MOST);

@@ -1796,7 +1796,7 @@
   "restoreInPlace": "In place of the current one…",
   "restoreAsNewTitle": "Restore as a new world",
   "restoreInPlaceTitle": "Restore {{name}}?",
-  "restoreInPlaceText": "The world becomes what it was in this backup: {{date}}. The current one moves to Recently deleted, where it stays for 30 days.",
+  "restoreInPlaceText": "The world becomes what it was in this backup: {{date}}. The current one moves to Recently deleted, where it stays for 30 days, or less if the disk is nearly full.",
   "worldRestored": "{{name}} restored",
   "backupName": "{{name}} (backup)",
   "discord": "Show your game in Discord",
@@ -1809,5 +1809,6 @@
   "severalChoose": "Choose a modpack",
   "severalWhilePlaying": "The game is running, so {{names}} can't be turned on. Stop the game first.",
   "notePlaceholderMod": "What is it for?",
-  "kindMod": "Mod"
+  "kindMod": "Mod",
+  "errorBackupNames": "This backup has files with names that this system can't have. Import its zip as a world to get the rest."
 }
