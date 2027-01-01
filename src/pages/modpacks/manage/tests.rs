@@ -426,6 +426,7 @@ fn the_last_change_follows_the_modpack(cx: &mut TestAppContext) {
         let manage = app.manage();
         manage.read_with(&app.cx, |page, _| page.last.known.clone())
     };
+    wait_for(&mut app.cx, "the host", test_app::has_answers);
     assert!(matches!(last(&mut app), Some(None)));
     app.click("tabMods");
     app.click("select");
