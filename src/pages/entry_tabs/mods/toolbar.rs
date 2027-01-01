@@ -245,7 +245,9 @@ impl ModsTab {
         .tooltip(t("backToMods"))
         .on_click(cx.listener(|this, _, _, cx| this.show(Shown::Mods, cx)));
         h_flex()
-            .mx_4()
+            // As the cards over and under it.
+            .ml_6()
+            .mr_8()
             .mb_4()
             .p_4()
             .gap_4()

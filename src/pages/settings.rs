@@ -1032,7 +1032,16 @@ mod tests {
         dir: &std::path::Path,
         cx: &mut gpui::TestAppContext,
     ) -> (Entity<SettingsPage>, gpui::VisualTestContext) {
-        let (page, mut cx) = crate::test_app::open(dir, cx, SettingsPage::new);
+        open_showing(&[], dir, cx)
+    }
+
+    /// [`open`] with these features shown.
+    fn open_showing(
+        features: &[&str],
+        dir: &std::path::Path,
+        cx: &mut gpui::TestAppContext,
+    ) -> (Entity<SettingsPage>, gpui::VisualTestContext) {
+        let (page, mut cx) = crate::test_app::open_showing(features, dir, cx, SettingsPage::new);
         crate::test_app::wait_for(&mut cx, "the settings", |cx| {
             page.read_with(cx, |page, _| matches!(page.settings, Loadable::Ready(_)))
         });
@@ -1139,8 +1148,7 @@ mod tests {
     #[gpui::test]
     fn the_search_finds_what_is_folded_in(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
-        let open = crate::test_app::open_showing;
-        let (page, mut cx) = open(&["launcher"], dir.path(), cx, SettingsPage::new);
+        let (page, mut cx) = open_showing(&["launcher"], dir.path(), cx);
         for text in ["java arguments", "wrapper", "before the game"] {
             type_in_search(text, &page, &mut cx);
             assert!(cx.debug_bounds("launcher-defaults").is_some(), "{text}");
@@ -1152,8 +1160,7 @@ mod tests {
     #[gpui::test]
     fn the_only_launcher_leaves_prism_launcher_out(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
-        let open = crate::test_app::open_showing;
-        let (_, mut cx) = open(&["launcher"], dir.path(), cx, SettingsPage::new);
+        let (_, mut cx) = open_showing(&["launcher"], dir.path(), cx);
         crate::test_app::at_rest(&mut cx);
         assert!(cx.debug_bounds("prismLauncher").is_some());
         crate::test_app::click(&mut cx, "launcherOnly");
@@ -1191,13 +1198,73 @@ mod tests {
         assert_eq!(at(&mut cx), Some(Section::Appearance));
         let before = cx.debug_bounds("curseforge").unwrap().top();
         crate::test_app::click(&mut cx, "go-mods");
+        crate::test_app::at_rest(&mut cx);
         assert_eq!(at(&mut cx), Some(Section::Mods));
         assert!(cx.debug_bounds("curseforge").unwrap().top() < before);
         // The last one is too short to reach the top.
         crate::test_app::click(&mut cx, "go-usage");
+        crate::test_app::at_rest(&mut cx);
         assert_eq!(at(&mut cx), Some(Section::Usage));
         let bottom = cx.debug_bounds("collectUserData").unwrap().bottom();
         assert!(bottom < gpui::px(500.), "{bottom}");
+    }
+
+    #[gpui::test]
+    fn the_page_glides_to_a_section_until_it_is_scrolled(cx: &mut gpui::TestAppContext) {
+        use crate::test_app::{at_rest, frame, press_at};
+        let ms = std::time::Duration::from_millis(1);
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx) = open(dir.path(), cx);
+        cx.simulate_resize(gpui::size(gpui::px(1082.), gpui::px(500.)));
+        at_rest(&mut cx);
+        let top = |of: &'static str, cx: &mut gpui::VisualTestContext| {
+            cx.debug_bounds(of).expect(of).top()
+        };
+        let press = |cx: &mut gpui::VisualTestContext, place: &'static str| {
+            press_at(cx.debug_bounds(place).expect(place).center(), cx)
+        };
+        let at = |cx: &mut gpui::VisualTestContext| {
+            page.update_in(cx, |page, window, _| {
+                page.index.current(&Section::ALL, window)
+            })
+        };
+        let start = top("curseforge", &mut cx);
+        press(&mut cx, "go-usage");
+        frame(&mut cx, 80 * ms);
+        let midway = top("curseforge", &mut cx);
+        assert!(midway < start, "{midway} {start}");
+        assert_eq!(at(&mut cx), Some(Section::Usage), "the index says where to");
+        let tile = top("settings-place", &mut cx);
+        assert!(tile > top("go-appearance", &mut cx) && tile < top("go-usage", &mut cx));
+
+        // It turns around from where it is.
+        press(&mut cx, "go-appearance");
+        let turned = top("curseforge", &mut cx);
+        assert!(
+            (turned - midway).abs() < gpui::px(1.),
+            "{turned} {midway} {start}"
+        );
+        at_rest(&mut cx);
+        let first = top("curseforge", &mut cx);
+        assert!(first > midway);
+        assert!(!frame(&mut cx, 40 * ms), "nothing asks for frames");
+
+        // The wheel takes over.
+        press(&mut cx, "go-usage");
+        frame(&mut cx, 80 * ms);
+        let over = cx.debug_bounds("curseforge").unwrap().center().x;
+        cx.simulate_event(gpui::ScrollEvent {
+            position: gpui::point(over, gpui::px(250.)),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(30.))),
+            ..Default::default()
+        });
+        let scrolled = top("curseforge", &mut cx);
+        at_rest(&mut cx);
+        assert_eq!(top("curseforge", &mut cx), scrolled);
+
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        press(&mut cx, "go-appearance");
+        assert_eq!(top("curseforge", &mut cx), first);
     }
 
     #[gpui::test]

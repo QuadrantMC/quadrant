@@ -213,6 +213,15 @@ impl App {
         self.cx.run_until_parked();
     }
 
+    /// Asks for another account beside the ones that are connected.
+    #[track_caller]
+    fn connect_another(&mut self) {
+        self.wait_shown("player-add");
+        self.click("player-add");
+        self.wait_shown("minecraft-connect-another");
+        self.click("minecraft-connect-another");
+    }
+
     /// Chooses `entry` in the menu of the first account.
     #[track_caller]
     fn choose(&mut self, entry: &'static str) {
@@ -357,7 +366,7 @@ fn a_connection_can_be_removed_while_the_server_has_the_feature_off(cx: &mut Tes
         "minecraft-connect-again-0",
         "minecraft-default-0",
         "minecraft-menu-0",
-        "minecraft-connect",
+        "player-add",
         "minecraft-ask-every-time",
     ] {
         assert!(!app.shows(part), "{part} needs the server");
@@ -1087,8 +1096,7 @@ fn a_refused_sign_in_is_forgotten_with_the_next(cx: &mut TestAppContext) {
     app.wait_shown("minecraft-problem-0");
 
     // As it says to do.
-    app.wait_shown("minecraft-connect");
-    app.click("minecraft-connect");
+    app.connect_another();
     app.click("confirm");
     app.wait_shown("minecraft-cancel");
     assert!(!app.shows("minecraft-problem-0"));
@@ -1281,8 +1289,7 @@ fn without_room_for_another_connection_it_is_said_what_to_do(cx: &mut TestAppCon
         .update(|_, cx| InFlight::start(Op::Disconnect(other), cx));
     app.wait("the room", |app| !app.shows("minecraft-problem-0"));
 
-    app.wait_shown("minecraft-connect");
-    app.click("minecraft-connect");
+    app.connect_another();
     app.click("confirm");
     app.wait_shown("minecraft-problem");
     assert_eq!((same.calls(), another.calls()), (0, 2));
@@ -1308,7 +1315,7 @@ fn the_section_fits_every_window() {
         app.wait_shown("minecraft-unlock-0");
         let section = app.cx.debug_bounds("minecraft-section").unwrap();
         for part in [
-            "minecraft-connect",
+            "player-add",
             "minecraft-default-0",
             "minecraft-unlock-0",
             "minecraft-menu-0",
@@ -1331,11 +1338,43 @@ fn the_section_fits_every_window() {
     });
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn the_card_stands_beside_the_account_where_both_fit() {
+    test_app::at_every_size(|locale, width| {
+        let mut cx = test_app::with_real_text();
+        let account = on(connection("server", Some("Notch")));
+        let (mut app, _) = App::open("beside", (200, account), &mut cx);
+        app.cx.simulate_resize(gpui::size(width, gpui::px(900.)));
+        app.wait_shown("minecraft-account-0");
+        test_app::at_rest(&mut app.cx);
+        let mut bounds = |part| app.cx.debug_bounds(part).unwrap();
+        let (id, minecraft) = (bounds("account-card"), bounds("minecraft-section"));
+        let place = format!("{locale:?} {width}: {id:?} {minecraft:?}");
+        if width > gpui::px(1000.) {
+            assert!(id.right() < minecraft.left(), "{place}");
+            assert_eq!(id.top(), minecraft.top(), "{place}");
+            assert_eq!(id.bottom(), minecraft.bottom(), "{place}");
+        } else {
+            assert!(id.bottom() < minecraft.top(), "{place}");
+            assert_eq!(id.size.width, minecraft.size.width, "{place}");
+        }
+        assert!(minecraft.right() <= width, "{place}");
+        for (part, card) in [
+            ("sign-out", id),
+            ("player-add", minecraft),
+            ("minecraft-menu-0", minecraft),
+        ] {
+            assert!(bounds(part).right() <= card.right(), "{part} {place}");
+        }
+    });
+}
+
 #[gpui::test]
 fn whoever_owns_the_game_adds_a_name_to_play_offline_with(cx: &mut TestAppContext) {
     let (mut app, _) = App::open("no-names", (200, on(Value::Null)), cx);
     app.wait_shown("minecraft-connect");
-    assert!(!app.shows("offline-name-add"), "nobody owns the game");
+    assert!(!app.shows("player-add"), "nobody owns the game");
     drop(app);
 
     let token = "offline-names";
@@ -1345,6 +1384,8 @@ fn whoever_owns_the_game_adds_a_name_to_play_offline_with(cx: &mut TestAppContex
     serve(token, POST, TOKEN, 200, tokens);
     serve_xbox(token, notch());
     let add = |app: &mut App, name: &str| {
+        app.wait_shown("player-add");
+        app.click("player-add");
         app.wait_shown("offline-name-add");
         app.click("offline-name-add");
         app.wait_shown("offline-name");
@@ -1362,7 +1403,9 @@ fn whoever_owns_the_game_adds_a_name_to_play_offline_with(cx: &mut TestAppContex
     app.wait_shown("offline-name-0");
     assert!(!app.dialog_open());
 
-    app.click("minecraft-remove-name-0");
+    app.click("offline-name-menu-0");
+    app.wait_shown("offline-name-remove");
+    app.click("offline-name-remove");
     app.wait("the name to go", |app| !app.shows("offline-name-0"));
 }
 
@@ -1390,6 +1433,8 @@ fn a_locked_account_is_unlocked_to_add_a_name(cx: &mut TestAppContext) {
         then.status(200).json_body(tokens);
     });
     serve_xbox(token, notch());
+    app.wait_shown("player-add");
+    app.click("player-add");
     app.wait_shown("offline-name-add");
     app.click("offline-name-add");
     app.wait_shown("offline-name");

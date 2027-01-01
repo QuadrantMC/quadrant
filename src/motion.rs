@@ -5,7 +5,8 @@
 //! each of its times a share of one of them: [`PAGE`] for what fills the
 //! window, [`PANEL`] for what drops from a button, [`PART`] for a part of a
 //! page, [`FADE`] for what only appears, [`CARD`] for the mod cards, [`GROW`]
-//! for the install page out of its card, [`FOLD`] for what folds away.
+//! for the install page out of its card, [`FOLD`] for what folds away,
+//! [`SCROLL`] for a page on its way to a part of it.
 //!
 //! What plays them:
 //!
@@ -217,6 +218,13 @@ pub const FOLD: Play = Play {
     bounce: 0.,
 };
 
+/// A page scrolling to a part of it that was asked for. It can't go past its
+/// ends, so it never bounces.
+pub const SCROLL: Play = Play {
+    come: Beat::enter(1.),
+    ..FOLD
+};
+
 /// The title bar's bell ringing, which dies away as it comes to rest.
 pub const RING: Play = Play {
     come: Beat::glide(2.),
@@ -317,7 +325,7 @@ pub fn longest() -> Duration {
     // A glide ends when it is within a thousandth, not when its time is over.
     let glide = GLIDE.come.time() * 2;
     let plays = [
-        PAGE, PANEL, PART, FADE, CARD, GROW, FOLD, RING, HOVER, PRESS,
+        PAGE, PANEL, PART, FADE, CARD, GROW, FOLD, SCROLL, RING, HOVER, PRESS,
     ];
     plays
         .into_iter()
