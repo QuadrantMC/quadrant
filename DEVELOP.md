@@ -482,7 +482,7 @@ A modpack can be for one server (`models::server` in quadrant-core), which its m
 
 - Where a mod runs is asked of its jar first, then of the websites (`providers::sides`). A Fabric jar that says "*" says nothing, since templates have that; it only counts when no website knows better. What needs a mod that is only for players is only for players too, and what a mod on the server needs goes along. A mod of which nobody says anything goes in, at the top of the list, for the user to decide.
 - Fabric's and Quilt's servers are put together from the libraries that their metadata names. For Forge and NeoForge, the files that their installer would download are fetched first with their hashes, then the installer runs with the Java of that Minecraft version. Everything passes `launcher::sources`.
-- Minecraft 1.12 to 1.16 with Fabric or Quilt gets the log settings that Mojang published against Log4Shell.
+- Servers of Minecraft 1.7 to 1.16 get the log settings that Mojang published against Log4Shell, whatever their loader (`log_config::for_server`). Forge's own log what a player says as it is. Later ones get the switch `log4j2.formatMsgNoLookups`, which older versions of Log4j don't know.
 - There is never an `eula.txt` in it, also not one from the game's folder. The user agrees to the EULA at the first start.
 - It is made beside where it goes and gets its name once it is whole.
 

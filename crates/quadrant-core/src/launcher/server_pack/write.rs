@@ -9,7 +9,7 @@ use std::{
 
 use super::{
     ServerOptions, ServerPlan,
-    scripts::{self, LOG_CONFIG, Script},
+    scripts::{self, Script},
 };
 use crate::{
     Result,
@@ -22,12 +22,12 @@ use crate::{
     launcher::{
         files::{self, Check, Expected, FileJob},
         loaders,
-        manifest::is_older,
+        log_config::{self, ServerLog},
         natives::PartialFolder,
         shared::Shared,
         version::Version,
     },
-    models::{ModLoader, Transfer},
+    models::Transfer,
     ports::EventSink,
 };
 
@@ -90,9 +90,9 @@ pub async fn write(
     let version = Version::load(shared, &plan.minecraft_version).await?;
     let loader = plan.loader();
     let start = loaders::put_server(shared, &version, &loader, &staging.0, &report).await?;
-    let has_log = needs_log_config(plan);
-    if has_log {
-        let job = log_config(shared, staging.0.join(LOG_CONFIG));
+    let log = log_config::for_server(&version.libraries);
+    if let Some(log) = &log {
+        let job = job_for(log, shared, &staging.0);
         files::fetch_all(vec![job], Check::Quick, &|_| {}).await?;
     }
 
@@ -111,7 +111,7 @@ pub async fn write(
             },
         };
         work.copy_modpack()?;
-        let scripts = scripts::all(&plan, &start, options.memory, has_log);
+        let scripts = scripts::all(&plan, &start, options.memory, log.as_ref());
         work.write_scripts(&scripts)?;
         match &to {
             Destination::Folder(folder) => {
@@ -139,21 +139,13 @@ fn require_empty(folder: &Path) -> Result<()> {
     }
 }
 
-/// Fabric's and Quilt's servers log with what Minecraft brings. Forge has its
-/// own, which its last versions brought up to date.
-fn needs_log_config(plan: &ServerPlan) -> bool {
-    matches!(plan.mod_loader, ModLoader::Fabric | ModLoader::Quilt)
-        && is_older(&plan.minecraft_version, "1.17")
-}
-
-/// What Mojang tells servers of 1.12 to 1.16 to log with.
-fn log_config(shared: &Shared, path: PathBuf) -> FileJob {
-    const SHA1: &str = "02937d122c86ce73319ef9975b58896fc1b491d1";
+fn job_for(log: &ServerLog, shared: &Shared, folder: &Path) -> FileJob {
+    let ServerLog { name, sha1 } = log;
     FileJob {
-        url: Some(format!("{}/{SHA1}/{LOG_CONFIG}", shared.sources.objects)),
-        path,
+        url: Some(format!("{}/{sha1}/{name}", shared.sources.objects)),
+        path: folder.join(name),
         size: None,
-        expected: Expected::Sha1(SHA1.to_string()),
+        expected: Expected::Sha1(sha1.to_string()),
         executable: false,
     }
 }

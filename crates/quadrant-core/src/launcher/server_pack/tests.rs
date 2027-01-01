@@ -303,6 +303,33 @@ async fn a_folder_gets_all_that_a_server_needs_but_no_consent() {
     assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 1);
 }
 
+/// Forge's own configuration logs messages as they are, and a Log4j from before
+/// 2.10 does what they say.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[tokio::test]
+async fn forges_server_logs_as_mojang_says_too() {
+    let bench = bench();
+    let version = "14.23.5.2847";
+    let installer = zip_of(&[("install_profile.json", b"{}")]);
+    bench.servers.has_forge("1.12.2", version, &installer);
+    let made = format!("forge-1.12.2-{version}.jar");
+    bench.servers.has_java(&format!("#!/bin/sh\ntouch {made}"));
+    let mut manifest = read_manifest(&bench.mc_folder, "alpha");
+    manifest.mod_loader = ModLoader::Forge;
+    write_manifest(&bench.mc_folder, &manifest);
+    let out = tempdir().unwrap();
+    let to = Destination::Folder(out.path().join("server"));
+    let options = bench.plan(&[]).await.unwrap().usual();
+    bench.write(&options, &to).await.unwrap();
+    let name = "log4j2_112-116.xml";
+    let text = |file: &str| std::fs::read_to_string(to.path().join(file)).unwrap();
+    assert_eq!(text(name), LOG_CONFIG);
+    for script in ["start.sh", "start.bat"] {
+        let passed = format!(" -Dlog4j.configurationFile={name} -jar \"{made}\"");
+        assert!(text(script).contains(&passed), "{script}");
+    }
+}
+
 #[tokio::test]
 async fn an_archive_has_the_same_and_keeps_what_can_be_started() {
     let bench = bench();

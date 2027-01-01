@@ -1,7 +1,7 @@
 //! What starts a server, and what to know before that.
 
 use super::ServerPlan;
-use crate::launcher::loaders::ServerStart;
+use crate::launcher::{loaders::ServerStart, log_config::ServerLog};
 
 /// A text file of a server pack.
 pub(super) struct Script {
@@ -14,7 +14,7 @@ pub(super) fn all(
     plan: &ServerPlan,
     start: &ServerStart,
     memory: u64,
-    has_log: bool,
+    log: Option<&ServerLog>,
 ) -> [Script; 3] {
     let java = plan.java;
     let (unix, windows) = match start {
@@ -23,9 +23,9 @@ pub(super) fn all(
             (format!("\"@{unix}\""), format!("\"@{windows}\""))
         }
     };
-    let log = match has_log {
-        true => format!(" -Dlog4j.configurationFile={LOG_CONFIG}"),
-        false => String::new(),
+    let log = match log {
+        Some(log) => format!(" -Dlog4j.configurationFile={}", log.name),
+        None => String::new(),
     };
     let safe = format!("-Dlog4j2.formatMsgNoLookups=true{log}");
     let sh = format!(
@@ -75,10 +75,6 @@ pause
         },
     ]
 }
-
-/// The log of Minecraft 1.16 and older can be made to run code by what a player
-/// says. This is Mojang's own setting against it.
-pub(super) const LOG_CONFIG: &str = "log4j2_112-116.xml";
 
 fn readme(plan: &ServerPlan, memory: u64) -> String {
     let ServerPlan {

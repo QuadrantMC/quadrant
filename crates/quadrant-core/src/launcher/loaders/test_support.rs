@@ -54,12 +54,18 @@ impl Servers {
             })
         };
         let versions = ["1.12.2", "1.5.2"].map(|id| {
+            let log4j = match id {
+                "1.12.2" => json!([{
+                    "name": "org.apache.logging.log4j:log4j-core:2.8.1", "downloads": {},
+                }]),
+                _ => json!([]),
+            };
             let version = json!({
                 "id": id,
                 "type": "release",
                 "mainClass": "net.minecraft.client.main.Main",
                 "minecraftArguments": "--username ${auth_player_name}",
-                "libraries": [],
+                "libraries": log4j,
                 "assetIndex": file("/index.json", index.as_bytes()),
                 "downloads": {
                     "client": file("/client.jar", &game),
