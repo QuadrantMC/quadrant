@@ -3,7 +3,10 @@
 //! is shared, downloaded or joined.
 
 use anyhow::{Context as _, Result};
-use quadrant_core::{models::PackServer, modpacks::export::Extras};
+use quadrant_core::{
+    models::{LocalModpack, PackServer},
+    modpacks::export::Extras,
+};
 
 use super::{Camera, SMALLEST, Stage, WINDOW, play::on_host, samples::ALPHA_PACK, settings::apply};
 use crate::{
@@ -77,6 +80,15 @@ pub async fn page(stage: &Stage, camera: &Camera) -> Result<()> {
     })
 }
 
+/// As long as both can be, to hide where it leads.
+fn long_server() -> Result<PackServer> {
+    let address = format!(
+        "play.example.net.{}other.example",
+        "a-long-name.".repeat(17)
+    );
+    PackServer::new(&"Friends and family ".repeat(5), &address)
+}
+
 async fn pictures(
     stage: &Stage,
     camera: &Camera,
@@ -94,11 +106,17 @@ async fn pictures(
         camera.take(stage, &picture(name)).await?;
         stage.close_dialogs().await?;
     }
-    stage.on_modpack(ALPHA_PACK, |page, pack, window, cx| {
-        page.preview_received(&pack, window, cx)
-    })?;
-    camera.take(stage, &picture("received")).await?;
-    stage.modpacks(|page, _, cx| page.back(cx))?;
+    for (name, server) in [("received", None), ("received-long", Some(long_server()?))] {
+        stage.on_modpack(ALPHA_PACK, |page, pack, window, cx| {
+            let pack = LocalModpack {
+                server: server.or_else(|| pack.server.clone()),
+                ..LocalModpack::clone(&pack)
+            };
+            page.preview_received(&pack, window, cx)
+        })?;
+        camera.take(stage, &picture(name)).await?;
+        stage.modpacks(|page, _, cx| page.back(cx))?;
+    }
 
     let file = file.to_path_buf();
     stage.update(|window, cx| add_files::add(vec![file], None, window, cx))?;
@@ -112,6 +130,8 @@ async fn pictures(
     stage.draw()?;
     stage.update(|_, cx| form.update(cx, |form, cx| form.pick(Format::Quadrant, cx)))?;
     camera.take(stage, &picture("export")).await?;
+    stage.update(|_, cx| form.update(cx, |form, cx| form.pick(Format::Prism, cx)))?;
+    camera.take(stage, &picture("export-prism")).await?;
     stage.close_dialogs().await?;
 
     let form = stage.update(|window, cx| export::open_server(ALPHA_PACK, window, cx))?;

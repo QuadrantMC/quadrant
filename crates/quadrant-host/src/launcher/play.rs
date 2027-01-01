@@ -213,11 +213,19 @@ impl Launcher {
         let game_folder = self.game_folder(id)?;
         match &play.straight_into {
             Some(QuickPlay::World { folder }) => drop(world_path(&game_folder, folder)?),
-            Some(QuickPlay::Server { address }) => servers::check_address(address)?,
+            Some(QuickPlay::Server { address }) => drop(servers::check_address(address)?),
             None => {}
         }
         let mut options = instance.options.resolve(&self.inner.config.entries()?)?;
         options.quick_play = play.straight_into.clone().or(options.quick_play);
+        if let Some(QuickPlay::Server { address }) = &mut options.quick_play {
+            // A ping of it asked the same server. What an import brought can be
+            // anything.
+            match servers::check_address(address) {
+                Ok(checked) => *address = checked,
+                Err(_) => options.quick_play = None,
+            }
+        }
         let who = PlayAs {
             account: play.player.account.or(instance.account),
             ..play.player

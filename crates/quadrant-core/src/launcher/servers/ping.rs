@@ -13,7 +13,11 @@ use tokio::{
 };
 
 use super::{dns, read_icon};
-use crate::{Result, error::ErrorCode, models::Address};
+use crate::{
+    Result,
+    error::ErrorCode,
+    models::{Address, server::visible},
+};
 
 const PATIENCE: Duration = Duration::from_secs(5);
 /// More than an answer with the largest icon has.
@@ -102,18 +106,9 @@ fn describe(status: &Value, milliseconds: u32) -> ServerStatus {
     }
 }
 
-/// Text without the game's marks for colors, and not more of it than fits.
+/// What can be seen of a text, and not more of it than fits.
 fn plain(text: &str) -> String {
-    let mut plain = String::new();
-    let mut characters = text.chars();
-    while let Some(character) = characters.next() {
-        if character == '\u{a7}' {
-            characters.next();
-        } else if !character.is_control() {
-            plain.push(character);
-        }
-    }
-    plain.trim().chars().take(MAX_VERSION).collect()
+    visible(text).chars().take(MAX_VERSION).collect()
 }
 
 async fn send(server: &mut BufReader<TcpStream>, contents: &[u8]) -> Result<()> {

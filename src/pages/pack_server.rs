@@ -25,16 +25,16 @@ pub fn in_words(server: &PackServer) -> SharedString {
     }
 }
 
-/// The name of a server over its address.
+/// The name of a server over its address, both whole: an address that is cut
+/// looks like another.
 pub fn about(server: &PackServer) -> Div {
     let p = theme::palette();
     let icon = Icon::new(MdIcon::Dns).size_5().text_color(p.text_soft);
     let is_named = server.name() != server.address();
     let name = div()
         .font_weight(FontWeight::BOLD)
-        .truncate()
         .child(SharedString::from(server.name().to_string()));
-    let address = is_named.then(|| muted(server.address().to_string()).truncate());
+    let address = is_named.then(|| muted(server.address().to_string()));
     h_flex()
         .min_w_0()
         .gap_3()

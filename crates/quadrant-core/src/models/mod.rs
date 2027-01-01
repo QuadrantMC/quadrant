@@ -8,7 +8,7 @@ mod file_in_pack;
 mod launcher;
 mod modpacks;
 mod mods;
-mod server;
+pub(crate) mod server;
 mod side;
 
 pub use account::{CloudLink, Notification, QuadrantShareSubmissionResponse};

@@ -92,10 +92,10 @@ pub struct Instance {
     /// them is applied now. See [`Instances::bind`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     bound_modpacks: Vec<String>,
-    /// The address of each modpack's server that is or was in the game's list.
+    /// The server of each modpack that is or was in the game's list.
     /// See [`Instances::give_server`].
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    given_servers: BTreeMap<String, String>,
+    given_servers: BTreeMap<String, given::Given>,
     /// The id of the Minecraft account that plays it, where that isn't the
     /// default one. It is on this computer only, and may not be connected.
     #[serde(default, skip_serializing_if = "Option::is_none")]

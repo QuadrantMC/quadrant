@@ -13,7 +13,8 @@ use crate::QuadrantHost;
 impl QuadrantHost {
     /// Says which server a modpack is for, or that it is for none. The instances
     /// that play it get a new one in their list, which keeps one that is removed
-    /// here.
+    /// here. This doesn't end with `modpack_changed`, since the files of its games
+    /// stay the same and Quadrant Sync doesn't carry the server.
     pub async fn set_modpack_server(
         &self,
         modpack: &str,
