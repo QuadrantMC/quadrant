@@ -136,6 +136,16 @@ impl AccountPage {
         }
     }
 
+    /// Whether a Minecraft account is being connected.
+    #[cfg_attr(not(feature = "launcher"), expect(unused_variables))]
+    pub fn is_working(&self, cx: &App) -> bool {
+        #[cfg(feature = "launcher")]
+        if let Some((_, minecraft)) = &self.minecraft {
+            return minecraft.read(cx).is_connecting();
+        }
+        false
+    }
+
     #[cfg_attr(not(feature = "launcher"), expect(unused_variables))]
     pub fn title(&self, cx: &App) -> Option<SharedString> {
         match &self.part {

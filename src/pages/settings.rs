@@ -447,6 +447,16 @@ impl SettingsPage {
         page
     }
 
+    /// Whether a change waits for another one, or the games' folder moves.
+    #[cfg_attr(not(feature = "launcher"), expect(unused_variables))]
+    pub fn is_working(&self, cx: &App) -> bool {
+        #[cfg(feature = "launcher")]
+        if self.folder.read(cx).is_working() {
+            return true;
+        }
+        !self.waiting.is_empty()
+    }
+
     pub fn focus_search(&self, window: &mut Window, cx: &mut App) {
         self.index.focus_search(window, cx);
     }
@@ -538,6 +548,13 @@ impl SettingsPage {
         } else if !ops.any(|running| *running == op) {
             self.waiting.push(op);
         }
+    }
+
+    /// Has one change wait for another to the same setting.
+    #[cfg(test)]
+    pub fn change_twice(&mut self, cx: &mut Context<Self>) {
+        self.run(Op::Set(Toggle::DevMode, true), cx);
+        self.run(Op::Set(Toggle::DevMode, false), cx);
     }
 
     /// Asks for a folder, then runs the op `pick` makes of it.
