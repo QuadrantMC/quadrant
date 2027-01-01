@@ -150,7 +150,7 @@ To try it from a build, put both files under a scratch folder's `krunner/dbusplu
 
 ## Rollouts
 
-A release can contain a feature that only some accounts see. The first is `launcher`: the Play page, which is the Apply page without it, playing, the Minecraft accounts, their settings and `quadrantmc`'s `minecraft`, `instance`, `world`, `server`, `screenshot` and `datapack`. Who has it is set on Quadrant ID's admin page, through groups and for a share of everybody, and the account that the API answers with names it in `features`. What everybody has, `GET /api/v3/features` says without a sign-in. Names that a build doesn't know are ignored. This decides what Quadrant shows and is no security barrier: anybody can build Quadrant with it shown.
+A release can contain a feature that only some accounts see. The first is `launcher`: the Play page, which is the Apply page without it, playing, the Minecraft accounts, their settings and `quadrantmc`'s `minecraft`, `instance`, `world`, `server`, `screenshot` and `datapack`. Who has it is set on Quadrant ID's admin page, through groups and for a share of everybody, and the account that the API answers with names it in `features`. What everybody has, `GET /api/v3/features` says without a sign-in. Names that a build doesn't know are ignored. `social` is friends, and `p2p` is playing together, which needs `launcher` and `social` as well (`crates/quadrant-host/src/features.rs`). `social` works in a build without the Cargo feature `launcher`. Unlike `launcher`, the API refuses both to an account that doesn't have them, and nobody has them while signed out. This decides what Quadrant shows and is no security barrier: anybody can build Quadrant with it shown.
 
 `crates/quadrant-host/src/launcher/gate.rs` decides what there is of the launcher (`LauncherAccess`: `Hidden`, `NeedsQuadrantId` or `Shown`), for the app (`src/launcher.rs`), `quadrantmc` and the host itself:
 
@@ -161,9 +161,9 @@ A release can contain a feature that only some accounts see. The first is `launc
 
 The last answer is in `config.json` with the sign-in it was for, and is never synced: `accountFeatures` for the account, `featuresOfAll` for everybody. A start begins with it, also without a network. Signing out or another sign-in forgets the account's.
 
-A change arrives without a restart, within an hour while Quadrant runs. The app asks for the account when it starts, after each sign-in, whenever the Account page is opened and each time the access token is renewed, which is every 45 minutes with the tokens of today. The host asks by itself when the last answer is 55 minutes old, and looks at that every 5 minutes. Signed out, the host asks what everybody has when the app starts, when somebody signs out, and as often as for an account. To see a change at once, open the Account page. `quadrantmc` asks before a command of the launcher if the last answer is that old or said no.
+A change arrives without a restart, within an hour while Quadrant runs. The app asks for the account when it starts, after each sign-in, whenever the Account page is opened and each time the access token is renewed, which is every 45 minutes with the tokens of today. The host asks by itself when the last answer is 55 minutes old, and looks at that every 5 minutes. Signed out, the host asks what everybody has when the app starts, when somebody signs out, and as often as for an account. To see a change at once, open the Account page. `quadrantmc` asks before a command of the launcher or of friends if the last answer is that old or said no.
 
-A debug build shows a feature whatever the server says with its name in `QUADRANT_FEATURES`, which takes several separated by commas: `QUADRANT_FEATURES=launcher cargo run -- --data-dir ...`. A release build ignores it. Tests set `QuadrantHostOptions::features` instead. `scripts/screenshots-linux.sh` takes the pictures of what a release shows at first, and with `QUADRANT_FEATURES=launcher` those with the launcher. What the signed-out see once everybody has it is the scene `sign-in` among them, and `test_app::open_to_everybody` in a test.
+A debug build shows a feature whatever the server says with its name in `QUADRANT_FEATURES`, which takes several separated by commas: `QUADRANT_FEATURES=launcher,social,p2p cargo run -- --data-dir ...`. The API still refuses what the account doesn't have. A release build ignores it. Tests set `QuadrantHostOptions::features` instead. `scripts/screenshots-linux.sh` takes the pictures of what a release shows at first, and with `QUADRANT_FEATURES=launcher` those with the launcher. What the signed-out see once everybody has it is the scene `sign-in` among them, and `test_app::open_to_everybody` in a test.
 
 ### Before a build with the launcher is released
 
@@ -175,6 +175,19 @@ Its sign-in asks Quadrant ID for the scope `minecraft:access`, and the API refus
 4. As an administrator, add `minecraft:access` to the allowed scopes of the Quadrant client. Before this step nobody can sign in, whether they have the launcher or not.
 
 Whoever signed in with a version up to 27.1.1-preview.6 may have a token without the scope. Everything else works for them, and the card of the Minecraft accounts asks them to sign in once more (`MinecraftError::SignInAgain`).
+
+## Playing together
+
+Only while it is shown (see "Rollouts"). Somebody opens a world to LAN, lets friends in, and they get the same modpack and start straight into the world, without an open port. `quadrant-host`'s `play_together` does all of it, and its module docs say how:
+
+1. `follow_worlds` hears the announcements that Minecraft sends to `224.0.2.60:4445` and keeps those from this computer. A world is a running instance's if its `latest.log` says that it opened that port. Nothing leaves the computer until the user hosts one.
+2. `host_world` opens a session at the API (`/api/v3/play`), and with the key made for it a tunnel at the relay (`play-relay` in quadrant_api). The relay's port leads to a tunnel server of Quadrant's own on `127.0.0.1`. That one lets in the keys of accepted guests alone, and only to two ports: the world's and the modpack's.
+3. `join_world` sends a new key and waits until the host says yes. The guest's tunnel goes through the relay to the host's key, so the relay can't read it or pass for the host. Through it comes the modpack (`play_together/pack.rs`), which is as untrusted as a shared one.
+4. `play_joined_world` installs the modpack, or finds the one from the last time with that host (`playedTogether` in config.json), and starts the game into a port on `127.0.0.1` that leads to the world. If the user changed that copy since, the plan says so first (`PackHere::Changed`), because the change is lost. The tunnel lives as long as the game.
+
+The host's Quadrant says every 20 seconds that it is there; without that the API ends the session after 90. Notifications only make both sides ask sooner, and nothing depends on one. Without the relay, games that run lose their connection, and the host tries it again until it is back. The tunnels are [mjolnir](https://github.com/mrquantumoff/mjolnir)'s. Quadrant and the relay have to pin the same commit.
+
+`play_together/tests.rs` lets two Quadrants play through a real relay in the process, with a made-up API and games.
 
 ## Minecraft accounts
 

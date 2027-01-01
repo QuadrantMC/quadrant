@@ -2,7 +2,7 @@
 
 # Privacy Policy
 
-**Effective date:** 31 December 2026
+**Effective date:** 1 January 2027
 
 Earlier versions of this policy are available in the [commit history](https://github.com/QuadrantMC/quadrant/commits/next/PRIVACY_POLICY.md).
 
@@ -25,6 +25,7 @@ Quadrant is developed and operated by MrQuantumOFF ("we", "us"). For any privacy
 - Accounts with upload access can **upload mod files**. Uploaded files are public to anyone who has their link.
 - You can choose to sign in to Quadrant ID with **GitHub**, **Discord** or **Microsoft**. We then store which GitHub, Discord or Microsoft account is connected to your Quadrant ID (its ID and username, which for Microsoft is the account's email address). If you create your account with GitHub or Discord, you can also use the email address the provider has verified as your account's email address.
 - If the app offers it to you, you can connect your **Minecraft account** to your Quadrant ID. We then store a sign-in to it, encrypted, so that your other computers don't have to ask Microsoft again. You can add a password that protects your saved Minecraft sign-in.
+- If it is turned on for your account, you can have **friends** on Quadrant ID and **play together** with them. What you play goes through our server in Türkiye, which can't read it.
 - From the account page you can permanently delete your account and download a copy of all of your account data.
 
 ## 2. Usage statistics
@@ -80,7 +81,7 @@ Quadrant Share creates a short code that other people can use to import your mod
 To create an account, we collect:
 
 - **an email address:** to verify that you control it (or, if you sign up with GitHub or Discord, to rely on their verification), to reset your password, and to send security notices such as new sign-ins or email address changes;
-- **a username:** public to other Quadrant users. Other people use it to invite you to a Quadrant Sync modpack;
+- **a username:** public to other Quadrant users. Other people use it to invite you to a Quadrant Sync modpack or to ask you to be a friend;
 - **a display name:** shown in your account and to the people you sync modpacks with;
 - **a password:** stored only as an Argon2id hash. Our servers receive your password when you create your account, sign in or confirm a change, use it only for that, and never store it in readable form. If an administrator resets your password for you, they know the new one until you change it.
 
@@ -187,6 +188,24 @@ Some accounts can upload mod files (`.jar`) that aren't available on Modrinth or
 
 The Report button on a shared modpack opens a draft in your own email app, addressed to [report@usequadrant.dev](mailto:report@usequadrant.dev). The draft names the modpack, its share code or Quadrant Sync ID, and links to the uploaded files in it. Nothing is sent until you send the email. We use your email address and what you write only to handle the report. We don't tell the person you report who you are, unless the law requires it.
 
+### Friends
+
+We turn friends on for one group of accounts after another, so you may not see them yet. You have no friends, and nothing of this is stored, until you ask somebody or accept their request.
+
+- **What is stored:** who asked whom to be a friend, whether they accepted and when, and whom you blocked and when.
+- **Who can see it:** you and the other person see each other's username and display name, in the app and on the account page. Nobody else sees who your friends are. Whoever knows your username can ask you, unless you blocked them. People you block aren't told: to them it looks as if you hadn't answered.
+- **How long:** a request until it is answered or taken back, a friendship until either of you ends it, and a block until you lift it. All of it goes when one of the two accounts is deleted.
+
+### Playing together
+
+With this, which we turn on separately, you can let others into a world on your computer, or join theirs, from the app. Nothing is sent to us about a world before you choose to let others in, and nobody gets in whom you didn't invite or accept.
+
+- **What is stored while your world is open:** the world's name, its Minecraft version and mod loader, the modpack's name and number of mods, who may see it, a one-way hash of its code, who was invited, asks, is in or was refused, and a public key for you and for each guest, made anew each time. We don't store the world or the list of mods.
+- **Who can see it:** the people you invite, those you accept and, if you choose so, all of your friends see what you play and your username and display name. So does whoever joins with the link or the code, before you let them in. You see who asks and who is in.
+- **How long:** until you close the world or stop letting others in. If your app is gone without saying so, the world counts as closed after 90 seconds, and its record is deleted shortly after. We keep no history of who played with whom.
+- **The connection:** what you play goes through our relay, a server in Türkiye. It is encrypted between your computer and your friend's, so the relay can't read it. The relay sees the IP address of everybody who is connected, when, and how much is sent, needs that to pass it on, and stores none of it. Your friends don't see your IP address, and you don't see theirs. These connections don't go through a proxy that you set.
+- **What guests get from you:** your modpack's name and list of mods with their links, and the names of files that only you have, straight from your computer through that connection. The files themselves aren't sent. In the world they see what every player on a Minecraft server sees.
+
 ## 6. Signing in to other apps with Quadrant ID
 
 Other applications can let you sign in with Quadrant ID. Before an app gets access, you are shown which permissions it is asking for. The page that asks you loads the app's logo from an address the app chose, so that website receives your IP address even if you refuse. Depending on what you approve, the app may receive:
@@ -194,7 +213,7 @@ Other applications can let you sign in with Quadrant ID. Before an app gets acce
 - your account ID;
 - your display name and username, your account's limits, which features are turned on for it, and whether email notifications and two-factor authentication are on;
 - your email address;
-- your Quadrant Sync modpacks, synced skins, shares, uploaded mods, synced settings and notifications. An app that may read or change your synced modpacks may do the same with your synced skins. An app that may change your synced modpacks or shares may also upload and delete mod files on your behalf. An app that may read your synced modpacks can also see the list of mods you uploaded. An app that may read and change both your synced modpacks and your shares may also read and change your synced settings.
+- your Quadrant Sync modpacks, synced skins, friends, shares, uploaded mods, synced settings and notifications. An app that may read or change your synced modpacks may do the same with your synced skins, with your friends, requests and blocks, and with the worlds you open or join. An app that may change your synced modpacks or shares may also upload and delete mod files on your behalf. An app that may read your synced modpacks can also see the list of mods you uploaded. An app that may read and change both your synced modpacks and your shares may also read and change your synced settings.
 - access to the Minecraft accounts you connected: to play as you, to change your skin, cape and Minecraft name, and to connect or disconnect accounts. We allow this only for our own Quadrant app.
 
 Resetting or changing your password, or changing your email address, revokes access for every app at once. To revoke a single app, sign out of it if it offers that option, or ask us to revoke it. An app has to renew its access every hour, and loses it if it doesn't do so for 30 days. Once an app has received your data, its use of that data is governed by that app's own privacy policy.
@@ -206,9 +225,9 @@ From your account page you can:
 - **view and edit** your username, display name, email address and notification preferences;
 - **connect or disconnect** a GitHub, Discord or Microsoft account;
 - **disconnect** the Minecraft accounts you connected;
-- **delete your account:** this permanently deletes your account and everything linked to it, including passkeys, connected GitHub, Discord and Microsoft accounts, your connected Minecraft accounts and their saved sign-ins, two-factor settings, notifications, app grants, synced settings, synced skins, account shares, your mod uploads, your Quadrant Sync memberships, and synced modpacks that would be left without an administrator. If you have an active subscription, cancel it before deleting your account. Our database backups still have the data for about six days after that (see section 13).
+- **delete your account:** this permanently deletes your account and everything linked to it, including passkeys, connected GitHub, Discord and Microsoft accounts, your connected Minecraft accounts and their saved sign-ins, two-factor settings, notifications, app grants, synced settings, synced skins, friends, requests, blocks, an open world, account shares, your mod uploads, your Quadrant Sync memberships, and synced modpacks that would be left without an administrator. If you have an active subscription, cancel it before deleting your account. Our database backups still have the data for about six days after that (see section 13).
 
-**Download a copy of your data** from the account page, as a JSON file. If you can't sign in, email [help@usequadrant.dev](mailto:help@usequadrant.dev). The copy has your account, its groups and limits, synced modpacks, synced skins with their pictures, synced settings, notifications, passkeys (without key material), connected GitHub, Discord and Microsoft accounts (provider, username and date, without the provider's account ID), your connected Minecraft accounts (name, ID, date, which one is the default and whether it has a password, without the saved sign-ins), app grants, shares with the installation ID they came from, and the list of mods you uploaded.
+**Download a copy of your data** from the account page, as a JSON file. If you can't sign in, email [help@usequadrant.dev](mailto:help@usequadrant.dev). The copy has your account, its groups and limits, synced modpacks, synced skins with their pictures, friends, requests and blocks, the world you have open, synced settings, notifications, passkeys (without key material), connected GitHub, Discord and Microsoft accounts (provider, username and date, without the provider's account ID), your connected Minecraft accounts (name, ID, date, which one is the default and whether it has a password, without the saved sign-ins), app grants, shares with the installation ID they came from, and the list of mods you uploaded.
 
 Usage statistics are tied to an installation, not to an account. Deleting your account does not delete them; turn them off in the app as described in section 2. Notifications that other members already received about your activity in a shared modpack remain in their accounts. A mod file you uploaded stays available if another account uploaded the same file.
 
@@ -225,7 +244,7 @@ We share data only as described in this policy:
 - **Microsoft, for Minecraft:** only if you connect a Minecraft account. Our server sends Microsoft the one-time code or the saved sign-in together with our app's ID and secret, and nothing else about you. Microsoft learns when you connect the account and when a sign-in is renewed.
 - **Vercel:** hosts mrquantumoff.dev and runs Vercel Web Analytics and Speed Insights on it. These collect aggregated page-view and performance data without cookies.
 - **Apps you authorize:** receive only the information you approve (see section 6).
-- **Other Quadrant users:** can see your username, the display name used in shared modpacks, and the content of modpacks you sync with them or share codes for. Anyone with the link can download the mod files you upload.
+- **Other Quadrant users:** can see your username, the display name used in shared modpacks, and the content of modpacks you sync with them or share codes for. Your friends, and whoever you let into a world, see what section 5 says. Anyone with the link can download the mod files you upload.
 - **Quadrant administrators:** can view and manage account details (email address, username, display name, whether email notifications and two-factor authentication are on, your passkeys' labels and dates, group membership, limits, how many modpacks you sync, how many app sign-ins are active, and the mod files you uploaded) to provide support and enforce the [Terms of Service](https://usequadrant.dev/terms). They can also set a new password, turn off two-factor authentication, remove passkeys, sign you out everywhere and delete the account. The administrator tools do not show your connected GitHub, Discord, Microsoft or Minecraft accounts, your synced skins, or the contents of your synced modpacks or settings.
 - **Legal requirements:** we may disclose information if the law requires it.
 
@@ -277,7 +296,7 @@ A modpack, a resource pack, a shader, a game, a world, a data pack or a screensh
 
 If you choose a picture of your own as an icon, the app keeps a small copy in the folder `icons` in its data folder, and deletes it at a later start once nothing uses it. A desktop shortcut that you add has the name of the game or modpack and stays until you delete it.
 
-If you set a proxy in Settings, the app keeps its address and your name for it in its settings, and the password in your operating system's secure credential store. None of them is uploaded, not even with settings sync. The proxy gets the name and the password when the app connects through it. Not everything uses the proxy. The app asks the Minecraft servers in a game's list directly, and the programs it starts, such as Minecraft and the installers of Forge and NeoForge, connect on their own. The other side then sees your own IP address.
+If you set a proxy in Settings, the app keeps its address and your name for it in its settings, and the password in your operating system's secure credential store. None of them is uploaded, not even with settings sync. The proxy gets the name and the password when the app connects through it. Not everything uses the proxy. The app connects to the Minecraft servers in a game's list and to our relay for playing together directly, and the programs it starts, such as Minecraft and the installers of Forge and NeoForge, connect on their own. The other side then sees your own IP address.
 
 While you are signed in, the app stays connected to our API for as long as it runs, also in the tray, to get new notifications and changes to your synced modpacks. It syncs your settings every two minutes unless you turned that off, and asks about once an hour which features are turned on for your account. It keeps that answer until you sign out. While nobody is signed in, it asks our API when it starts and then about once an hour which features are turned on for everybody, and keeps the answer. That request says nothing about you or your installation. As with any request, our server receives your IP address and the app's version.
 
@@ -289,6 +308,7 @@ If you connected Minecraft accounts, the app keeps this on your computer as well
 If you use the app's Play page, it keeps the following on your computer too. None of it is uploaded, except for a log that you share yourself (section 9).
 
 - A game folder and options for each modpack or Minecraft that you play there, in the data folder or in the folder you choose for them in Settings. Your worlds are in there. A modpack's worlds stay when you delete only the modpack. If you move the games to another drive, the old copies stay in a folder called `instances-old-1` or similar until you delete them. The game's files, mod loaders and Java, which all of them share, are in the data folder.
+- For up to 100 worlds of others that you joined: the username of whose it was, the name of the modpack, and which modpack and game here belong to it, so that the next time makes no second copy. They stay when you sign out.
 - When you last played each of them, and for how long in total. This goes once you have deleted both the worlds and the modpack.
 - If you chose a Minecraft account for one of them, the ID (UUID) of that account. It stays when you sign out or disconnect the account, until you choose again or delete the worlds.
 - Small copies of the screenshots you look at in the app, in its cache folder. The app deletes them when it starts, once they are 60 days old. Until then a copy stays even if you delete the screenshot.
@@ -310,7 +330,7 @@ If you use the app's Play page, it keeps the following on your computer too. Non
 
 ## 12. Server logs and security
 
-The Quadrant API logs each request's method, path, response status and duration, for operating and debugging the service. **It does not log IP addresses or query strings.** IP addresses are held in memory for up to an hour to limit abuse, for example to cap repeated sign-in attempts. Our hosting and network providers (Cloudflare and Vercel) may keep their own request logs under their privacy policies.
+The Quadrant API logs each request's method, path, response status and duration, for operating and debugging the service. **It does not log IP addresses or query strings.** The relay for playing together logs when somebody connects and leaves, with the beginning of the key made for that time, and no name or IP address. IP addresses are held in memory for up to an hour to limit abuse, for example to cap repeated sign-in attempts. Our hosting and network providers (Cloudflare and Vercel) may keep their own request logs under their privacy policies.
 
 All connections to our services use HTTPS. Passwords are hashed with Argon2id, and app secrets and Quadrant ID refresh tokens are stored only as hashes. The saved sign-in of a connected Minecraft account can't be a hash, because it has to be used again. It is encrypted with a key that is not in the database. Sign-ins from some regions may be blocked for security or legal reasons.
 
@@ -321,6 +341,8 @@ No system is perfectly secure. If you find a vulnerability, please report it as 
 - **Account data, synced settings and notifications:** kept until you delete your account. Notifications can include the country and the sign-in method (for example password, passkey, GitHub, Discord or Microsoft) of a past sign-in.
 - **Synced modpacks:** kept until you delete them, or until you delete your account and no administrator is left.
 - **Synced skins:** kept until you stop syncing or delete them, or you delete your account.
+- **Friends, requests and blocks:** kept until they are ended, answered or lifted, or one of the two accounts is deleted.
+- **Worlds open to others:** kept while they are open, and deleted shortly after.
 - **Usage statistics:** one record per installation, kept until you turn data collection off or delete it.
 - **Share codes:** kept until all uses are spent, the share is replaced, or the data it is linked to is deleted.
 - **Uploaded mod files:** kept until you delete them, an administrator removes them, or you delete your account. The file itself is deleted once no account has it uploaded, usually straight away and otherwise within hours.

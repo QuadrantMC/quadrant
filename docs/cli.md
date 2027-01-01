@@ -288,6 +288,14 @@ quadrantmc minecraft skin worn [--account ACCOUNT]
 quadrantmc minecraft skin wear [SKIN] [--cape CAPE|none] [--account ACCOUNT]
 quadrantmc minecraft skin reset [--account ACCOUNT]
 
+# Only for who has friends.
+quadrantmc friends list
+quadrantmc friends add USERNAME
+quadrantmc friends accept USERNAME
+quadrantmc friends remove USERNAME
+quadrantmc friends block USERNAME
+quadrantmc friends unblock USERNAME
+
 quadrantmc notifications list [--all]
 quadrantmc notifications read ID
 quadrantmc notifications accept ID | decline ID
@@ -310,6 +318,10 @@ quadrantmc sync share MODPACK_ID
 `minecraft skin` keeps PNG skins in the folder `skins` of the data folder. A picture you put there yourself is in the list too. `wear` puts one on, a cape or both, and `reset` goes back to the skin the game gives you. Everybody who sees you play sees the change. The skin you wore before is added to the skins first. Nothing is sent when you wear it already, and a change that Minecraft refuses isn't tried again. After it says that there were too many, `quadrantmc` and the app send none for five minutes. `worn` shows the skin and the capes. Without `--account` they are about the default account.
 
 `skin sync SKIN` keeps a skin with your Quadrant ID, so that it is on all your computers and on the website. That takes a sign-in, but no Minecraft account. Nothing is sent before you ask for it, and how many skins you can sync depends on your Quadrant ID. `skin sync` alone gets the skins that were synced elsewhere, and takes over and sends changed names and models. When a skin was changed in both places, the account's change counts. The app does the same when it shows the skins. `unsync` takes a skin from your Quadrant ID, and every computer keeps it. `delete` takes a synced one from your Quadrant ID too, and your other computers keep it as an ordinary skin. A skin that was only taken out of the folder comes back. `edit` and `delete` sync a synced skin by themselves. If that fails, the change stands, the reason is printed on stderr, and the next sync makes up for it. `skin list` marks the synced ones (`synced` in JSON). `sync` and `unsync` print how many skins your Quadrant ID has and may have (`files`, `count` and `limit` in JSON).
+
+`friends` is for the Quadrant IDs that friends were turned on for, and hidden from the others as the [launcher's commands](#instances) are. It works in every build, also without the feature `launcher`. `list` shows friends, requests in both directions and who is blocked. `add` asks somebody, and makes you friends at once when they had asked you. `remove` ends a friendship, declines a request or takes yours back. `block` ends either too, and the other person isn't told. Playing together in one world stays in the app for now: `list` says which world a friend has open, but only the app can host or join one, and `open` says so for such a link.
+
+`notifications accept` and `decline` answer invitations to a synced modpack and friend requests.
 
 `notifications list` hides what the app hides: modpack update notices when they are turned off, and ones for updates you made yourself. `--all` shows them. `notifications watch` prints new notifications until Ctrl+C or until the sign-in ends, one JSON object per line under `--json`. It does so by running the desktop app's background workers, which change state, not only read it. Settings sync may pull the cloud settings over the local ones or push the local ones. When `autoQuadrantSync` is on, modpacks with a remote update get it applied. The notification cursor, which the desktop app shares, moves forward: an app that is already running and signed in still shows every notification, but one started later may not show those printed before.
 
@@ -398,4 +410,4 @@ quadrantmc --json modpack list | jq '.[].name'
 
 ## Not in the CLI
 
-These belong to the desktop shell and have no CLI command: the app updater, windows, the tray, zoom, the UI language and decorations, file watching, and the last opened page. Connecting a Minecraft account and setting its password are in the app only too, in builds with the feature `launcher`.
+These belong to the desktop shell and have no CLI command: the app updater, windows, the tray, zoom, the UI language and decorations, file watching, and the last opened page. Connecting a Minecraft account, setting its password and playing together are in the app only too, in builds with the feature `launcher`.
