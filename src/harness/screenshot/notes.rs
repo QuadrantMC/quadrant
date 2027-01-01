@@ -64,7 +64,7 @@ fn written() -> [(&'static str, Option<PackItem>, Note); 5] {
 }
 
 /// Writes them all, or takes them away.
-async fn write(stage: &Stage, keep: bool) -> Result<()> {
+pub(super) async fn write(stage: &Stage, keep: bool) -> Result<()> {
     let job = move |host: QuadrantHost| async move {
         for (pack, item, new) in written() {
             let new = if keep { new } else { Note::default() };

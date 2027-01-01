@@ -33,11 +33,12 @@ mod pictures {
     use gpui::{App, Context, Entity, Window};
     use quadrant_core::{account::quadrant_sync::SyncedModpack, models::LocalModpack};
 
-    #[cfg(feature = "launcher")]
-    use super::super::server;
     use super::super::{
-        ModpacksPage, Op, Shown, details::Origin, duplicate, groups, install, look, review::Review,
+        ModpacksPage, Op, Shown, View, details::Origin, duplicate, groups, install, look,
+        manage::Manage, review::Review,
     };
+    #[cfg(feature = "launcher")]
+    use super::super::{entry::Tab, server};
     use crate::{
         mod_catalog::ModCatalog,
         ops::InFlight,
@@ -74,6 +75,30 @@ mod pictures {
             cx: &mut Context<Self>,
         ) {
             notes::open(modpack, of_mod, window, cx);
+        }
+
+        /// Opens the Manage tab of the open modpack.
+        pub fn open_manage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+            match &self.view {
+                View::Details { view, .. } => {
+                    view.update(cx, |view, cx| view.show_manage(window, cx));
+                }
+                #[cfg(feature = "launcher")]
+                View::Entry { view, .. } => {
+                    view.update(cx, |view, cx| view.show_tab(Tab::Manage, window, cx));
+                }
+                View::List | View::Shared { .. } => {}
+            }
+        }
+
+        /// What the Manage tab of the open modpack shows.
+        pub fn manage(&self, cx: &App) -> Option<Entity<Manage>> {
+            match &self.view {
+                View::Details { view, .. } => view.read(cx).manage(),
+                #[cfg(feature = "launcher")]
+                View::Entry { view, .. } => view.read(cx).manage(),
+                View::List | View::Shared { .. } => None,
+            }
         }
 
         /// The mods of the open modpack.
