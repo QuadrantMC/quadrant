@@ -77,6 +77,7 @@ impl GamesImport {
             async {}
         })
         .detach();
+        cx.on_release(|this, _| this.stop_measuring()).detach();
         Self {
             is_open: false,
             list: Loadable::Idle,

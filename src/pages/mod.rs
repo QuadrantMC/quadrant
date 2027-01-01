@@ -136,6 +136,19 @@ impl Page {
         }
     }
 
+    /// Whether the page does something that dropping it would stop. An op is
+    /// none of that: it outlives its page.
+    pub fn is_working(&self, cx: &App) -> bool {
+        match self {
+            Self::QuadrantId(page) => page.read(cx).is_working(cx),
+            Self::Settings(page) => page.read(cx).is_working(cx),
+            Self::Modpacks(_)
+            | Self::CurrentModpack(_)
+            | Self::Search(_)
+            | Self::InstalledContent(_) => false,
+        }
+    }
+
     /// Focuses the box that searches what the page lists, when it has one
     /// (`Ctrl/Cmd+F`).
     pub fn focus_search(&self, window: &mut Window, cx: &mut App) {

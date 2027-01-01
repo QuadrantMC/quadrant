@@ -6,10 +6,12 @@
 //! rest no tile lies over another and a see-through color stays as the theme
 //! has it. The theme's marker rides on the open tile, and with a bevel each
 //! button sinks as far as that is on it.
+//!
+//! A click opens a page as it was left, and a double click as it first opens.
 
 use gpui::{
-    Context, Div, InteractiveElement as _, IntoElement, ParentElement as _, Rgba, Styled as _, div,
-    prelude::FluentBuilder as _, px, relative, rems,
+    ClickEvent, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _, Rgba,
+    Styled as _, div, prelude::FluentBuilder as _, px, relative, rems,
 };
 use gpui_component::{Icon, h_flex, v_flex};
 
@@ -116,9 +118,12 @@ fn button(route: Route, cx: &mut Context<QuadrantApp>) -> Button {
         .child(Icon::new(route.icon(cx)).size_6())
         .accessibility_label(label.clone())
         .tooltip(label)
-        .on_click(cx.listener(move |this, _, window, cx| {
+        .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
             remember_page(route, cx);
-            this.navigate(route, window, cx)
+            this.navigate(route, window, cx);
+            if event.click_count() == 2 {
+                this.start_over(route, cx);
+            }
         }))
 }
 
