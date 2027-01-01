@@ -70,8 +70,16 @@ pub fn export_modpack_to(
         .filter(|(name, _)| is_exported_file(name) && (extras.off || read_name(name).1))
         .collect::<Vec<_>>();
     if let Some(manifest) = manifest {
-        files.retain(|(name, _)| name != MANIFEST && name != LEGACY_MANIFEST);
+        files.retain(|(name, _)| !is_manifest(name));
         files.push((MANIFEST.to_string(), Contents::Text(manifest)));
+    } else if !extras.server
+        && let Some(at) = files.iter().position(|(name, _)| is_manifest(name))
+        && let Contents::File(path) = &files[at].1
+    {
+        match without_server(&std::fs::read_to_string(path)?) {
+            Some(manifest) => files[at].1 = Contents::Text(manifest),
+            None => drop(files.remove(at)),
+        }
     }
     files.sort_by(|(a, _), (b, _)| a.cmp(b));
 
@@ -111,8 +119,24 @@ fn name_of(file: &FileInPack, path: &Path) -> String {
     file.renamed(on_disk.into_owned()).to_string()
 }
 
-/// The pack's manifest without what `extras` leaves out, if it has any of that.
-/// One that can't be read goes into the archive as it is.
+pub(crate) fn is_manifest(name: &str) -> bool {
+    name == MANIFEST || name == LEGACY_MANIFEST
+}
+
+/// The `manifest` of a modpack without the modpack's server. `None` for one that
+/// can't be read, since nobody can tell whether it has an address in it.
+pub(crate) fn without_server(manifest: &str) -> Option<String> {
+    let mut read: serde_json::Value = serde_json::from_str(manifest).ok()?;
+    let had_one = read.as_object_mut()?.remove("server").is_some();
+    Some(if had_one {
+        format!("{read:#}")
+    } else {
+        manifest.to_string()
+    })
+}
+
+/// The pack's manifest without what `extras` leaves out, if it has any of that
+/// and can be read.
 fn manifest_with(pack: &PackDir, extras: Extras) -> Result<Option<String>> {
     let Ok(Some(mut manifest)) = pack.manifest() else {
         return Ok(None);
@@ -400,6 +424,32 @@ mod tests {
             export_modpack_to(&mc_folder, "alpha", &destination, extras, &give_up, &events)
                 .unwrap();
             assert_eq!(PackFile::read(&destination).unwrap().server, exported);
+        }
+    }
+
+    #[test]
+    fn a_damaged_manifest_gives_no_address_away() {
+        let (_dir, mc_folder) = setup_mc_folder();
+        create_modpack(&mc_folder, "alpha", "1.20.1", ModLoader::Fabric).unwrap();
+        let manifest = modpack_path(&mc_folder, "alpha").join(MANIFEST);
+        let destination = mc_folder.join("alpha.zip");
+        let wrong_type = r#"{"mods": 1, "server": {"address": "a.example"}}"#;
+        let no_server = r#"{"server": {"address": "a b"}}"#;
+        for (text, exported) in [
+            (wrong_type, Some(r#"{"mods":1}"#)),
+            (no_server, Some("{}")),
+            (r#"{"server": {"address": "a.example"}"#, None),
+        ] {
+            std::fs::write(&manifest, text).unwrap();
+            let (events, give_up) = (CollectingEvents::default(), GiveUp::default());
+            let (to, none) = (&destination, Extras::default());
+            export_modpack_to(&mc_folder, "alpha", to, none, &give_up, &events).unwrap();
+            let file = std::fs::File::open(&destination).unwrap();
+            let mut archive = zip::ZipArchive::new(file).unwrap();
+            let there = archive.by_name(MANIFEST).ok();
+            let there = there.map(|file| std::io::read_to_string(file).unwrap());
+            let there = there.map(|text| text.split_whitespace().collect::<String>());
+            assert_eq!(there.as_deref(), exported, "{text}");
         }
     }
 }

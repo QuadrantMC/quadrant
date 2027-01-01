@@ -603,9 +603,12 @@ impl ExportForm {
                     let label = t("includeServer");
                     switch("export-server", label, address, self.with_server, press)
                 });
+                let hint = (self.server.is_some() && self.with_server)
+                    .then(|| div().px_2().child(widgets::hint(t("exportServerHint"))));
                 switches()
                     .child(self.render_off(t(off), Some(t("exportOffStays")), cx))
                     .children(server)
+                    .children(hint)
             }
         }
     }

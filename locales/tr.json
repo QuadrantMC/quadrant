@@ -1572,5 +1572,7 @@
   "serverPackAsZip": "Zip",
   "serverPackAsZipHint": "Başka bir bilgisayara götürmek için",
   "serverPackEula": "İlk açılıştan önce Minecraft'ın EULA'sını kabul etmeniz gerekir. Nasıl yapılacağı sunucudaki README.txt dosyasında yazar, bunu kimse sizin yerinize yapmaz.",
-  "serverPackMade": "Sunucu hazır. Nasıl başlatılacağı ve Minecraft'ın EULA'sının nerede kabul edileceği içindeki README.txt dosyasında yazar."
+  "serverPackMade": "Sunucu hazır. Nasıl başlatılacağı ve Minecraft'ın EULA'sının nerede kabul edileceği içindeki README.txt dosyasında yazar.",
+  "exportServerHint": "Dosyaya sahip olan herkes adresi görür. Sunucu evinizde çalışıyorsa bu, internet bağlantınızın adresidir.",
+  "exportGameOptionsHint": "Oyunun sunucu listesindeki adreslerle birlikte"
 }
