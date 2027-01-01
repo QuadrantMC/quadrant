@@ -311,7 +311,7 @@ async fn old_notes_of_deleted_mods_go_while_nobody_is_signed_in() {
     let host = &fixture.host;
     host.clear_account_token().await.unwrap();
     let days_ago = |days| chrono::Utc::now() - chrono::TimeDelta::days(days);
-    let gone = |since| json!({ "since": days_ago(since), "due": days_ago(2) });
+    let gone = |since| json!({ "since": days_ago(since), "due": days_ago(8) });
     let of = |id: &str, since| {
         json!({
             "source": named_mod(id).source, "id": id, "text": id, "gone": gone(since),

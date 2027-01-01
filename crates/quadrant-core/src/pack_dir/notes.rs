@@ -29,6 +29,8 @@ const GONE: &str = "gone";
 /// In what is left of an entry whose note went with time, for the next sync to
 /// tell that nobody deleted it.
 const EXPIRED: &str = "expired";
+/// For how many days a note is known to go soon before it does.
+const DAYS_DUE: i64 = 7;
 /// How many notes stay about mods that the pack doesn't have.
 const MAX_WITHOUT_MOD: usize = 500;
 
@@ -37,8 +39,8 @@ const MAX_WITHOUT_MOD: usize = 500;
 #[serde(default, rename_all = "camelCase")]
 struct Gone {
     since: Option<DateTime<Utc>>,
-    /// When it was first seen that the note soon goes. It never goes on the same
-    /// day, as a wrong clock can be all that says so.
+    /// When it was first seen that the note goes within [`DAYS_DUE`] days. It
+    /// stays for that long after, as a wrong clock can be all that says so.
     #[serde(skip_serializing_if = "Option::is_none")]
     due: Option<DateTime<Utc>>,
     /// Whether the account knows. See `account::library::mark`.
@@ -52,12 +54,11 @@ impl Gone {
     fn is_over(&mut self, now: DateTime<Utc>) -> bool {
         let past = |date: Option<DateTime<Utc>>| date.filter(|date| *date <= now);
         let away = now - *self.since.insert(past(self.since).unwrap_or(now));
-        if away < TimeDelta::days(DAYS_KEPT - 1) {
-            self.due = None;
+        if away < TimeDelta::days(DAYS_KEPT - DAYS_DUE) {
             return false;
         }
         let due = *self.due.insert(past(self.due).unwrap_or(now));
-        away >= TimeDelta::days(DAYS_KEPT) && now - due >= TimeDelta::days(1)
+        away >= TimeDelta::days(DAYS_KEPT) && now - due >= TimeDelta::days(DAYS_DUE)
     }
 }
 

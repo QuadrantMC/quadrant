@@ -263,9 +263,9 @@ async fn a_wrong_clock_deletes_nothing_at_once() {
     let now = cloud.with(|kept| kept.now);
     let years = TimeDelta::days(3650);
     let has = |it: &Computer| files(it).contains("Secret");
-    // Far ahead for a while, and it was seen to be over twice on that day.
+    // Far ahead for some days.
     one.tidy(now + years);
-    one.tidy(now + years + TimeDelta::hours(5));
+    one.tidy(now + years + TimeDelta::days(6));
     one.tidy(now);
     // A date from a clock that was far back.
     two.have_mods(&["a", "b"]);
@@ -277,7 +277,9 @@ async fn a_wrong_clock_deletes_nothing_at_once() {
     one.tidy(now + years);
     one.tidy(now);
     assert!(has(&one));
-    pass(&cloud, 20, &both, &both).await;
+    pass(&cloud, 6, &both, &both).await;
+    assert!(has(&one) && has(&two));
+    pass(&cloud, 14, &both, &both).await;
     assert!(has(&one));
 
     // In the account only its own clock counts, and a date from the future
@@ -292,6 +294,20 @@ async fn a_wrong_clock_deletes_nothing_at_once() {
     assert!(cloud.note(&key.1).is_some());
     pass(&cloud, 3, &both, &both).await;
     assert!(cloud.note(&key.1).is_none());
+}
+
+#[tokio::test]
+async fn a_mod_that_was_never_here_asks_nothing() {
+    let (cloud, one, two) = two_with("Secret").await;
+    let fresh = Computer::new();
+    fresh.have_mods(&["b"]);
+    let before = posts(&cloud);
+    // The others are on holiday.
+    pass(&cloud, 40, &[&fresh], &[&fresh]).await;
+    assert_eq!(posts(&cloud), before);
+    let all = [&one, &two, &fresh];
+    pass(&cloud, 1, &all, &all).await;
+    assert_eq!(two.text(Some("a")), "Secret");
 }
 
 #[tokio::test]
