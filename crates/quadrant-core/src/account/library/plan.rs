@@ -140,8 +140,8 @@ impl Plan {
         account: &AccountClient<S>,
         mut changes: Vec<Change>,
     ) -> Result<Option<i64>> {
-        // What is deleted makes room.
-        changes.sort_by_key(|change| change.value.is_some());
+        // What is deleted makes room, and what is new needs it.
+        changes.sort_by_key(|change| (change.value.is_some(), change.base.is_none()));
         let mut waiting = in_parts(changes);
         waiting.reverse();
         let (mut revision, mut is_current, mut requests) = (0, true, 0);
@@ -161,6 +161,16 @@ impl Plan {
                 }
                 Err(Refused::Full) => {
                     self.unsent.is_full = true;
+                    // Trying the rest of its kind too would use up the requests
+                    // that the account may make, with every sync.
+                    let is_favorite = |change: &Change| change.key.kind == Kind::Favorite;
+                    let refused = part.first().map(is_favorite);
+                    for part in &mut waiting {
+                        part.retain(|change| {
+                            change.base.is_some() || Some(is_favorite(change)) != refused
+                        });
+                    }
+                    waiting.retain(|part| !part.is_empty());
                     continue;
                 }
                 Err(Refused::Invalid) => {

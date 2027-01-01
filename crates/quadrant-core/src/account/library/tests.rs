@@ -2,6 +2,7 @@
 
 mod computers;
 mod limits;
+mod meanwhile;
 
 use chrono::{DateTime, TimeDelta};
 use serde_json::json;
@@ -250,43 +251,6 @@ async fn a_sync_that_was_cut_off_is_made_up_for() {
     std::fs::write(two.dir.path().join("library.json"), memory).unwrap();
     two.sync().await;
     assert_eq!(two.text(None), "Next");
-}
-
-#[tokio::test]
-async fn a_change_during_a_sync_stays() {
-    let cloud = Cloud::start();
-    let [one, two] = [Computer::new(), Computer::new()];
-    one.write(None, "Base", &[]);
-    one.like("x", 1);
-    one.sync().await;
-    two.sync().await;
-    two.write(None, "From two", &[]);
-    two.write(Some("b"), "b", &[]);
-    two.sync().await;
-
-    // While one sends something, its user writes and somebody else syncs.
-    one.write(Some("a"), "a", &[]);
-    let (pack, settings) = (one.open(), one.settings.clone());
-    cloud.with(|kept| {
-        kept.meanwhile = Some(Box::new(move |kept| {
-            change_note(&pack, None, |note| note.text = "Meanwhile".into()).unwrap();
-            settings
-                .edit(|values| drop(values.remove("favorites")))
-                .unwrap();
-            kept.put(
-                "mod",
-                &mod_key("a"),
-                Some(json!({ "note": { "text": "c" } })),
-            );
-        }));
-    });
-    one.sync().await;
-    assert_eq!(one.text(Some("a")), "c\n\na");
-    assert_eq!(one.text(Some("b")), "b");
-    one.sync().await;
-    assert_eq!(one.text(None), "From two\n\nMeanwhile");
-    assert_eq!(cloud.note(PACK).unwrap()["text"], "From two\n\nMeanwhile");
-    assert!(cloud.favorites().is_empty() && one.favorites().is_empty());
 }
 
 #[tokio::test]
