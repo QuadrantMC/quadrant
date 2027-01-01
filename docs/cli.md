@@ -66,12 +66,16 @@ quadrantmc modpack import CODE_OR_LINK_OR_FILE [--name NAME] [--with-optional] [
 quadrantmc modpack install ID --source S [--file-id F] [--name NAME] [--with-optional] [--memory MB] [--yes]
 quadrantmc modpack add-file NAME FILE... [--dry-run]
 quadrantmc modpack missing NAME [--take FILE]... [--look FOLDER] [--leave-out]
+quadrantmc modpack note NAME [TEXT | --clear]
+quadrantmc modpack tag NAME [TAG... [--remove]]
 quadrantmc modpack folder [--open]
 ```
 
 `list` orders modpacks as the app does: the applied one first, then the most recently synced, then by name. `create` defaults to the latest release. `clear` applies the empty `free` modpack, as the app's "Stop using" button does. `export` writes `./NAME.quadrantExport.zip` unless `-o` says otherwise, and asks before overwriting a file that is already there. `export` and `share` leave out what is turned off unless `--with-off` is passed. It stays off in an archive, while a share code has it turned on. `updates` lists the mods, resource packs and shaders with a newer file for the modpack's version and loader, and beside them the links and the uploaded files, which nobody can check. With the setting `showUnupgradeableMods` on it lists all of them, also the locked ones. A file older than the installed one is never an update, and neither is anything while the provider no longer knows the installed file. `--apply` installs all of them, with the mods the new files need. `updates` names every mod it couldn't check, and exits with status 1 when there was one, after `--apply` has installed the updates it did find. `show` says of each mod whether it is off, locked, or has its own choice about prereleases. `identify` matches files the modpack doesn't track and prints a `register` command for each candidate. `delete` asks first, and without a terminal to ask on it needs `--yes`. What it deletes can be [put back](#what-was-deleted). So does `import` when a local modpack already has the name it installs under, since installing over it deletes the files that the imported copy lacks.
 
 A modpack has resource packs and shaders beside its mods. `show` lists them apart, and every command that takes a mod's `ID` takes theirs. Applying a modpack puts them among the game's own ones, one by one, and applying another one or `clear` takes only those back. A file of yours with the same name stays, and the command names it on stderr. It names what couldn't be put there too, which comes when the modpack is applied again.
+
+`note` writes down why a modpack is the way it is, in up to 2000 characters, and `tag` gives it up to 10 tags of up to 30 characters. Without a text or a tag they print what there is. `tag` adds to the tags there are, and `--remove` takes some away. `mod note` and `mod tag` do the same for one mod, resource pack or shader in a modpack. `list --query` finds modpacks by their notes and tags, and `show` prints them. They stay on this computer: nobody gets them with a share code, an export or Quadrant Sync. They go along when the modpack is renamed, duplicated, deleted or put back, and a mod keeps them when it is updated or comes from the other provider. Tags are not the groups that the app's list has: a modpack is in one group, and can have many tags.
 
 #### Modpacks as files
 
@@ -107,6 +111,12 @@ quadrantmc mod needs MODPACK ID...
 quadrantmc mod lock MODPACK ID...
 quadrantmc mod unlock MODPACK ID...
 quadrantmc mod prereleases MODPACK default|always|never ID...
+quadrantmc mod note MODPACK ID [TEXT | --clear]
+quadrantmc mod tag MODPACK ID [TAG... [--remove]]
+quadrantmc mod favorites list [--type T]
+quadrantmc mod favorites add ID --source S
+quadrantmc mod favorites remove ID... [--source S]
+quadrantmc mod favorites install [ID...] --modpack NAME [--type T] [--dry-run]
 quadrantmc mod categories [--source S] [--type T]
 ```
 
@@ -121,6 +131,8 @@ The newest file is the newest release for the version and loader. Betas and alph
 `update` and `modpack updates --apply` bring along what the new files need. An update that can't be had, itself or something it needs, doesn't stop the others; the command names it, the modpack keeps the file it has, and the exit status is 1.
 
 `off` keeps a mod's file under a name that ends in `.disabled`, which the game doesn't load. It only counts on this computer, and Sync keeps the mod for the others. An update of a mod that is off stays off. `off` and `remove` name the mods that need what goes, and with `--with-dependents` include them; `on` does the same with what is needed. `needs` only looks. All of these read the jars, so they also know mods from links and uploads. A modpack that is being played can't be changed this way.
+
+`favorites` keeps up to 500 projects you like, without a Quadrant ID. They stay on this computer. `favorites install` adds them to a modpack with everything they need, all of them or only the ones named. It first says which of them have no file for the modpack's version and loader, and then installs the others; the exit status is 1 when there were some. What the modpack has already stays as it is. `--dry-run` only looks.
 
 `changelog` prints what a file changes, or with `--modpack` everything between the file the modpack has and the one it can be updated to.
 

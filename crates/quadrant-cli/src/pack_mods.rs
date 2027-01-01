@@ -1,5 +1,6 @@
 //! The `mod` commands about mods a modpack has: turning them on and off,
-//! deciding which updates they get, and removing them.
+//! deciding which updates they get, writing something down about them, and
+//! removing them.
 
 use anyhow::{Result, anyhow};
 use clap::{Args, Subcommand, ValueEnum};
@@ -12,7 +13,13 @@ use quadrant_core::{
 };
 use serde::Serialize;
 
-use crate::{Ctx, modpack::find_modpack, output::Report, updates::updates};
+use crate::{
+    Ctx,
+    modpack::find_modpack,
+    notes::{NoteArgs, TagArgs},
+    output::Report,
+    updates::updates,
+};
 
 #[derive(Debug, Subcommand)]
 pub enum PackModCommand {
@@ -56,6 +63,22 @@ pub enum PackModCommand {
     },
     /// Show what mods need of the modpack, and what needs them.
     Needs(Picked),
+    /// Show or write the note about a mod of a modpack.
+    Note {
+        modpack: String,
+        /// Project id (or Modrinth slug).
+        id: String,
+        #[command(flatten)]
+        note: NoteArgs,
+    },
+    /// Show, add or remove the tags of a mod of a modpack.
+    Tag {
+        modpack: String,
+        /// Project id (or Modrinth slug).
+        id: String,
+        #[command(flatten)]
+        tags: TagArgs,
+    },
 }
 
 #[derive(Debug, Args)]
@@ -171,6 +194,16 @@ pub async fn run(command: PackModCommand, ctx: &Ctx) -> Result<Report> {
                 "Prereleases of {changed} are offered {says}."
             )))
         }
+        PackModCommand::Note { modpack, id, note } => {
+            let ids = vec![id];
+            let (modpack, items) = Picked { modpack, ids }.find(ctx).await?;
+            note.run(ctx, &modpack, Some(&items))
+        }
+        PackModCommand::Tag { modpack, id, tags } => {
+            let ids = vec![id];
+            let (modpack, items) = Picked { modpack, ids }.find(ctx).await?;
+            tags.run(ctx, &modpack, Some(&items))
+        }
         PackModCommand::Needs(picked) => {
             let (modpack, items) = picked.find(ctx).await?;
             let needs = host.mod_needs(&modpack.name).await?;
@@ -229,7 +262,7 @@ async fn change_rules(ctx: &Ctx, picked: &Picked, change: RulesChange) -> Result
     Ok(format!("{} in {}", names(&modpack, &items), modpack.name))
 }
 
-fn names(modpack: &LocalModpack, items: &[PackItem]) -> String {
+pub fn names(modpack: &LocalModpack, items: &[PackItem]) -> String {
     let name = |item: &PackItem| match item {
         PackItem::File(name) => name.clone(),
         item => {

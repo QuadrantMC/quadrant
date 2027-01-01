@@ -7,6 +7,7 @@ mod content;
 mod datapack;
 mod deeplink;
 mod deleted;
+mod favorites;
 mod i18n;
 #[cfg(feature = "launcher")]
 mod instance;
@@ -20,6 +21,7 @@ mod minecraft;
 mod misc;
 mod modpack;
 mod mods;
+mod notes;
 mod notifications;
 mod output;
 mod pack_files;
