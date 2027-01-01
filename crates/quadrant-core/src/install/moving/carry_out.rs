@@ -20,7 +20,6 @@ use crate::{
         modpack::{AnnouncedInstall, DOWNLOAD_CONCURRENCY},
         plan::PlannedFile,
     },
-    missing_files,
     models::{InstalledMod, InstalledModpack, ModSource},
     modpacks::{duplicate::make_copy, enrich::described, items::PackItem, jars::unlisted},
     on_off::{DiskFile, entry_file, file_of, off_name, switch_file},
@@ -272,7 +271,7 @@ impl Build {
         let skip = |path: &Path| {
             // The rest of a copy nobody waits for takes no time.
             self.give_up.is_asked()
-                || path == Path::new(missing_files::FILE)
+                || path == Path::new(crate::pack_dir::MISSING_FILES)
                 || gone.contains(&folder.join(path))
         };
 

@@ -69,7 +69,7 @@ mod server;
 mod starts;
 mod sync_panel;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 use cards::OpenMods;
 use cloud::CloudPack;
@@ -81,8 +81,8 @@ pub use entry::Tab;
 pub use form::create;
 use install::Installer;
 use list::{ModpackList, Shown};
-pub use op::is_installing;
 use op::{Op, Outcome};
+pub use op::{is_installing, is_moving};
 #[cfg(feature = "launcher")]
 pub use places::in_words;
 #[cfg(all(feature = "launcher", feature = "screenshot"))]

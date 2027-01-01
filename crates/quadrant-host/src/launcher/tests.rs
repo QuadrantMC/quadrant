@@ -427,6 +427,18 @@ async fn the_mods_of_a_modpack_that_is_played_stay_as_they_are() {
     games.until_printed("ready").await;
     assert_eq!(code(launcher.require_stopped(PACK)), "errorInstanceRunning");
     launcher.require_stopped("another").unwrap();
+    let went = games.folders.host().go_back(PACK, 1).await;
+    assert_eq!(code(went), "errorInstanceRunning");
+    // Not even one that was cut short goes on.
+    let history = games.folders.pack_file(".quadrantHistory");
+    std::fs::create_dir(&history).unwrap();
+    std::fs::write(history.join("goingBack.json"), "{").unwrap();
+    let host = games.folders.host();
+    host.tidy_histories().await.unwrap();
+    let added = host
+        .register_mod(crate::testing::named_mod("new"), PACK.into())
+        .await;
+    assert_eq!(code(added), "errorInstanceRunning");
 
     launcher.stop("a", Stop::Politely).await.unwrap();
     games.end().await;

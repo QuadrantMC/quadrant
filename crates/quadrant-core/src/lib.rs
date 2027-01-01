@@ -36,7 +36,8 @@
 //! - [`on_off`]: files that are turned off by their name, and where a file is now
 //! - [`rules`]: which updates of a mod or pack the user wants to be offered
 //! - [`identify`]: what a file is that somebody picked or dropped
-//! - [`pack_dir`]: one modpack's folder, manifest and sync metadata on disk
+//! - [`pack_dir`]: one modpack's folder, manifest and sync metadata on disk,
+//!   with what it was before each change
 //! - [`recently_deleted`]: what was deleted, kept for 30 days to be put back
 //! - [`game_dir`]: a folder Minecraft runs from and what applying a modpack puts there
 //! - [`prism`]: Prism Launcher instance discovery and modpack application
@@ -49,7 +50,8 @@
 //!
 //! - [`twins`]: a mod that both providers have, and which one the user prefers
 //! - [`install_defaults`]: the modpack, game version and loader a mod is installed for
-//! - [`modpacks`]: listing, applying, editing and exporting the local modpacks
+//! - [`modpacks`]: listing, applying, editing and exporting the local modpacks, and
+//!   going back in their history
 //! - [`pack_file`]: modpacks as one file, from Modrinth, CurseForge or Quadrant
 //! - [`export_parts`]: what of a game's folder can be in an export, and what never is
 //! - [`pack_export`]: a modpack as a file for Modrinth's and CurseForge's launchers

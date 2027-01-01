@@ -244,7 +244,8 @@ impl QuadrantHost {
             loader: instance.loader.map(|loader| loader.kind),
         };
         let repair = Repair::Change { file: found.file };
-        let repaired = self.repair_mod(&modpack, &repair, &game, &[]).await?;
+        let mut repaired = self.repair_mods(&modpack, &[repair], &game, &[]).await?;
+        let repaired = repaired.pop().ok_or(ErrorCode::ModMissing)??;
         if !matches!(repaired, Repaired::Lacks(_)) {
             launcher.try_to_end_search(id).await;
         }

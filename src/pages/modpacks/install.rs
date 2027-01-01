@@ -14,7 +14,7 @@ use quadrant_core::{
 };
 
 use super::{
-    op::{Op, is_installing},
+    op::{Op, is_downloading},
     review::{self, Review},
 };
 use crate::{
@@ -47,7 +47,7 @@ impl Installer {
             match event {
                 // Only an op's own answer confirms its success.
                 HostEvent::ModpackDownloadProgress { modpack, progress }
-                    if !progress.is_done() || is_installing(modpack, cx) =>
+                    if !progress.is_done() || is_downloading(modpack, cx) =>
                 {
                     let share = progress.unfinished().fraction();
                     this.downloads.insert(modpack.clone(), share);
@@ -79,7 +79,7 @@ impl Installer {
     /// is one.
     pub fn progress(&self, name: &str, cx: &App) -> Option<f64> {
         let known = self.downloads.get(name).copied();
-        known.or_else(|| is_installing(name, cx).then_some(0.))
+        known.or_else(|| is_downloading(name, cx).then_some(0.))
     }
 
     /// Leaves the questions of an install unasked that is still finding out
@@ -99,7 +99,7 @@ impl Installer {
         link: Option<CloudLink>,
         cx: &mut App,
     ) -> Button {
-        let (tone, label) = if is_installing(name, cx) {
+        let (tone, label) = if is_downloading(name, cx) {
             let progress = this.read(cx).progress(name, cx).unwrap_or_default();
             (Tone::Control, format!("{:.2}%", progress * 100.).into())
         } else {

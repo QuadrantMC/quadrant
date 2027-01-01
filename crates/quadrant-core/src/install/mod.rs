@@ -245,6 +245,7 @@ mod tests {
         fs::sha512_hex,
         models::InstalledModpack,
         modpacks::items::{PackItem, RulesChange, set_rules},
+        pack_dir::history,
         test_support::{
             CollectingEvents, MemorySettings, ProviderServer, game_with_packs, set_cache_dir,
             without_its_modpack,
@@ -276,7 +277,7 @@ mod tests {
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
         names.sort();
-        assert_eq!(names, ["mod.jar", "modConfigV2.json"]);
+        assert_eq!(names, [history::FOLDER, "mod.jar", "modConfigV2.json"]);
     }
 
     #[tokio::test]

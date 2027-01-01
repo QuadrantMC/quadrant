@@ -36,7 +36,7 @@ use crate::{
     local_packs::LocalPacks,
     ops::InFlight,
     pages::{
-        Target, content_words, export,
+        Target, content_words, export, pack_history,
         pack_ui::{changeable, muted},
     },
     theme::{self, Tone},
@@ -208,6 +208,10 @@ impl Cards {
                 )
                 .disabled(broken)
             });
+            let menu = menu.item(entry("menu-history", "historyMenu", MdIcon::History, {
+                let name = modpack.name.clone();
+                move |window, cx| pack_history::open(name.clone(), window, cx)
+            }));
             // Its files are copied, with those of its worlds if it has any.
             let copies = !broken && !is_held(&modpack.name, cx);
             let (moved, compared) = (modpack.clone(), modpack.clone());

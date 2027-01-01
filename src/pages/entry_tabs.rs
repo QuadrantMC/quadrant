@@ -1,8 +1,7 @@
 //! The tabs of an entry's page, each a view of its own. The page gives one all
 //! the room under its row of tabs, and it scrolls by itself.
 
-#[cfg(feature = "launcher")]
-mod dates;
+pub mod dates;
 #[cfg(feature = "launcher")]
 mod log;
 pub mod mods;

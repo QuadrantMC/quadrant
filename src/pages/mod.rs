@@ -19,6 +19,7 @@ mod mod_uploads;
 mod modpack_view;
 mod modpacks;
 pub mod pack_diff;
+pub mod pack_history;
 mod pack_server;
 mod pack_ui;
 pub mod recently_deleted;

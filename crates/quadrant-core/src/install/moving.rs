@@ -610,7 +610,7 @@ mod tests {
     }
 
     fn missing_files_name() -> &'static str {
-        crate::missing_files::FILE
+        crate::pack_dir::MISSING_FILES
     }
 
     #[tokio::test]

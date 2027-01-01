@@ -133,6 +133,7 @@ impl QuadrantHost {
         wanted: Vec<MissingFile>,
         file: PathBuf,
     ) -> Result<String> {
+        self.finish_going_back(&modpack).await?;
         let mc_folder = self.get_minecraft_folder()?;
         let games = self.inner.content.games_of(Some(&modpack), None)?;
         let name = modpack.clone();
@@ -149,6 +150,7 @@ impl QuadrantHost {
         wanted: Vec<MissingFile>,
         folder: PathBuf,
     ) -> Result<LookedInto> {
+        self.finish_going_back(&modpack).await?;
         let mc_folder = self.get_minecraft_folder()?;
         let games = self.inner.content.games_of(Some(&modpack), None)?;
         let name = modpack.clone();
@@ -190,6 +192,9 @@ impl QuadrantHost {
         #[cfg(feature = "launcher")]
         if let Some(modpack) = modpack.filter(|_| files.iter().any(FoundFile::replaces)) {
             self.launcher().require_stopped(modpack)?;
+        }
+        if let Some(modpack) = modpack {
+            self.finish_going_back(modpack).await?;
         }
         let add = move || local_files::add(files, &target);
         let added = tokio::task::spawn_blocking(add).await?;

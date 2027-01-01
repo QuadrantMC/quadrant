@@ -12,7 +12,7 @@ use crate::{
     installs::{self, ModOp},
     local_packs::LocalPacks,
     ops::{InFlight, Op},
-    pages::is_installing,
+    pages::{is_installing, pack_history},
     snackbar::{self, SnackbarKind},
 };
 
@@ -43,9 +43,16 @@ impl PackOp {
     }
 }
 
-impl Op for PackOp {
+#[derive(Default)]
+pub struct Done {
     /// What an update brought along.
-    type Done = Option<InstallPlan>;
+    plan: Option<InstallPlan>,
+    /// The point before it, where an Undo is offered.
+    point: Option<u32>,
+}
+
+impl Op for PackOp {
+    type Done = Done;
 
     fn waits_for(&self, running: &Self) -> bool {
         self.modpack == running.modpack
@@ -63,7 +70,7 @@ impl Op for PackOp {
             })
     }
 
-    async fn perform(self, host: QuadrantHost) -> anyhow::Result<Option<InstallPlan>> {
+    async fn perform(self, host: QuadrantHost) -> anyhow::Result<Done> {
         let Self {
             modpack,
             items,
@@ -74,20 +81,29 @@ impl Op for PackOp {
             Change::Switch(on) => {
                 host.switch_mods(&modpack, items, on).await?;
             }
-            Change::Delete => host.delete_mods(&modpack, items).await?,
+            Change::Delete => {
+                let point = host.delete_mods(&modpack, items).await?;
+                return Ok(Done { point, plan: None });
+            }
             Change::Rules(rules) => host.set_mod_rules(&modpack, &items, rules)?,
             Change::Update(wishes) => {
-                return host.install_with_needed(&modpack, &wishes).await.map(Some);
+                let plan = host.install_with_needed(&modpack, &wishes).await?;
+                let point = plan.point.filter(|_| !plan.files.is_empty());
+                return Ok(Done {
+                    plan: Some(plan),
+                    point,
+                });
             }
         }
-        Ok(None)
+        Ok(Done::default())
     }
 
-    fn ended(&self, result: &Result<Option<InstallPlan>, SharedString>, cx: &mut App) {
+    fn ended(&self, result: &Result<Done, SharedString>, cx: &mut App) {
         LocalPacks::changed(cx);
         let count = self.items.len();
         let of = |mods, files| t_count(if self.only_mods { mods } else { files }, count, &[]);
-        let said = match (result, &self.change) {
+        let point = result.as_ref().ok().and_then(|done| done.point);
+        let said = match (result.as_ref().map(|done| &done.plan), &self.change) {
             (Err(error), _) => Some((SnackbarKind::Error, error.clone())),
             (Ok(Some(plan)), _) => Some(updated(plan, self.only_mods)),
             // The row shows it.
@@ -108,7 +124,13 @@ impl Op for PackOp {
             (Ok(None), Change::Rules(_) | Change::Update(_)) => None,
         };
         if let Some((kind, text)) = said {
-            snackbar::show(cx, kind, text);
+            match point {
+                Some(point) => {
+                    let undo = pack_history::undo(self.modpack.clone(), point);
+                    snackbar::offer(cx, kind, text, vec![undo]);
+                }
+                None => snackbar::show(cx, kind, text),
+            }
         }
     }
 }

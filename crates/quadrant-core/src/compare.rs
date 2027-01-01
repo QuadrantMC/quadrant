@@ -220,6 +220,7 @@ mod tests {
             mod_loader: ModLoader::Fabric,
             mod_states: states.collect(),
             mods,
+            server: None,
             unknown_mods: false,
             unlisted: Vec::new(),
             is_applied: false,
