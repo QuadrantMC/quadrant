@@ -7,7 +7,10 @@
 //! by what the archive says of itself besides its place. One that is moved out of
 //! its folder stays for good.
 
-use std::path::{Path, PathBuf};
+use std::{
+    fs::Metadata,
+    path::{Path, PathBuf},
+};
 
 use chrono::{DateTime, Local, NaiveDateTime, Utc};
 use serde::Serialize;
@@ -86,7 +89,7 @@ fn files(game_folder: &Path) -> Vec<String> {
 /// The backup `file`, if it is one of the world `of`, and its `level.dat`.
 fn describe(game_folder: &Path, file: String, of: Option<&str>) -> Option<(Backup, Vec<u8>)> {
     let path = path_of(game_folder, &file).ok()?;
-    let mut archive = Archive::open(&path)
+    let mut archive = Archive::open_backup(&path)
         .inspect_err(|error| log::warn!("Can't read the backup {file:?}: {error:#}"))
         .ok()?;
     let world = {
@@ -104,12 +107,11 @@ fn describe(game_folder: &Path, file: String, of: Option<&str>) -> Option<(Backu
     let raw = archive.read(&format!("{world}/{LEVEL}")).ok().flatten()?;
     let level = Level::read(&raw).ok()?;
     let about = path.metadata().ok()?;
-    let is_automatic = file.starts_with("automatic/") && archive.comment() == COMMENT.as_bytes();
-    let made = made(&file).or_else(|| Some(about.modified().ok()?.into()));
+    let is_automatic = is_automatic(&file, &archive);
     let backup = Backup {
         name: level.name().unwrap_or_else(|| world.clone()),
         version: level.version(),
-        made: made.unwrap_or_default(),
+        made: made(&file, &about),
         size: about.len(),
         is_automatic,
         world,
@@ -118,12 +120,40 @@ fn describe(game_folder: &Path, file: String, of: Option<&str>) -> Option<(Backu
     Some((backup, raw))
 }
 
-/// When a backup was made, as its name has it.
-fn made(file: &str) -> Option<DateTime<Utc>> {
-    let name = file.rsplit('/').next()?;
-    let time = name.get(.."2026-12-31_10-00-00".len())?;
-    let time = NaiveDateTime::parse_from_str(time, TIME).ok()?;
-    Some(time.and_local_timezone(Local).earliest()?.into())
+fn is_automatic(file: &str, archive: &Archive) -> bool {
+    file.starts_with("automatic/") && archive.comment() == COMMENT.as_bytes()
+}
+
+/// When a backup was made: its name has it, or else the file.
+fn made(file: &str, about: &Metadata) -> DateTime<Utc> {
+    let named = || {
+        let name = file.rsplit('/').next()?;
+        let time = name.get(.."2026-12-31_10-00-00".len())?;
+        let time = NaiveDateTime::parse_from_str(time, TIME).ok()?;
+        Some(time.and_local_timezone(Local).earliest()?.into())
+    };
+    let modified = || Some(about.modified().ok()?.into());
+    named().or_else(modified).unwrap_or_default()
+}
+
+/// The automatic backups of a world, the newest first. One whose `level.dat`
+/// can't be read is no [`Backup`], but it is one of these.
+fn automatic_ones(game_folder: &Path, folder: &str) -> Vec<PathBuf> {
+    // As the archive reads it.
+    let within = format!("{}/", folder.replace('\\', "/"));
+    let of_world = |file: String| {
+        let path = path_of(game_folder, &file).ok()?;
+        let about = path.metadata().ok()?;
+        let archive = Archive::open_backup(&path).ok()?;
+        let is_of_world = archive.entries().first()?.path.starts_with(&within);
+        (is_automatic(&file, &archive) && is_of_world).then(|| (made(&file, &about), path))
+    };
+    let automatic = files(game_folder)
+        .into_iter()
+        .filter(|file| file.starts_with("automatic/"));
+    let mut found: Vec<_> = automatic.filter_map(of_world).collect();
+    found.sort_by(|a, b| b.cmp(a));
+    found.into_iter().map(|(_, path)| path).collect()
 }
 
 fn path_of(game_folder: &Path, file: &str) -> Result<PathBuf> {
@@ -175,11 +205,8 @@ pub fn back_up_automatically(
     let automatic = game_folder.join(BACKUPS).join(AUTOMATIC);
     let made = back_up_into(&automatic, game_folder, folder, &packing)?;
     // Whatever the clock says, the new one stays.
-    let older = list(game_folder, Some(folder)).into_iter();
-    let older = older
-        .filter(|backup| backup.is_automatic)
-        .filter_map(|backup| path_of(game_folder, &backup.file).ok())
-        .filter(|path| *path != made);
+    let older = automatic_ones(game_folder, folder).into_iter();
+    let older = older.filter(|path| *path != made);
     for path in older.skip(KEPT - 1) {
         match std::fs::remove_file(&path) {
             Ok(()) => log::info!("Deleted the automatic backup {}", path.display()),
@@ -303,6 +330,58 @@ mod tests {
         let automatic = all.iter().filter(|it| it.is_automatic);
         assert_eq!(automatic.count(), 4);
         assert_eq!(all[0].version.as_deref(), Some("1.21.1"));
+    }
+
+    /// Has the automatic backup `file` be of a world with `level` and more files
+    /// than anybody else's archive may have.
+    fn make_huge(game: &Path, file: &str, level: &[u8]) {
+        let path = game.join(BACKUPS).join(file);
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+        zip.set_comment(COMMENT).unwrap();
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file("Hill/level.dat", options).unwrap();
+        std::io::Write::write_all(&mut zip, level).unwrap();
+        for folder in 0..200_000 {
+            zip.add_directory(format!("Hill/{folder}"), options)
+                .unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    #[test]
+    fn a_huge_world_has_backups_like_any_other() {
+        let game = tempdir().unwrap();
+        let world = make_world(game.path(), "Hill", "Hill", "1.21.1");
+        let level = std::fs::read(world.join(LEVEL)).unwrap();
+        let huge = of_day(game.path(), "Hill", 1);
+        make_huge(game.path(), &huge, &level);
+        assert!(Archive::open(&game.path().join(BACKUPS).join(&huge)).is_err());
+        assert!(is_backed_up(game.path(), "Hill").unwrap());
+        assert_eq!(files(list(game.path(), None)), [&*huge]);
+        let restored = restore_as_new(game.path(), &huge, None).unwrap();
+        assert_eq!(restored, "Hill (2)");
+
+        for day in 2..4 {
+            of_day(game.path(), "Hill", day);
+        }
+        automatic(game.path(), "Hill").unwrap();
+        assert!(!files(list(game.path(), None)).contains(&huge));
+    }
+
+    #[test]
+    fn an_automatic_backup_that_cant_be_read_goes_too() {
+        let game = tempdir().unwrap();
+        let world = make_world(game.path(), "Hill", "Hill", "1.21.1");
+        let level = std::fs::read(world.join(LEVEL)).unwrap();
+        std::fs::write(world.join(LEVEL), "no level").unwrap();
+        for day in 1..4 {
+            of_day(game.path(), "Hill", day);
+        }
+        assert!(list(game.path(), None).is_empty());
+        std::fs::write(world.join(LEVEL), level).unwrap();
+        automatic(game.path(), "Hill").unwrap();
+        let left = std::fs::read_dir(game.path().join("backups/automatic"));
+        assert_eq!(left.unwrap().count(), KEPT);
     }
 
     #[test]
