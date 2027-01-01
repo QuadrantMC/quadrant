@@ -46,7 +46,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag }}
 
@@ -75,7 +75,7 @@ jobs:
           cargo build --release --locked
           cargo build --release --locked -p quadrant-cli
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.arch }}
           path: |
@@ -89,7 +89,7 @@ jobs:
       contents: write
     runs-on: "windows-2025-vs2026"
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag }}
 
@@ -99,7 +99,7 @@ jobs:
           rustup toolchain install --no-self-update
           cargo install --locked msixbundle-cli
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: "{x64,arm64}"
           path: artifacts
@@ -108,7 +108,7 @@ jobs:
         shell: pwsh
         run: packaging/msstore/bundle.ps1 -Binaries artifacts -OutDir AppxBundles
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: quadrant_msstore
           path: "AppxBundles/*"
@@ -125,7 +125,7 @@ jobs:
 
       - name: Configure Microsoft Store CLI
         if: inputs.tag != ''
-        uses: microsoft/microsoft-store-apppublisher@15abd1c50fcc164b19cb240fb04ef3c49bf715a2 # v1.1
+        uses: microsoft/microsoft-store-apppublisher@cc9910a8d59f2eb55cbb83df0a3800cf3b5300e0 # v1.4
 
       - name: Submit package to Microsoft Store
         if: inputs.tag != ''
