@@ -236,8 +236,8 @@ fn streamer_mode_numbers_people(cx: &mut TestAppContext) {
         .apply(cx)
     });
     let hidden = t_with("hiddenPerson", &[("number", "1")]);
-    assert_eq!(shown(&mut cx), (hidden.clone().into(), None));
-    assert_eq!(shown(&mut cx), (hidden.into(), None));
+    assert_eq!(shown(&mut cx), (hidden.clone(), None));
+    assert_eq!(shown(&mut cx), (hidden, None));
 }
 
 #[cfg(target_os = "linux")]

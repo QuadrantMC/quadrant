@@ -702,12 +702,13 @@ mod tests {
             ("accept-friend_request", "Friend", true),
             ("decline-friend_request", "Friend", false),
         ];
-        #[cfg(feature = "launcher")]
-        ops.extend([
-            ("accept-play_join_request", "Guest", true),
-            ("decline-play_join_request", "Guest", false),
-            ("decline-play_invite", "DeclineWorld", false),
-        ]);
+        if cfg!(feature = "launcher") {
+            ops.extend([
+                ("accept-play_join_request", "Guest", true),
+                ("decline-play_join_request", "Guest", false),
+                ("decline-play_invite", "DeclineWorld", false),
+            ]);
+        }
         for (button, kind, accept) in ops {
             // Nobody is signed in, so the answer fails and can be given again.
             let at = cx.debug_bounds(button).expect(button).center();

@@ -267,7 +267,7 @@ fn an_opened_world_offers_to_invite_friends(cx: &mut TestAppContext) {
     let mut cx = open(dir.path(), cx);
     cx.update(|_, cx| offer(samples::world(INSTANCE), cx));
     let text = t_with("worldOpened", &[("name", "Isles")]);
-    assert_eq!(said(&mut cx), Some(text.into()));
+    assert_eq!(said(&mut cx), Some(text));
     // The world is closed again by now.
     cx.update(|window, cx| snackbar::press("inviteFriends", window, cx));
     wait_for(&mut cx, "the answer", |cx| {
