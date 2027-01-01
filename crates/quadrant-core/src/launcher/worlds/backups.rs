@@ -244,8 +244,10 @@ pub fn restore_in_place(game_folder: &Path, backup: &str, from: &DeletedFrom) ->
     if !is_single_path_component(&folder) {
         return Err(ErrorCode::UnsafeArchive.into());
     }
-    let replaced = match saves.join(&folder).symlink_metadata() {
-        Ok(_) => Some(changes::delete(game_folder, &folder, from)?),
+    let there = saves.join(&folder);
+    let replaced = match there.symlink_metadata() {
+        // It can have lost what makes it a world, which a backup is for.
+        Ok(_) => Some(changes::delete_any(&there, &folder, from)?),
         Err(_) => None,
     };
     if let Err(error) = incoming.finish_as(&folder) {
@@ -504,6 +506,33 @@ mod tests {
             assert_eq!(user_facing(error).to_string(), "errorUnsafeArchive");
             assert!(world.join("aux").is_file() && !game.path().join("out").exists());
         }
+    }
+
+    #[test]
+    fn a_damaged_world_is_replaced_too() {
+        let game = tempdir().unwrap();
+        let world = make_world(game.path(), "Hill", "Hill", "1.21.1");
+        automatic(game.path(), "Hill").unwrap();
+        let backup = &list(game.path(), None)[0].file;
+        let from = DeletedFrom::minecraft(game.path());
+        std::fs::remove_file(world.join(LEVEL)).unwrap();
+        #[cfg(target_os = "linux")]
+        if let Some(holder) = super::super::session::tests::Holder::of(&world) {
+            let error = restore_in_place(game.path(), backup, &from).unwrap_err();
+            assert_eq!(user_facing(error).to_string(), "errorWorldInUse");
+            drop(holder);
+        }
+        let back = restore_in_place(game.path(), backup, &from).unwrap();
+        assert!(world.join(LEVEL).is_file());
+        let deleted = RecentlyDeleted::of(game.path());
+        let there = deleted.restore(&back.replaced.unwrap().id).unwrap().path;
+        assert!(there.join("region/r.0.0.mca").is_file());
+
+        // Or there is no folder at all.
+        std::fs::remove_dir_all(&world).unwrap();
+        std::fs::write(&world, "a file").unwrap();
+        let back = restore_in_place(game.path(), backup, &from).unwrap();
+        assert!(world.join(LEVEL).is_file() && back.replaced.is_some());
     }
 
     #[test]
