@@ -19,6 +19,7 @@ use crate::{
 };
 use std::{cmp::Ordering, path::Path};
 
+pub mod diff;
 pub mod duplicate;
 pub mod edit;
 pub(crate) mod enrich;
