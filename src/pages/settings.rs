@@ -1032,7 +1032,16 @@ mod tests {
         dir: &std::path::Path,
         cx: &mut gpui::TestAppContext,
     ) -> (Entity<SettingsPage>, gpui::VisualTestContext) {
-        let (page, mut cx) = crate::test_app::open(dir, cx, SettingsPage::new);
+        open_showing(&[], dir, cx)
+    }
+
+    /// [`open`] with these features shown.
+    fn open_showing(
+        features: &[&str],
+        dir: &std::path::Path,
+        cx: &mut gpui::TestAppContext,
+    ) -> (Entity<SettingsPage>, gpui::VisualTestContext) {
+        let (page, mut cx) = crate::test_app::open_showing(features, dir, cx, SettingsPage::new);
         crate::test_app::wait_for(&mut cx, "the settings", |cx| {
             page.read_with(cx, |page, _| matches!(page.settings, Loadable::Ready(_)))
         });
@@ -1139,8 +1148,7 @@ mod tests {
     #[gpui::test]
     fn the_search_finds_what_is_folded_in(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
-        let open = crate::test_app::open_showing;
-        let (page, mut cx) = open(&["launcher"], dir.path(), cx, SettingsPage::new);
+        let (page, mut cx) = open_showing(&["launcher"], dir.path(), cx);
         for text in ["java arguments", "wrapper", "before the game"] {
             type_in_search(text, &page, &mut cx);
             assert!(cx.debug_bounds("launcher-defaults").is_some(), "{text}");
@@ -1152,8 +1160,7 @@ mod tests {
     #[gpui::test]
     fn the_only_launcher_leaves_prism_launcher_out(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
-        let open = crate::test_app::open_showing;
-        let (_, mut cx) = open(&["launcher"], dir.path(), cx, SettingsPage::new);
+        let (_, mut cx) = open_showing(&["launcher"], dir.path(), cx);
         crate::test_app::at_rest(&mut cx);
         assert!(cx.debug_bounds("prismLauncher").is_some());
         crate::test_app::click(&mut cx, "launcherOnly");
