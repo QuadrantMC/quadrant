@@ -1,0 +1,283 @@
+//! Comparing a modpack with another one, wherever that is: on this computer, in
+//! Quadrant Sync, behind a share code or in a file. Nothing of the other one is
+//! installed, and what it says of itself is only shown.
+
+use serde::Serialize;
+
+use crate::{
+    Result,
+    error::ErrorCode,
+    install::{FileChoice, ProjectRef, plan::Wish},
+    models::{
+        InstalledMod, InstalledModpack, LocalModpack, ModLoader, UnreadableManifest, stated_version,
+    },
+    modpacks::{
+        diff::{PackDiff, Side, diff},
+        items::PackItem,
+    },
+    pack_file::{PackFile, contents::resolve},
+    providers::Provider,
+};
+
+/// More than any modpack has. Nobody vouches for a shared one.
+const MAX_MODS: usize = 3000;
+/// More of a name than anything shows.
+const MAX_NAME: usize = 200;
+
+/// One side of a comparison.
+#[derive(Debug, Clone)]
+pub struct Comparable {
+    about: Compared,
+    mods: Vec<InstalledMod>,
+    /// What is off. `None` where nobody says what is, as in a share.
+    off: Option<Vec<PackItem>>,
+    /// How many of its files no list names.
+    unlisted: usize,
+}
+
+/// A modpack that was compared.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Compared {
+    pub name: String,
+    /// Empty if it doesn't say.
+    pub version: String,
+    pub mod_loader: ModLoader,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Comparison {
+    pub from: Compared,
+    pub to: Compared,
+    #[serde(flatten)]
+    pub diff: PackDiff,
+    /// How many files of both there is nothing to compare by.
+    pub unlisted: usize,
+}
+
+impl Comparable {
+    pub fn local(pack: &LocalModpack) -> Result<Self> {
+        if let Some(reason) = &pack.manifest_error {
+            return Err(UnreadableManifest {
+                modpack: pack.name.clone(),
+                reason: reason.clone(),
+            }
+            .into());
+        }
+        Ok(Self {
+            about: Compared::new(&pack.name, &pack.version, pack.mod_loader),
+            mods: pack.mods.clone(),
+            off: Some(pack.mods_off().map(PackItem::of).collect()),
+            unlisted: pack.unlisted.len(),
+        })
+    }
+
+    /// A modpack from Quadrant Sync or a share.
+    pub fn manifest(pack: InstalledModpack) -> Result<Self> {
+        Ok(Self {
+            about: Compared::new(&pack.name, &pack.version, pack.mod_loader),
+            mods: bounded(pack.mods)?,
+            off: None,
+            unlisted: 0,
+        })
+    }
+
+    /// A modpack's file. Asks the providers what its files are, `enabled` ones
+    /// where there is a choice.
+    pub async fn file(pack: &PackFile, enabled: &[Provider]) -> Result<Self> {
+        if pack.file_count() > MAX_MODS {
+            return Err(ErrorCode::UnsupportedPackFile.into());
+        }
+        let contents = resolve(pack, enabled).await?;
+        let off = contents.mods.iter().filter(|it| it.is_optional);
+        let off = off.map(|it| PackItem::of(&it.entry)).collect();
+        let mods = contents.mods.into_iter().map(|it| it.entry).collect();
+        let version = pack.minecraft_version.as_deref().unwrap_or_default();
+        Ok(Self {
+            about: Compared::new(&pack.name, version, pack.mod_loader),
+            mods: bounded(mods)?,
+            // Quadrant's own export doesn't say.
+            off: (pack.kind != crate::identify::FileKind::QuadrantPack).then_some(off),
+            unlisted: pack.unlisted + contents.missing.len(),
+        })
+    }
+}
+
+impl Compared {
+    fn new(name: &str, version: &str, mod_loader: ModLoader) -> Self {
+        Self {
+            name: shortened(name),
+            version: shortened(stated_version(version).unwrap_or_default()),
+            mod_loader,
+        }
+    }
+}
+
+fn bounded(mut mods: Vec<InstalledMod>) -> Result<Vec<InstalledMod>> {
+    if mods.len() > MAX_MODS {
+        return Err(ErrorCode::BadResponse.into());
+    }
+    for entry in &mut mods {
+        entry.name = shortened(&entry.name);
+    }
+    Ok(mods)
+}
+
+fn shortened(text: &str) -> String {
+    let printable = text.chars().filter(|it| !it.is_control());
+    printable.take(MAX_NAME).collect()
+}
+
+/// What makes `to` of `from`. What is off only counts where both say it.
+pub fn compare(from: &Comparable, to: &Comparable) -> Comparison {
+    let off = from.off.as_ref().zip(to.off.as_ref());
+    let is_off = |off: Option<&Vec<PackItem>>, entry: &InstalledMod| {
+        off.is_some_and(|off| off.contains(&PackItem::of(entry)))
+    };
+    let diff = diff(
+        from.side(&|entry| is_off(off.map(|(from, _)| from), entry)),
+        to.side(&|entry| is_off(off.map(|(_, to)| to), entry)),
+    );
+    Comparison {
+        from: from.about.clone(),
+        to: to.about.clone(),
+        diff,
+        unlisted: from.unlisted + to.unlisted,
+    }
+}
+
+impl Comparable {
+    fn side<'a>(&'a self, off: &'a dyn Fn(&InstalledMod) -> bool) -> Side<'a> {
+        Side {
+            version: &self.about.version,
+            mod_loader: self.about.mod_loader,
+            mods: &self.mods,
+            off,
+        }
+    }
+}
+
+impl Comparison {
+    /// What installing `entry`, which only the second modpack has, into the first
+    /// one takes: its very file where both are for the same version and loader, or
+    /// else the newest for the first. `None` for what no provider has.
+    pub fn wish_for(&self, entry: &InstalledMod) -> Option<Wish> {
+        let provider = entry.source.provider().ok()?;
+        if !entry.content_type().is_in_modpacks() {
+            return None;
+        }
+        let (from, to) = (&self.from, &self.to);
+        let is_for_both = from.version == to.version && from.mod_loader == to.mod_loader;
+        let same_file = provider.file_id_in(&entry.download_url);
+        let file = match same_file.filter(|_| is_for_both) {
+            Some(file_id) => FileChoice::Exact(file_id),
+            None => FileChoice::Newest {
+                minecraft: from.version.clone(),
+                loader: from.mod_loader,
+                // The entry may be a stranger's, so the provider says what it is.
+                record: None,
+            },
+        };
+        Some(Wish {
+            project: ProjectRef {
+                provider,
+                id: entry.id.clone(),
+            },
+            file,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        models::{ModSource, ModState},
+        test_support::{incoming, online_mod},
+    };
+
+    fn entry(id: &str, file: u32) -> InstalledMod {
+        InstalledMod {
+            name: id.to_uppercase(),
+            ..InstalledMod::minimal(
+                id.into(),
+                ModSource::Modrinth,
+                format!("https://cdn.modrinth.com/data/{id}/versions/v{file}/{id}.jar"),
+            )
+        }
+    }
+
+    fn local(mods: Vec<InstalledMod>, off: &str) -> LocalModpack {
+        let states = mods.iter().filter(|entry| entry.id == off);
+        let states = states.map(|entry| ModState {
+            is_off: true,
+            ..ModState::usual(entry)
+        });
+        LocalModpack {
+            name: "Mine".into(),
+            version: "1.20.1".into(),
+            mod_loader: ModLoader::Fabric,
+            mod_states: states.collect(),
+            mods,
+            unknown_mods: false,
+            unlisted: Vec::new(),
+            is_applied: false,
+            last_synced: 0,
+            modpack_id: None,
+            manifest_error: None,
+        }
+    }
+
+    #[test]
+    fn what_is_off_only_counts_where_both_say_it() {
+        let mine = Comparable::local(&local(vec![entry("sodium", 1)], "sodium")).unwrap();
+        let on = Comparable::local(&local(vec![entry("sodium", 1)], "")).unwrap();
+        assert_eq!(compare(&mine, &on).diff.changed.len(), 1);
+        let shared = Comparable::manifest(incoming(vec![entry("sodium", 1)])).unwrap();
+        let compared = compare(&mine, &shared);
+        assert!(compared.diff.is_empty());
+        assert_eq!(compared.to.name, "alpha");
+    }
+
+    #[test]
+    fn what_is_missing_comes_as_the_other_pack_has_it_if_it_fits() {
+        let mine = Comparable::local(&local(Vec::new(), "")).unwrap();
+        let link = online_mod("link", "https://example.com/a.jar".into());
+        let mut theirs = incoming(vec![entry("iris", 7), link.clone()]);
+        let same = compare(&mine, &Comparable::manifest(theirs.clone()).unwrap());
+        let iris = same.wish_for(&same.diff.added[0]).unwrap();
+        assert_eq!(iris.file, FileChoice::Exact("v7".into()));
+        assert_eq!(same.wish_for(&link), None);
+
+        theirs.version = "1.21.1".into();
+        let other = compare(&mine, &Comparable::manifest(theirs).unwrap());
+        let iris = other.wish_for(&other.diff.added[0]).unwrap();
+        assert_eq!(
+            iris.file,
+            FileChoice::Newest {
+                minecraft: "1.20.1".into(),
+                loader: ModLoader::Fabric,
+                record: None
+            }
+        );
+    }
+
+    #[test]
+    fn a_strangers_pack_is_bounded() {
+        let long = InstalledMod {
+            name: format!("a\n{}", "b".repeat(5000)),
+            ..entry("long", 1)
+        };
+        let pack = Comparable::manifest(incoming(vec![long])).unwrap();
+        assert_eq!(pack.mods[0].name.len(), MAX_NAME);
+        assert!(!pack.mods[0].name.contains('\n'));
+        let many = vec![entry("one", 1); MAX_MODS + 1];
+        assert!(Comparable::manifest(incoming(many)).is_err());
+        let broken = LocalModpack {
+            manifest_error: Some("no".into()),
+            ..local(Vec::new(), "")
+        };
+        assert!(Comparable::local(&broken).is_err());
+    }
+}
