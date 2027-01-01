@@ -444,3 +444,72 @@ async fn a_log_is_only_shared_after_a_yes() {
             .contains("shared-logs")
     );
 }
+
+#[test]
+fn each_step_of_a_search_for_a_broken_mod_is_a_command() {
+    for right in [
+        "find-broken-mod a",
+        "find-broken-mod a status",
+        "find-broken-mod a start --world Home",
+        "find-broken-mod a play --demo --detach",
+        "find-broken-mod a answer unsure",
+        "find-broken-mod a turn-off sodium.jar",
+        "find-broken-mod a other-version",
+        "find-broken-mod a stop",
+    ] {
+        assert!(typed(right).is_ok(), "{right}");
+    }
+    for wrong in [
+        "find-broken-mod",
+        "find-broken-mod a answer",
+        "find-broken-mod a answer maybe",
+        "find-broken-mod a play --world Home",
+        "find-broken-mod a play --demo --offline",
+    ] {
+        assert!(typed(wrong).is_err(), "{wrong}");
+    }
+}
+
+#[tokio::test]
+async fn a_search_for_a_broken_mod_is_begun_read_and_ended() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Ctx::in_dir(dir.path());
+    let id = existing(&ctx, "Mine");
+    let line = |step: &str| format!("find-broken-mod {id} {step}");
+    assert_eq!(json(&ctx, &line("")).await["state"], "none");
+    assert!(
+        failure(&ctx, &line("start"))
+            .await
+            .contains("errorNoModsOn")
+    );
+    assert!(failure(&ctx, &line("undo")).await.contains("start"));
+
+    let mods = ctx.host.launcher().game_folder(&id).unwrap().join("mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    for file in ["a.jar", "b.jar"] {
+        std::fs::write(mods.join(file), "no jar").unwrap();
+    }
+    let begun = json(&ctx, &line("start")).await;
+    assert_eq!(
+        (&begun["state"], &begun["round"]["number"]),
+        (&json!("play"), &json!(1))
+    );
+    assert_eq!(begun["round"]["kind"], "withAll");
+    assert_eq!(begun["round"]["mods"].as_array().unwrap().len(), 2);
+    assert!(
+        text(&ctx, &line("status"))
+            .await
+            .contains("Round 1, with all mods")
+    );
+    assert_eq!(json(&ctx, "list").await.as_array().unwrap().len(), 1);
+    for (step, says) in [
+        ("start", "under way"),
+        ("answer yes", "nothing to answer"),
+        ("undo", "nothing was answered"),
+        ("turn-off", "no mod was found"),
+    ] {
+        assert!(failure(&ctx, &line(step)).await.contains(says), "{step}");
+    }
+    text(&ctx, &line("stop")).await;
+    assert_eq!(json(&ctx, &line("status")).await["state"], "none");
+}
