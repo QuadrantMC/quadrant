@@ -24,7 +24,7 @@ use quadrant_core::models::Note;
 use crate::{
     backend::Backend,
     i18n::{describe, t, t_with},
-    loadable::Reload,
+    loadable::{Loadable, Reload},
     local_packs::LocalPacks,
     ops::{Ended, InFlight},
     pages::{modpacks::op::Op, notes},
@@ -53,6 +53,19 @@ enum Saving {
     Failed(SharedString),
 }
 
+/// What isn't kept yet of the note of `from` is that of `to` from now on. A page
+/// calls this before it follows its modpack to the new name.
+pub fn renamed(from: &str, to: &str, cx: &mut App) {
+    let unsaved = cx.default_global::<Unsaved>().0.clone();
+    for editor in unsaved {
+        editor.update(cx, |editor, cx| {
+            if editor.modpack == from {
+                editor.rename(to, cx);
+            }
+        });
+    }
+}
+
 pub struct NoteEditor {
     modpack: String,
     text: Entity<TextareaState>,
@@ -65,7 +78,10 @@ pub struct NoteEditor {
     is_shown: bool,
     /// What the user was told after they left, which is said once.
     told: Option<SharedString>,
-    /// The modpack was deleted, and the note with it.
+    /// Whether the modpack was among those on this computer, and so is gone if
+    /// it isn't any more.
+    seen: bool,
+    /// The modpack isn't there any more, nor is the note.
     is_gone: bool,
     window: AnyWindowHandle,
 }
@@ -84,6 +100,7 @@ impl NoteEditor {
     fn new(modpack: &str, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let packs = LocalPacks::global(cx);
         let pack = packs.read(cx).named(modpack);
+        let seen = pack.is_some();
         let kept = pack
             .map(|pack| pack.notes.pack.text.clone())
             .unwrap_or_default();
@@ -100,9 +117,15 @@ impl NoteEditor {
         })
         .detach();
         cx.observe(&packs, |this, packs, cx| {
-            let pack = packs.read(cx).named(&this.modpack);
-            if pack.is_some_and(|pack| pack.notes.pack.text != this.kept) {
-                this.look(cx);
+            let packs = packs.read(cx);
+            if let Some(pack) = packs.named(&this.modpack) {
+                this.seen = true;
+                this.is_gone = false;
+                if pack.notes.pack.text != this.kept {
+                    this.look(cx);
+                }
+            } else if this.seen && matches!(packs.packs(), Loadable::Ready(_)) {
+                this.miss(cx);
             }
         })
         .detach();
@@ -129,6 +152,7 @@ impl NoteEditor {
             looking: Reload::default(),
             is_shown: false,
             told: None,
+            seen,
             is_gone: false,
             window: window.window_handle(),
         }
@@ -329,18 +353,46 @@ impl NoteEditor {
 
     fn follow(&mut self, ended: &Ended<Op>, cx: &mut Context<Self>) {
         match &ended.op {
-            Op::Update { from, to } if *from == self.modpack => {
-                if ended.result.is_ok() {
-                    self.modpack.clone_from(&to.name);
-                }
-                self.save(cx);
-            }
+            Op::Update { from, to } if *from == self.modpack => match ended.result {
+                Ok(_) => self.rename(&to.name, cx),
+                Err(_) => self.save(cx),
+            },
             Op::Delete(name) if *name == self.modpack && ended.result.is_ok() => {
                 self.is_gone = true;
                 self.hold(cx);
             }
             _ => {}
         }
+    }
+
+    fn rename(&mut self, to: &str, cx: &mut Context<Self>) {
+        if self.modpack != to {
+            self.modpack = to.to_string();
+            self.seen = false;
+        }
+        self.save(cx);
+    }
+
+    /// The modpacks were read, and this one isn't there. Another one that gets
+    /// its name mustn't get what is typed here.
+    fn miss(&mut self, cx: &mut Context<Self>) {
+        let is_renamed = InFlight::<Op>::is_any(
+            cx,
+            |op| matches!(op, Op::Update { from, .. } if *from == self.modpack),
+        );
+        if self.is_gone || is_renamed {
+            return;
+        }
+        let is_deleted = InFlight::<Op>::is_any(
+            cx,
+            |op| matches!(op, Op::Delete(name) if *name == self.modpack),
+        );
+        if !is_deleted && !self.is_kept(cx) {
+            let text = t_with("noteModpackGone", &[("name", &self.modpack)]);
+            snackbar::show(cx, SnackbarKind::Error, text);
+        }
+        self.is_gone = true;
+        self.hold(cx);
     }
 
     pub fn shown(&mut self) {

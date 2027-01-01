@@ -63,6 +63,7 @@ mod tags;
 mod tests;
 
 use note::NoteEditor;
+pub use note::renamed;
 use tags::TagEditor;
 
 /// What is asked of the host for the page, until something changes.
@@ -83,7 +84,7 @@ impl<T> Default for Asked<T> {
 pub struct Manage {
     name: String,
     /// What there is in Quadrant Sync to compare the modpack with.
-    cloud: Option<Entity<CloudList>>,
+    cloud: Entity<CloudList>,
     note: Entity<NoteEditor>,
     tags: Entity<TagEditor>,
     place: Asked<NotesPlace>,
@@ -157,6 +158,8 @@ impl State {
             #[cfg(feature = "launcher")]
             Op::SetServer { modpack, .. } if modpack == name => Some(Runs::Server),
             Op::Sync { modpack, .. } if modpack.name == *name => Some(Runs::Other),
+            Op::Install { modpack, .. } if modpack.name == *name => Some(Runs::Other),
+            Op::Apply(running) if running == name => Some(Runs::Other),
             _ => None,
         });
         Self {
@@ -316,7 +319,8 @@ fn section(
 }
 
 impl Manage {
-    /// About the modpack `name`, for as long as it has that name.
+    /// About the modpack `name`, for as long as it has that name. Without the
+    /// `cloud` of a list beside it, it has its own.
     pub fn new(
         name: String,
         cloud: Option<Entity<CloudList>>,
@@ -346,14 +350,13 @@ impl Manage {
         }
         entry_icon::follow(cx);
         // A page that starts over is dropped without being left first.
-        cx.on_release(|this, cx| this.note.update(cx, |note, cx| note.hidden(cx)))
-            .detach();
+        cx.on_release(|this, cx| this.leave(cx)).detach();
         let note = NoteEditor::of(&name, window, cx);
         cx.observe(&note, |_, _, cx| cx.notify()).detach();
         let mut this = Self {
-            tags: cx.new(|cx| TagEditor::new(name.clone(), cx)),
+            tags: cx.new(|cx| TagEditor::new(name.clone(), window, cx)),
             name,
-            cloud,
+            cloud: cloud.unwrap_or_else(|| cx.new(CloudList::new)),
             note,
             place: Asked::default(),
             last: Asked::default(),
@@ -365,6 +368,11 @@ impl Manage {
 
     /// The page isn't seen any more.
     pub fn hidden(&self, cx: &mut Context<Self>) {
+        self.leave(cx);
+    }
+
+    fn leave(&self, cx: &mut App) {
+        self.tags.update(cx, |tags, cx| tags.hidden(cx));
         self.note.update(cx, |note, cx| note.hidden(cx));
     }
 
@@ -593,8 +601,7 @@ impl Manage {
                 .unless(state.changes())
                 .row(
                     move |window, cx| {
-                        let synced = cloud.as_ref().map(|cloud| cloud.read(cx).packs().to_vec());
-                        let synced = synced.unwrap_or_default();
+                        let synced = cloud.read(cx).packs().to_vec();
                         compare::open(compared.clone(), &synced, window, cx);
                     },
                     cx,

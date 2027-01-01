@@ -1866,6 +1866,7 @@
   "noteSaving": "Saving…",
   "noteSaved": "Saved",
   "noteUnsaved": "Not saved. {{error}}",
+  "noteModpackGone": "The note for {{name}} wasn't saved, because the modpack isn't there any more.",
   "noteNotSaved": "The note for {{name}} isn't saved yet. {{error}}",
   "manageNotesHere": "Only you see the tags and the note. They stay on this computer.",
   "manageNotesUntilSynced": "Only you see the tags and the note. They stay on this computer until this modpack is in your Quadrant Sync.",

@@ -21,7 +21,10 @@ use crate::{
     ops::{Ended, InFlight},
     pages::{
         entry_tabs::mods::ModsTab,
-        modpacks::{CloudList, Op, find_tag, manage::Manage},
+        modpacks::{
+            CloudList, Op, find_tag,
+            manage::{self, Manage},
+        },
         notes,
         pack_ui::{
             Back, Badge, Gone, about, back_button, facts, header_bar, header_notes, sync_dates,
@@ -151,6 +154,7 @@ impl ModpackView {
                 && *from != to.name
                 && *from == this.modpack.name
             {
+                manage::renamed(from, &to.name, cx);
                 this.renamed = Some(to.name.clone());
                 this.follow(window, cx);
             }
@@ -171,6 +175,7 @@ impl ModpackView {
             scroll: ScrollHandle::new(),
         };
         this.head_mods(cx);
+        this.follow(window, cx);
         this
     }
 

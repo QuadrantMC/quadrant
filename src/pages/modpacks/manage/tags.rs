@@ -4,9 +4,9 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, AppContext as _, ClickEvent, Context, Div, Entity, FocusHandle, Focusable as _,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, SharedString,
-    Styled as _, Window, div, prelude::FluentBuilder as _, rems,
+    App, AppContext as _, ClickEvent, Context, Div, Entity, FocusHandle, InteractiveElement as _,
+    IntoElement, KeyDownEvent, ParentElement as _, Render, SharedString, Styled as _, Window, div,
+    prelude::FluentBuilder as _, rems,
 };
 use gpui_component::{
     Icon, h_flex,
@@ -21,6 +21,7 @@ use crate::{
     i18n::{describe, t, t_with},
     local_packs::LocalPacks,
     pages::{notes, pack_ui::text_input},
+    snackbar::{self, SnackbarKind},
     theme::{self, Colors, Tone},
     widgets,
 };
@@ -32,23 +33,41 @@ pub struct TagEditor {
     modpack: String,
     /// The field for another tag, while there is one.
     typing: Option<Entity<InputState>>,
+    /// Whether the page was left, so that nobody sees what it says.
+    is_left: bool,
     /// Why the last change couldn't be made.
     problem: Option<SharedString>,
     /// What was typed as that was said.
     refused: Option<SharedString>,
+    /// Around the field and what is offered for it.
+    within: FocusHandle,
     /// Of the button that opens the field, which the focus goes back to.
     add: FocusHandle,
 }
 
 impl TagEditor {
-    pub fn new(modpack: String, cx: &mut Context<Self>) -> Self {
+    pub fn new(modpack: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let within = cx.focus_handle();
+        cx.on_focus_out(&within, window, |this, _, window, cx| {
+            // The window lost it, and it comes back with the window.
+            if this.typing.is_some()
+                && !this.within.contains_focused(window, cx)
+                && this.add_typed(window, cx)
+            {
+                this.typing = None;
+                cx.notify();
+            }
+        })
+        .detach();
         let packs = LocalPacks::global(cx);
         cx.observe(&packs, |_, _, cx| cx.notify()).detach();
         Self {
             modpack,
             typing: None,
+            is_left: false,
             problem: None,
             refused: None,
+            within,
             add: cx.focus_handle(),
         }
     }
@@ -68,12 +87,19 @@ impl TagEditor {
             host.change_note(&modpack, None, change)
         });
         cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                LocalPacks::changed(cx);
-                this.problem = result.err().map(describe);
+            let problem = task.await.err().map(describe);
+            cx.update(LocalPacks::changed);
+            let shown = problem.clone();
+            let is_said = this.update(cx, |this, cx| {
+                this.problem = shown;
                 cx.notify();
+                !this.is_left
             });
+            if let Some(problem) = problem
+                && !is_said.unwrap_or(false)
+            {
+                cx.update(|cx| snackbar::show(cx, SnackbarKind::Error, problem));
+            }
         })
         .detach();
     }
@@ -99,15 +125,7 @@ impl TagEditor {
                         this.add_typed(window, cx);
                     }
                 }
-                // The window lost it, and it comes back with the window.
-                InputEvent::Blur if input.read(cx).focus_handle(cx).is_focused(window) => {}
-                InputEvent::Blur => {
-                    if this.add_typed(window, cx) {
-                        this.typing = None;
-                        cx.notify();
-                    }
-                }
-                InputEvent::Focus => {}
+                InputEvent::Blur | InputEvent::Focus => {}
             },
         )
         .detach();
@@ -115,6 +133,25 @@ impl TagEditor {
         self.typing = Some(typing);
         self.refused = None;
         self.problem = None;
+        self.is_left = false;
+        cx.notify();
+    }
+
+    /// The page isn't seen any more. What is typed is added, as when only the
+    /// field is left.
+    pub fn hidden(&mut self, cx: &mut Context<Self>) {
+        self.is_left = true;
+        let Some(typing) = self.typing.take() else {
+            return;
+        };
+        let typed = typing.read(cx).value().to_string();
+        let packs = LocalPacks::global(cx);
+        if packs.read(cx).named(&self.modpack).is_none() {
+            return;
+        }
+        if let Err(why) = self.add(typed, cx) {
+            snackbar::show(cx, SnackbarKind::Error, why);
+        }
         cx.notify();
     }
 
@@ -139,6 +176,23 @@ impl TagEditor {
     }
 
     fn add_tag(&mut self, tag: String, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        match self.add(tag, cx) {
+            Ok(()) => {
+                if let Some(typing) = &self.typing {
+                    typing.update(cx, |typing, cx| typing.set_value("", window, cx));
+                }
+                true
+            }
+            Err(why) => {
+                self.problem = Some(why);
+                cx.notify();
+                false
+            }
+        }
+    }
+
+    /// Adds `tag` unless it is there already, or says why it can't be one.
+    fn add(&mut self, tag: String, cx: &mut Context<Self>) -> Result<(), SharedString> {
         let before = Note {
             text: String::new(),
             tags: self.tags(cx),
@@ -146,21 +200,17 @@ impl TagEditor {
         let added = vec![tag];
         let mut after = before.clone();
         after.add_tags(&added);
-        match after.cleaned_after(&before) {
-            Ok(after) => {
-                if after != before {
-                    self.change(move |note| note.add_tags(&added), cx);
-                }
-                if let Some(typing) = &self.typing {
-                    typing.update(cx, |typing, cx| typing.set_value("", window, cx));
-                }
-                true
-            }
-            Err(why) => {
-                self.problem = Some(describe(why));
-                cx.notify();
-                false
-            }
+        if after.cleaned_after(&before).map_err(describe)? != before {
+            self.change(move |note| note.add_tags(&added), cx);
+        }
+        Ok(())
+    }
+
+    /// Puts the focus where the next tag is typed, or on what opens that.
+    fn focus_next(&self, window: &mut Window, cx: &mut Context<Self>) {
+        match &self.typing {
+            Some(typing) => typing.update(cx, |typing, cx| typing.focus(window, cx)),
+            None => window.focus(&self.add, cx),
         }
     }
 
@@ -181,7 +231,7 @@ impl TagEditor {
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 if matches!(event, ClickEvent::Keyboard(_)) {
                     // Its button goes, and the keyboard would start at the top.
-                    window.focus(&this.add, cx);
+                    this.focus_next(window, cx);
                 }
                 let removed = vec![removed.clone()];
                 this.change(move |note| note.remove_tags(&removed), cx);
@@ -214,7 +264,11 @@ impl TagEditor {
         let offered: Vec<_> = all.into_iter().filter(fits).take(OFFERED).collect();
         let this = cx.weak_entity();
         let add: notes::Find = Rc::new(move |tag, window, cx| {
-            let _ = this.update(cx, |this, cx| this.add_tag(tag.to_string(), window, cx));
+            let _ = this.update(cx, |this, cx| {
+                this.add_tag(tag.to_string(), window, cx);
+                // Its button goes.
+                this.focus_next(window, cx);
+            });
         });
         let offered = notes::offered(&offered, &add, cx)?;
         Some(offered.debug_selector(|| "offered-tags".into()))
@@ -251,6 +305,7 @@ impl Render for TagEditor {
             .clone()
             .map(|problem| widgets::note_of_names(problem).debug_selector(|| "wrong-tag".into()));
         v_flex()
+            .track_focus(&self.within)
             .gap_2()
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" && this.typing.is_some() {

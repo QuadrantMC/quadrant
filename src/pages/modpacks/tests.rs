@@ -398,7 +398,11 @@ fn mods_shrink_only_into_a_card_that_is_still_on_screen(cx: &mut gpui::TestAppCo
     press("pack-0", cx);
     at_rest(cx);
     let rest = cx.debug_bounds("pack-header").unwrap().top();
-    show_local(packs(&["Other"]), cx);
+    // It is far down in the list now.
+    let others: Vec<_> = (0..60).map(|n| format!("Other {n}")).collect();
+    let mut names: Vec<_> = others.iter().map(String::as_str).collect();
+    names.push("Pack");
+    show_local(packs(&names), cx);
     page.update(cx, |page, cx| assert!(page.back(cx)));
     cx.run_until_parked();
     assert!(frame(cx, 100 * MS));

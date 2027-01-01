@@ -1866,6 +1866,7 @@
   "noteSaving": "Kaydediliyor…",
   "noteSaved": "Kaydedildi",
   "noteUnsaved": "Kaydedilmedi. {{error}}",
+  "noteModpackGone": "{{name}} için yazılan not kaydedilmedi, çünkü mod paketi artık yok.",
   "noteNotSaved": "{{name}} için yazılan not henüz kaydedilmedi. {{error}}",
   "manageNotesHere": "Etiketleri ve notu yalnızca siz görürsünüz. Bu bilgisayarda kalırlar.",
   "manageNotesUntilSynced": "Etiketleri ve notu yalnızca siz görürsünüz. Bu mod paketi Quadrant Sync'inizde olana kadar bu bilgisayarda kalırlar.",

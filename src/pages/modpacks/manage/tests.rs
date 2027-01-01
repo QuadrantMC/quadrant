@@ -28,19 +28,8 @@ struct Page {
 impl Page {
     fn open(features: &[&str], cx: &mut TestAppContext) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let sodium = json!({
-            "name": "Sodium", "id": "sodium", "version": "1", "modType": "Mod",
-            "source": "ModSource.modRinth", "slug": "sodium", "downloadUrl": "",
-        });
-        for (name, mods) in [("Alpha", json!([sodium])), ("Beta", json!([]))] {
-            let pack = folder(dir.path(), name);
-            std::fs::create_dir_all(&pack).unwrap();
-            let manifest = json!({
-                "name": name, "version": "1.21.1", "modLoader": "Fabric",
-                "modConfigVersion": "2", "mods": mods,
-            });
-            std::fs::write(pack.join("modConfigV2.json"), manifest.to_string()).unwrap();
-        }
+        write_pack(dir.path(), "Alpha", true);
+        write_pack(dir.path(), "Beta", false);
         let (page, mut cx) = test_app::open_showing(features, dir.path(), cx, ModpacksPage::new);
         cx.simulate_resize(size(px(1082.), px(1900.)));
         cx.update(|window, cx| {
@@ -133,6 +122,23 @@ impl Page {
         note.read_with(&self.cx, |note, cx| note.text(cx).to_string())
     }
 
+    /// Has the modpacks read again after something outside the app changed them.
+    fn changed(&mut self) {
+        self.cx.update(|_, cx| LocalPacks::changed(cx));
+    }
+
+    #[track_caller]
+    fn wait_gone(&mut self, part: &'static str) {
+        wait_for(&mut self.cx, part, |cx| {
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+            cx.debug_bounds(part).is_none()
+        });
+    }
+
+    fn told(&mut self) -> Option<SharedString> {
+        self.cx.update(|_, cx| snackbar::text(cx))
+    }
+
     #[track_caller]
     fn wait_typed(&mut self, text: &str) {
         for _ in 0..400 {
@@ -161,6 +167,22 @@ impl Page {
 
 fn folder(dir: &Path, name: &str) -> PathBuf {
     dir.join("mc/modpacks").join(name)
+}
+
+/// Writes the modpack `name` into its folder, with a mod or without.
+fn write_pack(dir: &Path, name: &str, has_mod: bool) {
+    let sodium = json!({
+        "name": "Sodium", "id": "sodium", "version": "1", "modType": "Mod",
+        "source": "ModSource.modRinth", "slug": "sodium", "downloadUrl": "",
+    });
+    let mods: Vec<_> = has_mod.then_some(sodium).into_iter().collect();
+    let pack = folder(dir, name);
+    std::fs::create_dir_all(&pack).unwrap();
+    let manifest = json!({
+        "name": name, "version": "1.21.1", "modLoader": "Fabric",
+        "modConfigVersion": "2", "mods": mods,
+    });
+    std::fs::write(pack.join("modConfigV2.json"), manifest.to_string()).unwrap();
 }
 
 fn on_disk(path: &Path) -> Note {
@@ -490,4 +512,148 @@ fn the_keyboard_goes_on_after_a_removed_tag(cx: &mut TestAppContext) {
     app.wait_note("Alpha", "", &[]);
     test_app::press_keys("enter", &mut app.cx);
     app.wait_shown("tag-field");
+}
+
+#[gpui::test]
+fn the_page_comes_back_whole_after_an_undo(cx: &mut TestAppContext) {
+    for features in SHOWN {
+        let mut app = Page::of("Alpha", features, cx);
+        app.click("manage-delete");
+        app.click("confirm");
+        app.wait_gone("manage");
+        app.cx
+            .update(|window, cx| snackbar::press("undo", window, cx));
+        app.wait_shown("pack-1");
+        app.show("Alpha");
+        app.click("tabManage");
+        app.write("note-text", "Back again");
+        app.wait_typing_pause();
+        app.wait_note("Alpha", "Back again", &[]);
+    }
+}
+
+#[gpui::test]
+fn a_note_isnt_for_another_modpack_of_that_name(cx: &mut TestAppContext) {
+    for features in SHOWN {
+        let mut app = Page::of("Alpha", features, cx);
+        app.write("note-text", &"a".repeat(Note::MAX_TEXT + 1));
+        std::fs::remove_dir_all(folder(app.dir.path(), "Alpha")).unwrap();
+        app.changed();
+        app.wait_gone("manage");
+        let told = app.told().unwrap();
+        assert!(told.contains("isn't there any more"), "{told}");
+
+        write_pack(app.dir.path(), "Alpha", true);
+        app.changed();
+        app.wait_shown("pack-1");
+        app.show("Alpha");
+        app.click("tabManage");
+        assert_eq!(app.typed(), "");
+        app.write("note-text", "Of the new one");
+        app.wait_typing_pause();
+        app.wait_note("Alpha", "Of the new one", &[]);
+    }
+}
+
+#[gpui::test]
+fn a_note_that_isnt_kept_follows_a_new_name(cx: &mut TestAppContext) {
+    for features in SHOWN {
+        let mut app = Page::of("Alpha", features, cx);
+        let long = "a".repeat(Note::MAX_TEXT + 1);
+        app.write("note-text", &long);
+        let op = Op::Update {
+            from: "Alpha".into(),
+            to: super::form::NewModpack {
+                name: "Gamma".into(),
+                version: "1.21.1".into(),
+                loader: ModLoader::Fabric,
+            },
+        };
+        let ops = app.cx.update(|_, cx| InFlight::<Op>::global(cx));
+        ops.update(&mut app.cx, |ops, cx| ops.preview([op.clone()], cx));
+        // The folder is read before the op says that it is done.
+        std::fs::remove_dir_all(folder(app.dir.path(), "Alpha")).unwrap();
+        write_pack(app.dir.path(), "Gamma", true);
+        app.changed();
+        wait_for(&mut app.cx, "the host", test_app::has_answers);
+        ops.update(&mut app.cx, |ops, cx| {
+            ops.preview([], cx);
+            let result = Ok(crate::pages::modpacks::op::Outcome::Done);
+            cx.emit(crate::ops::Ended { op, result });
+        });
+        app.wait_shown("note-unsaved");
+        app.wait_typed(&long);
+        app.write("note-text", "Short");
+        app.wait_typing_pause();
+        app.wait_note("Gamma", "Short", &[]);
+    }
+}
+
+#[gpui::test]
+fn a_typed_tag_is_added_as_the_page_is_left(cx: &mut TestAppContext) {
+    for features in SHOWN {
+        let mut app = Page::of("Alpha", features, cx);
+        app.click("add-tag");
+        app.cx.simulate_input("lan");
+        app.click("tabMods");
+        app.wait_note("Alpha", "", &["lan"]);
+        app.wait_shown("tag-lan");
+
+        app.click("tabManage");
+        app.click("add-tag");
+        app.cx.simulate_input("tech");
+        app.click("back");
+        app.wait_note("Alpha", "", &["lan", "tech"]);
+
+        app.show("Alpha");
+        app.click("tabManage");
+        app.click("add-tag");
+        app.cx.simulate_input(&"a".repeat(Note::MAX_TAG + 1));
+        assert_eq!(app.told(), None);
+        app.click("back");
+        assert!(app.told().is_some(), "it can't be a tag");
+    }
+}
+
+#[gpui::test]
+fn an_offered_tag_is_reached_with_the_keyboard(cx: &mut TestAppContext) {
+    let mut app = Page::of("Alpha", &[], cx);
+    app.write_outside("Beta", |note| note.tags.push("tech".into()));
+    app.click("add-tag");
+    app.cx.simulate_input("te");
+    app.wait_shown("tag-tech");
+    test_app::press_keys("tab", &mut app.cx);
+    at_rest(&mut app.cx);
+    assert!(app.shows("tag-field") && app.shows("offered-tags"));
+    test_app::press_keys("enter", &mut app.cx);
+    app.wait_note("Alpha", "", &["tech"]);
+    // The next one can be typed at once.
+    app.cx.simulate_input("lan");
+    test_app::press_keys("enter", &mut app.cx);
+    app.wait_note("Alpha", "", &["tech", "lan"]);
+}
+
+#[gpui::test]
+fn nothing_can_be_done_while_it_is_installed_or_applied(cx: &mut TestAppContext) {
+    let mut app = Page::of("Alpha", &[], cx);
+    let modpack = app.cx.update(|_, cx| {
+        let packs = LocalPacks::global(cx);
+        let pack = packs.read(cx).named("Alpha").unwrap();
+        quadrant_core::models::InstalledModpack::from((**pack).clone())
+    });
+    let install = Op::Install {
+        modpack: Box::new(modpack),
+        link: None,
+    };
+    let ops = app.cx.update(|_, cx| InFlight::<Op>::global(cx));
+    for op in [install, Op::Apply("Alpha".into())] {
+        ops.update(&mut app.cx, |ops, cx| ops.preview([op], cx));
+        for row in ["manage-delete", "manage-look"] {
+            app.click(row);
+            assert!(!app.has_dialog(), "{row}");
+        }
+    }
+    ops.update(&mut app.cx, |ops, cx| ops.preview([], cx));
+    app.click("manage-delete");
+    assert!(app.has_dialog());
 }

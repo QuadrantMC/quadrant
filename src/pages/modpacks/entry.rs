@@ -19,7 +19,7 @@ use super::{
     ModpacksPage, View,
     entry_cards::Head,
     list::{ModpackList, Shown},
-    manage::Manage,
+    manage::{self, Manage},
     op::Op,
 };
 use crate::{
@@ -464,6 +464,7 @@ impl EntryPage {
             && *from != to.name
             && self.shown() == Shown::Local(from.clone())
         {
+            manage::renamed(from, &to.name, cx);
             self.renamed = Some(to.name.clone());
             self.follow(window, cx);
         }
