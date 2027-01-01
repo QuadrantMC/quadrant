@@ -39,6 +39,7 @@
 - **Quadrant ID**: share modpacks with friends via Quadrant Share, back them up and collaborate on them with Quadrant Sync, and sync your settings across devices.
 - **Prism Launcher**: apply modpacks to Prism Launcher instances.
 - **`quadrantmc` CLI**: everything above from a terminal, installed alongside the app. See [docs/cli.md](docs/cli.md).
+- **AI assistants**: let Claude Code, Codex or opencode look after your modpacks, with a switch for each in Settings. See [docs/cli.md](docs/cli.md#ai-assistants).
 - Available in English, Turkish and Ukrainian.
 
 ## Installation

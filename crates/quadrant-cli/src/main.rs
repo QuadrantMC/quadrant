@@ -16,7 +16,9 @@ mod i18n;
 mod instance;
 #[cfg(target_os = "linux")]
 mod krunner;
+mod look;
 mod loose;
+mod mcp;
 #[cfg(feature = "launcher")]
 mod minecraft;
 mod misc;
@@ -49,10 +51,13 @@ use std::{path::PathBuf, process::ExitCode};
 
 use anyhow::{Context, Result, anyhow, bail};
 use clap::{ArgAction, Args, Parser, Subcommand};
+use quadrant_core::error::ErrorCode;
 use quadrant_host::{DISCORD_APPLICATION_ID, QuadrantHost, QuadrantHostOptions};
+use serde_json::json;
 
 use crate::{
     hidden::Feature,
+    look::{ColorChoice, Paint},
     output::{Output, Report},
 };
 
@@ -64,7 +69,16 @@ const APP_IDENTIFIER: &str = "dev.mrquantumoff.mcmodpackmanager";
     name = "quadrantmc",
     version,
     about = "Manage Minecraft mods and modpacks with Quadrant",
-    after_help = "Shares settings, modpacks and the Quadrant ID login with the desktop app.\n\n\
+    styles = look::HELP,
+    max_term_width = 100,
+    after_help = "Examples:\n  \
+                  quadrantmc modpack list\n  \
+                  quadrantmc mod search sodium --modpack \"My pack\"\n  \
+                  quadrantmc mod install sodium --source modrinth --modpack \"My pack\" --with-deps\n  \
+                  quadrantmc modpack updates \"My pack\" --apply\n  \
+                  quadrantmc --json modpack list | jq -r '.[].name'\n\n\
+                  In a pipe, tables have a tab between their columns and no headings.\n\n\
+                  Shares settings, modpacks and the Quadrant ID login with the desktop app.\n\n\
                   Not an official Minecraft product. Not approved by or associated with Mojang or \
                   Microsoft."
 )]
@@ -75,12 +89,15 @@ struct Cli {
     command: Command,
 }
 
-#[derive(Debug, Args)]
+#[derive(Debug, Clone, Args)]
 #[command(next_help_heading = "Global options")]
 struct GlobalArgs {
-    /// Print the result as JSON on stdout.
+    /// Print the result as JSON on stdout, and a failure as JSON on stderr.
     #[arg(long, global = true)]
     json: bool,
+    /// When to use colors.
+    #[arg(long, global = true, value_name = "WHEN", default_value = "auto")]
+    color: ColorChoice,
     /// Hide progress and notes on stderr; warnings still show.
     #[arg(long, short, global = true)]
     quiet: bool,
@@ -107,10 +124,10 @@ struct GlobalArgs {
 #[derive(Debug, Subcommand)]
 enum Command {
     /// Create, apply, export and update modpacks.
-    #[command(subcommand)]
+    #[command(subcommand, visible_alias = "pack")]
     Modpack(modpack::ModpackCommand),
     /// Search, inspect, install and update mods and packs.
-    #[command(name = "mod", subcommand)]
+    #[command(name = "mod", subcommand, visible_alias = "mods")]
     Mod(mods::ModCommand),
     /// Manage installed resource packs and shader packs.
     #[command(subcommand)]
@@ -175,6 +192,11 @@ enum Command {
     /// Inspect or send usage telemetry.
     #[command(subcommand)]
     Telemetry(misc::TelemetryCommand),
+    /// Let AI assistants such as Claude Code, Codex and opencode use Quadrant.
+    #[command(subcommand)]
+    Mcp(mcp::McpCommand),
+    /// Print a script that completes commands with Tab in your shell.
+    Completions { shell: clap_complete::Shell },
     /// Answer KDE's KRunner over D-Bus, which starts this itself.
     #[cfg(target_os = "linux")]
     #[command(name = "krunner", hide = true)]
@@ -233,8 +255,8 @@ impl Ctx {
             host.set_config_value(provider, false.into()).unwrap();
         }
         let out = Output {
-            json: false,
             quiet: true,
+            ..Output::default()
         };
         Self { host, out }
     }
@@ -245,6 +267,8 @@ fn main() -> ExitCode {
         Ok(cli) => cli,
         Err(error) => return without_a_command(error),
     };
+    let json = cli.global.json;
+    look::choose(cli.global.color);
     quiet_backend_logs(cli.global.verbose);
     let result = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -253,12 +277,27 @@ fn main() -> ExitCode {
         .and_then(|runtime| runtime.block_on(run(cli)));
     match result {
         Ok(()) => ExitCode::SUCCESS,
-        Err(error) => fail(error),
+        Err(error) => fail(error, json),
     }
 }
 
-fn fail(error: anyhow::Error) -> ExitCode {
-    eprintln!("Error: {}", output::plain(&i18n::describe(error)));
+fn fail(error: anyhow::Error, json: bool) -> ExitCode {
+    let code = match error.is::<modpack::NoModpack>() {
+        true => Some(modpack::NoModpack::CODE),
+        false => ErrorCode::classify(&error),
+    };
+    let code = code.map(ErrorCode::key);
+    let message = i18n::describe(error);
+    if json {
+        let message = look::render(&message, false);
+        eprintln!(
+            "{}",
+            json!({ "error": { "message": message, "code": code } })
+        );
+    } else {
+        let text = format!("{} {message}", Paint::Bad.on("Error:"));
+        eprintln!("{}", output::for_stderr(&text));
+    }
     ExitCode::FAILURE
 }
 
@@ -267,7 +306,7 @@ fn without_a_command(error: clap::Error) -> ExitCode {
     quiet_backend_logs(0);
     match hidden::explain(error, &std::env::args_os().collect::<Vec<_>>()) {
         Ok(error) => error.exit(),
-        Err(error) => fail(error),
+        Err(error) => fail(error, false),
     }
 }
 
@@ -288,21 +327,31 @@ fn quiet_backend_logs(verbose: u8) {
 }
 
 async fn run(cli: Cli) -> Result<()> {
+    let out = Output {
+        json: cli.global.json,
+        quiet: cli.global.quiet,
+        remarks: None,
+    };
+    // It makes its own hosts.
+    let command = match cli.command {
+        Command::Mcp(command) => {
+            let report = mcp::run(command, cli.global, &out).await?;
+            return out.print(report);
+        }
+        command => command,
+    };
     let GlobalArgs {
-        json,
-        quiet,
         data_dir,
         api_url,
         keyring_service,
         ..
     } = cli.global;
-    let out = Output { json, quiet };
     let ctx = Ctx {
         host: QuadrantHost::new(host_options(data_dir, api_url, keyring_service)?)?,
         out,
     };
-    let report = dispatch(cli.command, &ctx).await?;
-    out.print(report)?;
+    let report = dispatch(command, &ctx).await?;
+    ctx.out.print(report)?;
     // It may have changed a favorite or a note.
     ctx.host.sync_changed_library().await;
     Ok(())
@@ -359,6 +408,8 @@ async fn dispatch(command: Command, ctx: &Ctx) -> Result<Report> {
         Command::Versions => misc::versions().await,
         Command::News => misc::news().await,
         Command::Telemetry(command) => misc::telemetry(command, ctx).await,
+        Command::Mcp(_) => bail!("this can't run inside another command"),
+        Command::Completions { shell } => hidden::completions(shell, &ctx.host),
         #[cfg(target_os = "linux")]
         Command::KRunner(args) => krunner::serve(args, ctx).await,
     }

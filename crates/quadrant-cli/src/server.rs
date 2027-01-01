@@ -10,11 +10,7 @@ use quadrant_core::launcher::servers::{
 use quadrant_host::launcher::Launcher;
 use serde::Serialize;
 
-use crate::{
-    Ctx,
-    instance::find,
-    output::{Report, table},
-};
+use crate::{Ctx, instance::find, look::table, output::Report};
 
 /// How many servers are asked at once.
 const AT_ONCE: usize = 8;
@@ -170,7 +166,7 @@ fn list(rows: &[Row], asked: bool) -> String {
             ]
         })
         .collect();
-    table(&rows)
+    table(["Number", "Name", "Address", "State"], &rows)
 }
 
 fn in_words(status: &ServerStatus) -> String {
@@ -227,6 +223,6 @@ mod tests {
             instance: instance(),
             ping: false,
         };
-        assert_eq!(text(list).await.unwrap(), "1  Two  two.example");
+        assert_eq!(text(list).await.unwrap(), "1\tTwo\ttwo.example\t");
     }
 }

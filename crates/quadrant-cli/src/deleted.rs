@@ -9,7 +9,8 @@ use crate::{
     Ctx,
     content::format_size,
     i18n,
-    output::{Report, confirm, date, table},
+    look::table,
+    output::{Report, confirm, date},
 };
 
 #[derive(Debug, Subcommand)]
@@ -149,7 +150,7 @@ fn list(items: &[DeletedItem]) -> String {
             ]
         })
         .collect();
-    table(&rows)
+    table(["ID", "Kind", "Name", "From", "Size", "Kept"], &rows)
 }
 
 fn kind(kind: DeletedKind) -> &'static str {

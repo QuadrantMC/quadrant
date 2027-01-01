@@ -9,7 +9,8 @@ use crate::{
     content::format_size,
     deleted::report_deleted,
     instance::find,
-    output::{Report, confirm, table},
+    look::table,
+    output::{Report, confirm},
 };
 
 #[derive(Debug, Subcommand)]
@@ -65,7 +66,11 @@ fn list(days: &[ScreenshotDay]) -> String {
                 ]
             })
             .collect();
-        format!("{}\n{}", day.day, table(&rows))
+        format!(
+            "{}\n{}",
+            day.day,
+            table(["File", "Size in pixels", "Size"], &rows)
+        )
     });
     days.collect::<Vec<_>>().join("\n")
 }

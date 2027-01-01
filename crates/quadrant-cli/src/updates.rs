@@ -15,9 +15,10 @@ use crate::{
     Ctx,
     content::note_absent,
     i18n,
+    look::{Paint, table},
     modpack::{file_name, project_of},
     mods::explain_installed,
-    output::{Report, table},
+    output::Report,
 };
 
 /// A mod and the file it can be updated to.
@@ -124,7 +125,7 @@ pub async fn updates(
     let some_failed = !failed.is_empty();
     let report = Report::new(&updates, |_| {
         if !rows.is_empty() {
-            table(&rows)
+            table(["Name", "Installed", "Update"], &rows)
         } else if some_failed {
             "No updates for the mods that could be checked.".to_string()
         } else {
@@ -138,12 +139,13 @@ fn offer_text(entry: &InstalledMod, offer: &UpdateOffer, applied: bool) -> Strin
     match offer {
         UpdateOffer::Available(release) => {
             let file = &release.file.file_name;
+            let mark = release_mark(release.listed.release_type);
             let text = if applied {
-                format!("updated to {file}")
+                format!("updated to {file}{mark}")
             } else {
-                format!("-> {file}")
+                format!("-> {file}{mark}")
             };
-            text + release_mark(release.listed.release_type)
+            Paint::Good.on(&text)
         }
         UpdateOffer::UpToDate => "up to date".to_string(),
         UpdateOffer::Barred => "its author bars other apps".to_string(),

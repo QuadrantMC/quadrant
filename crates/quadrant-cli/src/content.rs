@@ -11,8 +11,9 @@ use crate::{
     Ctx, args,
     deleted::report_deleted,
     i18n,
+    look::table,
     loose::{self, RuleArgs},
-    output::{Report, confirm, table},
+    output::{Report, confirm},
 };
 
 #[derive(Debug, Subcommand)]
@@ -328,7 +329,7 @@ fn describe_location(location: &ContentLocation, with_files: bool) -> String {
             .collect();
         if !rows.is_empty() {
             text.push('\n');
-            text.push_str(&table(&rows));
+            text.push_str(&table(["File", "Size", "State"], &rows));
         }
     }
     text
@@ -416,13 +417,13 @@ mod tests {
                 .await
                 .unwrap()
         };
-        assert!(!list().await.contains("  off"));
+        assert!(!list().await.contains("\toff"));
         let packs = PacksRef {
             place: place(),
             files: files(),
         };
         text(ContentCommand::Off { packs }).await.unwrap();
-        assert!(list().await.contains("  off"), "{}", list().await);
+        assert!(list().await.contains("\toff"), "{}", list().await);
         // No site is on, so nobody knows it.
         let updates = text(ContentCommand::Updates { place: place() }).await;
         assert!(updates.unwrap().contains("unknown"));

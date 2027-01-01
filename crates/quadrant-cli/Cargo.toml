@@ -18,14 +18,20 @@ launcher = ["dep:uuid", "quadrant-core/launcher", "quadrant-host/launcher"]
 anyhow = { workspace = true }
 chrono = { workspace = true }
 clap = { workspace = true }
+clap_complete = { workspace = true }
 dirs = { workspace = true }
 futures = { workspace = true }
 open = { workspace = true }
 quadrant-core = { path = "../quadrant-core" }
 quadrant-host = { path = "../quadrant-host" }
+rmcp = { workspace = true }
+schemars = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+strsim = { workspace = true }
+terminal_size = { workspace = true }
 tokio = { workspace = true }
+unicode-width = { workspace = true }
 url = { workspace = true }
 urlencoding = { workspace = true }
 uuid = { workspace = true, optional = true }

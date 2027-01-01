@@ -21,7 +21,8 @@ use crate::{
         export::{is_named, name_of},
         until_given_up,
     },
-    output::{Report, confirm, table},
+    look::table,
+    output::{Report, confirm},
 };
 
 #[derive(Debug, Args)]
@@ -216,7 +217,10 @@ fn describe(plan: &ServerPlan, options: &ServerOptions) -> String {
             ]
         });
         let rows: Vec<_> = rows.collect();
-        text.push_str(&format!("\n\n{heading}\n{}", table(&rows)));
+        text.push_str(&format!(
+            "\n\n{heading}\n{}",
+            table(["Name", "File", "Why"], &rows)
+        ));
     }
     for unmet in plan.unmet(options) {
         let needs = unmet.needs.join(", ");

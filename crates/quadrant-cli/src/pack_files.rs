@@ -22,8 +22,9 @@ use crate::{
     Ctx, args,
     content::note_absent,
     i18n,
+    look::table,
     modpack::{find_modpack, valid_name},
-    output::{Report, confirm, table},
+    output::{Report, confirm},
     pack_server::{note_received, note_shared},
 };
 
@@ -154,7 +155,7 @@ pub struct MissingArgs {
 pub async fn until_interrupted<T>(work: impl Future<Output = Result<T>>) -> Result<T> {
     tokio::select! {
         done = work => done,
-        _ = tokio::signal::ctrl_c() => bail!("Cancelled."),
+        _ = crate::output::interrupted() => bail!("Cancelled."),
     }
 }
 
@@ -310,7 +311,7 @@ fn missing_table(missing: &[MissingFile]) -> String {
             ]
         })
         .collect();
-    table(&rows)
+    table(["Name", "File", "Page"], &rows)
 }
 
 pub async fn missing(ctx: &Ctx, request: MissingArgs) -> Result<Report> {
@@ -483,7 +484,7 @@ fn describe_plan(plan: &ExportPlan) -> String {
         }
     );
     if !rows.is_empty() {
-        text.push_str(&format!("\n\n{}", table(&rows)));
+        text.push_str(&format!("\n\n{}", table(["Name", "File", "Way"], &rows)));
     }
     if plan.settings > 0 {
         text.push_str(&format!("\n\n{} with settings", files(plan.settings)));
@@ -547,7 +548,7 @@ pub async fn add_file(ctx: &Ctx, request: AddFileArgs) -> Result<Report> {
                 ]
             })
             .collect();
-        table(&rows)
+        table(["Name", "Kind", "State"], &rows)
     })?
     .failing_with(failure))
 }
@@ -725,7 +726,7 @@ mod tests {
         let report = add_file(&ctx, request).await.unwrap();
         assert_eq!(
             report.rendered(false).unwrap().unwrap(),
-            "notes.txt  unknown  can't be added to a modpack"
+            "notes.txt\tunknown\tcan't be added to a modpack"
         );
         assert!(ctx.out.print(report).is_err());
     }

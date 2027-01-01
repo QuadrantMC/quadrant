@@ -13,8 +13,9 @@ use crate::{
     Ctx, args,
     deleted::report_deleted,
     instance::find,
+    look::table,
     loose::{self, RuleArgs},
-    output::{Report, confirm, table},
+    output::{Report, confirm},
     world::find_world,
 };
 
@@ -204,7 +205,7 @@ fn list(packs: &[ContentFile]) -> String {
             [pack.file_name.clone(), state.to_string()]
         })
         .collect();
-    table(&rows)
+    table(["File", "State"], &rows)
 }
 
 #[cfg(test)]
@@ -234,13 +235,13 @@ mod tests {
                 .await
                 .unwrap()
         };
-        assert_eq!(list().await, "More  on");
+        assert_eq!(list().await, "More\ton");
         let off = DataPackCommand::Off {
             world: world(),
             files: files(),
         };
         text(off).await.unwrap();
-        assert_eq!(list().await, "More  off");
+        assert_eq!(list().await, "More\toff");
         let delete = DataPackCommand::Delete {
             world: world(),
             files: files(),

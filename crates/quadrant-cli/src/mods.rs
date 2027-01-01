@@ -2,7 +2,6 @@ use anyhow::{Result, anyhow, bail};
 use clap::{Args, Subcommand};
 use futures::future::join_all;
 use quadrant_core::{
-    error::ErrorCode,
     install::{
         FileChoice, ProjectRef,
         plan::{FailedUpdate, InstallPlan, Unavailable, Wish},
@@ -23,8 +22,9 @@ use crate::{
     content::{check_location, note_absent},
     favorites::{self, FavoritesCommand},
     i18n,
-    modpack::find_modpack,
-    output::{Report, table},
+    look::{facts, table},
+    modpack::{NoModpack, find_modpack},
+    output::Report,
     pack_mods::{self, PackModCommand},
     updates::release_mark,
 };
@@ -209,7 +209,7 @@ pub async fn run(command: ModCommand, ctx: &Ctx) -> Result<Report> {
                     .iter()
                     .map(|owner| [owner.username.clone(), owner.url.clone()])
                     .collect();
-                table(&rows)
+                table(["Name", "Page"], &rows)
             })
         }
         ModCommand::Install(asked) => install(ctx, asked).await,
@@ -234,7 +234,7 @@ pub async fn run(command: ModCommand, ctx: &Ctx) -> Result<Report> {
                         ]
                     })
                     .collect();
-                table(&rows)
+                table(["Category", "ID", "From"], &rows)
             })
         }
     }
@@ -275,7 +275,7 @@ async fn dependencies(asked: DepsArgs) -> Result<Report> {
                 ]
             })
             .collect();
-        table(&rows)
+        table(["Name", "From", "ID", "Kind"], &rows)
     })
 }
 
@@ -456,8 +456,12 @@ pub async fn install(ctx: &Ctx, request: InstallArgs) -> Result<Report> {
         version,
         loader,
     } = install_defaults(mod_.mod_type, &modpacks, &versions, &asked, &last_used);
-    if request.modpack.is_some() && modpack != request.modpack {
-        bail!(ErrorCode::ModpackMissing);
+    if let Some(name) = request
+        .modpack
+        .as_deref()
+        .filter(|_| modpack != request.modpack)
+    {
+        bail!(NoModpack::new(name, modpacks.iter().map(|it| &it.name)));
     }
     if let Some(location) = &request.location {
         check_location(location)?;
@@ -721,14 +725,14 @@ fn result_table(results: &[SearchResult]) -> String {
                 project.name.clone(),
                 args::source_name(&project.source).to_string(),
                 project.id.clone(),
-                format!("{} downloads", result.download_count()),
+                result.download_count().to_string(),
                 twin.as_ref().map_or_else(String::new, |twin| {
-                    format!("also {} {}", args::source_name(&twin.source), twin.id)
+                    format!("{} {}", args::source_name(&twin.source), twin.id)
                 }),
             ]
         })
         .collect();
-    table(&rows)
+    table(["Name", "From", "ID", "Downloads", "Also on"], &rows)
 }
 
 fn file_table(files: &[ProjectFile]) -> String {
@@ -748,7 +752,10 @@ fn file_table(files: &[ProjectFile]) -> String {
             ]
         })
         .collect();
-    table(&rows)
+    table(
+        ["File ID", "File", "Minecraft", "Loaders", "Published"],
+        &rows,
+    )
 }
 
 fn describe_mod(mod_: &Project) -> String {
@@ -769,7 +776,7 @@ fn describe_mod(mod_: &Project) -> String {
         ["url".to_string(), mod_.url.clone()],
     ];
     rows.retain(|[_, value]| !value.is_empty());
-    format!("{}\n\n{}", table(&rows), mod_.description)
+    format!("{}\n\n{}", facts(&rows), mod_.description)
 }
 
 #[cfg(test)]

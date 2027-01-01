@@ -9,9 +9,10 @@ use clap::{
     Arg, ArgAction, CommandFactory as _, FromArgMatches as _,
     error::{ContextKind, ContextValue, ErrorKind},
 };
+use clap_complete::Shell;
 use quadrant_host::{QuadrantHost, QuadrantHostOptions};
 
-use crate::{Cli, GlobalArgs, host_options};
+use crate::{Cli, GlobalArgs, host_options, output::Report};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Feature {
@@ -25,7 +26,7 @@ pub enum Feature {
 const WITH_A_SERVER: [&str; 2] = ["export", "share"];
 
 impl Feature {
-    const ALL: &[Self] = &[
+    pub const ALL: &[Self] = &[
         #[cfg(feature = "launcher")]
         Self::Launcher,
         Self::Social,
@@ -69,6 +70,15 @@ impl Feature {
             #[cfg(feature = "launcher")]
             Self::Launcher => options.shows_launcher(),
             Self::Social => options.shows_social(),
+        }
+    }
+
+    /// Whether `host` knows already that it is shown. Asks nobody.
+    fn is_known_by(self, host: &QuadrantHost) -> bool {
+        match self {
+            #[cfg(feature = "launcher")]
+            Self::Launcher => host.shows_launcher(),
+            Self::Social => host.shows_social(),
         }
     }
 
@@ -168,6 +178,34 @@ fn with_the_commands(shown: &[Feature]) -> clap::Command {
         });
     }
     cli
+}
+
+/// The script that completes commands in `shell`. It has those of a feature once
+/// this computer knows that the user has that.
+pub fn completions(shell: Shell, host: &QuadrantHost) -> Result<Report> {
+    let known = Feature::ALL.iter().copied();
+    let known: Vec<_> = known.filter(|feature| feature.is_known_by(host)).collect();
+    let mut script = Vec::new();
+    let mut command = visible(&with_the_commands(&known));
+    clap_complete::generate(shell, &mut command, "quadrantmc", &mut script);
+    Ok(Report::message(String::from_utf8(script)?))
+}
+
+/// `command` without what its help leaves out, which the scripts would have.
+fn visible(command: &clap::Command) -> clap::Command {
+    let about = command.get_about().cloned().unwrap_or_default();
+    let arguments = command.get_arguments().filter(|it| !it.is_hide_set());
+    let commands = command.get_subcommands().filter(|it| !it.is_hide_set());
+    clap::Command::new(command.get_name().to_string())
+        .about(about)
+        .visible_aliases(
+            command
+                .get_visible_aliases()
+                .map(str::to_string)
+                .collect::<Vec<_>>(),
+        )
+        .args(arguments.cloned())
+        .subcommands(commands.map(visible))
 }
 
 #[cfg(all(test, feature = "launcher"))]
@@ -429,5 +467,27 @@ mod tests {
             crate::i18n::describe(refusal.err().unwrap()),
             "This needs a Quadrant ID. Sign in first."
         );
+    }
+
+    #[test]
+    fn completions_have_no_command_that_is_hidden() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = |features: &[&str]| {
+            let ctx = Ctx::showing(features, dir.path());
+            let script = completions(Shell::Bash, &ctx.host).unwrap();
+            script.rendered(false).unwrap().unwrap()
+        };
+        let hidden = script(&[]);
+        assert!(hidden.contains("modpack"));
+        for name in [
+            "instance",
+            "minecraft",
+            "export-server",
+            "without-server",
+            "friends",
+        ] {
+            assert!(!hidden.contains(name), "{name}");
+        }
+        assert!(script(&["launcher"]).contains("instance"));
     }
 }
