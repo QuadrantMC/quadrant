@@ -6,6 +6,7 @@ use gpui::{App, SharedString};
 use quadrant_core::{
     account::minecraft::MinecraftError,
     error::is_signed_out,
+    events::RunningGame,
     launcher::{
         files::Check,
         instance::{Instance, InstanceLoader, NewInstance},
@@ -229,6 +230,35 @@ pub enum Outcome {
     ListensAt(u16),
 }
 
+impl Outcome {
+    /// What came of starting a game.
+    pub fn of_start(started: Result<RunningGame, PlayError>) -> anyhow::Result<Self> {
+        Ok(match started {
+            Ok(_) => Self::Done,
+            Err(PlayError::Cancelled) => Self::Cancelled,
+            Err(PlayError::Account(error)) => Self::NoPlayer(error),
+            // Nobody is signed in to Quadrant ID, which keeps the account.
+            Err(PlayError::Failed(error)) if is_signed_out(&error) => {
+                Self::NoPlayer(MinecraftError::Failed(error).into())
+            }
+            Err(PlayError::WrongJava(wrong)) => Self::WrongJava(wrong),
+            Err(PlayError::PreLaunch(code)) => Self::PreLaunchFailed(code),
+            Err(error) => return Err(error.into()),
+        })
+    }
+
+    /// What the user is told of it wherever they are, if it is that.
+    pub fn tell(&self, cx: &mut App) {
+        if let Self::PreLaunchFailed(code) = self {
+            let text = match code {
+                Some(code) => t_with("instancePreLaunchFailed", &[("code", &code.to_string())]),
+                None => t("instancePreLaunchEnded"),
+            };
+            snackbar::show(cx, SnackbarKind::Error, text);
+        }
+    }
+}
+
 impl ops::Op for Op {
     type Done = Outcome;
 
@@ -303,18 +333,7 @@ impl ops::Op for Op {
                 launcher.bind_modpack(&pack, new.as_deref())?;
             }
             Self::Play { id, how } => {
-                match launcher.play(&id, how).await {
-                    Ok(_) => {}
-                    Err(PlayError::Cancelled) => return Ok(Outcome::Cancelled),
-                    Err(PlayError::Account(error)) => return Ok(Outcome::NoPlayer(error)),
-                    // Nobody is signed in to Quadrant ID, which keeps the account.
-                    Err(PlayError::Failed(error)) if is_signed_out(&error) => {
-                        return Ok(Outcome::NoPlayer(MinecraftError::Failed(error).into()));
-                    }
-                    Err(PlayError::WrongJava(wrong)) => return Ok(Outcome::WrongJava(wrong)),
-                    Err(PlayError::PreLaunch(code)) => return Ok(Outcome::PreLaunchFailed(code)),
-                    Err(error) => return Err(error.into()),
-                }
+                return Outcome::of_start(launcher.play(&id, how).await);
             }
             Self::Stop(id) => launcher.stop(&id, Stop::Politely).await?,
             Self::Repair(id) => match launcher.install(&id, Check::Full).await {
@@ -412,13 +431,7 @@ impl ops::Op for Op {
         }
         match (self, result) {
             (_, Err(error)) => snackbar::show(cx, SnackbarKind::Error, error.clone()),
-            (_, Ok(Outcome::PreLaunchFailed(code))) => {
-                let text = match code {
-                    Some(code) => t_with("instancePreLaunchFailed", &[("code", &code.to_string())]),
-                    None => t("instancePreLaunchEnded"),
-                };
-                snackbar::show(cx, SnackbarKind::Error, text)
-            }
+            (_, Ok(outcome @ Outcome::PreLaunchFailed(_))) => outcome.tell(cx),
             (Self::Repair(_), Ok(Outcome::Done)) => {
                 snackbar::show(cx, SnackbarKind::Success, t("instanceRepaired"))
             }

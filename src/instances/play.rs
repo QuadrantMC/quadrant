@@ -41,6 +41,31 @@ use crate::{
     widgets::{self, Button},
 };
 
+/// The game that there was something to ask about before it starts.
+#[derive(Clone)]
+pub struct Game {
+    /// Its instance.
+    pub id: String,
+    /// Starts it with the answer.
+    pub play: fn(String, PlayOptions, &mut Window, &mut App),
+    /// Whether the demo will do, too.
+    pub has_demo: bool,
+}
+
+impl Game {
+    pub fn of_instance(id: String) -> Self {
+        Self {
+            id,
+            play: play_with,
+            has_demo: true,
+        }
+    }
+
+    fn again(&self, how: PlayOptions, window: &mut Window, cx: &mut App) {
+        (self.play)(self.id.clone(), how, window, cx);
+    }
+}
+
 /// [`start`] for a game or its demo, as it is.
 pub fn play(id: String, demo: bool, window: &mut Window, cx: &mut App) {
     let how = PlayOptions {
@@ -63,17 +88,14 @@ pub fn play_with(id: String, how: PlayOptions, window: &mut Window, cx: &mut App
         id: id.clone(),
         how: how.clone(),
     };
-    let played = id.clone();
+    let game = Game::of_instance(id.clone());
     let then = move |result: &Result<Outcome, SharedString>, cx: &mut App| {
         let _ = handle.update(cx, |_, window, cx| match result {
-            Ok(Outcome::NoPlayer(nobody)) => no_player(nobody, played, how, window, cx),
-            Ok(Outcome::WrongJava(wrong)) => {
-                wrong_java::ask(wrong.clone(), played, how, window, cx)
-            }
             Ok(Outcome::Done) if how.record => {
                 snackbar::show(cx, SnackbarKind::Neutral, t("recordingRuns"))
             }
-            _ => {}
+            Ok(outcome) => ask_about(outcome, game, how, window, cx),
+            Err(_) => {}
         });
     };
     let start = move |cx: &mut App| {
@@ -82,10 +104,25 @@ pub fn play_with(id: String, how: PlayOptions, window: &mut Window, cx: &mut App
     Instances::settle(&id, start, cx);
 }
 
+/// Asks what only the user can say when that kept `game` from starting.
+pub fn ask_about(
+    outcome: &Outcome,
+    game: Game,
+    how: PlayOptions,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    match outcome {
+        Outcome::NoPlayer(nobody) => no_player(nobody, game, how, window, cx),
+        Outcome::WrongJava(wrong) => wrong_java::ask(wrong.clone(), game, how, window, cx),
+        _ => {}
+    }
+}
+
 /// Says why there is nobody to play as, and what can be done about it.
 pub fn no_player(
     nobody: &NoPlayer,
-    id: String,
+    game: Game,
     how: PlayOptions,
     window: &mut Window,
     cx: &mut App,
@@ -97,7 +134,7 @@ pub fn no_player(
             let Some(whose) = Whose::of_player(nobody, cx) else {
                 return snackbar::show(cx, SnackbarKind::Error, said);
             };
-            let again = move |window: &mut Window, cx: &mut App| play_with(id, how, window, cx);
+            let again = move |window: &mut Window, cx: &mut App| game.again(how, window, cx);
             return minecraft::unlock(&whose, again, window, cx);
         }
         MinecraftError::Failed(error) if is_signed_out(error) => t("playSignInText"),
@@ -121,48 +158,57 @@ pub fn no_player(
         );
     let body = move |_: &mut Window, cx: &mut App| {
         let default = is_gone.then(|| {
-            let (label, id, how) = (t("playDefaultAccount"), id.clone(), how.clone());
+            let (label, game, how) = (t("playDefaultAccount"), game.clone(), how.clone());
             let default = widgets::dialog_button("play-default", Tone::Control, label, cx)
                 .tab_index(1)
                 .debug_selector(|| "play-default".into())
                 .on_click(move |_, window, cx| {
                     window.close_dialog(cx);
-                    play_as_default(id.clone(), how.clone(), window, cx);
+                    play_as_default(game.clone(), how.clone(), window, cx);
                 });
             h_flex().child(default)
         });
-        let id = id.clone();
-        let how = PlayOptions {
-            demo: true,
-            ..how.clone()
-        };
-        // Enter takes the button at the bottom.
-        let demo = widgets::dialog_button("play-demo", Tone::Control, t("playDemo"), cx)
-            .tab_index(1)
-            .debug_selector(|| "play-demo".into())
-            .on_click(move |_, window, cx| {
-                window.close_dialog(cx);
-                play_with(id.clone(), how.clone(), window, cx);
-            });
+        let demo = game.has_demo.then(|| {
+            let (game, label) = (game.clone(), t("playDemo"));
+            let how = PlayOptions {
+                demo: true,
+                ..how.clone()
+            };
+            // Enter takes the button at the bottom.
+            let demo = widgets::dialog_button("play-demo", Tone::Control, label, cx)
+                .tab_index(1)
+                .debug_selector(|| "play-demo".into())
+                .on_click(move |_, window, cx| {
+                    window.close_dialog(cx);
+                    game.again(how.clone(), window, cx);
+                });
+            v_flex()
+                .gap_4()
+                .child(t("playDemoHint"))
+                .child(h_flex().child(demo))
+        });
         v_flex()
             .gap_4()
             .child(text.clone())
             .children(default)
-            .child(t("playDemoHint"))
-            .child(h_flex().child(demo))
+            .children(demo)
     };
     Ask::new(t("playConnectTitle"), t("playOpenAccount"))
         .of_launcher()
         .open(
             body,
-            |window, cx| app::go_to(Route::QuadrantId, window, cx),
+            |window, cx| {
+                // The one that the game was started from can be under this one.
+                window.close_all_dialogs(cx);
+                app::go_to(Route::QuadrantId, window, cx)
+            },
             window,
             cx,
         );
 }
 
 /// Has the default account play the instance from now on, and starts it.
-fn play_as_default(id: String, how: PlayOptions, window: &mut Window, cx: &mut App) {
+fn play_as_default(game: Game, how: PlayOptions, window: &mut Window, cx: &mut App) {
     let how = PlayOptions {
         player: PlayAs {
             account: None,
@@ -172,12 +218,12 @@ fn play_as_default(id: String, how: PlayOptions, window: &mut Window, cx: &mut A
     };
     let handle = window.window_handle();
     let change = Op::Edit {
-        id: id.clone(),
+        id: game.id.clone(),
         change: Change::Player(None),
     };
     let then = move |result: &Result<Outcome, SharedString>, cx: &mut App| {
         if result.is_ok() {
-            let _ = handle.update(cx, |_, window, cx| play_with(id, how, window, cx));
+            let _ = handle.update(cx, |_, window, cx| game.again(how, window, cx));
         }
     };
     InFlight::start_then(change, then, cx);

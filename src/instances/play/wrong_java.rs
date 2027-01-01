@@ -13,7 +13,7 @@ use quadrant_core::{
 };
 use quadrant_host::launcher::PlayOptions;
 
-use super::play_with;
+use super::Game;
 use crate::{
     backend::Backend,
     dialog::Ask,
@@ -24,11 +24,11 @@ use crate::{
     widgets,
 };
 
-/// Asks whether the instance `id` should have the right Java from now on, or be
+/// Asks whether the instance of `game` should have the right Java from now on, or be
 /// played with this one all the same.
 pub(super) fn ask(
     wrong: WrongJava,
-    id: String,
+    game: Game,
     how: PlayOptions,
     window: &mut Window,
     cx: &mut App,
@@ -43,7 +43,7 @@ pub(super) fn ask(
     // Whether not to ask about it again.
     let remembers = Rc::new(Cell::new(false));
     let body = {
-        let (id, how) = (id.clone(), how.clone());
+        let (game, how) = (game.clone(), how.clone());
         move |_: &mut Window, _: &mut App| {
             let ticked = remembers.clone();
             let switch = widgets::setting_switch("remember-java", remembers.get())
@@ -52,7 +52,7 @@ pub(super) fn ask(
                     ticked.set(!ticked.get());
                     window.refresh();
                 });
-            let (id, how, wrong) = (id.clone(), how.clone(), wrong.clone());
+            let (game, how, wrong) = (game.clone(), how.clone(), wrong.clone());
             let remembers = remembers.clone();
             let anyway = widgets::block_button("any-java", Tone::Control, t("playAnyway"))
                 .w_auto()
@@ -62,7 +62,7 @@ pub(super) fn ask(
                 .on_click(move |_, window, cx| {
                     window.close_dialog(cx);
                     if remembers.get() {
-                        let (id, wrong) = (id.clone(), wrong.clone());
+                        let (id, wrong) = (game.id.clone(), wrong.clone());
                         Backend::global(cx).run_logged(cx, "keep a Java", |host| async move {
                             host.launcher().accept_java(&id, wrong)
                         });
@@ -71,7 +71,7 @@ pub(super) fn ask(
                         any_java: true,
                         ..how.clone()
                     };
-                    play_with(id.clone(), how, window, cx);
+                    game.again(how, window, cx);
                 });
             v_flex().gap_4().child(text.clone()).child(
                 h_flex()
@@ -83,7 +83,7 @@ pub(super) fn ask(
             )
         }
     };
-    let take_right = move |window: &mut Window, cx: &mut App| take_right(id, how, window, cx);
+    let take_right = move |window: &mut Window, cx: &mut App| take_right(game, how, window, cx);
     Ask::new(title, t("useRightJava"))
         .of_launcher()
         .open(body, take_right, window, cx);
@@ -100,8 +100,8 @@ fn text(wrong: &WrongJava) -> SharedString {
 }
 
 /// The one that fits is of whose Java the instance has now.
-fn take_right(id: String, how: PlayOptions, window: &mut Window, cx: &mut App) {
-    let of = id.clone();
+fn take_right(game: Game, how: PlayOptions, window: &mut Window, cx: &mut App) {
+    let of = game.id.clone();
     let vendor = Backend::global(cx).run(cx, move |host| async move {
         let defaults = InstanceOptions::defaults(&host.config_values()?);
         let own = host.launcher().get(&of)?.instance.options;
@@ -116,12 +116,12 @@ fn take_right(id: String, how: PlayOptions, window: &mut Window, cx: &mut App) {
                 ..Default::default()
             };
             let op = Op::Edit {
-                id: id.clone(),
+                id: game.id.clone(),
                 change: Change::Options(Group::Java, Box::new(options)),
             };
             let then = move |result: &Result<Outcome, SharedString>, cx: &mut App| {
                 if result.is_ok() {
-                    let _ = handle.update(cx, |_, window, cx| play_with(id, how, window, cx));
+                    let _ = handle.update(cx, |_, window, cx| game.again(how, window, cx));
                 }
             };
             InFlight::start_then(op, then, cx);
@@ -167,7 +167,13 @@ mod tests {
         let shown = id.clone();
         cx.update(|window, cx| {
             window.activate_window();
-            ask(wrong(), shown, PlayOptions::default(), window, cx);
+            ask(
+                wrong(),
+                Game::of_instance(shown),
+                PlayOptions::default(),
+                window,
+                cx,
+            );
         });
         cx.run_until_parked();
         (id, cx)
