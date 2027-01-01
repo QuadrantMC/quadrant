@@ -558,6 +558,14 @@ impl Party {
         self.api.now().guests.insert("guest".into(), guest);
     }
 
+    /// Has the host hear of `guest` at once, who may come in by now.
+    async fn announce(&self, guest: &Computer) {
+        until("the place", || guest.quadrant.joining()?.world).await;
+        self.host
+            .notify("play_guest_joined", self.about_guest())
+            .await;
+    }
+
     async fn until_asked(&self, request: &str) {
         until(request, || {
             let now = self.api.now();
@@ -915,6 +923,7 @@ async fn whoever_tries_again_keeps_their_place() {
     assert_eq!(party.guest.until_out().await, ErrorCode::FileAccess);
     allow(0o755);
     guest.join_world(by()).unwrap();
+    party.announce(&party.guest).await;
     party.guest.until_ready().await;
     assert_eq!(party.guests_changes(), [JOIN, JOIN]);
 
@@ -955,6 +964,7 @@ async fn a_guest_is_out_once_it_is_hidden() {
     guest.quadrant.get_account_info().await.unwrap();
     let by = JoinBy::Session("s".to_string());
     guest.quadrant.join_world(by).unwrap();
+    party.announce(&guest).await;
     guest.until_ready().await;
     let address = guest.quadrant.joined_address().await.unwrap();
     assert_eq!(greeting(&address).await, "welcome");
@@ -1009,6 +1019,7 @@ async fn what_the_user_made_of_it_since_is_kept() {
     let turn = async || {
         let by = JoinBy::Session("s".to_string());
         guest.join_world(by).unwrap();
+        party.announce(&party.guest).await;
         party.guest.until_ready().await
     };
     assert_eq!(here(&turn().await), PackHere::Changed);
