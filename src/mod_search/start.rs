@@ -201,15 +201,19 @@ impl Render for StartForm {
             Loadable::Ready(_) | Loadable::Failed(_) => None,
             Loadable::Idle | Loadable::Loading => Some(widgets::spinner().into_any_element()),
         };
+        let size = self.render_size().map(|size| {
+            div()
+                .debug_selector(|| "search-size".into())
+                .child(widgets::hint(size))
+        });
         v_flex()
             .debug_selector(|| "start-form".into())
             .gap_4()
-            .child(t("brokenModText"))
+            .child(
+                // Before the worlds, below which a small window has no room, as it
+                // can be why there is no beginning.
+                v_flex().gap_1().child(t("brokenModText")).children(size),
+            )
             .children(worlds)
-            .children(self.render_size().map(|size| {
-                div()
-                    .debug_selector(|| "search-size".into())
-                    .child(widgets::hint(size))
-            }))
     }
 }

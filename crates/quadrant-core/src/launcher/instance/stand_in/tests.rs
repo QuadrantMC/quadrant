@@ -8,7 +8,7 @@ use crate::{
         options::InstanceOptions,
         worlds::tests::make_world,
     },
-    models::ModLoader,
+    models::{ModLoader, WhilePlaying},
     test_support::zip_of,
 };
 
@@ -32,6 +32,7 @@ impl Player {
             }),
             options: InstanceOptions {
                 pre_launch: Some("backup".into()),
+                while_playing: Some(WhilePlaying::Quit),
                 ..Default::default()
             },
         };
@@ -98,6 +99,8 @@ fn it_has_copies_of_all_but_the_worlds_and_is_no_instance() {
     assert_eq!(stand_in.id(), "mod-search");
     assert_eq!(stand_in.stands_in_for(), Some("a"));
     assert_eq!(stand_in.options.pre_launch.as_deref(), Some(""));
+    // Which the app takes for the tray, and needs to know for that.
+    assert_eq!(stand_in.options.while_playing, Some(WhilePlaying::Quit));
     let game = player.game("mod-search");
     assert!(game.join("config/looks.json").is_file() && game.join("options.txt").is_file());
     assert!(!game.join("saves").exists() && !game.join("logs").exists());
