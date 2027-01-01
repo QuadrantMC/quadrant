@@ -318,7 +318,8 @@ fn a_press_outside_keeps_the_way_into_a_world(cx: &mut TestAppContext) {
     show(None, Some(samples::joining(JoinStep::Asking)), &mut cx);
     cx.update(guest::show);
     at_rest(&mut cx);
-    let corner = gpui::point(gpui::px(5.), gpui::px(5.));
+    let size = cx.update(|window, _| window.viewport_size());
+    let corner = gpui::point(size.width - gpui::px(10.), size.height - gpui::px(10.));
     assert!(runs_after(|cx| press_at(corner, cx), &mut cx).is_empty());
     assert!(asks(&mut cx));
 }
