@@ -4,8 +4,8 @@
 //! stays typed wherever the user goes ([`Unsaved`]) and is said to be unsaved.
 //!
 //! Something else can write the note too: its dialog, another window, a sync. The
-//! field then shows that. While something typed isn't kept yet, [`Note::redo`]
-//! brings the two together as it is saved, and the field shows what came of it.
+//! field then shows that. While something typed isn't kept yet, the host's
+//! `save_note` brings the two together, and the field shows what came of it.
 //! What was saved last is what the next save starts from.
 
 use std::time::Duration;
@@ -41,6 +41,17 @@ pub const PAUSE: Duration = Duration::from_millis(600);
 struct Unsaved(Vec<Entity<NoteEditor>>);
 
 impl Global for Unsaved {}
+
+/// `kept`, which is what came of saving `written`, with what was `typed` instead
+/// of that since then.
+fn with_more(written: &str, kept: &str, typed: &str) -> String {
+    match kept.split_once(written) {
+        Some((before, after)) if !written.is_empty() => format!("{before}{typed}{after}"),
+        // Everything was deleted here and something was written elsewhere.
+        _ if kept.is_empty() => typed.to_string(),
+        _ => format!("{kept}\n\n{typed}"),
+    }
+}
 
 enum Saving {
     Rests,
@@ -216,15 +227,21 @@ impl NoteEditor {
         };
         let modpack = self.modpack.clone();
         let task = Backend::global(cx).run(cx, move |host| async move {
-            let note = host.change_note(&modpack, None, |note| {
-                let before = running.filter(|text| *text == note.text).unwrap_or(before);
-                let [before, after] = [before, written].map(|text| Note {
+            let save = |before: String, after: String| {
+                let [before, after] = [before, after].map(|text| Note {
                     text,
-                    tags: note.tags.clone(),
+                    tags: Vec::new(),
                 });
-                note.redo(&before, &after);
-            })?;
-            Ok(note.text)
+                let note = host.save_note(&modpack, None, &before, &after)?;
+                anyhow::Ok(note.text)
+            };
+            let Some(running) = running else {
+                return save(before, written);
+            };
+            // Does nothing to a note that has it already.
+            let now = save(before, running.clone())?;
+            let written = with_more(&running, &now, &written);
+            save(now, written)
         });
         Some(task)
     }
@@ -329,11 +346,9 @@ impl NoteEditor {
         cx: &mut Context<Self>,
     ) {
         let typed = self.text.read(cx).value();
-        let shown = match kept.split_once(written) {
-            _ if typed.trim() == written => kept.to_string(),
-            Some((before, after)) if !written.is_empty() => format!("{before}{typed}{after}"),
-            // The next save brings them together.
-            _ => return,
+        let shown = match typed.trim() == written {
+            true => kept.to_string(),
+            false => with_more(written, kept, &typed),
         };
         self.show(shown, window, cx);
     }
@@ -496,5 +511,21 @@ impl Render for NoteEditor {
                     .child(notes::count(length)),
             )
             .children(retry.map(|retry| h_flex().child(retry)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::with_more;
+
+    #[test]
+    fn what_was_typed_during_a_save_goes_where_the_saved_text_is() {
+        assert_eq!(with_more("One", "One", "One two"), "One two");
+        assert_eq!(
+            with_more("One", "Theirs\n\nOne", "One two"),
+            "Theirs\n\nOne two"
+        );
+        assert_eq!(with_more("", "Theirs", "New"), "Theirs\n\nNew");
+        assert_eq!(with_more("", "", "New"), "New");
     }
 }

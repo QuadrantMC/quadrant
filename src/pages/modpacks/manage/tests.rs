@@ -377,14 +377,14 @@ fn it_says_where_the_note_is(cx: &mut TestAppContext) {
     let synced = folder(app.dir.path(), "Alpha").join("quadrantSync.json");
     std::fs::write(synced, link).unwrap();
     app.cx.update(|_, cx| LocalPacks::changed(cx));
-    app.wait_shown("manageNotesSynced");
+    app.wait_shown("manageNotesSoFar");
 
     let long = "a".repeat(4101);
     let notes = format!(r#"{{ "pack": {{ "text": "{long}" }} }}"#);
     std::fs::write(app.notes("Alpha"), notes).unwrap();
     app.cx.update(|_, cx| LocalPacks::changed(cx));
     app.wait_shown("note-too-long-to-sync");
-    assert!(app.shows("manageNotesHere") && !app.shows("manageNotesSynced"));
+    assert!(app.shows("manageNotesHere") && !app.shows("manageNotesSoFar"));
 }
 
 #[gpui::test]
@@ -656,4 +656,43 @@ fn nothing_can_be_done_while_it_is_installed_or_applied(cx: &mut TestAppContext)
     ops.update(&mut app.cx, |ops, cx| ops.preview([], cx));
     app.click("manage-delete");
     assert!(app.has_dialog());
+}
+
+#[gpui::test]
+fn what_a_sync_wrote_meanwhile_stays(cx: &mut TestAppContext) {
+    for features in SHOWN {
+        let mut app = Page::of("Alpha", features, cx);
+        app.click("note-text");
+        app.cx.simulate_input("Mine");
+        app.write_outside("Alpha", |note| {
+            note.text = "From elsewhere".into();
+            note.tags.push("synced".into());
+        });
+        app.wait_shown("remove-tag-synced");
+        assert_eq!(app.typed(), "Mine");
+        app.wait_typing_pause();
+        app.wait_note("Alpha", "From elsewhere\n\nMine", &["synced"]);
+        app.wait_typed("From elsewhere\n\nMine");
+        // Saving again and again doesn't double either.
+        for (more, all) in [(", too", "Mine, too"), (". Really", "Mine, too. Really")] {
+            app.cx.simulate_input(more);
+            app.wait_typing_pause();
+            app.wait_note("Alpha", &format!("From elsewhere\n\n{all}"), &["synced"]);
+            app.wait_shown("note-saved");
+        }
+    }
+}
+
+#[gpui::test]
+fn a_note_that_was_emptied_keeps_what_came_meanwhile(cx: &mut TestAppContext) {
+    let mut app = Page::of("Alpha", &[], cx);
+    app.write("note-text", "Old");
+    app.wait_typing_pause();
+    app.wait_note("Alpha", "Old", &[]);
+    app.wait_shown("note-saved");
+    app.cx.simulate_keystrokes("secondary-a backspace");
+    app.write_outside("Alpha", |note| note.text = "New".into());
+    app.wait_typing_pause();
+    app.wait_typed("New");
+    app.wait_note("Alpha", "New", &[]);
 }

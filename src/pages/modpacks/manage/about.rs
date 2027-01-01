@@ -123,6 +123,7 @@ impl Manage {
             _ if self.is_left_out(cx) => "manageNotesHere",
             Some(NotesPlace::OnlyHere) => "manageNotesHere",
             Some(NotesPlace::OnlyHereUntilSynced) => "manageNotesUntilSynced",
+            Some(NotesPlace::OnlyHereSoFar) => "manageNotesSoFar",
             Some(NotesPlace::Synced) => "manageNotesSynced",
             None => return muted(t("manageNotesSynced")).invisible(),
         };
@@ -131,7 +132,10 @@ impl Manage {
 
     /// Whether it would be synced if the note were shorter.
     fn is_left_out(&self, cx: &App) -> bool {
-        let is_synced = self.place.known == Some(NotesPlace::Synced);
+        let is_synced = matches!(
+            self.place.known,
+            Some(NotesPlace::Synced | NotesPlace::OnlyHereSoFar)
+        );
         is_synced && self.note.read(cx).is_too_long_to_sync()
     }
 

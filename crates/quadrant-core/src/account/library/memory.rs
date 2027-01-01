@@ -16,7 +16,10 @@ use std::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::item::{Item, Key};
+use super::{
+    cloud::CloudLibrary,
+    item::{Item, Key},
+};
 use crate::{
     Result,
     fs::{sha512_hex, write_file_atomically},
@@ -29,9 +32,14 @@ pub struct Memory {
     pub account: String,
     /// That of the account's library.
     pub revision: i64,
+    /// Another one after the server was brought back from a backup.
+    epoch: Option<String>,
     items: Vec<Remembered>,
     /// The modpacks here that are linked to one that isn't the account's.
     pub not_ours: BTreeSet<String>,
+    /// What the account didn't take, by its digest. It isn't sent again until it
+    /// is another.
+    pub invalid: Vec<(Key, String)>,
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -50,14 +58,30 @@ pub struct Known {
 }
 
 impl Memory {
-    /// Without an item yet.
-    pub fn of(account: String, revision: i64, not_ours: BTreeSet<String>) -> Self {
+    /// What the account had once `there` was its library, without an item yet.
+    pub fn of(there: &CloudLibrary, not_ours: BTreeSet<String>) -> Self {
         Self {
-            account,
-            revision,
-            items: Vec::new(),
+            account: there.account_id.clone(),
+            revision: there.revision,
+            epoch: there.epoch.clone(),
             not_ours,
+            ..Self::default()
         }
+    }
+
+    /// Whether it can be compared with `there`. What a backup of the server
+    /// lacks wasn't deleted by anybody. After one the epoch is another, or the
+    /// revision earlier, which otherwise only grows.
+    pub fn is_of(&self, there: &CloudLibrary) -> bool {
+        let epochs = self.epoch.as_ref().zip(there.epoch.as_ref());
+        self.account == there.account_id
+            && self.revision <= there.revision
+            && epochs.is_none_or(|(ours, theirs)| ours == theirs)
+    }
+
+    /// Whether any of it is from before the revision `at`.
+    pub fn is_older_than(&self, at: i64) -> bool {
+        self.revision < at || self.items.iter().any(|it| it.revision < at)
     }
 
     /// Nothing of a damaged file, after which a sync brings both sides together.
@@ -95,6 +119,11 @@ impl Memory {
         });
         self.items = items.collect();
     }
+}
+
+/// Stands for a value that was sent.
+pub fn digest_of(value: &Value) -> String {
+    sha512_hex(value.to_string().as_bytes())[..32].to_string()
 }
 
 /// Stands for what is known of one modpack, or of the favorites for `None`.

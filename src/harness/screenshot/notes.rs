@@ -6,7 +6,7 @@ use quadrant_core::{
     models::{ModSource, Note},
     modpacks::items::PackItem,
 };
-use quadrant_host::QuadrantHost;
+use quadrant_host::{NotesPlace, QuadrantHost};
 
 use super::{
     Camera, NETWORK_SETTLE, SMALLEST, Stage, WINDOW,
@@ -112,5 +112,26 @@ async fn shoot(stage: &Stage, camera: &Camera, suffix: &str) -> Result<()> {
     stage.update(|window, cx| crate::pages::notes::open_typed(ALPHA_PACK, too_long, window, cx))?;
     take("dialog-too-long").await?;
     stage.close_dialogs().await?;
+    let merged = "Both texts stay when two computers wrote one. ".repeat(100);
+    for (name, place, kept) in [
+        (
+            "dialog-until-synced",
+            NotesPlace::OnlyHereUntilSynced,
+            "Ask Maria first.",
+        ),
+        (
+            "dialog-so-far",
+            NotesPlace::OnlyHereSoFar,
+            "Ask Maria first.",
+        ),
+        ("dialog-synced", NotesPlace::Synced, "Ask Maria first."),
+        ("dialog-not-synced", NotesPlace::Synced, &merged),
+    ] {
+        stage.update(|window, cx| {
+            crate::pages::notes::open_kept(ALPHA_PACK, kept.into(), place, window, cx)
+        })?;
+        take(name).await?;
+        stage.close_dialogs().await?;
+    }
     in_page(stage, ALPHA_PACK, async |_| take("page").await).await
 }

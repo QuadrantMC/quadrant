@@ -40,6 +40,9 @@ pub struct Kept {
     pub account: String,
     pub revision: i64,
     pub cleared: Option<i64>,
+    pub epoch: Option<String>,
+    /// How many changes are refused with this status.
+    pub fail_with: Option<u16>,
     pub left: BTreeMap<String, i64>,
     pub items: BTreeMap<(String, String), (Value, i64)>,
     pub joined: BTreeSet<String>,
@@ -76,6 +79,9 @@ impl Kept {
         self.posts += 1;
         if let Some(meanwhile) = self.meanwhile.take() {
             meanwhile(self);
+        }
+        if let Some(status) = self.fail_with {
+            return HttpMockResponse::builder().status(status).build();
         }
         let body: Value = serde_json::from_slice(body).unwrap();
         let changes = body["changes"].as_array().unwrap();
@@ -122,7 +128,7 @@ impl Kept {
         let text = |value: &Value| value["note"]["text"].as_str().unwrap_or("").to_string();
         if items
             .values()
-            .any(|(value, _)| text(value).chars().count() > 4100)
+            .any(|(value, _)| text(value).chars().count() > 4100 || text(value) == "invalid")
         {
             return refuse(400, "invalid_library_item");
         }
@@ -168,6 +174,7 @@ impl Cloud {
             joined: [PACK.to_string()].into(),
             room: 500,
             revision: 1,
+            epoch: Some("first".into()),
             ..Kept::default()
         }));
         let of = kept.clone();
@@ -175,7 +182,7 @@ impl Cloud {
             when.method(GET).path("/quadrant/library");
             then.respond_with(move |request| {
                 let mut kept = of.lock().unwrap();
-                let etag = format!("\"{}\"", kept.revision);
+                let etag = format!("\"{}-{:?}\"", kept.revision, kept.epoch);
                 let has = request.headers_vec();
                 if has.iter().any(|(name, value)| {
                     name.eq_ignore_ascii_case("if-none-match") && *value == etag
@@ -188,7 +195,7 @@ impl Cloud {
                 });
                 let body = json!({
                     "account_id": kept.account, "revision": kept.revision,
-                    "cleared": kept.cleared, "left": kept.left,
+                    "cleared": kept.cleared, "epoch": kept.epoch, "left": kept.left,
                     "items": items.collect::<Vec<_>>(),
                 });
                 HttpMockResponse::builder()
@@ -274,6 +281,8 @@ pub struct Computer {
     pub settings: Settings,
     pub account: AccountClient<Pinned>,
     pub dir: TempDir,
+    /// That of the sign-in.
+    pub login: String,
 }
 
 pub fn named_mod(id: &str) -> InstalledMod {
@@ -298,6 +307,7 @@ impl Computer {
             settings: Settings(Arc::new(MemorySettings::default())),
             account: client(&MemorySecrets::signed_in()).pinned().unwrap(),
             dir,
+            login: "login".into(),
         };
         it.install();
         it
@@ -330,7 +340,7 @@ impl Computer {
         SyncFor {
             settings: self.settings.clone(),
             mc_folder: self.dir.path().to_path_buf(),
-            login: "login".into(),
+            login: self.login.clone(),
             is_current: move || is_current,
         }
     }
@@ -340,7 +350,32 @@ impl Computer {
     }
 
     pub async fn sync(&self) -> Synced {
-        self.try_sync().await.unwrap()
+        let synced = self.try_sync().await.unwrap();
+        assert!(synced.failed.is_none(), "{:?}", synced.failed);
+        synced
+    }
+
+    pub fn is_on(&self) -> bool {
+        self.settings.get(&SYNC_LIBRARY).unwrap()
+    }
+
+    /// As the user does in Settings.
+    pub fn turn_on(&self) {
+        let edit = |values: &mut Values| {
+            SYNC_LIBRARY.write(values, true);
+            let of = LibraryOf {
+                asked: Some(self.login.clone()),
+                ..LIBRARY_OF.read(values)
+            };
+            LIBRARY_OF.write(values, of);
+        };
+        self.settings.edit(edit).unwrap();
+    }
+
+    pub fn place(&self, id: Option<&str>) -> Place {
+        let item = id.map(|id| PackItem::of(&named_mod(id)));
+        self.library
+            .place_of(self.dir.path(), &self.open(), item.as_ref())
     }
 
     pub fn open(&self) -> PackDir {
