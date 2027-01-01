@@ -142,12 +142,17 @@ impl Render for WayForm {
                 cx.notify();
             });
             let is_chosen = self.directly == Some(directly);
-            widgets::radio_row(id, is_chosen, t(label), Some(t(text)), press)
+            let row = widgets::radio_row(id, is_chosen, t(label), Some(t(text)), press);
+            // Enter would confirm the other choice from here, and with that
+            // perhaps show an IP address.
+            div().child(row).on_key_down(move |event, window, _| {
+                if !is_chosen && event.keystroke.key == "enter" {
+                    window.prevent_default();
+                }
+            })
         });
         let parts = v_flex()
             .gap_2()
-            .tab_group()
-            .tab_index(1)
             .when(self.plays == Plays::WithGuests, |parts| {
                 parts.child(t("hostNoteFriends"))
             })

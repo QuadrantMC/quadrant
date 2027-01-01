@@ -148,6 +148,31 @@ fn whoever_plays_together_says_first_how_to_connect(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_keyboard_picks_how_to_connect(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cx = open(dir.path(), cx);
+    cx.update(|window, _| window.activate_window());
+    show(None, None, &mut cx);
+    for (keys, directly) in [
+        ("tab enter tab tab enter", true),
+        ("tab enter enter", true),
+        ("tab tab space tab enter", false),
+        // Enter on the other choice picks that one.
+        ("tab enter tab enter enter", false),
+    ] {
+        forget_the_answer(&mut cx);
+        cx.update(joins);
+        wait_for(&mut cx, "the question", |cx| is_there("play-way", cx));
+        at_rest(&mut cx);
+        let ran = runs_after(|cx| press_keys(keys, cx), &mut cx);
+        assert_eq!(ran, ["Join(Session(\"s-sam\"))"], "{keys}");
+        assert_eq!(answered(&mut cx), Some(directly));
+        cx.update(|window, cx| window.close_all_dialogs(cx));
+        at_rest(&mut cx);
+    }
+}
+
+#[gpui::test]
 fn only_the_last_press_asks_how_to_connect(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let mut cx = open(dir.path(), cx);
