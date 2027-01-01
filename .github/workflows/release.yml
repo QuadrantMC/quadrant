@@ -62,6 +62,11 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "channel=$channel" >> "$GITHUB_OUTPUT"
 
+      # Here, since the tag's texts can't be corrected once the packages are out.
+      - name: Check the Microsoft Store listing
+        if: steps.version.outputs.channel == 'stable'
+        run: python3 packaging/msstore/listing.py check
+
       - name: Create the GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
