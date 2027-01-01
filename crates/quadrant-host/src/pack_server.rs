@@ -63,7 +63,7 @@ mod tests {
             .await
             .unwrap();
         let servers = host.launcher().servers(instance.id()).await.unwrap();
-        assert_eq!(servers, [listed.clone()]);
+        assert_eq!(servers, std::slice::from_ref(&listed));
 
         let exported = async |host: &QuadrantHost, server| {
             let file = ours.path().join("pack.zip");
