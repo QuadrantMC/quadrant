@@ -52,7 +52,6 @@ use quadrant_core::{
     http::get_user_agent,
     install::modpack::delete_unfinished_modpacks,
     models::ModType,
-    modpacks::history::tidy_histories,
     ports::SettingsStore as _,
     prism::{PrismInstance, PrismSyncPlan},
     proxy::ProxyChoice,
@@ -424,8 +423,7 @@ impl QuadrantHost {
         if let Err(error) = mc_folder.and_then(|it| delete_unfinished_modpacks(&it)) {
             log::warn!("Couldn't delete what is left of imports: {error:#}");
         }
-        let mc_folder = self.get_minecraft_folder();
-        if let Err(error) = mc_folder.and_then(|it| tidy_histories(&it)) {
+        if let Err(error) = self.tidy_histories().await {
             log::warn!("Couldn't tidy the histories of the modpacks: {error:#}");
         }
         settle_games(&self.inner.config_store);

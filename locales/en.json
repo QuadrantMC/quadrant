@@ -798,8 +798,8 @@
   "deleteMods_other": "Delete {{count}} mods?",
   "deleteFiles_one": "Delete {{count}} file?",
   "deleteFiles_other": "Delete {{count}} files?",
-  "modsDeleteText_one": "Its file is deleted from the modpack. For 30 days you can bring it back from the modpack's history.",
-  "modsDeleteText_other": "Their files are deleted from the modpack. For 30 days you can bring them back from the modpack's history.",
+  "modsDeleteText_one": "Its file is deleted from the modpack. You can bring it back from the modpack's history for up to 30 days, or less if many changes follow or the disk is nearly full.",
+  "modsDeleteText_other": "Their files are deleted from the modpack. You can bring them back from the modpack's history for up to 30 days, or less if many changes follow or the disk is nearly full.",
   "unknownMods": "Unknown mods",
   "unknownFiles": "Unknown files",
   "identify": "Identify",
@@ -1136,7 +1136,7 @@
   "crashRepairAll_other": "Fix {{count}} mods",
   "crashDelete": "Delete {{name}}",
   "crashDeleteTitle": "Delete {{name}}?",
-  "crashDeleteText": "It is taken out of the modpack. For 30 days you can bring it back from the modpack's history.",
+  "crashDeleteText": "It is taken out of the modpack. You can bring it back from the modpack's history for up to 30 days, or less if many changes follow or the disk is nearly full.",
   "crashInstalled": "{{name}} is installed",
   "crashChanged": "{{name}} is now version {{version}}",
   "crashRepaired_one": "{{count}} mod is fixed",
@@ -1551,7 +1551,7 @@
   "errorModpackChangedSince": "The modpack was changed again since. You can still go back in its history.",
   "historyMenu": "History",
   "historyOf": "History of {{name}}",
-  "historyHint": "Going back makes the modpack what it was before a change, and undoes the later ones too. Changes stay here for 30 days, or less if the disk is nearly full.",
+  "historyHint": "Going back makes the modpack what it was before a change, and undoes the later ones too. The last 30 changes stay here for up to 30 days, fewer if the disk is nearly full.",
   "historyEmpty": "Nothing was changed yet",
   "historyGoBack": "Go back",
   "historyGoBackLabel": "Go back to before this: {{change}}, {{date}}",
@@ -1578,5 +1578,8 @@
   "historyUnknown": "Changed",
   "historyOtherFile": "{{name}}: another file",
   "historyNowOff": "{{name}}: off",
-  "historyNowOn": "{{name}}: on"
+  "historyNowOn": "{{name}}: on",
+  "errorHistoryLinkOutside": "This modpack had a link to a file outside the Minecraft folder. Put the link back yourself, then go back.",
+  "errorHistoryUnfinished": "Going back in this modpack's history was cut short and can't be finished yet. Close what uses its files or free some space, then try again.",
+  "historySwitched": "Turned on or off"
 }

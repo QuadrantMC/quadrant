@@ -31,6 +31,8 @@ use quadrant_core::{
         worlds::world_path,
     },
     models::{GraphicsChoice, InstallProgress, LogLevel, QuickPlay},
+    modpacks::history::finish,
+    pack_dir::PackDir,
     ports::SettingsStore as _,
     settings::LAUNCHER_JAVA,
 };
@@ -411,6 +413,14 @@ impl Launcher {
         let minecraft = instance.minecraft_version.clone();
         let client_jar = game.game.client_jar.clone();
         let loader = game.loader.as_ref().map(|loader| loader.kind);
+        // Half of one modpack and half of another shouldn't start. Another instance
+        // can have it open.
+        if let Some(modpack) = game_dir.applied_pack(&mc_folder)
+            && self.require_stopped(&modpack).is_ok()
+        {
+            let pack = PackDir::open(&mc_folder, &modpack)?;
+            tokio::task::spawn_blocking(move || finish(&pack)).await??;
+        }
         let give = tokio::task::spawn_blocking(move || {
             let version = GameVersion {
                 minecraft: &minecraft,

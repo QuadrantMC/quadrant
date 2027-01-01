@@ -16,7 +16,7 @@ use crate::{
     },
 };
 use files::move_into_folders;
-use history::{Changing, OneChange, Reason};
+use history::{Changing, Leaves, OneChange, Reason};
 use std::{
     io::ErrorKind,
     path::{Path, PathBuf},
@@ -54,6 +54,8 @@ pub(crate) fn is_own_file(name: &str) -> bool {
 /// lock on `<mcFolder>/modpacks/.modpacks.lock` that the other apps sharing
 /// the game folder take too.
 pub(crate) struct PacksLock {
+    /// Dropped first, while the lock still holds.
+    _leaves: Option<Leaves>,
     _file: std::fs::File,
     _guard: std::sync::MutexGuard<'static, ()>,
 }
@@ -66,6 +68,7 @@ pub(crate) fn lock_packs(mc_folder: &Path) -> Result<PacksLock> {
     let modpacks_folder = mc_folder.join("modpacks");
     std::fs::create_dir_all(&modpacks_folder)?;
     Ok(PacksLock {
+        _leaves: None,
         _file: lock_file(&modpacks_folder.join(".modpacks.lock"))?,
         _guard: guard,
     })
@@ -216,6 +219,13 @@ impl PackDir {
         }
     }
 
+    /// Whether the pack is for this game already, as far as one is given.
+    pub(crate) fn is_for(&self, version: Option<&str>, loader: Option<ModLoader>) -> Result<bool> {
+        let manifest = self.manifest_or_empty()?;
+        Ok(version.is_none_or(|it| it == manifest.version)
+            && loader.is_none_or(|it| it == manifest.mod_loader))
+    }
+
     pub(crate) fn empty_manifest(&self) -> InstalledModpack {
         InstalledModpack {
             mod_config_version: String::new(),
@@ -275,10 +285,24 @@ impl PackDir {
         Ok(result)
     }
 
+    /// Fails with `HistoryUnfinished` while the pack is between two points of its
+    /// history, where a change would mix with what is still to come. See
+    /// [`history::finish`].
     pub(crate) fn lock(&self) -> Result<PacksLock> {
-        let lock = lock_packs(&self.mc_folder)?;
-        self.finish_going_back(&lock);
+        let lock = self.lock_as_it_is()?;
+        if history::is_unfinished(self) {
+            return Err(ErrorCode::HistoryUnfinished.into());
+        }
         Ok(lock)
+    }
+
+    /// [`Self::lock`] for what does the same to every file, such as moving or
+    /// deleting the whole folder.
+    pub(crate) fn lock_as_it_is(&self) -> Result<PacksLock> {
+        Ok(PacksLock {
+            _leaves: Leaves::of(self),
+            ..lock_packs(&self.mc_folder)?
+        })
     }
 
     /// Files that an older version put at the top move into their folders with

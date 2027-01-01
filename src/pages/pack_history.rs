@@ -275,6 +275,7 @@ fn words(reason: Reason) -> &'static str {
         Reason::Deleted => "historyDeleted",
         Reason::TurnedOn => "historyTurnedOn",
         Reason::TurnedOff => "historyTurnedOff",
+        Reason::Switched => "historySwitched",
         Reason::Edited => "historyEdited",
         Reason::AddedFiles => "historyAddedFiles",
         Reason::Listed => "historyListed",

@@ -32,6 +32,28 @@ impl QuadrantHost {
         self.take_back(modpack, point, history::undo).await
     }
 
+    /// Does the rest of a way back of `modpack` that a crash cut short. Until then
+    /// it can't be changed, so whatever changes one calls this first. Not while it
+    /// is played.
+    pub(crate) async fn finish_going_back(&self, modpack: &str) -> Result<()> {
+        // What isn't there yet was never anything else.
+        let Ok(pack) = self.pack_dir(modpack) else {
+            return Ok(());
+        };
+        if !history::is_unfinished(&pack) {
+            return Ok(());
+        }
+        self.require_stopped(modpack)?;
+        spawn_blocking(move || history::finish(&pack)).await?
+    }
+
+    /// See [`history::tidy_histories`].
+    pub(crate) async fn tidy_histories(&self) -> Result<()> {
+        let (mc_folder, host) = (self.get_minecraft_folder()?, self.clone());
+        let is_played = move |modpack: &str| host.require_stopped(modpack).is_err();
+        spawn_blocking(move || history::tidy_histories(&mc_folder, is_played)).await?
+    }
+
     async fn take_back(
         &self,
         modpack: &str,
@@ -101,6 +123,28 @@ mod tests {
         host.go_back(PACK, back.unwrap()).await.unwrap();
         assert_eq!(pushes.last_mods(), ["c"]);
         assert_eq!(mods(&fixture).await, ["c"]);
+    }
+
+    #[tokio::test]
+    async fn what_a_crash_cut_short_is_finished_before_the_next_change() {
+        let fixture = Fixture::new();
+        fixture.accept_pushes();
+        let (host, folders) = (&fixture.host, &fixture.folders);
+        with_files(&fixture, &["a", "b"]);
+        let point = host.delete_mods(PACK, items(&["a"])).await.unwrap();
+        let note = format!(r#"{{"to":{},"link":"stays"}}"#, point.unwrap());
+        let crash = || {
+            let history = folders.pack_file(".quadrantHistory");
+            std::fs::write(history.join("goingBack.json"), &note).unwrap();
+        };
+        crash();
+        host.switch_mods(PACK, items(&["a", "b"]), false)
+            .await
+            .unwrap();
+        assert!(folders.pack_file("a.jar.disabled").is_file());
+        crash();
+        host.tidy_histories().await.unwrap();
+        assert!(folders.pack_file("b.jar").is_file());
     }
 
     #[tokio::test]

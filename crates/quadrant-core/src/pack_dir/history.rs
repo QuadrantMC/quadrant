@@ -14,7 +14,7 @@
 //! compared. Quadrant never writes into a file that is there but puts another in
 //! its place. When somebody else did, [`back`] notices.
 
-use std::{io::ErrorKind, marker::PhantomData, path::PathBuf, sync::OnceLock};
+use std::{io::ErrorKind, marker::PhantomData, path::PathBuf};
 
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
@@ -28,9 +28,12 @@ use crate::{
 
 mod back;
 mod files;
+mod one;
 mod state;
+mod swap;
 
-pub use back::{go_back, undo};
+pub use back::{finish, go_back, is_unfinished, undo};
+pub(super) use one::{Leaves, OneChange};
 use state::{KeptFile, State};
 pub(crate) use state::{Seen, SeenFile};
 
@@ -41,6 +44,8 @@ pub const DAYS_KEPT: i64 = 30;
 /// With less space than this on the drive, only the last points stay.
 const NEARLY_FULL: u64 = 2 << 30;
 const POINTS_KEPT_THEN: usize = 5;
+/// For how long turning mods on and off goes on being one change.
+const SWITCHING: TimeDelta = TimeDelta::minutes(5);
 
 /// What a change was.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,6 +56,8 @@ pub enum Reason {
     Deleted,
     TurnedOn,
     TurnedOff,
+    /// Some on and some off, one soon after the other.
+    Switched,
     /// Another Minecraft version or mod loader.
     Edited,
     /// Files from this computer came in.
@@ -69,12 +76,10 @@ pub enum Reason {
     Unknown,
 }
 
-/// What everything done through one [`PackDir`] belongs to.
-#[derive(Debug)]
-pub(super) struct OneChange {
-    reason: Reason,
-    /// Set by its first step.
-    point: OnceLock<Option<u32>>,
+impl Reason {
+    fn is_switch(self) -> bool {
+        matches!(self, Self::TurnedOn | Self::TurnedOff | Self::Switched)
+    }
 }
 
 /// Shows that the modpack was kept as it was, as far as that was possible.
@@ -99,6 +104,23 @@ struct Record {
     state: State,
 }
 
+impl Record {
+    /// Whether a change for `reason` of what is `now` is more of the turning on
+    /// and off that this was made for, and nothing else happened.
+    fn goes_on_with(&self, reason: Reason, now: &State) -> bool {
+        let as_if_on = |state: &State| {
+            let mut seen = state.seen();
+            seen.files.iter_mut().for_each(|file| file.is_on = true);
+            seen
+        };
+        let since = Utc::now() - self.made;
+        reason.is_switch()
+            && self.reason.is_switch()
+            && (TimeDelta::zero()..SWITCHING).contains(&since)
+            && as_if_on(&self.state).is_same(&as_if_on(now))
+    }
+}
+
 /// What a modpack was before a change.
 pub(crate) struct Point {
     pub number: u32,
@@ -112,20 +134,16 @@ impl PackDir {
     /// Within another change it stays that one.
     pub fn as_one(&self, reason: Reason) -> Self {
         let mut pack = self.clone();
-        pack.one.get_or_insert_with(|| {
-            OneChange {
-                reason,
-                point: OnceLock::new(),
-            }
-            .into()
-        });
+        pack.one
+            .get_or_insert_with(|| OneChange::new(reason).into());
         pack
     }
 
     /// The point from before the change that this belongs to, if it has changed
-    /// something and the point could be kept.
+    /// something, the point could be kept and nobody else changed the modpack
+    /// meanwhile.
     pub fn point(&self) -> Option<u32> {
-        let number = self.one.as_ref()?.point.get().copied().flatten()?;
+        let number = self.one.as_ref()?.point()?;
         let history = History::of(self);
         let before = history.read(number).ok()?.state;
         let now = history.now(std::iter::once(&before));
@@ -136,20 +154,17 @@ impl PackDir {
     /// Keeps the modpack as it is, for going back to. To be called when nothing
     /// speaks against the change any more, and before its first write.
     pub(crate) fn change<'a>(&self, lock: &'a PacksLock, reason: Reason) -> Changing<'a> {
+        let history = History::of(self);
         let keep = |reason| {
             let other_pack = reason == Reason::Replaced;
-            History::of(self)
-                .keep(reason, other_pack)
-                .unwrap_or_else(|error| {
-                    let name = self.name();
-                    log::warn!("There is no way back from this change to \"{name}\": {error:#}");
-                    None
-                })
+            history.keep(reason, other_pack).unwrap_or_else(|error| {
+                let name = self.name();
+                log::warn!("There is no way back from this change to \"{name}\": {error:#}");
+                None
+            })
         };
         match &self.one {
-            Some(one) => {
-                one.point.get_or_init(|| keep(one.reason));
-            }
+            Some(one) => one.step(&history, keep),
             None => {
                 keep(reason);
             }
@@ -183,14 +198,18 @@ impl PackDir {
 }
 
 /// Finishes what a crash cut short in the histories of all modpacks, and deletes
-/// the points that were kept long enough.
-pub fn tidy_histories(mc_folder: &std::path::Path) -> Result<()> {
+/// the points that were kept long enough. What `is_played` stays as it is.
+pub fn tidy_histories(mc_folder: &std::path::Path, is_played: impl Fn(&str) -> bool) -> Result<()> {
     for pack in PackDir::all(mc_folder)? {
         let history = History::of(&pack);
         if !history.folder().is_dir() {
             continue;
         }
-        let tidied = pack.lock().and_then(|_lock| {
+        if is_played(pack.name()) {
+            continue;
+        }
+        let tidied = finish(&pack).and_then(|()| {
+            let _lock = pack.lock()?;
             history.prune_now()?;
             history.sweep()
         });
@@ -266,7 +285,22 @@ impl<'a> History<'a> {
             return Ok(None);
         }
         // The change before this one came to nothing.
-        let replaces = before.is_some_and(|before| before.state.is_same(&state));
+        let replaces = before
+            .as_ref()
+            .is_some_and(|before| before.state.is_same(&state));
+        if !replaces
+            && let (Some(last), Some(before)) = (last, before)
+            && before.goes_on_with(reason, &state)
+        {
+            if before.reason != reason {
+                let record = Record {
+                    reason: Reason::Switched,
+                    ..before
+                };
+                write_file_atomically(self.point_path(last), serde_json::to_vec(&record)?)?;
+            }
+            return Ok(Some(last));
+        }
         let number = last.unwrap_or_default() + 1;
         let record = Record {
             made: Utc::now(),
@@ -292,7 +326,7 @@ impl<'a> History<'a> {
     }
 
     /// Deletes the points that are too many or too old, and the files that only
-    /// those need.
+    /// those need. Those that an unfinished way back needs stay.
     fn prune(&self, now: DateTime<Utc>, free: Option<u64>) -> Result<()> {
         #[derive(Deserialize)]
         struct Dated {
@@ -309,13 +343,20 @@ impl<'a> History<'a> {
         let too_many = numbers.len().saturating_sub(most);
         let earliest = now - TimeDelta::days(DAYS_KEPT);
         let is_old = |number: &u32| {
-            let point = self.read_as::<Dated>(*number);
-            point.is_ok_and(|point| point.made < earliest)
+            let made = self.read_as::<Dated>(*number).map(|point| point.made);
+            // A damaged one doesn't say, and keeps every file until it is gone.
+            let made = made.or_else(|_| {
+                let about = self.point_path(*number).metadata()?;
+                Ok::<_, crate::Error>(about.modified()?.into())
+            });
+            made.is_ok_and(|made| made < earliest)
         };
+        let needed = self.needed_for_going_back();
         let (gone, rest) = numbers.split_at(too_many);
         let gone: Vec<_> = gone
             .iter()
-            .chain(rest.iter().take_while(|number| is_old(number)))
+            .chain(rest.iter().filter(|number| is_old(number)))
+            .filter(|number| !needed.contains(number))
             .collect();
         for number in &gone {
             std::fs::remove_file(self.point_path(**number))?;

@@ -73,6 +73,7 @@ impl QuadrantHost {
         on: bool,
     ) -> Result<usize> {
         self.require_stopped(modpack)?;
+        self.finish_going_back(modpack).await?;
         self.switch_mods_in(&self.pack_dir(modpack)?, items, on)
             .await
     }
@@ -94,6 +95,7 @@ impl QuadrantHost {
     /// others go.
     pub async fn delete_mods(&self, modpack: &str, items: Vec<PackItem>) -> Result<Option<u32>> {
         self.require_stopped(modpack)?;
+        self.finish_going_back(modpack).await?;
         let pack = self.pack_dir(modpack)?.as_one(Reason::Deleted);
         self.delete_mods_in(&pack, items).await?;
         Ok(pack.point())
@@ -154,6 +156,7 @@ impl QuadrantHost {
         wishes: &[Wish],
     ) -> Result<InstallPlan> {
         let modpack = pack.name();
+        self.finish_going_back(modpack).await?;
         let mods = pack.manifest()?.map_or_else(Vec::new, |pack| pack.mods);
         let may_change = |plan: &InstallPlan| {
             let mut files = plan.files.iter();
@@ -177,6 +180,7 @@ impl QuadrantHost {
     /// Takes an install back, as long as its mods are still there.
     pub async fn undo_install(&self, modpack: &str, install: Undo) -> Result<()> {
         self.require_stopped(modpack)?;
+        self.finish_going_back(modpack).await?;
         let pack = self.pack_dir(modpack)?.as_one(Reason::Deleted);
         self.delete_mods_in(&pack, install.installed).await?;
         self.switch_mods_in(&pack, install.turned_on, false).await?;

@@ -17,7 +17,7 @@ use crate::{
     },
 };
 
-pub use crate::pack_dir::history::{go_back, tidy_histories, undo};
+pub use crate::pack_dir::history::{finish, go_back, is_unfinished, tidy_histories, undo};
 
 /// One change of a modpack.
 #[derive(Debug, Clone, Serialize)]

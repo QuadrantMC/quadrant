@@ -65,6 +65,16 @@ pub(super) struct Kept {
     pub sha512: Option<String>,
 }
 
+/// What becomes of the tie to the cloud copy.
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum Link {
+    /// It is the same modpack, and this an edit of it.
+    Stays,
+    /// It was made another one since, whose cloud copy this must not reach.
+    Becomes(Option<SyncInfo>),
+}
+
 /// A file in a modpack's folder as it is now.
 pub(super) struct There {
     pub path: String,
@@ -78,6 +88,7 @@ pub(super) enum ContentThere {
 }
 
 /// What can be told of a modpack at some point without opening its files.
+#[derive(Debug)]
 pub(crate) struct Seen {
     pub manifest: Option<InstalledModpack>,
     pub files: Vec<SeenFile>,
@@ -125,6 +136,14 @@ pub(super) fn texts(pack: &PackDir) -> Result<State> {
 impl State {
     pub fn read_manifest(&self) -> Option<InstalledModpack> {
         parse_manifest(self.manifest.as_ref()?.as_bytes(), "").ok()
+    }
+
+    /// Where its links lead.
+    pub fn links(&self) -> impl Iterator<Item = &str> {
+        self.files.iter().filter_map(|file| match &file.content {
+            Content::Link(to) => Some(&**to),
+            Content::Kept(_) => None,
+        })
     }
 
     pub fn is_empty(&self) -> bool {

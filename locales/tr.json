@@ -798,8 +798,8 @@
   "deleteMods_other": "{{count}} mod silinsin mi?",
   "deleteFiles_one": "{{count}} dosya silinsin mi?",
   "deleteFiles_other": "{{count}} dosya silinsin mi?",
-  "modsDeleteText_one": "Dosyası modpack'ten silinir. 30 gün içinde modpack'in geçmişinden geri getirebilirsiniz.",
-  "modsDeleteText_other": "Dosyaları modpack'ten silinir. 30 gün içinde modpack'in geçmişinden geri getirebilirsiniz.",
+  "modsDeleteText_one": "Dosyası modpack'ten silinir. En fazla 30 gün boyunca modpack'in geçmişinden geri getirebilirsiniz. Sonrasında çok değişiklik olursa ya da disk neredeyse doluysa bu süre kısalır.",
+  "modsDeleteText_other": "Dosyaları modpack'ten silinir. En fazla 30 gün boyunca modpack'in geçmişinden geri getirebilirsiniz. Sonrasında çok değişiklik olursa ya da disk neredeyse doluysa bu süre kısalır.",
   "unknownMods": "Bilinmeyen modlar",
   "unknownFiles": "Bilinmeyen dosyalar",
   "identify": "Tanımla",
@@ -1136,7 +1136,7 @@
   "crashRepairAll_other": "{{count}} modu düzelt",
   "crashDelete": "{{name}} modunu sil",
   "crashDeleteTitle": "{{name}} silinsin mi?",
-  "crashDeleteText": "Modpack'ten çıkarılır. 30 gün içinde modpack'in geçmişinden geri getirebilirsiniz.",
+  "crashDeleteText": "Modpack'ten çıkarılır. En fazla 30 gün boyunca modpack'in geçmişinden geri getirebilirsiniz. Sonrasında çok değişiklik olursa ya da disk neredeyse doluysa bu süre kısalır.",
   "crashInstalled": "{{name}} yüklendi",
   "crashChanged": "{{name}} artık {{version}} sürümünde",
   "crashRepaired_one": "{{count}} mod düzeltildi",
@@ -1551,7 +1551,7 @@
   "errorModpackChangedSince": "Modpack o zamandan beri yeniden değişti. Geçmişinden yine de geri dönebilirsiniz.",
   "historyMenu": "Geçmiş",
   "historyOf": "{{name}} geçmişi",
-  "historyHint": "Modpack'i herhangi bir değişiklikten önceki haline döndürebilirsiniz. Sonraki değişiklikler de geri alınır. Değişiklikler burada 30 gün, disk neredeyse doluysa daha kısa süre kalır.",
+  "historyHint": "Modpack'i herhangi bir değişiklikten önceki haline döndürebilirsiniz. Sonraki değişiklikler de geri alınır. Son 30 değişiklik burada en fazla 30 gün kalır, disk neredeyse doluysa daha azı.",
   "historyEmpty": "Henüz hiçbir şey değiştirilmedi",
   "historyGoBack": "Geri dön",
   "historyGoBackLabel": "Bundan öncesine dön: {{change}}, {{date}}",
@@ -1578,5 +1578,8 @@
   "historyUnknown": "Değiştirildi",
   "historyOtherFile": "{{name}}: başka bir dosya",
   "historyNowOff": "{{name}}: kapalı",
-  "historyNowOn": "{{name}}: açık"
+  "historyNowOn": "{{name}}: açık",
+  "errorHistoryLinkOutside": "Bu modpack'te Minecraft klasörünün dışındaki bir dosyaya bağlantı vardı. Önce bağlantıyı kendiniz oluşturun, sonra geri dönün.",
+  "errorHistoryUnfinished": "Bu modpack'in geçmişinde geri dönüş yarıda kaldı ve henüz tamamlanamıyor. Dosyalarını kullanan programları kapatın ya da yer açın, sonra yeniden deneyin.",
+  "historySwitched": "Açıldı veya kapatıldı"
 }

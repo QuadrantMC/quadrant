@@ -65,6 +65,7 @@ fn describe(change: &PastChange) -> String {
         Reason::Deleted => "Removed",
         Reason::TurnedOn => "Turned on",
         Reason::TurnedOff => "Turned off",
+        Reason::Switched => "Turned on or off",
         Reason::Edited => "Edited",
         Reason::AddedFiles => "Added files",
         Reason::Listed => "Registered",

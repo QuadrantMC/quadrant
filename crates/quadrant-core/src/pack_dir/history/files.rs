@@ -20,16 +20,13 @@ use super::{
 use crate::{
     Result,
     error::ErrorCode,
-    fs::{
-        folders::{free_space, partial_beside},
-        hash_file,
-    },
+    fs::{folders::free_space, hash_file},
     models::InstalledModpack,
     on_off::{file_of, read_name},
 };
 
 const FILES: &str = "files";
-/// What a copy leaves free on the drive. A link takes nothing.
+/// What a copy that is kept leaves free on the drive. A link takes nothing.
 const ROOM: u64 = 512 << 20;
 
 /// The files that are kept, as they are now.
@@ -71,7 +68,8 @@ impl Store {
         }
         let id = Uuid::new_v4().simple().to_string();
         let to = self.folder.join(&id);
-        link_or_copy(file, &to)?;
+        // Cut short, it is a file that no point has.
+        link_or_copy(file, &to, ROOM)?;
         self.files.insert(id.clone(), to.metadata()?);
         Ok(id)
     }
@@ -104,9 +102,13 @@ fn has_same_bytes(one: &Path, other: &Path) -> std::io::Result<bool> {
 }
 
 /// Has `to`, where nothing is, be the file `from`. Where a drive knows no hard
-/// links it is a copy with the same time, unless that would fill the drive.
-pub(super) fn link_or_copy(from: &Path, to: &Path) -> std::io::Result<()> {
-    match std::fs::hard_link(from, to) {
+/// links it is a copy with the same time, unless that left less than `spare` free.
+pub(super) fn link_or_copy(from: &Path, to: &Path, spare: u64) -> std::io::Result<()> {
+    #[cfg(test)]
+    let link = drive::hard_link;
+    #[cfg(not(test))]
+    let link = std::fs::hard_link::<&Path, &Path>;
+    match link(from, to) {
         Ok(()) => return Ok(()),
         Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::StorageFull) => {
             return Err(error);
@@ -116,26 +118,54 @@ pub(super) fn link_or_copy(from: &Path, to: &Path) -> std::io::Result<()> {
             from.display()
         ),
     }
-    copy(from, to)
+    copy(from, to, spare)
 }
 
-pub(super) fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
+/// Until it returns, `to` can be half a file.
+pub(super) fn copy(from: &Path, to: &Path, spare: u64) -> std::io::Result<()> {
     let about = from.metadata()?;
-    let partial = partial_beside(to)?;
-    if free_space(partial.parent().unwrap_or(from))? < about.len().saturating_add(ROOM) {
+    #[cfg(test)]
+    let free = drive::free_space(to);
+    #[cfg(not(test))]
+    let free = free_space(to.parent().unwrap_or(from));
+    if free? < about.len().saturating_add(spare) {
         return Err(ErrorKind::StorageFull.into());
     }
-    let copied = std::fs::copy(from, &partial).and_then(|_| {
+    let copied = File::create_new(to).and_then(|mut file| {
+        std::io::copy(&mut File::open(from)?, &mut file)?;
         let time = UNIX_EPOCH + Duration::from_nanos(modified(&about)?);
-        let file = File::options().write(true).open(&partial)?;
         file.set_times(FileTimes::new().set_modified(time))?;
+        file.sync_all()?;
         drop(file);
-        std::fs::rename(&partial, to)
+        std::fs::set_permissions(to, about.permissions())
     });
     if copied.is_err() {
-        let _ = std::fs::remove_file(&partial);
+        let _ = std::fs::remove_file(to);
     }
     copied
+}
+
+/// A drive that knows no links, or is full.
+#[cfg(test)]
+pub(super) mod drive {
+    use std::{cell::Cell, io, path::Path};
+
+    thread_local! {
+        pub static HAS_LINKS: Cell<bool> = const { Cell::new(true) };
+        pub static FREE: Cell<Option<u64>> = const { Cell::new(None) };
+    }
+
+    pub fn hard_link(from: &Path, to: &Path) -> io::Result<()> {
+        match HAS_LINKS.get() {
+            true => std::fs::hard_link(from, to),
+            false => Err(io::ErrorKind::Unsupported.into()),
+        }
+    }
+
+    pub fn free_space(file: &Path) -> io::Result<u64> {
+        FREE.get()
+            .map_or_else(|| super::free_space(file.parent().unwrap()), Ok)
+    }
 }
 
 impl History<'_> {
@@ -203,9 +233,9 @@ impl History<'_> {
         Ok(Seen { manifest, files })
     }
 
-    /// Where the content `kept` is. Fails with [`ErrorCode::HistoryFileChanged`]
-    /// when it isn't that any more.
-    pub(super) fn kept_file(&self, kept: &Kept) -> Result<PathBuf> {
+    /// Where the content `kept` of a file of `state` is. Fails with
+    /// [`ErrorCode::HistoryFileChanged`] when it isn't that any more.
+    pub(super) fn kept_file(&self, kept: &Kept, state: &State) -> Result<PathBuf> {
         // Also what keeps an id from leading somewhere else.
         Uuid::try_parse(&kept.id)?;
         let file = self.files().join(&kept.id);
@@ -214,11 +244,10 @@ impl History<'_> {
             if !about.is_file() || about.len() != kept.size {
                 return Ok(false);
             }
-            // A copy of the whole Minecraft folder has other times.
             Ok(modified(&about)? == kept.kept_modified
                 || match &kept.sha512 {
                     Some(sha512) => hash_file(&file)?.sha512.eq_ignore_ascii_case(sha512),
-                    None => true,
+                    None => self.was_copied(state, &kept.id),
                 })
         };
         match is_it() {
@@ -229,6 +258,24 @@ impl History<'_> {
             }
             Err(error) => Err(error.into()),
         }
+    }
+
+    /// Whether the files of `state` other than `id` have other times than they
+    /// had. Then the whole folder was copied, and a new time says nothing of `id`.
+    fn was_copied(&self, state: &State, id: &str) -> bool {
+        let mut others = state
+            .files
+            .iter()
+            .filter_map(|file| match &file.content {
+                Content::Kept(kept) if kept.id != id => Some(kept),
+                _ => None,
+            })
+            .filter_map(|kept| {
+                let about = self.files().join(&kept.id).symlink_metadata().ok()?;
+                Some(modified(&about).ok()? != kept.kept_modified)
+            })
+            .peekable();
+        others.peek().is_some() && others.all(|has_changed| has_changed)
     }
 }
 

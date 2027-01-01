@@ -16,7 +16,7 @@ use crate::{
     on_off::{entry_file, file_of},
     pack_dir::{
         PackDir, PacksLock,
-        history::{Changing, Reason},
+        history::{Changing, Reason, is_unfinished},
         lock_packs, validate_modpack_name, validate_new_modpack_name,
     },
     prism,
@@ -70,6 +70,10 @@ pub fn update_modpack(
     if let Some(name) = change.name.filter(|name| name != modpack) {
         pack = rename_modpack(&pack, prism_instances, &name)?;
     }
+    // It takes its new name when it is back.
+    if is_unfinished(&pack) && pack.is_for(change.version.as_deref(), change.mod_loader)? {
+        return Ok(());
+    }
     pack.edit_or_create(|manifest| {
         if let Some(version) = change.version {
             manifest.version = version;
@@ -87,7 +91,7 @@ fn rename_modpack(pack: &PackDir, prism_instances: Option<&Path>, name: &str) ->
     validate_new_modpack_name(name)?;
     let renamed = PackDir::at(pack.mc_folder(), name);
     let (old_folder, new_folder) = (pack.path(), renamed.path());
-    let lock = pack.lock()?;
+    let lock = pack.lock_as_it_is()?;
     // A broken manifest can't take the new name, so it refuses the rename too.
     pack.manifest()?;
     // A case-only rename on a case-insensitive file system finds the pack
@@ -132,7 +136,7 @@ pub fn delete_modpack(
 ) -> Result<DeletedItem> {
     let pack = PackDir::open(mc_folder, name)?;
     log::info!("Deleting modpack \"{name}\"");
-    let lock = pack.lock()?;
+    let lock = pack.lock_as_it_is()?;
     // Asked before it moves, which leaves every link to it dangling.
     let runs_it = RunningGames::of(&pack, prism_instances);
     let deleted = RecentlyDeleted::of(mc_folder).put(Deletion {
@@ -156,7 +160,7 @@ pub fn delete_modpack(
 /// [`delete_modpack`] for good, for one that Quadrant made for itself.
 pub fn erase_modpack(mc_folder: &Path, prism_instances: Option<&Path>, name: &str) -> Result<()> {
     let pack = PackDir::open(mc_folder, name)?;
-    let lock = pack.lock()?;
+    let lock = pack.lock_as_it_is()?;
     RunningGames::of(&pack, prism_instances).unlink(&lock, mc_folder)?;
     Ok(std::fs::remove_dir_all(pack.path())?)
 }

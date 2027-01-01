@@ -68,6 +68,7 @@ impl QuadrantHost {
         needing: Vec<PackItem>,
     ) -> Result<()> {
         self.require_stopped(modpack)?;
+        self.finish_going_back(modpack).await?;
         let pack = self.pack_dir(modpack)?.as_one(Reason::Deleted);
         // It goes last, so that nothing is left without it.
         self.switch_mods_in(&pack, needing, false).await?;
@@ -82,6 +83,7 @@ impl QuadrantHost {
         tried: &[String],
     ) -> Result<Repaired> {
         self.require_stopped(pack.name())?;
+        self.finish_going_back(pack.name()).await?;
         let prereleases = self.setting(&settings::MOD_PRERELEASES)?;
         Ok(
             match repair::find(repair, runs_on, tried, pack, prereleases).await? {

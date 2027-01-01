@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, path::Path};
 
-use super::{back::go_back, *};
+use super::{back::go_back, files::drive, swap::tests::BEFORE_STEP, *};
 use crate::{
     install::put_in_pack,
     models::{InstalledMod, ModLoader, ModType, modpack_path},
@@ -235,40 +235,417 @@ fn old_points_go_with_the_files_that_only_they_need() {
     assert!(pack.path().join("mine.jar").is_file());
 }
 
-/// Stops going back to point 1 after `steps` files, as a crash would.
-fn crash_after(pack: &PackDir, steps: usize) {
-    let history = History::of(pack);
-    history.keep(Reason::WentBack, false).unwrap();
-    let note = r#"{"to":1,"link":"stays"}"#;
-    std::fs::write(history.folder().join("goingBack.json"), note).unwrap();
-    for name in ["a2.jar", "b2.jar.disabled", "resourcepacks/New.zip"]
-        .into_iter()
-        .take(steps)
-    {
-        std::fs::remove_file(pack.path().join(name)).unwrap();
+/// Goes back to `point` and crashes before the step `at` of moving files.
+fn crash_at(pack: &PackDir, point: u32, at: usize) {
+    BEFORE_STEP.set(Some(Box::new(move |step| {
+        if step == at {
+            panic!("a crash");
+        }
+    })));
+    let going = std::panic::AssertUnwindSafe(|| go_back(pack, point));
+    std::panic::catch_unwind(going).unwrap_err();
+    BEFORE_STEP.set(None);
+    assert!(is_unfinished(pack));
+}
+
+/// Changes the pack at a point 1 in a way that takes 8 steps to go back from.
+fn changed_much(pack: &PackDir) {
+    let all = pack.as_one(Reason::Updated);
+    install(&all, "a", "a2.jar", "a two");
+    install(&all, "b", "b2.jar", "b two");
+    let lock = all.lock().unwrap();
+    all.change(&lock, Reason::AddedFiles);
+    std::fs::write(pack.path().join("resourcepacks/New.zip"), "new").unwrap();
+    std::fs::remove_file(pack.path().join("mine.jar")).unwrap();
+}
+
+/// What a pack's folders have, except for its history.
+fn names_in(pack: &PackDir) -> Vec<String> {
+    let mut names = Vec::new();
+    for sub in ["", "resourcepacks"] {
+        for entry in std::fs::read_dir(pack.path().join(sub)).unwrap() {
+            names.push(entry.unwrap().file_name().into_string().unwrap());
+        }
+    }
+    names.retain(|name| name != FOLDER);
+    names.sort();
+    names
+}
+
+fn is_passing(name: &String) -> bool {
+    name.starts_with(".quadrant-back-")
+}
+
+#[test]
+fn what_a_crash_cut_short_is_finished_later() {
+    for has_links in [true, false] {
+        drive::HAS_LINKS.set(has_links);
+        for at in 0..7 {
+            let (_dir, mc_folder, pack) = seeded();
+            let (before, names) = (whole(&pack), names_in(&pack));
+            changed_much(&pack);
+            let changed = whole(&pack);
+            crash_at(&pack, 1, at);
+            assert!(names_in(&pack).iter().any(is_passing));
+            tidy_histories(&mc_folder, |_| false).unwrap();
+            assert_eq!(whole(&pack), before, "after {at} steps");
+            assert_eq!(names_in(&pack), names);
+            assert!(!is_unfinished(&pack));
+            assert_eq!(points(&pack), [1, 2], "what was there is in those");
+            go_back(&pack, 2).unwrap();
+            assert_eq!(whole(&pack), changed);
+        }
+    }
+    drive::HAS_LINKS.set(true);
+}
+
+#[test]
+fn a_file_that_came_after_a_crash_is_kept_before_it_goes() {
+    let (_dir, _, pack) = seeded();
+    let before = whole(&pack);
+    changed_much(&pack);
+    crash_at(&pack, 1, 4);
+    let own = pack.path().join("own.jar");
+    std::fs::write(&own, "the only one").unwrap();
+    finish(&pack).unwrap();
+    assert_eq!(whole(&pack), before);
+    assert_eq!(points(&pack), [1, 2, 3]);
+    go_back(&pack, 3).unwrap();
+    assert_eq!(std::fs::read_to_string(&own).unwrap(), "the only one");
+}
+
+#[test]
+fn nothing_goes_or_changes_while_a_way_back_cannot_be_finished() {
+    let (_dir, mc_folder, pack) = seeded();
+    let before = whole(&pack);
+    changed_much(&pack);
+    crash_at(&pack, 1, 4);
+    std::fs::write(pack.path().join("own.jar"), "the only one").unwrap();
+    let mixed = whole(&pack);
+    // Nothing can be kept of it.
+    drive::HAS_LINKS.set(false);
+    drive::FREE.set(Some(0));
+    assert_eq!(
+        code(finish(&pack).unwrap_err()),
+        ErrorCode::HistoryUnfinished
+    );
+    assert_eq!(whole(&pack).mods, mixed.mods);
+    assert!(pack.path().join("own.jar").is_file());
+
+    let refused = switch_mods(&pack, &[PackItem::of(&entry("a"))], false);
+    assert_eq!(code(refused.unwrap_err()), ErrorCode::HistoryUnfinished);
+    let change = |name: &str, version: Option<&str>| PackChange {
+        name: Some(name.into()),
+        version: version.map(Into::into),
+        ..PackChange::default()
+    };
+    let refused = update_modpack(&mc_folder, None, "alpha", change("alpha", Some("1.0")));
+    assert_eq!(code(refused.unwrap_err()), ErrorCode::HistoryUnfinished);
+    // Its name and its place are another matter.
+    update_modpack(&mc_folder, None, "alpha", change("beta", None)).unwrap();
+    let deleted = delete_modpack(&mc_folder, None, "beta", ModpackPlaces::default()).unwrap();
+    restore_modpack(&mc_folder, &deleted.id).unwrap();
+
+    drive::HAS_LINKS.set(true);
+    drive::FREE.set(None);
+    let pack = PackDir::open(&mc_folder, "beta").unwrap();
+    finish(&pack).unwrap();
+    let after = whole(&pack);
+    assert_eq!(after.name, "beta");
+    assert_eq!((after.mods, after.files), (before.mods, before.files));
+}
+
+#[test]
+fn a_game_that_runs_keeps_a_way_back_from_being_finished() {
+    let (_dir, mc_folder, pack) = seeded();
+    changed_much(&pack);
+    crash_at(&pack, 1, 4);
+    tidy_histories(&mc_folder, |name| name == "alpha").unwrap();
+    assert!(is_unfinished(&pack));
+}
+
+#[test]
+fn cleaning_leaves_the_points_that_a_way_back_needs() {
+    let (_dir, _, pack) = seeded();
+    let before = whole(&pack);
+    changed_much(&pack);
+    crash_at(&pack, 1, 4);
+    let history = History::of(&pack);
+    let much_later = Utc::now() + TimeDelta::days(3 * DAYS_KEPT);
+    history.prune(much_later, Some(1)).unwrap();
+    assert_eq!(points(&pack), [1, 2]);
+    finish(&pack).unwrap();
+    assert_eq!(whole(&pack), before);
+    history.prune(much_later, Some(1)).unwrap();
+    assert!(points(&pack).is_empty());
+}
+
+#[test]
+fn a_way_back_that_leads_nowhere_any_more_keeps_nobody_waiting() {
+    let (_dir, _, pack) = seeded();
+    changed_much(&pack);
+    let changed = whole(&pack);
+    crash_at(&pack, 1, 4);
+    std::fs::remove_file(History::of(&pack).point_path(1)).unwrap();
+    finish(&pack).unwrap();
+    assert_eq!(whole(&pack), changed, "it is where it came from");
+
+    std::fs::write(pack.path().join(".quadrantHistory/goingBack.json"), "{").unwrap();
+    finish(&pack).unwrap();
+    assert_eq!(whole(&pack), changed);
+    assert!(!is_unfinished(&pack));
+}
+
+#[test]
+fn a_cut_short_way_back_to_another_cloud_copy_gets_its_link() {
+    let (_dir, mc_folder, pack) = seeded();
+    set_modpack_sync_date(&mc_folder, 5, "alpha", Some("own")).unwrap();
+    install(&pack.as_one(Reason::Replaced), "a", "other.jar", "other");
+    set_modpack_sync_date(&mc_folder, 7, "alpha", Some("other")).unwrap();
+    crash_at(&pack, 1, 2);
+    assert_eq!(
+        pack.sync_info().unwrap().modpack_id.as_deref(),
+        Some("other")
+    );
+    finish(&pack).unwrap();
+    let info = pack.sync_info().unwrap();
+    assert_eq!(
+        (info.modpack_id.as_deref(), info.last_synced),
+        (Some("own"), 5)
+    );
+}
+
+#[test]
+fn a_full_drive_leaves_everything_as_it_was() {
+    drive::HAS_LINKS.set(false);
+    let (_dir, _, pack) = seeded();
+    changed_much(&pack);
+    // Everything is kept already, and there is room for that alone.
+    history(&pack).unwrap();
+    go_back(&pack, 1).unwrap();
+    go_back(&pack, 2).unwrap();
+    let (changed, names) = (whole(&pack), names_in(&pack));
+    drive::FREE.set(Some(0));
+    assert_eq!(code(go_back(&pack, 1).unwrap_err()), ErrorCode::DiskFull);
+    assert_eq!((whole(&pack), names_in(&pack)), (changed, names));
+    assert!(!is_unfinished(&pack));
+    // No more is asked for than the files take.
+    drive::FREE.set(Some(1000));
+    go_back(&pack, 1).unwrap();
+    drive::FREE.set(None);
+    drive::HAS_LINKS.set(true);
+}
+
+#[test]
+fn a_way_back_is_given_up_without_any_space() {
+    for blocked_at in 0..6 {
+        drive::HAS_LINKS.set(false);
+        let (_dir, _, pack) = seeded();
+        changed_much(&pack);
+        let (changed, names) = (whole(&pack), names_in(&pack));
+        let coming = ["a.jar", "b.jar.disabled", "mine.jar"].map(|it| pack.path().join(it));
+        let in_the_way = coming.clone();
+        BEFORE_STEP.set(Some(Box::new(move |step| {
+            drive::FREE.set(Some(0));
+            if step == blocked_at {
+                for path in &in_the_way {
+                    let _ = std::fs::create_dir(path);
+                }
+            }
+        })));
+        let went = go_back(&pack, 1);
+        BEFORE_STEP.set(None);
+        drive::FREE.set(None);
+        drive::HAS_LINKS.set(true);
+        went.unwrap_err();
+        for path in &coming {
+            let _ = std::fs::remove_dir(path);
+        }
+        assert_eq!((whole(&pack), names_in(&pack)), (changed, names));
+        assert!(!is_unfinished(&pack));
     }
 }
 
 #[test]
-fn what_a_crash_cut_short_is_finished_by_whoever_comes_next() {
-    for steps in 0..=3 {
-        let (_dir, mc_folder, pack) = seeded();
-        let before = whole(&pack);
-        let all = pack.as_one(Reason::Updated);
-        install(&all, "a", "a2.jar", "a two");
-        install(&all, "b", "b2.jar", "b two");
-        let lock = all.lock().unwrap();
-        all.change(&lock, Reason::AddedFiles);
-        std::fs::write(pack.path().join("resourcepacks/New.zip"), "new").unwrap();
-        drop(lock);
-        crash_after(&pack, steps);
-        tidy_histories(&mc_folder).unwrap();
-        assert_eq!(whole(&pack), before, "after {steps} steps");
-        assert!(!pack.path().join(".quadrantHistory/goingBack.json").exists());
-        // And it can still be undone.
-        go_back(&pack, 2).unwrap();
-        assert!(pack.path().join("a2.jar").is_file());
+fn steps_keep_what_somebody_else_did_between_them() {
+    let (_dir, _, pack) = seeded();
+    let (one, other) = (pack.as_one(Reason::Updated), pack.as_one(Reason::Synced));
+    install(&one, "a", "a2.jar", "a two");
+    install(&other, "c", "c.jar", "c one");
+    let both = whole(&pack);
+    install(&one, "c", "c2.jar", "c two");
+    assert_eq!(points(&pack), [1, 2, 3]);
+    assert_eq!((one.point(), other.point()), (None, Some(2)));
+    go_back(&pack, 3).unwrap();
+    assert_eq!(whole(&pack), both);
+
+    // Somebody who keeps no points.
+    let (_dir, _, pack) = seeded();
+    let one = pack.as_one(Reason::Updated);
+    install(&one, "a", "a2.jar", "a two");
+    std::fs::write(pack.path().join("c.jar"), "by hand").unwrap();
+    install(&one, "c", "c.jar", "c");
+    go_back(&pack, 2).unwrap();
+    let c = std::fs::read_to_string(pack.path().join("c.jar")).unwrap();
+    assert_eq!(c, "by hand");
+}
+
+#[test]
+fn turning_mods_on_and_off_is_one_change() {
+    let (_dir, _, pack) = seeded();
+    let before = whole(&pack);
+    let switch = |id: &str, on| switch_mods(&pack, &[PackItem::of(&entry(id))], on).unwrap();
+    switch("a", false);
+    assert_eq!(history(&pack).unwrap()[0].reason, Reason::TurnedOff);
+    for _ in 0..40 {
+        switch("b", true);
+        switch("b", false);
     }
+    switch("b", true);
+    let changes = history(&pack).unwrap();
+    assert_eq!((changes.len(), changes[0].reason), (1, Reason::Switched));
+    let off = whole(&pack);
+    go_back(&pack, changes[0].point).unwrap();
+    assert_eq!(whole(&pack), before);
+    go_back(&pack, *points(&pack).last().unwrap()).unwrap();
+    assert_eq!(whole(&pack), off);
+
+    // A file that came in between, or some time, makes another one.
+    switch("a", true);
+    let count = points(&pack).len();
+    std::fs::write(pack.path().join("new.jar"), "new").unwrap();
+    switch("a", false);
+    assert_eq!(points(&pack).len(), count + 1);
+    let history = History::of(&pack);
+    let last = *points(&pack).last().unwrap();
+    let mut record = history.read(last).unwrap();
+    record.made -= SWITCHING;
+    let record = serde_json::to_vec(&record).unwrap();
+    std::fs::write(history.point_path(last), record).unwrap();
+    switch("b", false);
+    assert_eq!(points(&pack).len(), count + 2);
+}
+
+/// Writes into a file without changing its size, as no time tells by itself.
+fn write_into(path: &Path, text: &str) {
+    let file = std::fs::File::options().write(true).open(path).unwrap();
+    std::io::Write::write_all(&mut &file, text.as_bytes()).unwrap();
+    file.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(9))
+        .unwrap();
+}
+
+#[test]
+fn another_content_of_the_same_size_is_not_passed_off_as_the_old_one() {
+    let (_dir, _, pack) = seeded();
+    install(&pack, "c", "c.jar", "c");
+    write_into(&pack.path().join("mine.jar"), "MINE ALONE");
+    assert_eq!(
+        code(go_back(&pack, 1).unwrap_err()),
+        ErrorCode::HistoryFileChanged
+    );
+    assert!(pack.path().join("c.jar").is_file());
+}
+
+#[test]
+fn a_copied_minecraft_folder_still_goes_back() {
+    let (_dir, _, pack) = seeded();
+    delete_mods(&pack, &[PackItem::File("mine.jar".into())]).unwrap();
+    for entry in std::fs::read_dir(pack.path().join(".quadrantHistory/files")).unwrap() {
+        let file = std::fs::File::options()
+            .write(true)
+            .open(entry.unwrap().path());
+        let now = std::time::SystemTime::now() + std::time::Duration::from_secs(9);
+        file.unwrap().set_modified(now).unwrap();
+    }
+    // Which gives those that the pack has a point with their new times.
+    install(&pack, "c", "c.jar", "c");
+    go_back(&pack, 1).unwrap();
+    assert!(pack.path().join("mine.jar").is_file());
+}
+
+#[test]
+fn only_what_has_to_come_back_is_looked_at() {
+    drive::HAS_LINKS.set(false);
+    let (_dir, _, pack) = seeded();
+    delete_mods(&pack, &[PackItem::of(&entry("a"))]).unwrap();
+    let history = History::of(&pack);
+    let kept = history.read(1).unwrap().state;
+    let mine = kept.files.into_iter().find(|it| it.path == "mine.jar");
+    let mine = history.files().join(mine.unwrap().into_id().unwrap());
+    write_into(&mine, "MINE ALONE");
+    undo(&pack, 1).unwrap();
+    assert!(pack.path().join("a.jar").is_file());
+    delete_mods(&pack, &[PackItem::File("mine.jar".into())]).unwrap();
+    assert_eq!(
+        code(go_back(&pack, 1).unwrap_err()),
+        ErrorCode::HistoryFileChanged
+    );
+    drive::HAS_LINKS.set(true);
+}
+
+#[test]
+fn a_change_that_came_to_nothing_does_not_keep_the_last_one_from_being_undone() {
+    let (_dir, _, pack) = seeded();
+    let before = whole(&pack);
+    install(&pack, "a", "a2.jar", "a two");
+    install(&pack, "a", "a2.jar", "a two");
+    assert_eq!(points(&pack), [1, 2]);
+    undo(&pack, 1).unwrap();
+    assert_eq!(whole(&pack), before);
+}
+
+#[test]
+fn a_damaged_point_goes_when_it_is_old() {
+    let (_dir, _, pack) = seeded();
+    for number in 1..=4 {
+        install(&pack, "a", "a.jar", &format!("a number {number}"));
+    }
+    let history = History::of(&pack);
+    std::fs::write(history.point_path(2), "{").unwrap();
+    let in_a_month = Utc::now() + TimeDelta::days(DAYS_KEPT);
+    history
+        .prune(in_a_month - TimeDelta::hours(1), None)
+        .unwrap();
+    assert_eq!(points(&pack), [1, 2, 3, 4]);
+    history
+        .prune(in_a_month + TimeDelta::hours(1), None)
+        .unwrap();
+    assert_eq!((points(&pack).len(), kept_files(&pack)), (0, 0));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_out_of_the_minecraft_folder_is_only_made_again_if_it_was_there() {
+    use std::os::unix::fs::symlink;
+
+    let (_dir, mc_folder, pack) = seeded();
+    let outside = tempfile::tempdir().unwrap();
+    let secret = outside.path().join("dev.jar");
+    std::fs::write(&secret, "x").unwrap();
+    let link = pack.path().join("dev.jar");
+    symlink(&secret, &link).unwrap();
+    symlink("../../shared.jar", pack.path().join("in.jar")).unwrap();
+    std::fs::write(mc_folder.join("shared.jar"), "x").unwrap();
+    switch_mods(&pack, &[PackItem::File("dev.jar".into())], false).unwrap();
+    assert!(!link.exists());
+    // Also when it was on its way.
+    crash_at(&pack, 1, 1);
+    finish(&pack).unwrap();
+    assert_eq!(link.read_link().unwrap(), secret);
+
+    delete_mods(&pack, &[PackItem::File("in.jar".into())]).unwrap();
+    undo(&pack, *points(&pack).last().unwrap()).unwrap();
+    assert!(pack.path().join("in.jar").is_symlink());
+
+    std::fs::remove_file(&link).unwrap();
+    assert_eq!(
+        code(go_back(&pack, 1).unwrap_err()),
+        ErrorCode::HistoryLinkOutside
+    );
+    assert!(!link.is_symlink());
+    symlink(&secret, pack.path().join("dev.jar.disabled")).unwrap();
+    go_back(&pack, 1).unwrap();
+    assert!(link.is_symlink());
 }
 
 #[test]
@@ -417,9 +794,18 @@ fn a_copy_where_no_link_can_be_made_is_known_again() {
     let dir = tempfile::tempdir().unwrap();
     let (from, to) = (dir.path().join("a.jar"), dir.path().join("kept"));
     std::fs::write(&from, "a").unwrap();
-    files::copy(&from, &to).unwrap();
+    files::copy(&from, &to, 0).unwrap();
+    // Also one that nobody may write to.
+    let mut read_only = from.metadata().unwrap().permissions();
+    read_only.set_readonly(true);
+    std::fs::set_permissions(&from, read_only.clone()).unwrap();
+    let again = dir.path().join("again");
+    files::copy(&from, &again, 0).unwrap();
+    assert!(again.metadata().unwrap().permissions().readonly());
+    std::fs::remove_file(&from).unwrap();
+    std::fs::write(&from, "a").unwrap();
     let time = |path: &Path| path.metadata().unwrap().modified().unwrap();
-    assert_eq!(time(&from), time(&to));
+    assert_eq!(time(&again), time(&to));
     std::fs::write(&from, "b").unwrap();
     assert_eq!(std::fs::read_to_string(to).unwrap(), "a");
 }
@@ -439,11 +825,11 @@ fn three_hundred_mods_are_kept_without_reading_them() {
     }
     for number in 0..3 {
         let started = std::time::Instant::now();
-        switch_mods(&pack, &[PackItem::of(&entry("7"))], number % 2 == 1).unwrap();
+        install(&pack, "7", "7.jar", &format!("7 number {number}"));
         println!("change {number} took {:?}", started.elapsed());
     }
     let started = std::time::Instant::now();
     let changes = history(&pack).unwrap();
     println!("the history took {:?}", started.elapsed());
-    assert_eq!((changes.len(), kept_files(&pack)), (3, 300));
+    assert_eq!((changes.len(), kept_files(&pack)), (3, 302));
 }

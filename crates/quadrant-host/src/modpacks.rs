@@ -86,6 +86,10 @@ impl QuadrantHost {
         mod_loader: Option<ModLoader>,
     ) -> Result<()> {
         let modpack_source = self.listed_name(&modpack_source)?;
+        // Its name can change all the same.
+        if let Err(error) = self.finish_going_back(&modpack_source).await {
+            log::warn!("\"{modpack_source}\" is still on its way back: {error:#}");
+        }
         let modpack = name.clone().unwrap_or_else(|| modpack_source.clone());
         #[cfg(feature = "launcher")]
         let instances = self.inner.launcher.running_pack(&modpack_source);
@@ -188,6 +192,7 @@ impl QuadrantHost {
 
     pub async fn install_modpack(&self, mod_config: InstalledModpack) -> Result<()> {
         let name = mod_config.name.clone();
+        self.finish_going_back(&name).await?;
         install_modpack(
             &self.get_minecraft_folder()?,
             mod_config,
@@ -207,6 +212,7 @@ impl QuadrantHost {
         link: &CloudLink,
     ) -> Result<()> {
         let name = mod_config.name.clone();
+        self.finish_going_back(&name).await?;
         let installed = install_synced_modpack(
             &self.get_minecraft_folder()?,
             mod_config,

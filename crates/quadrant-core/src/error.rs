@@ -164,6 +164,10 @@ error_codes! {
     HistoryPointMissing => "errorHistoryPointMissing",
     /// A file that was kept for going back isn't what it was.
     HistoryFileChanged => "errorHistoryFileChanged",
+    /// A modpack once had a link to a file outside the Minecraft folder.
+    HistoryLinkOutside => "errorHistoryLinkOutside",
+    /// Going back in a modpack's history was cut short and can't be finished yet.
+    HistoryUnfinished => "errorHistoryUnfinished",
     /// The change to undo isn't the modpack's last one any more.
     ModpackChangedSince => "errorModpackChangedSince",
 }
