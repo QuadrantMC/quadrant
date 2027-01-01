@@ -345,6 +345,27 @@ fn a_note_from_elsewhere_is_shown(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn it_says_where_the_note_is(cx: &mut TestAppContext) {
+    quadrant_host::test_support::use_memory_keyring();
+    let mut app = Page::of("Alpha", &[], cx);
+    app.wait_shown("manageNotesHere");
+    let host = app.host();
+    quadrant_host::test_support::sign_in(&host, "manage-place").unwrap();
+    let link = r#"{ "last_synced": 1, "modpack_id": "modpack-7" }"#;
+    let synced = folder(app.dir.path(), "Alpha").join("quadrantSync.json");
+    std::fs::write(synced, link).unwrap();
+    app.cx.update(|_, cx| LocalPacks::changed(cx));
+    app.wait_shown("manageNotesSynced");
+
+    let long = "a".repeat(4101);
+    let notes = format!(r#"{{ "pack": {{ "text": "{long}" }} }}"#);
+    std::fs::write(app.notes("Alpha"), notes).unwrap();
+    app.cx.update(|_, cx| LocalPacks::changed(cx));
+    app.wait_shown("note-too-long-to-sync");
+    assert!(app.shows("manageNotesHere") && !app.shows("manageNotesSynced"));
+}
+
+#[gpui::test]
 fn tags_are_added_and_taken_away(cx: &mut TestAppContext) {
     let mut app = Page::of("Alpha", &[], cx);
     app.write_outside("Beta", |note| note.tags.push("tech".into()));

@@ -52,7 +52,7 @@ impl Manage {
                 note.into_any_element(),
                 v_flex()
                     .gap_2()
-                    .child(self.about_place())
+                    .child(self.about_place(cx))
                     .children(self.only_here(cx))
                     .into_any_element(),
             ],
@@ -118,8 +118,9 @@ impl Manage {
 
     /// Who sees the tags and the note, and where they are. It takes its room at
     /// once.
-    fn about_place(&self) -> Div {
+    fn about_place(&self, cx: &App) -> Div {
         let text = match self.place.known {
+            _ if self.is_left_out(cx) => "manageNotesHere",
             Some(NotesPlace::OnlyHere) => "manageNotesHere",
             Some(NotesPlace::OnlyHereUntilSynced) => "manageNotesUntilSynced",
             Some(NotesPlace::Synced) => "manageNotesSynced",
@@ -128,11 +129,17 @@ impl Manage {
         muted(t(text)).debug_selector(|| text.into())
     }
 
+    /// Whether it would be synced if the note were shorter.
+    fn is_left_out(&self, cx: &App) -> bool {
+        let is_synced = self.place.known == Some(NotesPlace::Synced);
+        is_synced && self.note.read(cx).is_too_long_to_sync()
+    }
+
     /// What is said of a note that an account wouldn't take.
     fn only_here(&self, cx: &App) -> Option<Div> {
-        let is_synced = self.place.known == Some(NotesPlace::Synced);
-        let is_left_out = is_synced && self.note.read(cx).is_too_long_to_sync();
-        let note = is_left_out.then(|| widgets::note(t("noteTooLongToSync")))?;
+        let note = self
+            .is_left_out(cx)
+            .then(|| widgets::note(t("noteTooLongToSync")))?;
         Some(note.debug_selector(|| "note-too-long-to-sync".into()))
     }
 }
