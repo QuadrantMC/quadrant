@@ -38,6 +38,8 @@ mod tests;
 use quadrant_core::{Result, error::ErrorCode, events::PlayTogetherChange};
 use tokio::sync::{Mutex, watch};
 
+pub use direct::WayTaken;
+
 use crate::{QuadrantHost, events::Events};
 use hosting::Host;
 use joining::{Guest, Place};

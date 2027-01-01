@@ -377,6 +377,12 @@ settings! {
     /// Whether the user knows what letting friends into a world means.
     #[cfg(feature = "launcher")]
     HOSTED_A_WORLD: bool = Setting::new("hostedAWorld", || false).left_unset();
+    /// Whether the user agreed to connect directly to those they play with, who
+    /// see this computer's IP address then. Unset until they answered, which
+    /// counts as no. It is about this computer's network, so it may never be
+    /// synced.
+    #[cfg(feature = "launcher")]
+    PLAY_DIRECTLY: bool = Setting::new("playDirectly", || false).left_unset();
     /// What the list of modpacks is ordered by, which `entries::order` reads.
     ENTRY_ORDER: Option<String> = Setting::new("entryOrder", || None);
     /// The groups in that list and what is in them, for `entries::groups`. This

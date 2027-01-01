@@ -27,7 +27,7 @@ use tokio::{
 };
 
 use super::{
-    PlayTogether,
+    PlayTogether, WayTaken,
     before::{Before, Contents},
     is_over,
     pack::{Offer, fetch},
@@ -59,6 +59,8 @@ pub struct Joining {
     /// [`QuadrantHost::joined_address`] was asked for it. It works until the user
     /// leaves.
     pub address: Option<String>,
+    /// How the game gets to the host, while there is a way open for it.
+    pub way: Option<WayTaken>,
 }
 
 #[derive(Debug, Clone)]
@@ -211,6 +213,7 @@ impl QuadrantHost {
                 world: None,
                 step: JoinStep::Finding,
                 address: None,
+                way: None,
             },
             live: None,
         };

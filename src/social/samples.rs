@@ -154,6 +154,7 @@ mod playing {
             world: Some(serde_json::from_value(world).expect("the sample world")),
             step,
             address: None,
+            way: None,
         }
     }
 
