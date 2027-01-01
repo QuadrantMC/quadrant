@@ -26,11 +26,17 @@ impl Fake {
     }
 
     async fn greeted(&self) -> Client {
+        let client = self.met().await;
+        client.says(1, &json!({"cmd": "DISPATCH", "evt": "READY"}).to_string());
+        client
+    }
+
+    /// Without an answer so far.
+    async fn met(&self) -> Client {
         let (stream, _) = self.listener.accept().await.unwrap();
         let mut client = Client { stream };
         let (op, hello) = client.hears().await.unwrap();
         assert_eq!((op, hello), (0, json!({"v": 1, "client_id": "42"})));
-        client.says(1, &json!({"cmd": "DISPATCH", "evt": "READY"}).to_string());
         client
     }
 
@@ -53,7 +59,7 @@ impl Client {
         Some((op, serde_json::from_slice(&message).unwrap()))
     }
 
-    fn says(&mut self, op: u32, message: &str) {
+    fn says(&self, op: u32, message: &str) {
         let mut frame = op.to_le_bytes().to_vec();
         frame.extend((message.len() as u32).to_le_bytes());
         frame.extend(message.as_bytes());
@@ -143,6 +149,26 @@ async fn discord_hears_nothing_unless_it_is_wanted() {
     games.wants_discord(false);
     assert_eq!(client.hears().await, None);
     games.launcher.stop("a", Stop::ByForce).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_discord_that_answers_too_late_hears_nothing() {
+    let mut games = Games::with_discord(Some("42"));
+    let discord = Fake::starts(&games.folders);
+    games.wants_discord(true);
+    games.does("wait");
+    games.demo().await.unwrap();
+    let mut client = discord.met().await;
+    games.wants_discord(false);
+    assert_eq!(client.hears().await, None);
+
+    // Nor does one that never answers keep anything waiting.
+    games.wants_discord(true);
+    let mut client = discord.met().await;
+    games.launcher.stop("a", Stop::ByForce).await.unwrap();
+    games.end().await;
+    let gone = tokio::time::timeout(Duration::from_secs(1), client.hears());
+    assert_eq!(gone.await, Ok(None));
 }
 
 #[tokio::test(flavor = "multi_thread")]

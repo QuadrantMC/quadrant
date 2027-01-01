@@ -29,8 +29,11 @@ use super::{Launcher, lock};
 /// How long Discord is left alone once it wasn't there.
 const LOOK_AGAIN: Duration = Duration::from_secs(60);
 
-/// How long it gets for an answer.
+/// How long it gets for an answer, and all that is looked for together.
 const PATIENCE: Duration = Duration::from_secs(10);
+
+/// How long one of several sockets gets for its answer.
+const PATIENCE_EACH: Duration = Duration::from_secs(3);
 
 /// What it says is shorter by far.
 const LONGEST_FRAME: usize = 64 * 1024;
@@ -132,7 +135,7 @@ impl Discord {
                 let Ok(stream) = open(&path).await else {
                     continue;
                 };
-                match within(PATIENCE, Connection::greet(stream, application)).await {
+                match within(PATIENCE_EACH, Connection::greet(stream, application)).await {
                     Ok(connection) => return Some(connection),
                     Err(error) => {
                         log::debug!("Discord at {} didn't answer: {error}", path.display())
@@ -188,21 +191,38 @@ impl Launcher {
         })
     }
 
+    fn wanted_in_discord(&self) -> Option<Game> {
+        let is_wanted = || self.is_shown() && self.inner.config.get(&DISCORD).unwrap_or_default();
+        self.inner.discord.newest().filter(|_| is_wanted())
+    }
+
     /// Runs as long as a game does.
     async fn follow_in_discord(self) {
         let discord = &self.inner.discord;
         let mut connection = None;
         let mut shown = None;
         loop {
-            let newest = discord.newest();
-            let wanted = newest
-                .filter(|_| self.is_shown() && self.inner.config.get(&DISCORD).unwrap_or_default());
+            let wanted = self.wanted_in_discord();
             if wanted.is_none() {
                 // That is how Discord stops showing it.
                 connection = None;
             } else if connection.is_none() {
-                connection = discord.connect().await;
+                let mut has_changed = false;
+                let gone = async {
+                    while self.wanted_in_discord().is_some() {
+                        discord.changed.notified().await;
+                        has_changed = true;
+                    }
+                };
+                connection = tokio::select! {
+                    () = gone => None,
+                    found = timeout(PATIENCE, discord.connect()) => found.ok().flatten(),
+                };
                 shown = None;
+                // It took a while, and the game can be another one now.
+                if has_changed || connection.is_some() {
+                    continue;
+                }
             }
             if let (Some(open), Some(game)) = (&mut connection, &wanted)
                 && shown != wanted
@@ -387,7 +407,12 @@ fn is_there(_: &Path) -> bool {
 
 #[cfg(unix)]
 async fn open(path: &Path) -> io::Result<Box<dyn Stream>> {
-    Ok(Box::new(tokio::net::UnixStream::connect(path).await?))
+    let stream = tokio::net::UnixStream::connect(path).await?;
+    // Anybody on this computer can put a socket into `/tmp`.
+    if stream.peer_cred()?.uid() != rustix::process::geteuid().as_raw() {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    Ok(Box::new(stream))
 }
 
 #[cfg(windows)]
