@@ -9,7 +9,7 @@ mod launcher;
 mod modpacks;
 mod mods;
 
-pub use account::{CloudLink, Notification, QuadrantShareSubmissionResponse};
+pub use account::{CloudLink, Notification, Person, QuadrantShareSubmissionResponse};
 pub use file_in_pack::{ContentKind, FileInPack};
 #[cfg(feature = "launcher")]
 pub use launcher::{

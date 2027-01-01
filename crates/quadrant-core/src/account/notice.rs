@@ -4,7 +4,7 @@
 use serde_json::Value;
 
 use super::{id::AccountInfo, quadrant_sync::SyncedModpack};
-use crate::models::Notification;
+use crate::models::{Notification, Person};
 
 const MODPACK_SYNC: &str = "modpack_sync";
 const INVITE_TO_SYNC: &str = "invite_to_sync";
@@ -37,6 +37,43 @@ pub enum Body {
         /// The new version, where the server sent it along.
         modpack: Option<Box<SyncedModpack>>,
     },
+    /// About a friend, for who is shown friends.
+    Friend { text: String, about: FriendNotice },
+    /// About playing together, for who is shown that.
+    Play { text: String, about: PlayNotice },
+}
+
+/// `friend_id` names the friendship, and is the id to answer with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FriendNotice {
+    Request { friend_id: String, from: Person },
+    Accepted { friend_id: String, by: Person },
+}
+
+/// `guest_id` names somebody in a session, and is the id to answer with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PlayNotice {
+    /// A friend would like the user in their world.
+    Invite {
+        session_id: String,
+        guest_id: String,
+        from: Person,
+        world_name: String,
+    },
+    /// Somebody asks to come into the user's world.
+    Request {
+        session_id: String,
+        guest_id: String,
+        from: Person,
+    },
+    /// Somebody invited is there.
+    Joined {
+        session_id: String,
+        guest_id: String,
+        who: Person,
+    },
+    /// What the host said to the user.
+    Answer { session_id: String, accepted: bool },
 }
 
 /// Who reads the notices: a modpack updated by the account itself is no news
@@ -116,9 +153,77 @@ impl Body {
                     None => Self::Text(text.to_string()),
                 }
             }
-            _ => Self::Text(text.to_string()),
+            Some(kind) => {
+                let id = notification.resource_id.as_deref();
+                let text = text.to_string();
+                if let Some(about) = FriendNotice::read(kind, id, &detail) {
+                    Self::Friend { text, about }
+                } else if let Some(about) = PlayNotice::read(kind, id, &detail) {
+                    Self::Play { text, about }
+                } else {
+                    Self::Text(text)
+                }
+            }
+            None => Self::Text(text.to_string()),
         }
     }
+}
+
+impl FriendNotice {
+    fn read(kind: &str, id: Option<&str>, detail: &Value) -> Option<Self> {
+        let person = || person(detail);
+        let friend_id = string(detail, "friend_id").or_else(|| id.map(str::to_string));
+        Some(match kind {
+            "friend_request" => Self::Request {
+                friend_id: friend_id?,
+                from: person()?,
+            },
+            "friend_accepted" => Self::Accepted {
+                friend_id: friend_id?,
+                by: person()?,
+            },
+            _ => return None,
+        })
+    }
+}
+
+impl PlayNotice {
+    fn read(kind: &str, id: Option<&str>, detail: &Value) -> Option<Self> {
+        let person = || person(detail);
+        let session_id = string(detail, "session_id");
+        let guest_id = string(detail, "guest_id").or_else(|| id.map(str::to_string));
+        Some(match kind {
+            "play_invite" => Self::Invite {
+                session_id: session_id?,
+                guest_id: guest_id?,
+                from: person()?,
+                world_name: string(detail, "world_name")?,
+            },
+            "play_join_request" => Self::Request {
+                session_id: session_id?,
+                guest_id: guest_id?,
+                from: person()?,
+            },
+            "play_guest_joined" => Self::Joined {
+                session_id: session_id?,
+                guest_id: guest_id?,
+                who: person()?,
+            },
+            "play_join_answer" => Self::Answer {
+                session_id: session_id?,
+                accepted: detail.get("accepted")?.as_bool()?,
+            },
+            _ => return None,
+        })
+    }
+}
+
+fn string(detail: &Value, key: &str) -> Option<String> {
+    detail.get(key)?.as_str().map(str::to_string)
+}
+
+fn person(detail: &Value) -> Option<Person> {
+    serde_json::from_value(detail.get("person")?.clone()).ok()
 }
 
 fn normalize(name: &str) -> Option<String> {
@@ -157,6 +262,77 @@ mod tests {
             None,
             json!({ "notification_type": "modpack_sync", "updated_by": by }),
         )
+    }
+
+    #[test]
+    fn friends_and_worlds_are_told_of_with_who_it_is() {
+        let sam = json!({ "username": "sam", "display_name": "Sam" });
+        let from = || Person {
+            username: "sam".into(),
+            display_name: "Sam".into(),
+        };
+        let said = |kind: &str, rest: Value| {
+            let mut message =
+                json!({ "notification_type": kind, "simple_message": "Sam!", "person": sam });
+            let rest = rest.as_object().unwrap().clone();
+            message.as_object_mut().unwrap().extend(rest);
+            body(Some(kind), message)
+        };
+        let friend = |body| match body {
+            Body::Friend { text, about } if text == "Sam!" => about,
+            other => panic!("{other:?}"),
+        };
+        let play = |body| match body {
+            Body::Play { text, about } if text == "Sam!" => about,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            friend(said("friend_request", json!({ "friend_id": "f" }))),
+            FriendNotice::Request {
+                friend_id: "f".into(),
+                from: from()
+            }
+        );
+        assert_eq!(
+            friend(said("friend_accepted", json!({}))),
+            FriendNotice::Accepted {
+                friend_id: "resource".into(),
+                by: from()
+            }
+        );
+        assert_eq!(
+            play(said(
+                "play_invite",
+                json!({ "session_id": "s", "world_name": "Home" })
+            )),
+            PlayNotice::Invite {
+                session_id: "s".into(),
+                guest_id: "resource".into(),
+                from: from(),
+                world_name: "Home".into(),
+            }
+        );
+        let ids = json!({ "session_id": "s", "guest_id": "g" });
+        assert!(matches!(
+            play(said("play_join_request", ids.clone())),
+            PlayNotice::Request { guest_id, .. } if guest_id == "g"
+        ));
+        assert!(matches!(
+            play(said("play_guest_joined", ids)),
+            PlayNotice::Joined { who, .. } if who == from()
+        ));
+        assert_eq!(
+            play(said(
+                "play_join_answer",
+                json!({ "session_id": "s", "accepted": false })
+            )),
+            PlayNotice::Answer {
+                session_id: "s".into(),
+                accepted: false
+            }
+        );
+        // What lacks something still says its words.
+        assert!(matches!(said("play_invite", json!({})), Body::Text(text) if text == "Sam!"));
     }
 
     fn alice() -> Reader {

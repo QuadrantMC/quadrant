@@ -40,6 +40,7 @@ pub fn describe(link: &Link) -> &'static str {
         Link::LocalModpack(_) => "show a modpack",
         Link::SignIn(_) => "finish a sign-in",
         Link::SharedModpack(_) => "import a shared modpack",
+        Link::Play(_) => "join a friend's world",
         Link::Unsupported => "report an unsupported link",
         Link::Foreign => "ignore the link",
     }

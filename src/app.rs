@@ -449,7 +449,7 @@ impl QuadrantApp {
         for link in links {
             log::info!("Following a link to {}", deep_link::describe(&link));
             match link {
-                Link::Foreign => {}
+                Link::Foreign | Link::Play(_) => {}
                 Link::Unsupported => {
                     snackbar::show(cx, SnackbarKind::Error, t("unsupportedDownload"))
                 }

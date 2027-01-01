@@ -160,6 +160,37 @@ error_codes! {
     LocalFileChanged => "errorLocalFileChanged",
     /// A file is none of those that are missing.
     WrongFile => "errorWrongFile",
+    /// The account doesn't have friends and invites, or not any more.
+    SocialUnavailable => "errorSocialUnavailable",
+    /// No account has this name.
+    PersonMissing => "errorPersonMissing",
+    /// Somebody can't be a friend of their own, block or join themselves.
+    PersonIsYou => "errorPersonIsYou",
+    FriendLimitReached => "errorFriendLimitReached",
+    TooManyFriendRequests => "errorTooManyFriendRequests",
+    /// The other account can't have friends or play together yet.
+    FriendUnavailable => "errorFriendUnavailable",
+    /// The user has to unblock them first.
+    PersonBlocked => "errorPersonBlocked",
+    /// The friendship, request or block is gone.
+    FriendMissing => "errorFriendMissing",
+    /// The account can't play together, or the server has no relay.
+    PlayUnavailable => "errorPlayUnavailable",
+    /// The host stopped, or nothing was heard of them for a while.
+    PlayOver => "errorPlayOver",
+    PlayGuestMissing => "errorPlayGuestMissing",
+    PlayFull => "errorPlayFull",
+    PlayCodeUnknown => "errorPlayCodeUnknown",
+    /// The host didn't let the user in, or took them out.
+    PlayRefused => "errorPlayRefused",
+    /// The world isn't open to LAN, or not any more.
+    WorldNotOpen => "errorWorldNotOpen",
+    /// Quadrant's relay doesn't answer.
+    RelayUnreachable => "errorRelayUnreachable",
+    /// The relay is there, but the host's Quadrant isn't.
+    HostUnreachable => "errorHostUnreachable",
+    /// The host's Quadrant says things that came later than this version.
+    QuadrantTooOld => "errorQuadrantTooOld",
 }
 
 impl ErrorCode {

@@ -24,6 +24,9 @@ const TOKEN_REFRESH_MIN_MARGIN_SECS: i64 = 60;
 /// Signing out waits this long for the server to end the session.
 const REVOKE_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// Names a refusal, beside the sentence that is the body.
+pub(super) const ERROR_CODE_HEADER: &str = "x-quadrant-error-code";
+
 /// Sends no `User-Agent` of its own: [`AccountClient::request`] adds the host's.
 pub(super) static HTTP_CLIENT: Lazy<Client> = Lazy::new(|| {
     crate::http::shared_client_builder()

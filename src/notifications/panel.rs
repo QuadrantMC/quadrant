@@ -193,7 +193,10 @@ impl NotificationsPanel {
             let id = notice.id;
             let buttons = match &notice.body {
                 _ if notice.read => None,
-                Body::Text(_) | Body::ModpackUpdate { .. } => {
+                Body::Text(_)
+                | Body::ModpackUpdate { .. }
+                | Body::Friend { .. }
+                | Body::Play { .. } => {
                     let button = widgets::panel_button(
                         SharedString::from(format!("notification-read-{id}")),
                         Tone::Positive,
@@ -463,10 +466,15 @@ impl Render for NotificationsPanel {
 /// anyone, so streamer mode shows none of them.
 fn text(body: &Body, cx: &App) -> SharedString {
     match body {
-        Body::Text(_) | Body::ModpackUpdate { .. } if Prefs::global(cx).streamer_mode => {
+        Body::Text(_) | Body::ModpackUpdate { .. } | Body::Friend { .. } | Body::Play { .. }
+            if Prefs::global(cx).streamer_mode =>
+        {
             t("hiddenNotification")
         }
-        Body::Text(text) | Body::ModpackUpdate { text, .. } => text.clone().into(),
+        Body::Text(text)
+        | Body::ModpackUpdate { text, .. }
+        | Body::Friend { text, .. }
+        | Body::Play { text, .. } => text.clone().into(),
         Body::Invite { inviter, .. } => t_with(
             "invited",
             &[(

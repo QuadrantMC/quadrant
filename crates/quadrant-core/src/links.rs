@@ -1,9 +1,9 @@
 //! The links Quadrant answers: the `curseforge:`, `modrinth:` and
 //! `quadrantnext:` schemes its installers register, and Quadrant Share's
-//! `https://usequadrant.dev/modpack/<code>`. Only what a link says; a program
+//! `https://usequadrant.dev/modpack/<code>` and `/play#<code>`. Only what a link says; a program
 //! decides what to do about it.
 
-use std::fmt::Display;
+use std::fmt::{self, Display};
 
 use url::{ParseError, Url};
 
@@ -20,6 +20,9 @@ pub enum Link {
     SharedModpack(String),
     /// To show the modpack of this name on this computer.
     LocalModpack(String),
+    /// To join a friend's world. A build or an account that can't play together
+    /// takes it for [`Self::Foreign`].
+    Play(PlayCode),
     /// Nothing Quadrant can do, although the link is one of its own.
     Unsupported,
     /// Nothing of Quadrant's.
@@ -52,7 +55,10 @@ impl Link {
             "curseforge" => curseforge(&url),
             "modrinth" => modrinth(&url),
             "quadrantnext" => quadrant(raw, &url),
-            "https" => parse_share_code(raw).map_or(Self::Foreign, Self::SharedModpack),
+            "https" => match parse_share_code(raw) {
+                Some(code) => Self::SharedModpack(code),
+                None => play_page(&url),
+            },
             _ => Self::Foreign,
         })
     }
@@ -122,12 +128,33 @@ fn quadrant(raw: &str, url: &Url) -> Link {
                 },
             };
         }
+        "play" => {
+            let code = query(url, "code");
+            let code = code.as_deref().and_then(PlayCode::parse);
+            return code.map_or(Link::Unsupported, Link::Play);
+        }
         _ => return Link::Foreign,
     };
     let id = first_of(url, &["modId", "addonId"])
         .or_else(|| path_value(url))
         .unwrap_or_default();
     Link::project(source, id, query(url, "fileId"))
+}
+
+/// The code is after the `#`, so that no server sees it.
+fn play_page(url: &Url) -> Link {
+    if !is_website(url) || url.path().trim_end_matches('/') != "/play" {
+        return Link::Foreign;
+    }
+    let code = url.fragment().and_then(PlayCode::parse);
+    code.map_or(Link::Unsupported, Link::Play)
+}
+
+fn is_website(url: &Url) -> bool {
+    matches!(
+        url.host_str(),
+        Some("usequadrant.dev" | "www.usequadrant.dev")
+    )
 }
 
 /// What a `quadrantnext:` or `curseforge:` link asks for: its host, or the
@@ -202,19 +229,129 @@ pub fn parse_share_code(input: &str) -> Option<String> {
         return Some(input.to_string());
     }
     let url = Url::parse(input).ok()?;
-    if !matches!(
-        url.host_str(),
-        Some("usequadrant.dev" | "www.usequadrant.dev")
-    ) {
+    if !is_website(&url) {
         return None;
     }
     let code = url.path().strip_prefix("/modpack/")?.trim_end_matches('/');
     is_code(code).then(|| code.to_string())
 }
 
+/// Lets whoever has it ask to join a world: ten characters of Crockford's
+/// base32.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PlayCode(String);
+
+impl PlayCode {
+    const LENGTH: usize = 10;
+    const ALPHABET: &str = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+    /// Reads a code as people type it: in either case, with dashes and spaces,
+    /// and with the letters that look like a digit.
+    pub fn parse(text: &str) -> Option<Self> {
+        let mut code = String::with_capacity(Self::LENGTH);
+        for typed in text.chars() {
+            let read = match typed.to_ascii_uppercase() {
+                '-' => continue,
+                space if space.is_whitespace() => continue,
+                'O' => '0',
+                'I' | 'L' => '1',
+                other => other,
+            };
+            if !Self::ALPHABET.contains(read) || code.len() == Self::LENGTH {
+                return None;
+            }
+            code.push(read);
+        }
+        (code.len() == Self::LENGTH).then_some(Self(code))
+    }
+
+    /// [`Self::parse`] for what somebody pasted, which can be a whole link.
+    pub fn from_input(input: &str) -> Option<Self> {
+        Self::parse(input).or_else(|| match Link::parse(input.trim()) {
+            Ok(Link::Play(code)) => Some(code),
+            _ => None,
+        })
+    }
+
+    /// As the API takes it, without the dash.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// The link that opens it for whoever gets it.
+    pub fn link(&self) -> String {
+        format!("https://usequadrant.dev/play#{self}")
+    }
+}
+
+impl Display for PlayCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (first, second) = self.0.split_at(Self::LENGTH / 2);
+        write!(f, "{first}-{second}")
+    }
+}
+
+/// Whoever reads a log could use it.
+impl fmt::Debug for PlayCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("PlayCode(..)")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_play_link_brings_its_code() {
+        let code = PlayCode::parse("01abc-defgh").unwrap();
+        assert_eq!(
+            (code.as_str(), code.to_string().as_str()),
+            ("01ABCDEFGH", "01ABC-DEFGH")
+        );
+        for raw in [
+            "quadrantnext://play?code=01ABCDEFGH",
+            "quadrantnext://play/?code=oIabc-defgh",
+            "https://usequadrant.dev/play#01ABC-DEFGH",
+            "https://www.usequadrant.dev/play/#01abcdefgh",
+            &code.link(),
+        ] {
+            assert_eq!(parsed(raw), Link::Play(code.clone()), "{raw}");
+            assert_eq!(PlayCode::from_input(raw).as_ref(), Some(&code), "{raw}");
+        }
+        for raw in [
+            "quadrantnext://play",
+            "quadrantnext://play?code=01ABC",
+            "https://usequadrant.dev/play",
+            "https://usequadrant.dev/play#01ABC-DEFGU",
+            "https://usequadrant.dev/play?code=01ABCDEFGH",
+        ] {
+            assert_eq!(parsed(raw), Link::Unsupported, "{raw}");
+        }
+        for raw in [
+            "https://evil.example.com/play#01ABCDEFGH",
+            "https://usequadrant.dev/playing#01ABCDEFGH",
+        ] {
+            assert_eq!(parsed(raw), Link::Foreign, "{raw}");
+        }
+        assert!(!format!("{:?}", Link::Play(code)).contains("ABC"));
+    }
+
+    #[test]
+    fn a_play_code_is_read_as_people_type_it() {
+        for text in [" O1ABC DEFGH ", "0labc-defgh", "01ABCDEFGH"] {
+            assert_eq!(PlayCode::parse(text).unwrap().as_str(), "01ABCDEFGH");
+        }
+        for text in [
+            "",
+            "01ABCDEFG",
+            "01ABCDEFGH0",
+            "01ABC_DEFGH",
+            "01ABCDEFG\u{130}",
+        ] {
+            assert_eq!(PlayCode::parse(text), None, "{text:?}");
+        }
+    }
 
     fn parsed(raw: &str) -> Link {
         Link::parse(raw).unwrap()
