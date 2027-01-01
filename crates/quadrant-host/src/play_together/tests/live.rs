@@ -396,14 +396,16 @@ async fn friends_play_together() {
     assert_eq!(kim.until_out().await, ErrorCode::PlayRefused);
     assert_is_the_world(&address).await;
 
+    let in_api = !given("RELAY_IN_API").is_empty();
+    let relay = if in_api { "api" } else { "relay" };
     step("the relay restarts");
-    outside(&["down", "relay"]);
+    outside(&["down", relay]);
     until("the way to be lost", || {
         (!alex.open()?.is_connected).then_some(())
     })
     .await;
     assert!(status(&address).await.is_err());
-    outside(&["up", "relay"]);
+    outside(&["up", relay]);
     until("the way to be back", || {
         alex.open()?.is_connected.then_some(())
     })
@@ -413,9 +415,16 @@ async fn friends_play_together() {
     step("the API restarts");
     outside(&["down", "api"]);
     tokio::time::sleep(Duration::from_secs(25)).await;
-    assert_is_the_world(&address).await;
+    // With the relay in its process the way is gone too, and has to come back by itself.
+    if !in_api {
+        assert_is_the_world(&address).await;
+    }
     outside(&["up", "api"]);
-    tokio::time::sleep(Duration::from_secs(25)).await;
+    if in_api {
+        until_world(&address, true).await;
+    } else {
+        tokio::time::sleep(Duration::from_secs(25)).await;
+    }
     assert_is_the_world(&address).await;
     assert!(alex.open().unwrap().is_connected);
 
