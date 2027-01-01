@@ -242,7 +242,10 @@ fn what_is_in_the_file_is_only_lost_when_it_is_changed() {
     // For when the mod comes back.
     let of_sodium = serde_json::json!({ "source": sodium().source, "id": "AANobbMI", "text": "why", "tags": ["a"] });
     expected["mods"].as_array_mut().unwrap().push(of_sodium);
-    let now: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    let mut now: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    let gone = now["mods"][1].as_object_mut().unwrap().remove("gone");
+    assert!(gone.unwrap()["since"].is_string());
     assert_eq!(now, expected);
 }
 

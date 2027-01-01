@@ -6,14 +6,15 @@ use std::{
 };
 
 use super::{
-    item::{Item, Key, resolve},
+    item::{Item, Key, Kind, resolve},
+    mark::OfMod,
     memory::{Known, digest},
 };
 use crate::{
     Result,
     favorites::{Favorite, Favorites},
     models::{InstalledMod, Note},
-    pack_dir::{PackDir, PacksLock},
+    pack_dir::{PackDir, PacksLock, notes::Left},
     settings::{FAVORITES_SYNCED, Values},
 };
 
@@ -41,6 +42,12 @@ pub struct Pack {
     /// The mods that an account can have a note about. One that isn't in the
     /// modpack any more keeps its note, and that is synced like the others.
     mods: BTreeMap<Key, InstalledMod>,
+    /// Those of the notes that the modpack doesn't have, also when the note's time
+    /// was over.
+    left: BTreeMap<Key, Left>,
+    /// The mods whose note's time was over before the last sync. That it is
+    /// missing says nothing.
+    pub expired: BTreeMap<Key, InstalledMod>,
 }
 
 /// What an item was here when a sync looked, and what it is to become.
@@ -92,6 +99,14 @@ impl Here {
         }
         let note = Item::note(file.pack());
         self.items.extend(note.map(|note| (Key::modpack(id), note)));
+        let named = |entry: InstalledMod| {
+            let key = Key::of_mod(id, &entry.source, &entry.id)?;
+            Some((key, entry))
+        };
+        let expired = file.expired().into_iter().filter_map(named).collect();
+        let left = file.left(&entries).into_iter();
+        let left = left.filter_map(|it| Some((named(it.entry.clone())?.0, it)));
+        let left = left.collect();
         let mut mods = BTreeMap::new();
         for entry in entries.into_iter().chain(file.noted()) {
             if let Some(key) = Key::of_mod(id, &entry.source, &entry.id) {
@@ -109,6 +124,8 @@ impl Here {
             synced,
             owner,
             mods,
+            left,
+            expired,
         };
         self.packs.insert(id.to_string(), pack);
         Ok(true)
@@ -144,6 +161,19 @@ impl Here {
         }
     }
 
+    /// What is known of the mod that the item is about. `None` of an item that
+    /// isn't about one, or of a modpack that isn't here.
+    pub fn of_mod(&self, key: &Key) -> Option<OfMod> {
+        let pack = self.packs.get(key.modpack_id()?)?;
+        (key.kind == Kind::Mod).then(|| match pack.left.get(key) {
+            Some(left) => OfMod::Gone {
+                is_told: left.is_told,
+            },
+            None if pack.mods.contains_key(key) => OfMod::Here,
+            None => OfMod::Unknown,
+        })
+    }
+
     /// Whether there is something about the item that can't be read, so that
     /// nothing follows from what is in [`Self::items`].
     pub fn doubts(&self, key: &Key) -> bool {
@@ -172,20 +202,42 @@ impl Here {
             .into_iter()
             .filter(|of| is_valid(of.as_deref()))
             .collect();
-        known.retain(|key, _| valid.contains(&of(key)));
+        known.retain(|key, _| {
+            let pack = key.modpack_id().and_then(|id| self.packs.get(id));
+            let is_expired = pack.is_some_and(|pack| pack.expired.contains_key(key));
+            valid.contains(&of(key)) && !is_expired
+        });
     }
 }
 
 impl Pack {
+    /// Has the rest still count as remembered after something of what `was` known
+    /// was forgotten.
+    pub fn stays_known(
+        &self,
+        lock: &PacksLock,
+        was: Option<String>,
+        is: Option<String>,
+    ) -> Result<()> {
+        match self.dir.notes_to_sync(lock)? {
+            Some(mut file) if self.synced == was => {
+                file.set_synced(is);
+                self.dir.write_notes(lock, file)
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// Gives the notes of this modpack what became of them, and what the user
-    /// wrote since stays. `known` becomes what there is to remember, and only of
+    /// wrote since stays. The account knows of the mods in `told` that they are
+    /// gone. `known` becomes what there is to remember, and only of
     /// notes that there still can be. Returns whether a note is another now.
     pub fn settle(
         &self,
         lock: &PacksLock,
         now: &Here,
         (id, account): (&str, &str),
-        outcomes: &BTreeMap<Key, Outcome>,
+        (outcomes, told): (&BTreeMap<Key, Outcome>, &BTreeSet<Key>),
         known: &mut BTreeMap<Key, Known>,
     ) -> Result<bool> {
         let of_it = |key: &Key| key.modpack_id() == Some(id);
@@ -220,6 +272,12 @@ impl Pack {
                 continue;
             }
             is_changed = true;
+        }
+        for (_, left) in current.left.iter().filter(|(key, _)| told.contains(key)) {
+            file.set_told(&left.entry);
+        }
+        for (_, entry) in self.expired.iter().filter(|(key, _)| now.knows(key)) {
+            file.forget_expired(entry);
         }
         file.set_synced(digest(known, Some(id)));
         if file.synced().is_some() {

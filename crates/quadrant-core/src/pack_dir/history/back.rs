@@ -8,6 +8,7 @@
 
 use std::{collections::HashSet, io::ErrorKind, path::PathBuf};
 
+use chrono::Utc;
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -87,6 +88,7 @@ fn go_back_locked(pack: &PackDir, lock: &PacksLock, number: u32) -> Result<Optio
     let link = history.link_at(number)?;
     let became_another = matches!(link, Link::Becomes(_));
     let from = history.keep(Reason::WentBack, became_another)?;
+    tidy_notes(pack, lock);
     let going = GoingBack {
         to: number,
         link,
@@ -99,7 +101,16 @@ fn go_back_locked(pack: &PackDir, lock: &PacksLock, number: u32) -> Result<Optio
     if let Err(error) = history.prune_now() {
         log::warn!("Can't delete old points: {error:#}");
     }
+    tidy_notes(pack, lock);
     Ok(from)
+}
+
+/// Before and after, as a mod can have come back before it goes here, and the
+/// time of its note begins anew then.
+fn tidy_notes(pack: &PackDir, lock: &PacksLock) {
+    if let Err(error) = pack.tidy_notes(lock, Utc::now()) {
+        log::warn!("Can't tidy the notes of \"{}\": {error:#}", pack.name());
+    }
 }
 
 /// Whether the modpack is on its way back since a crash.

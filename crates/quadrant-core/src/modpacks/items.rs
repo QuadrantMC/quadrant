@@ -3,6 +3,7 @@
 
 use std::{io::ErrorKind, path::PathBuf};
 
+use chrono::Utc;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -122,6 +123,9 @@ pub fn delete_mods(pack: &PackDir, items: &[PackItem]) -> Result<()> {
 
     // Before anything is deleted, so that a failure changes nothing.
     let mut notes = pack.notes_to_change(&lock)?;
+    let now = Utc::now();
+    // One that was away before has been back since.
+    notes.keep_only(&manifest.mods, now);
     let changing = pack.change(&lock, Reason::Deleted);
     let mut failure = None;
     let mut keep_first = |error: std::io::Error| {
@@ -147,7 +151,7 @@ pub fn delete_mods(pack: &PackDir, items: &[PackItem]) -> Result<()> {
     }
     if manifest.mods.len() < listed {
         pack.write_rules(&lock, pack.rules(), &manifest.mods)?;
-        notes.keep_only(&manifest.mods);
+        notes.keep_only(&manifest.mods, now);
         pack.write_notes(&lock, notes)?;
         pack.write_manifest(&changing, manifest)?;
     }

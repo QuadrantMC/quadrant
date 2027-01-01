@@ -1,5 +1,7 @@
 //! Writing down something about a modpack or one of its mods.
 
+use chrono::Utc;
+
 use super::items::{PackItem, listed};
 use crate::{Result, models::Note, pack_dir::PackDir};
 
@@ -52,7 +54,7 @@ fn write_note(
             let mut notes = pack.notes_to_change(&lock)?;
             let note = changed(notes.of(entry).unwrap_or_default())?;
             notes.set(entry, &note);
-            notes.keep_only(&mods);
+            notes.keep_only(&mods, Utc::now());
             pack.write_notes(&lock, notes)?;
             note
         }

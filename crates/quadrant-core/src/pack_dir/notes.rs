@@ -5,9 +5,11 @@
 
 use std::{io::ErrorKind, path::Path};
 
+use chrono::{DateTime, TimeDelta, Utc};
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use super::{PackDir, PacksLock};
+use super::{DAYS_KEPT, PackDir, PacksLock};
 use crate::{
     Result,
     fs::{
@@ -22,8 +24,49 @@ const NOTES: &str = ".quadrantNotes.json";
 const SYNCED: &str = "synced";
 /// In the file, [`NotesFile::owner`].
 const OWNER: &str = "syncedWith";
+/// In the entry of a mod that the pack doesn't have, [`Gone`].
+const GONE: &str = "gone";
+/// In what is left of an entry whose note went with time, for the next sync to
+/// tell that nobody deleted it.
+const EXPIRED: &str = "expired";
 /// How many notes stay about mods that the pack doesn't have.
 const MAX_WITHOUT_MOD: usize = 500;
+
+/// How long a mod is away already.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Gone {
+    since: Option<DateTime<Utc>>,
+    /// When it was first seen that the note soon goes. It never goes on the same
+    /// day, as a wrong clock can be all that says so.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    due: Option<DateTime<Utc>>,
+    /// Whether the account knows. See `account::library::mark`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    told: bool,
+}
+
+impl Gone {
+    /// Notes the time and returns whether the note's is over. A date in the
+    /// future is from a wrong clock and counts as now.
+    fn is_over(&mut self, now: DateTime<Utc>) -> bool {
+        let past = |date: Option<DateTime<Utc>>| date.filter(|date| *date <= now);
+        let away = now - *self.since.insert(past(self.since).unwrap_or(now));
+        if away < TimeDelta::days(DAYS_KEPT - 1) {
+            self.due = None;
+            return false;
+        }
+        let due = *self.due.insert(past(self.due).unwrap_or(now));
+        away >= TimeDelta::days(DAYS_KEPT) && now - due >= TimeDelta::days(1)
+    }
+}
+
+/// The entry of a mod that the pack doesn't have, maybe without its note when the
+/// time of that was over.
+pub(crate) struct Left {
+    pub entry: InstalledMod,
+    pub is_told: bool,
+}
 
 /// The file as it is, so that what this Quadrant can't read stays in it.
 pub(crate) struct NotesFile {
@@ -148,7 +191,8 @@ impl NotesFile {
         let is_it = |it: &Value| read_as::<ModNote>(it).is_some_and(|it| it.is_of(entry));
         let place = mods.iter().position(is_it);
         match (place, note.is_empty()) {
-            (Some(place), true) => drop(mods.remove(place)),
+            (Some(place), true) if mods[place].get(EXPIRED).is_none() => drop(mods.remove(place)),
+            (Some(place), true) => write_into(&mut mods[place], note),
             (Some(place), false) => write_into(&mut mods[place], note),
             (None, true) => {}
             (None, false) => {
@@ -162,10 +206,112 @@ impl NotesFile {
         }
     }
 
-    /// Says that the pack has only `mods` now. The notes about others stay, out of
-    /// sight, and are there again with the mod: after it was deleted by mistake, or
-    /// from the history. Only the oldest go once they are too many.
-    pub fn keep_only(&mut self, mods: &[InstalledMod]) {
+    /// The entries about mods that aren't in `mods`.
+    pub fn left(&self, mods: &[InstalledMod]) -> Vec<Left> {
+        let entries = self.root.get("mods").and_then(Value::as_array);
+        let left = entries.into_iter().flatten().filter_map(|it| {
+            let note = read_as::<ModNote>(it)?;
+            let is_known = !note.note.is_empty() || it.get(EXPIRED).is_some();
+            let is_left = !mods.iter().any(|entry| note.is_of(entry));
+            (is_left && is_known).then(|| Left {
+                is_told: gone_of(it).told,
+                entry: InstalledMod::minimal(note.id, note.source, String::new()),
+            })
+        });
+        left.collect()
+    }
+
+    /// The mods whose note went while they were away, and that no sync was about
+    /// since.
+    pub fn expired(&self) -> Vec<InstalledMod> {
+        let entries = self.root.get("mods").and_then(Value::as_array);
+        let expired = entries.into_iter().flatten();
+        let expired = expired.filter(|it| it.get(EXPIRED).is_some());
+        let expired = expired.filter_map(read_as::<ModNote>);
+        expired
+            .map(|it| InstalledMod::minimal(it.id, it.source, String::new()))
+            .collect()
+    }
+
+    /// Notes that the account knows that this mod left the pack. That was all
+    /// that an entry without a note was for.
+    pub fn set_told(&mut self, entry: &InstalledMod) {
+        self.change_entry(entry, |it| {
+            let gone = Gone {
+                told: true,
+                ..gone_of(it)
+            };
+            it[GONE] = json!(gone);
+            has_note(it)
+        });
+    }
+
+    /// Notes that a sync brought what the account has for a mod that is back.
+    pub fn forget_expired(&mut self, entry: &InstalledMod) {
+        self.change_entry(entry, |it| {
+            if let Some(it) = it.as_object_mut() {
+                it.remove(EXPIRED);
+            }
+            has_note(it)
+        });
+    }
+
+    /// Changes the entry of a mod, which goes if `change` says that it doesn't
+    /// stay.
+    fn change_entry(&mut self, entry: &InstalledMod, change: impl Fn(&mut Value) -> bool) {
+        let Some(mods) = self.root.get_mut("mods").and_then(Value::as_array_mut) else {
+            return;
+        };
+        mods.retain_mut(|it| {
+            let is_it = read_as::<ModNote>(it).is_some_and(|it| it.is_of(entry));
+            !is_it || change(it)
+        });
+        if mods.is_empty() {
+            self.root.remove("mods");
+        }
+    }
+
+    /// Says that the pack has only `mods` at `now`. The notes about others stay
+    /// for [`DAYS_KEPT`] days, out of sight, and are there again with the mod:
+    /// after it was deleted by mistake, or from the history. The oldest go
+    /// earlier once they are too many.
+    pub fn keep_only(&mut self, mods: &[InstalledMod], now: DateTime<Utc>) {
+        self.drop_old(mods, now);
+        self.drop_too_many(mods);
+    }
+
+    fn drop_old(&mut self, mods: &[InstalledMod], now: DateTime<Utc>) {
+        let was_synced = self.synced().is_some();
+        let Some(notes) = self.root.get_mut("mods").and_then(Value::as_array_mut) else {
+            return;
+        };
+        notes.retain_mut(|it| {
+            let Some(note) = read_as::<ModNote>(it) else {
+                return true;
+            };
+            if mods.iter().any(|entry| note.is_of(entry)) {
+                it.as_object_mut().map(|it| it.remove(GONE));
+                return true;
+            }
+            if note.note.is_empty() {
+                return true;
+            }
+            let mut gone = gone_of(it);
+            if !gone.is_over(now) {
+                it[GONE] = json!(gone);
+                return true;
+            }
+            *it = json!({
+                "source": note.source, "id": note.id, GONE: gone, EXPIRED: true,
+            });
+            was_synced
+        });
+        if notes.is_empty() {
+            self.root.remove("mods");
+        }
+    }
+
+    fn drop_too_many(&mut self, mods: &[InstalledMod]) {
         let Some(notes) = self.root.get_mut("mods").and_then(Value::as_array_mut) else {
             return;
         };
@@ -189,6 +335,14 @@ impl NotesFile {
 
 fn read_as<T: serde::de::DeserializeOwned>(value: &Value) -> Option<T> {
     serde_json::from_value(value.clone()).ok()
+}
+
+fn has_note(entry: &Value) -> bool {
+    read_as::<ModNote>(entry).is_some_and(|it| !it.note.is_empty())
+}
+
+fn gone_of(entry: &Value) -> Gone {
+    entry.get(GONE).and_then(read_as).unwrap_or_default()
 }
 
 /// Puts `note` into an entry, beside what else that has.
@@ -270,7 +424,24 @@ impl PackDir {
                 notes.set(entry, &note.unwrap_or_default());
             }
         }
-        notes.keep_only(&[old, new].concat());
+        let now = Utc::now();
+        // Until the manifest is written, it can still be the old one.
+        notes.keep_only(&[old, new].concat(), now);
+        notes.drop_old(new, now);
+        self.write_notes(lock, notes)
+    }
+
+    /// Brings the notes in line with the mods that the pack has at `now`, and
+    /// deletes those about mods that left it long ago. Nothing changes while the
+    /// notes or the manifest can't be read.
+    pub(crate) fn tidy_notes(&self, lock: &PacksLock, now: DateTime<Utc>) -> Result<()> {
+        let Some(mut notes) = self.notes_to_sync(lock)? else {
+            return Ok(());
+        };
+        let Some(manifest) = self.manifest()? else {
+            return Ok(());
+        };
+        notes.keep_only(&manifest.mods, now);
         self.write_notes(lock, notes)
     }
 }

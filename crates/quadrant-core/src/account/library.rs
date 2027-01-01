@@ -16,7 +16,9 @@
 pub mod cloud;
 mod here;
 mod item;
+mod mark;
 mod memory;
+mod old_notes;
 mod plan;
 #[cfg(test)]
 mod tests;
@@ -323,10 +325,7 @@ impl Library {
             let of_it = last.as_ref().filter(|(of, _)| *of == token);
             of_it.map(|(_, library)| library.clone())
         };
-        let etag = last.as_ref().and_then(|last| last.etag.as_deref());
-        let Some(library) = account.library(etag).await? else {
-            return Ok(last.ok_or(ErrorCode::BadResponse)?);
-        };
+        let library = account.library(last).await?;
         let kept = Some((token, library.clone()));
         *self.last.lock().unwrap_or_else(PoisonError::into_inner) = kept;
         Ok(library)
@@ -345,6 +344,7 @@ impl Library {
         let Plan {
             outcomes,
             mut known,
+            told,
             before: mut remembered,
             ..
         } = plan;
@@ -360,7 +360,7 @@ impl Library {
         let mut is_changed = false;
         for (id, pack) in &here.packs {
             let whose = (id.as_str(), after.account.as_str());
-            match pack.settle(&packs, &now, whose, &outcomes, &mut known) {
+            match pack.settle(&packs, &now, whose, (&outcomes, &told), &mut known) {
                 Ok(changed) => is_changed |= changed,
                 Err(error) => {
                     log::warn!("Couldn't keep the synced notes of a modpack: {error:#}");

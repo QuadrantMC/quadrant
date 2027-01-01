@@ -2,7 +2,10 @@
 
 use std::collections::BTreeSet;
 
-use super::*;
+use super::{
+    expired::{files, pass},
+    *,
+};
 use crate::modpacks::items::{PackItem, delete_mods};
 
 /// The same numbers again for the same seed.
@@ -24,15 +27,21 @@ const SLOTS: [Option<&str>; 3] = [None, Some("a"), Some("b")];
 #[derive(Default)]
 struct Expected {
     words: BTreeSet<String>,
+    /// Or nobody had their mod for a while.
     deleted_words: BTreeSet<String>,
     liked: BTreeSet<String>,
     unliked: BTreeSet<String>,
 }
 
-fn words(computer: &Computer) -> BTreeSet<String> {
+fn words_of(computer: &Computer) -> BTreeSet<String> {
     let texts = SLOTS.map(|slot| computer.text(slot));
     let words = texts.iter().flat_map(|text| text.split_whitespace());
     words.map(str::to_string).collect()
+}
+
+fn has_a(computer: &Computer) -> bool {
+    let manifest = computer.open().manifest().unwrap().unwrap();
+    manifest.mods.iter().any(|it| it.id == "a")
 }
 
 async fn step(
@@ -45,8 +54,9 @@ async fn step(
     let it = &computers[random.below(3) as usize];
     let slot = SLOTS[random.below(3) as usize];
     let memory = it.dir.path().join("library.json");
-    match random.below(18) {
+    match random.below(22) {
         0..=2 => drop(it.try_sync().await),
+        3..=5 if slot == Some("a") && !has_a(it) => {}
         3 | 4 => {
             let before = it.text(slot);
             if before.len() < 1500 {
@@ -115,6 +125,7 @@ async fn step(
             it.sync().await;
             it.have_mods(&["a", "b"]);
         }
+        14 if !has_a(it) => {}
         14 => {
             delete_mods(&it.open(), &[PackItem::of(&named_mod("a"))]).unwrap();
             if random.below(2) == 0 {
@@ -135,6 +146,26 @@ async fn step(
             } else if notes.exists() {
                 std::fs::copy(&notes, &saved).unwrap();
             }
+        }
+        18 => it.have_mods(&["b"]),
+        19 => it.have_mods(&["a", "b"]),
+        20 | 21 => {
+            for computer in computers {
+                computer.sync().await;
+            }
+            if !computers.iter().any(has_a) {
+                // What they have of it is out of sight.
+                let words = expected.words.iter();
+                let gone =
+                    words.filter(|word| computers.iter().any(|it| files(it).contains(*word)));
+                let gone: Vec<_> = gone.cloned().collect();
+                let seen: BTreeSet<_> = computers.iter().flat_map(words_of).collect();
+                expected
+                    .deleted_words
+                    .extend(gone.into_iter().filter(|word| !seen.contains(word)));
+            }
+            let all = [&computers[0], &computers[1], &computers[2]];
+            pass(cloud, 1 + random.below(12) as usize, &all, &all).await;
         }
         _ => {
             // Or what the backup lacks may be nowhere else.
@@ -161,28 +192,47 @@ async fn nothing_is_lost_whatever_three_computers_do() {
         for at in 0..30 {
             step(at, &mut random, &cloud, &computers, &mut expected).await;
         }
+        for computer in &computers {
+            computer.have_mods(&["a", "b"]);
+        }
         for _ in 0..3 {
             for computer in &computers {
                 computer.sync().await;
             }
         }
         for computer in &computers {
-            let (words, favorites) = (words(computer), computer.favorites());
+            let (words, favorites) = (words_of(computer), computer.favorites());
             let mut lost = expected.words.difference(&expected.deleted_words);
             assert!(lost.all(|word| words.contains(word)), "seed {seed}");
             let mut lost = expected.liked.difference(&expected.unliked);
             assert!(lost.all(|id| favorites.contains(id)), "seed {seed}");
-            assert_eq!(words, self::words(&computers[0]), "seed {seed}");
+            assert_eq!(words, words_of(&computers[0]), "seed {seed}");
             assert_eq!(favorites, computers[0].favorites(), "seed {seed}");
         }
+        let posts = cloud.with(|kept| kept.posts);
+        for computer in [&computers, &computers].into_iter().flatten() {
+            computer.sync().await;
+        }
+        let asked = cloud.with(|kept| kept.posts) - posts;
+        assert_eq!(asked, 0, "seed {seed}: nobody has more to say");
         // They know what the others know, so now a deletion is one.
         for slot in SLOTS {
             computers[0].write(slot, "", &[]);
         }
         for computer in &computers {
             computer.sync().await;
-            let left = words(computer);
+            let left = words_of(computer);
             assert!(left.is_empty(), "seed {seed}: {left:?}");
+        }
+        // And a note goes for good after its mod.
+        let all = [&computers[0], &computers[1], &computers[2]];
+        computers[0].write(Some("a"), "last", &[]);
+        pass(&cloud, 1, &all, &all).await;
+        all.iter().for_each(|it| it.have_mods(&["b"]));
+        pass(&cloud, 32, &all, &all).await;
+        assert!(cloud.note(&mod_key("a")).is_none(), "seed {seed}");
+        for computer in all {
+            assert!(!files(computer).contains("last"), "seed {seed}");
         }
     }
 }
