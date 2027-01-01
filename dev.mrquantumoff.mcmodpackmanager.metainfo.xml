@@ -49,6 +49,19 @@
 
   <releases>
 
+    <release date="2027-01-01" version="27.1.1~preview.14" type="development">
+      <description>
+        <p>A modpack's page has a new tab, Manage: its name, icon, group, tags and note, moving it to another version, its history, sharing, exporting, duplicating, comparing and deleting, all in one place</p>
+        <p>The note saves as you write, and tags are added and removed right on the page</p>
+        <p>Favorites, notes and tags are synced with your Quadrant ID, so they are on all your computers. Turn it off in Settings. Notes and tags are synced for modpacks that are in Quadrant Sync</p>
+        <p>Two computers that changed the same note keep both texts</p>
+        <p>Delete a mod and bring it back, and its note is there again</p>
+        <p>Double-click a page in the rail to start it over</p>
+        <p>For accounts with the launcher: the modpack's server and making a server of it are on the Manage tab too</p>
+        <p>Friends and playing together: add friends on Quadrant ID, let them into a world you opened to LAN, and join theirs with the same modpack. It is turned on for one group of accounts after another</p>
+      </description>
+    </release>
+
     <release date="2027-01-01" version="27.1.1~preview.13" type="development">
       <description>
         <p>Moving a modpack to another version takes Forge mods for NeoForge 1.20.1, names the needed mods that are turned off, and waits when Modrinth or CurseForge is busy instead of saying that a mod has no version</p>
