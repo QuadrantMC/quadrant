@@ -7,6 +7,8 @@ use std::{
     time::Duration,
 };
 
+#[cfg(feature = "launcher")]
+use quadrant_core::launcher::shared::Shared;
 use quadrant_core::{
     account::{client::AppCredentials, quadrant_sync::SyncedModpack},
     events::HostEvent,
@@ -34,11 +36,15 @@ use crate::{
 
 mod cloud;
 #[cfg(feature = "launcher")]
+mod games;
+#[cfg(feature = "launcher")]
 mod minecraft;
 #[cfg(feature = "launcher")]
 mod skins;
 
 pub(crate) use cloud::{ApiBase, Fixture};
+#[cfg(feature = "launcher")]
+pub(crate) use games::serve_version;
 #[cfg(feature = "launcher")]
 pub(crate) use minecraft::{FakeMinecraft, JEB, Looks, NOTCH, skin, uuid};
 #[cfg(feature = "launcher")]
@@ -115,11 +121,24 @@ impl Folders {
 
     /// One that shows only `features` whatever the server says.
     pub(crate) fn host_with(&self, features: &[&str]) -> QuadrantHost {
+        QuadrantHost::new(self.options(features)).unwrap()
+    }
+
+    /// One whose games come from `server`.
+    #[cfg(feature = "launcher")]
+    pub(crate) fn host_from(&self, server: &str, features: &[&str]) -> QuadrantHost {
+        let options = self.options(features);
+        let sources = quadrant_core::launcher::sources::Sources::at(server);
+        let shared = Shared::with_sources(&options.data_dir, sources);
+        QuadrantHost::with(options, shared).unwrap()
+    }
+
+    fn options(&self, features: &[&str]) -> QuadrantHostOptions {
         let mut options =
             QuadrantHostOptions::new(self.path().join("data"), "client", "secret", "api-key");
         options.keyring_service_name = self.keyring_service.clone();
         options.features = features.iter().map(ToString::to_string).collect();
-        QuadrantHost::new(options).unwrap()
+        options
     }
 
     /// The keyring entries, which every Quadrant process shares.

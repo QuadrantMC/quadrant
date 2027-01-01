@@ -6,9 +6,9 @@ edition = "2024"
 [features]
 default = []
 curseforge = ["quadrant-core/curseforge"]
-# Minecraft accounts and starting the game. Without it the host neither offers
-# them nor asks Quadrant ID for access to a Minecraft account.
-launcher = ["quadrant-core/launcher", "dep:libc", "dep:rustix", "dep:sysinfo", "dep:windows"]
+# Minecraft accounts, starting the game and playing together. Without it the
+# host neither offers them nor asks Quadrant ID for access to a Minecraft account.
+launcher = ["quadrant-core/launcher", "dep:libc", "dep:mjolnir", "dep:rustix", "dep:sysinfo", "dep:windows"]
 # One running app per data folder, shared by Quadrant and Quadrant-Native.
 single-instance = ["dep:interprocess", "dep:windows-sys"]
 # Checking, verifying and installing releases. The CLI doesn't need it.
@@ -28,6 +28,7 @@ interprocess = { version = "2", default-features = false, optional = true }
 keyring-core = { workspace = true }
 log = { workspace = true }
 minisign-verify = { version = "0.3", optional = true }
+mjolnir = { workspace = true, optional = true }
 quadrant-core = { path = "../quadrant-core" }
 reqwest = { workspace = true }
 serde = { workspace = true }

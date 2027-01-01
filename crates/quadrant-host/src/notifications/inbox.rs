@@ -77,6 +77,13 @@ impl Inbox {
         }
     }
 
+    /// Returns whether there was one that `is_over` says is.
+    pub(super) fn remove(&mut self, is_over: impl Fn(&Notification) -> bool) -> bool {
+        let before = self.by_key.len();
+        self.by_key.retain(|_, notification| !is_over(notification));
+        self.by_key.len() != before
+    }
+
     /// All of them, from new to old.
     pub(super) fn list(&self) -> Vec<Notification> {
         let mut notifications: Vec<_> = self.by_key.values().cloned().collect();

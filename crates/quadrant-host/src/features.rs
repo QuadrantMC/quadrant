@@ -6,6 +6,7 @@ use std::sync::{Mutex, PoisonError};
 use chrono::Utc;
 use quadrant_core::{
     Result,
+    account::notice::{Body, Notice},
     events::HostEvent,
     ports::{EventSink as _, SettingsStore as _},
     settings::{Setting, Values},
@@ -116,6 +117,15 @@ impl Features {
     /// Whether hosting and joining worlds is shown.
     pub(crate) fn shows_play_together(&self) -> bool {
         self.shown().play_together
+    }
+
+    /// Whether `notice` is about something that isn't shown.
+    pub(crate) fn hides(&self, notice: &Notice) -> bool {
+        match notice.body {
+            Body::Friend { .. } => !self.shows_social(),
+            Body::Play { .. } => !self.shows_play_together(),
+            Body::Text(_) | Body::Invite { .. } | Body::ModpackUpdate { .. } => false,
+        }
     }
 
     fn shown(&self) -> Shown {

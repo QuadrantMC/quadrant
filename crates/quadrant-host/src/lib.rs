@@ -27,12 +27,15 @@ mod pack_pushes;
 pub mod pack_repairs;
 mod pack_updates;
 mod places;
+#[cfg(feature = "launcher")]
+pub mod play_together;
 mod prism;
 mod recently_deleted;
 mod session;
 pub mod sign_in;
 #[cfg(feature = "single-instance")]
 pub mod single_instance;
+mod social;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 #[cfg(test)]
@@ -45,6 +48,7 @@ use quadrant_core::{
         KEYRING_SERVICE,
         client::{AccountClient, AppCredentials},
         id::AccountInfo,
+        notice::Notice,
         quadrant_settings_sync::SettingsPull,
     },
     content::ContentLocation,
@@ -86,6 +90,7 @@ use session::Session;
 use {
     launcher::Launcher,
     minecraft::Minecraft,
+    play_together::PlayTogether,
     quadrant_core::{account::minecraft::skins::Skins, launcher::shared::Shared},
 };
 
@@ -163,11 +168,26 @@ struct QuadrantHostInner {
     minecraft: Arc<Minecraft>,
     #[cfg(feature = "launcher")]
     launcher: Launcher,
+    #[cfg(feature = "launcher")]
+    play_together: PlayTogether,
     session: Arc<Session>,
 }
 
 impl QuadrantHost {
     pub fn new(options: QuadrantHostOptions) -> Result<Self> {
+        #[cfg(feature = "launcher")]
+        let shared = Shared::new(&options.data_dir);
+        Self::with(
+            options,
+            #[cfg(feature = "launcher")]
+            shared,
+        )
+    }
+
+    fn with(
+        options: QuadrantHostOptions,
+        #[cfg(feature = "launcher")] shared: Shared,
+    ) -> Result<Self> {
         LOGGER_INIT.call_once(|| {
             colog::init();
         });
@@ -222,7 +242,7 @@ impl QuadrantHost {
         #[cfg(feature = "launcher")]
         let launcher = Launcher::new(
             launcher::instances(&options.data_dir, config_store.clone()),
-            Shared::new(&options.data_dir),
+            shared,
             config_store.clone(),
             events.clone(),
             minecraft.clone(),
@@ -246,6 +266,7 @@ impl QuadrantHost {
             account.clone(),
             config_store.clone(),
             events.clone(),
+            features.clone(),
             PackUpdates::new(
                 account.clone(),
                 config_store.clone(),
@@ -278,6 +299,8 @@ impl QuadrantHost {
                 minecraft,
                 #[cfg(feature = "launcher")]
                 launcher,
+                #[cfg(feature = "launcher")]
+                play_together: PlayTogether::new(&events),
                 notifications,
                 account,
                 events,
@@ -343,6 +366,12 @@ impl QuadrantHost {
     /// Whether friends and what goes with them are shown.
     pub fn shows_social(&self) -> bool {
         self.inner.features.shows_social()
+    }
+
+    /// Whether `notice` is about something that is shown. The events only have
+    /// such.
+    pub fn shows_notice(&self, notice: &Notice) -> bool {
+        !self.inner.features.hides(notice)
     }
 
     /// Whether playing together is shown, which it never is in a build without
@@ -526,6 +555,9 @@ impl QuadrantHost {
     /// tokens. A server that can't be reached or refuses doesn't keep the user
     /// signed in here.
     pub async fn clear_account_token(&self) -> Result<()> {
+        // While the account can still say that it leaves.
+        #[cfg(feature = "launcher")]
+        self.stop_playing_together().await;
         self.inner.session.sign_out().await
     }
 
@@ -535,6 +567,8 @@ impl QuadrantHost {
         redirect_uri: String,
         code_verifier: Option<String>,
     ) -> Result<()> {
+        #[cfg(feature = "launcher")]
+        self.stop_playing_together().await;
         self.inner
             .session
             .sign_in(&code, &redirect_uri, code_verifier.as_deref())

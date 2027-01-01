@@ -10,15 +10,20 @@ use std::{
 use anyhow::anyhow;
 use quadrant_core::{
     Result,
-    account::id::{NotificationCursor, NotificationWsFrame},
+    account::{
+        id::{NotificationCursor, NotificationWsFrame},
+        notice::{Body, FriendNotice, Notice},
+    },
     events::HostEvent,
     models::Notification,
     ports::{EventSink as _, SettingsStore as _},
     settings::Setting,
 };
+use tokio::sync::watch;
 
 use crate::{
-    config_store::ConfigStore, events::Events, keyring::Account, pack_updates::PackUpdates,
+    config_store::ConfigStore, events::Events, features::Features, keyring::Account,
+    pack_updates::PackUpdates,
 };
 
 mod inbox;
@@ -43,12 +48,15 @@ pub(crate) struct Notifications {
     account: Arc<Account>,
     config: ConfigStore,
     events: Events,
+    features: Arc<Features>,
     updates: PackUpdates,
     user_agent: String,
     /// Names this process to the API, which doesn't notify it of its own pushes.
     connection_id: String,
     /// Locked while a list of it is published, so the last one is the latest.
     inbox: Mutex<Inbox>,
+    /// Changes when one about playing together comes.
+    play_news: watch::Sender<()>,
 }
 
 impl Notifications {
@@ -56,6 +64,7 @@ impl Notifications {
         account: Arc<Account>,
         config: ConfigStore,
         events: Events,
+        features: Arc<Features>,
         updates: PackUpdates,
         user_agent: String,
         connection_id: String,
@@ -64,10 +73,12 @@ impl Notifications {
             account,
             config,
             events,
+            features,
             updates,
             user_agent,
             connection_id,
             inbox: Mutex::default(),
+            play_news: watch::Sender::default(),
         }
     }
 
@@ -139,8 +150,45 @@ impl Notifications {
     }
 
     fn show(&self, inbox: &Inbox) {
-        self.events
-            .publish(HostEvent::NotificationsChanged(inbox.list()));
+        let mut shown = inbox.list();
+        shown.retain(|it| !self.features.hides(&Notice::from(it)));
+        self.events.publish(HostEvent::NotificationsChanged(shown));
+    }
+
+    /// Shows them anew after other features came to be shown.
+    pub(crate) fn show_again(&self) {
+        self.show(&self.inbox());
+    }
+
+    /// Takes those off the list that `is_settled` says are answered or no longer
+    /// so. The server has deleted them.
+    pub(crate) fn settle(&self, is_settled: impl Fn(&Notice) -> bool) {
+        let mut inbox = self.inbox();
+        if inbox.remove(|it| is_settled(&Notice::from(it))) {
+            self.show(&inbox);
+        }
+    }
+
+    /// The ids of the friend requests in the list.
+    pub(crate) fn friend_requests(&self) -> Vec<String> {
+        let list = self.inbox().list();
+        let bodies = list.iter().map(|it| Notice::from(it).body);
+        bodies
+            .filter_map(|body| match body {
+                Body::Friend {
+                    about: FriendNotice::Request { friend_id, .. },
+                    ..
+                } => Some(friend_id),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Changes whenever one about playing together comes, which is a reason to
+    /// ask the server now.
+    #[cfg(feature = "launcher")]
+    pub(crate) fn play_news(&self) -> watch::Receiver<()> {
+        self.play_news.subscribe()
     }
 
     /// Takes in what the history has since the last time.
@@ -220,7 +268,7 @@ impl Notifications {
 
     /// Shows notifications, which run from old to new, and does what they ask
     /// for. The history and the socket can bring one again, which does nothing.
-    async fn take_in(&self, notifications: Vec<Notification>) -> Result<()> {
+    pub(crate) async fn take_in(&self, notifications: Vec<Notification>) -> Result<()> {
         let updates = self.updates.pending(&notifications);
         let news = {
             let mut inbox = self.inbox();
@@ -233,6 +281,16 @@ impl Notifications {
         for modpack_id in modpacks_with_new_members(&news) {
             self.events
                 .synced_modpacks_changed(Some(modpack_id.to_string()));
+        }
+        let bodies: Vec<_> = news.iter().map(|it| Notice::from(it).body).collect();
+        if bodies
+            .iter()
+            .any(|body| matches!(body, Body::Friend { .. }))
+        {
+            self.events.publish(HostEvent::FriendsChanged);
+        }
+        if bodies.iter().any(|body| matches!(body, Body::Play { .. })) {
+            self.play_news.send_replace(());
         }
         for update in updates {
             self.updates.carry_out(&update).await;
@@ -319,6 +377,7 @@ mod tests {
             account.clone(),
             config.clone(),
             events.clone(),
+            Arc::new(Features::new(config.clone(), events.clone(), &[])),
             PackUpdates::new(account, config, events, Arc::new(pushes), folders.content()),
             "Quadrant tests".to_string(),
             "connection".to_string(),

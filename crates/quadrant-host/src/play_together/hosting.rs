@@ -1,0 +1,495 @@
+//! Letting friends into a world of this computer.
+
+use std::{
+    collections::HashSet,
+    convert::Infallible,
+    sync::{Arc, Mutex, OnceLock, PoisonError},
+    time::Duration,
+};
+
+use mjolnir::{
+    PrivateKey, PublicKey,
+    tunnel::{
+        Authorize, ClientConfig, Event, Events, Pattern, Permits, ServerConfig, ServerHandle,
+        TunnelServer,
+    },
+};
+use quadrant_core::{
+    Result,
+    account::{
+        notice::{Body, PlayNotice},
+        play::{Guest, GuestState, NewSession, PlaySession, Visibility},
+    },
+    error::ErrorCode,
+    links::PlayCode,
+};
+use tokio::{
+    sync::Notify,
+    time::{Instant, sleep, timeout},
+};
+
+use super::{
+    is_over,
+    pack::{Counter, Offer},
+    tunnel::{self, local},
+    worlds::OpenWorld,
+};
+use crate::QuadrantHost;
+
+/// How often the server hears that the host is there. Without it for 90 seconds
+/// it ends the session.
+const ALIVE: Duration = Duration::from_secs(20);
+/// How long the relay is tried for before there was a way through it.
+const PATIENCE: Duration = Duration::from_secs(20);
+/// The longest wait before the relay is tried again after it was lost.
+const LONGEST_WAIT: Duration = Duration::from_secs(15);
+
+/// The world that others are let into.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hosting {
+    pub world: OpenWorld,
+    pub step: HostStep,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HostStep {
+    /// Nobody can join yet.
+    Opening,
+    Open(OpenSession),
+    /// It is over, by itself or before it began. Hosting again or
+    /// [`QuadrantHost::stop_hosting`] takes it away.
+    Ended(ErrorCode),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenSession {
+    /// Whoever has it can ask to join. [`PlayCode::link`] is the link with it.
+    pub code: PlayCode,
+    pub visibility: Visibility,
+    /// Everybody who was invited, asked or is in, and those who were refused.
+    pub guests: Vec<Guest>,
+    /// How many can be in at once.
+    pub max_guests: usize,
+    /// Whether the relay leads here at the moment. Without it nobody gets in,
+    /// and it is tried again and again.
+    pub is_connected: bool,
+}
+
+pub(super) struct Host {
+    shown: Hosting,
+    /// Once the server has the session.
+    live: Option<Arc<Live>>,
+}
+
+/// A session and the door to it.
+struct Live {
+    id: String,
+    /// Held for each request and what follows from its answer, so that an older
+    /// answer never undoes a newer one.
+    order: tokio::sync::Mutex<()>,
+    door: Arc<Door>,
+    tunnel: ServerHandle,
+}
+
+/// Who gets through the tunnel server, and to what.
+struct Door {
+    /// The world's port and the modpack's.
+    targets: Vec<Pattern>,
+    keys: Mutex<HashSet<PublicKey>>,
+    /// The guests the user took out, whatever the server says of them still.
+    out: Mutex<HashSet<String>>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Authorize for Door {
+    async fn permits(&self, key: PublicKey) -> Result<Option<Permits>> {
+        let is_in = lock(&self.keys).contains(&key);
+        Ok(is_in.then(|| Permits {
+            open: self.targets.clone(),
+            ..Permits::default()
+        }))
+    }
+}
+
+impl Live {
+    /// Lets exactly the accepted ones of `guests` in, and ends the connections
+    /// of the others.
+    fn admit(&self, guests: &[Guest]) {
+        let out = lock(&self.door.out);
+        let is_in =
+            |guest: &&Guest| guest.state == GuestState::Accepted && !out.contains(&guest.id);
+        let keys = guests.iter().filter(is_in).filter_map(|guest| {
+            let key = guest.guest_key.as_deref()?;
+            tunnel::public_key(key).ok()
+        });
+        let now: HashSet<_> = keys.collect();
+        let before = std::mem::replace(&mut *lock(&self.door.keys), now.clone());
+        for gone in before.difference(&now) {
+            self.tunnel.end(gone);
+        }
+    }
+}
+
+/// For the host.
+impl QuadrantHost {
+    /// What there is of hosting. `None` while nobody is let in.
+    pub fn hosting(&self) -> Option<Hosting> {
+        let seat = &self.inner.play_together.hosting;
+        seat.look(|host| host.shown.clone())
+    }
+
+    /// Lets friends into the world that `instance` has open, and nobody into
+    /// another one any more. Needs a Tokio runtime, and [`Self::hosting`] has
+    /// how it goes on. It ends with the world, and before that with
+    /// [`Self::stop_hosting`].
+    pub fn host_world(&self, instance: &str, visibility: Visibility) -> Result<()> {
+        self.require_play_together()?;
+        let worlds = self.open_worlds();
+        let world = worlds.into_iter().find(|world| world.instance == instance);
+        let world = world.ok_or(ErrorCode::WorldNotOpen)?;
+        let state = Host {
+            shown: Hosting {
+                world: world.clone(),
+                step: HostStep::Opening,
+            },
+            live: None,
+        };
+        let host = self.clone();
+        let seat = &self.inner.play_together.hosting;
+        seat.begin(state, |turn, stopped| async move {
+            let id = OnceLock::new();
+            let why = tokio::select! {
+                biased;
+                _ = stopped => None,
+                ended = host.keep_open(turn, world, visibility, &id) => {
+                    let Err(error) = ended;
+                    Some(error)
+                }
+            };
+            host.close_session(turn, id.into_inner(), why).await;
+        });
+        Ok(())
+    }
+
+    /// Shuts the world for guests, and takes away what is left of a session that
+    /// ended.
+    pub fn stop_hosting(&self) {
+        self.inner.play_together.hosting.stop();
+    }
+
+    /// Invites the friend of this friendship, who is let in without asking.
+    pub async fn invite_to_world(&self, friend_id: &str) -> Result<()> {
+        self.with_session(async |live| {
+            let account = self.account();
+            let guest = account.invite_to_play(&live.id, friend_id).await?;
+            Ok(vec![guest])
+        })
+        .await
+    }
+
+    /// Lets somebody who asks in, or doesn't. Somebody who was refused and is
+    /// let in after all has to join again.
+    pub async fn answer_guest(&self, guest_id: &str, accept: bool) -> Result<()> {
+        self.with_session(async |live| {
+            let account = self.account();
+            let guest = account.answer_play_guest(&live.id, guest_id, accept);
+            let guest = guest.await?;
+            if accept {
+                lock(&live.door.out).remove(guest_id);
+            }
+            self.settle_guest(guest_id);
+            Ok(vec![guest])
+        })
+        .await
+    }
+
+    /// Takes a guest out, who can't come back to this session. They are out at
+    /// once, also if the server can't be reached.
+    pub async fn remove_guest(&self, guest_id: &str) -> Result<()> {
+        self.with_session(async |live| {
+            lock(&live.door.out).insert(guest_id.to_string());
+            live.admit(&self.guests());
+            let account = self.account();
+            account.remove_play_guest(&live.id, guest_id).await?;
+            self.settle_guest(guest_id);
+            let gone = self.guests().into_iter().filter(|it| it.id == guest_id);
+            let refused = gone.map(|guest| Guest {
+                state: GuestState::Refused,
+                ..guest
+            });
+            Ok(refused.collect())
+        })
+        .await
+    }
+
+    pub async fn set_world_visibility(&self, visibility: Visibility) -> Result<()> {
+        let (turn, live) = self.live_session()?;
+        let _order = live.order.lock().await;
+        let account = self.account();
+        let session = account.set_play_visibility(&live.id, visibility).await?;
+        self.take_in(turn, &live, session);
+        Ok(())
+    }
+
+    /// A new code and link. The last ones lead nowhere from then on.
+    pub async fn new_world_code(&self) -> Result<PlayCode> {
+        let (turn, live) = self.live_session()?;
+        let _order = live.order.lock().await;
+        let code = self.account().new_play_code(&live.id).await?;
+        self.change_session(turn, |session| session.code = code.clone());
+        Ok(code)
+    }
+
+    fn live_session(&self) -> Result<(u64, Arc<Live>)> {
+        self.require_play_together()?;
+        let seat = &self.inner.play_together.hosting;
+        let live = seat.now(|host| match host.shown.step {
+            HostStep::Open(_) => host.live.clone(),
+            _ => None,
+        });
+        Ok(live.ok_or(ErrorCode::PlayOver)?)
+    }
+
+    fn guests(&self) -> Vec<Guest> {
+        match self.hosting().map(|hosting| hosting.step) {
+            Some(HostStep::Open(session)) => session.guests,
+            _ => Vec::new(),
+        }
+    }
+
+    /// Does something about guests, and takes over how they are after it.
+    async fn with_session(&self, act: impl AsyncFnOnce(&Live) -> Result<Vec<Guest>>) -> Result<()> {
+        let (turn, live) = self.live_session()?;
+        let _order = live.order.lock().await;
+        let mut guests = self.guests();
+        for changed in act(&live).await? {
+            match guests.iter_mut().find(|guest| guest.id == changed.id) {
+                Some(guest) => *guest = changed,
+                None => guests.push(changed),
+            }
+        }
+        live.admit(&guests);
+        self.change_session(turn, |session| session.guests = guests);
+        Ok(())
+    }
+
+    fn change_session(&self, turn: u64, change: impl FnOnce(&mut OpenSession)) {
+        let seat = &self.inner.play_together.hosting;
+        seat.change(turn, |host| {
+            if let HostStep::Open(session) = &mut host.shown.step {
+                change(session);
+            }
+        });
+    }
+
+    fn take_in(&self, turn: u64, live: &Live, session: PlaySession) {
+        live.admit(&session.guests);
+        let same = match self.hosting().map(|hosting| hosting.step) {
+            Some(HostStep::Open(shown)) => {
+                shown.guests == session.guests && shown.visibility == session.visibility
+            }
+            _ => true,
+        };
+        if !same {
+            self.change_session(turn, |shown| {
+                shown.guests = session.guests;
+                shown.visibility = session.visibility;
+            });
+        }
+    }
+
+    /// The whole session, until something ends it. Dropping the future lets
+    /// nobody in any more.
+    async fn keep_open(
+        &self,
+        turn: u64,
+        world: OpenWorld,
+        visibility: Visibility,
+        id: &OnceLock<String>,
+    ) -> Result<Infallible> {
+        let mut worlds = self.inner.play_together.worlds.subscribe();
+        let closed = async {
+            let _ = worlds.wait_for(|worlds| !worlds.contains(&world)).await;
+            match self.shows_play_together() {
+                true => ErrorCode::WorldNotOpen,
+                false => ErrorCode::PlayUnavailable,
+            }
+        };
+        tokio::select! {
+            code = closed => Err(code.into()),
+            ended = self.serve(turn, &world, visibility, id) => ended,
+        }
+    }
+
+    async fn serve(
+        &self,
+        turn: u64,
+        world: &OpenWorld,
+        visibility: Visibility,
+        id: &OnceLock<String>,
+    ) -> Result<Infallible> {
+        let offer = Offer::of(self, world).await?;
+        let key = PrivateKey::generate();
+        let new = NewSession {
+            host_key: key.public_key().to_string(),
+            world_name: world.name.clone(),
+            minecraft_version: offer.minecraft_version.clone(),
+            loader: match &offer.loader {
+                Some(loader) => loader.kind.to_string(),
+                None => "Vanilla".to_string(),
+            },
+            pack_name: offer.modpack.as_ref().map(|pack| pack.name.clone()),
+            mod_count: offer.modpack.as_ref().map_or(0, |pack| pack.mods.len()),
+            visibility,
+        };
+        let (session, code) = self.account().open_play_session(&new).await?;
+        let _ = id.set(session.id.clone());
+
+        let counter = Counter::open(session.relay_port, &key, &offer).await?;
+        let targets = [world.port, counter.port()?].map(|port| local(port).parse());
+        let door = Arc::new(Door {
+            targets: targets.into_iter().collect::<Result<_>>()?,
+            keys: Mutex::default(),
+            out: Mutex::default(),
+        });
+        let config = ServerConfig::new(local(0).parse()?, key.clone(), door.clone());
+        let server = TunnelServer::bind(config).await?;
+        let port = server.local_addr().port();
+        let relay = tunnel::to_relay(&session.relay, session.relay_port, key, port)?;
+        let live = Arc::new(Live {
+            id: session.id.clone(),
+            order: tokio::sync::Mutex::default(),
+            door,
+            tunnel: server.handle(),
+        });
+        live.admit(&session.guests);
+        let open = || {
+            let seat = &self.inner.play_together.hosting;
+            seat.change(turn, |host| {
+                host.live = Some(live.clone());
+                host.shown.step = HostStep::Open(OpenSession {
+                    code,
+                    visibility: session.visibility,
+                    guests: session.guests,
+                    max_guests: session.max_guests,
+                    is_connected: true,
+                });
+            });
+        };
+        tokio::select! {
+            ended = server.run() => Err(ended.err().unwrap_or_else(|| ErrorCode::PlayOver.into())),
+            () = counter.serve() => unreachable!(),
+            error = self.keep_connected(turn, relay, open) => Err(error),
+            error = self.keep_alive(turn, &live) => Err(error),
+        }
+    }
+
+    /// Has the relay lead here. Returns only if it never did; `open` is called
+    /// once it does.
+    async fn keep_connected(
+        &self,
+        turn: u64,
+        config: ClientConfig,
+        open: impl FnOnce(),
+    ) -> anyhow::Error {
+        let lost = Arc::new(Notify::new());
+        let config = ClientConfig {
+            events: Events::new({
+                let lost = lost.clone();
+                move |event| {
+                    if matches!(event, Event::ListenerEnded { .. }) {
+                        lost.notify_one();
+                    }
+                }
+            }),
+            ..config
+        };
+        let mut client = match tunnel::connect(&config, PATIENCE).await {
+            Ok(client) => client,
+            Err(error) => return error,
+        };
+        open();
+        loop {
+            tokio::select! {
+                _ = client.run() => {}
+                () = lost.notified() => {}
+            }
+            log::info!("The relay doesn't lead here any more");
+            self.change_session(turn, |session| session.is_connected = false);
+            let begun = Instant::now();
+            client = loop {
+                let wait = (begun.elapsed() / 2).clamp(Duration::from_secs(1), LONGEST_WAIT);
+                sleep(wait).await;
+                if let Ok(client) = tunnel::connect(&config, Duration::ZERO).await {
+                    break client;
+                }
+            };
+            self.change_session(turn, |session| session.is_connected = true);
+        }
+    }
+
+    /// Says that the host is there, and hears who the guests are. Returns when
+    /// the session is over.
+    async fn keep_alive(&self, turn: u64, live: &Live) -> anyhow::Error {
+        let mut news = self.inner.notifications.play_news();
+        loop {
+            // Not being told is no reason to do nothing.
+            let _ = timeout(ALIVE, news.changed()).await;
+            let _order = live.order.lock().await;
+            match self.account().play_session_alive(&live.id).await {
+                Ok(session) => self.take_in(turn, live, session),
+                Err(error) if is_over(&error).is_some() => return error,
+                Err(error) => log::warn!("Couldn't say that the world is still open: {error:#}"),
+            }
+        }
+    }
+
+    /// Ends the session at the server too, and shows `why` unless the user
+    /// wanted it.
+    async fn close_session(&self, turn: u64, id: Option<String>, why: Option<anyhow::Error>) {
+        if let Some(error) = &why {
+            log::info!("The world isn't shared any more: {error:#}");
+            let code = ErrorCode::classify(error).unwrap_or(ErrorCode::Server);
+            let seat = &self.inner.play_together.hosting;
+            seat.change(turn, |host| {
+                host.live = None;
+                host.shown.step = HostStep::Ended(code);
+            });
+            self.look_at_features_after(error).await;
+        }
+        let Some(id) = id else {
+            return;
+        };
+        let is_known = why.as_ref().and_then(is_over) == Some(ErrorCode::PlayOver);
+        if !is_known && let Err(error) = self.account().end_play_session(&id).await {
+            log::debug!("The server didn't hear that the world is closed: {error:#}");
+        }
+        self.settle_play(|about| match about {
+            PlayNotice::Request { session_id, .. } | PlayNotice::Joined { session_id, .. } => {
+                *session_id == id
+            }
+            PlayNotice::Invite { .. } | PlayNotice::Answer { .. } => false,
+        });
+    }
+
+    fn settle_guest(&self, id: &str) {
+        self.settle_play(|about| match about {
+            PlayNotice::Request { guest_id, .. } | PlayNotice::Joined { guest_id, .. } => {
+                guest_id == id
+            }
+            PlayNotice::Invite { .. } | PlayNotice::Answer { .. } => false,
+        });
+    }
+
+    pub(super) fn settle_play(&self, is_over: impl Fn(&PlayNotice) -> bool) {
+        self.inner
+            .notifications
+            .settle(|notice| match &notice.body {
+                Body::Play { about, .. } => is_over(about),
+                _ => false,
+            });
+    }
+}
