@@ -507,7 +507,7 @@ impl OptionsForm {
             .map(|(place, java)| {
                 let path = java.program.to_string_lossy().into_owned();
                 let label = format!("{} · {path}", described(java));
-                widgets::block_button(("found-java", place), Tone::Inset, label, None)
+                widgets::block_button(("found-java", place), Tone::Inset, label)
                     .debug_selector(move || format!("found-java-{place}"))
                     .text_sm()
                     .on_click(cx.listener(move |this, _, window, cx| {

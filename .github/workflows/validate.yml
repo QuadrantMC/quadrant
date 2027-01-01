@@ -10,6 +10,7 @@ on:
       - "locales/**"
       - "packaging/**"
       - "scripts/**"
+      - "Screenshots/**"
       - ".cargo/**"
       - "build.rs"
       - "Cargo.*"
@@ -26,6 +27,7 @@ on:
       - "locales/**"
       - "packaging/**"
       - "scripts/**"
+      - "Screenshots/**"
       - ".cargo/**"
       - "build.rs"
       - "Cargo.*"
@@ -57,7 +59,7 @@ jobs:
           - os: macos-latest
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Install the toolchain of rust-toolchain.toml
         run: rustup toolchain install --no-self-update
@@ -73,6 +75,12 @@ jobs:
         run: |
           appstreamcli validate --no-net dev.mrquantumoff.mcmodpackmanager.metainfo.xml
           desktop-file-validate packaging/linux/quadrant_next.desktop
+
+      - name: Check the Microsoft Store listing
+        if: runner.os == 'Linux'
+        run: |
+          python3 packaging/msstore/listing.py check
+          python3 packaging/msstore/test_listing.py
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 

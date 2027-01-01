@@ -27,10 +27,12 @@ mod progress;
 mod toggle;
 
 pub use badge::{badge, synced_badge};
+#[cfg(feature = "launcher")]
+pub use button::block_button;
 pub use button::{
-    Button, Glow, Round, block_button, cancel_button, clear_search, colored, dialog_button,
-    disabled_when, filled, filled_light, glow, panel_button, pill_button, round_button,
-    search_button, small_pill_button, wide_button,
+    Button, Glow, Round, cancel_button, clear_search, colored, dialog_button, disabled_when,
+    filled, filled_light, glow, panel_button, pill_button, round_button, search_button,
+    small_pill_button, wide_button,
 };
 pub use empty::empty_state;
 pub use heading::heading;
