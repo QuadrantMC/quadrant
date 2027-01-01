@@ -288,6 +288,7 @@ async fn a_clock_that_is_wrong_every_day_takes_a_week_off_at_most() {
                 let now = cloud.with(|kept| kept.now);
                 one.tidy(wrong(now));
                 one.tidy(wrong(now) + TimeDelta::minutes(5));
+                one.tidy(now + TimeDelta::hours(1));
                 pass(&cloud, 1, &[&one], &[]).await;
             }
         };
@@ -311,15 +312,18 @@ async fn an_update_after_a_change_doesnt_begin_anew() {
         }
         let manifest = one.open().manifest().unwrap().unwrap();
         assert_eq!(manifest.quadrant_version, quadrant_version());
-        let notes = std::fs::read_to_string(one.pack().join(NOTES)).unwrap();
         // Nobody looked since, and then there is a later version.
-        let notes: serde_json::Value = serde_json::from_str(&notes).unwrap();
-        let of_a = notes["mods"].as_array().unwrap();
-        let of_a = of_a.iter().find(|it| it["id"] == "a").unwrap();
-        let by = json!({ "by": manifest.quadrant_version });
-        assert_eq!(of_a["gone"]["manifest"], by);
-        assert_eq!(of_a["gone"]["told"], true);
-        pass(&cloud, 12, &[&one], &[]).await;
+        for file in ["modConfigV2.json", NOTES] {
+            let path = one.pack().join(file);
+            let text = std::fs::read_to_string(&path).unwrap();
+            let text = text.replace(&quadrant_version(), "27.1.1-preview.13");
+            std::fs::write(path, text).unwrap();
+        }
+        let before = posts(&cloud);
+        pass(&cloud, 1, &[&one], &[&one]).await;
+        let about_b = usize::from(change == 2);
+        assert_eq!(posts(&cloud), before + about_b, "nobody asks again");
+        pass(&cloud, 11, &[&one], &[]).await;
         assert!(!files(&one).contains("Secret"));
     }
 }
