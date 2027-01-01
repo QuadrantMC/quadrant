@@ -17,6 +17,8 @@ pub(super) use files::{ModFile, changelog, file_id_in, release, releases};
 mod named;
 
 pub(super) use named::named_files;
+#[cfg(feature = "launcher")]
+pub(super) use named::sides;
 
 pub(super) const API: Api = Api {
     base: "https://api.curseforge.com",

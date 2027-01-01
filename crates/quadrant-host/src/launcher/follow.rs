@@ -45,7 +45,12 @@ impl Launcher {
         {
             log::warn!("The instance of {modpack:?} keeps its name: {error:#}");
         }
-        if let Err(error) = self.inner.instances.follow_binding(modpack, to) {
+        if let Some(to) = to
+            && let Err(error) = self.inner.instances.follow_searches(modpack, to)
+        {
+            log::warn!("A search among the mods of {modpack:?} lost it: {error:#}");
+        }
+        if let Err(error) = self.inner.instances.follow_name(modpack, to) {
             log::warn!("The modpack {modpack:?} lost its instance: {error:#}");
         }
         if let Err(error) = self.follow_place(modpack, to) {

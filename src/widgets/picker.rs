@@ -73,6 +73,8 @@ impl<V: Clone + PartialEq> SelectItem for Choice<V> {
 pub struct Picker<V: Clone + PartialEq + 'static> {
     state: Entity<SelectState<SearchableVec<Choice<V>>>>,
     choices: Vec<Choice<V>>,
+    /// The string key of what it says while nothing is picked.
+    asks: Option<&'static str>,
     _picked: Subscription,
 }
 
@@ -120,7 +122,16 @@ impl<V: Clone + PartialEq + 'static> Picker<V> {
         Self {
             state,
             choices,
+            asks: None,
             _picked,
+        }
+    }
+
+    /// The picker with the string `key` in it while nothing is picked.
+    pub fn asking(self, key: &'static str) -> Self {
+        Self {
+            asks: Some(key),
+            ..self
         }
     }
 
@@ -160,7 +171,11 @@ impl<V: Clone + PartialEq + 'static> Picker<V> {
     }
 
     pub fn field(&self) -> Div {
-        self.field_of(Select::new(&self.state))
+        let select = Select::new(&self.state);
+        self.field_of(match self.asks {
+            Some(key) => select.placeholder(t(key)),
+            None => select,
+        })
     }
 
     /// [`Self::field`] that says `asks` until something is chosen.

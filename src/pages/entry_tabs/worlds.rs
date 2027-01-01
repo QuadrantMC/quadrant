@@ -33,9 +33,10 @@ use crate::{
 };
 pub use data_packs::DataPacks;
 
-use data_packs::Back;
+use backups::Backups;
 use op::Op;
 
+mod backups;
 mod data_packs;
 mod dialogs;
 mod op;
@@ -54,6 +55,17 @@ const ROW_HINT: Pixels = px(72.);
 const PICTURE: u32 = 256;
 /// How many pictures stay that aren't on screen.
 const PICTURES: usize = 100;
+
+/// What is open in place of the list.
+enum Inside {
+    /// The data packs of one world.
+    Packs(Entity<DataPacks>),
+    /// The backups of one world, or of all.
+    Backups(Entity<Backups>),
+}
+
+/// The button back to the worlds was pressed in there.
+pub struct Back;
 
 /// An item of the list.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -124,8 +136,7 @@ pub struct Worlds {
     pictures: Entity<LocalImages>,
     list: HintedList,
     rows: Vec<Row>,
-    /// The data packs of one world, in place of the list.
-    packs: Option<Entity<DataPacks>>,
+    inside: Option<Inside>,
     top: Option<AnyView>,
     whose: Option<AnyView>,
     coming: Coming<()>,
@@ -165,7 +176,7 @@ impl Worlds {
             pictures,
             list: HintedList::new(ROW_HINT),
             rows: Vec::new(),
-            packs: None,
+            inside: None,
             top: None,
             whose: None,
             coming: Coming::default(),
@@ -190,8 +201,9 @@ impl Worlds {
     /// The list on the screen, for the page to have its head where the tab
     /// before had it.
     pub fn with_list<R>(&mut self, cx: &mut App, f: impl FnOnce(&mut HintedList) -> R) -> R {
-        match &self.packs {
-            Some(packs) => packs.update(cx, |packs, _| f(packs.list())),
+        match &self.inside {
+            Some(Inside::Packs(packs)) => packs.update(cx, |packs, _| f(packs.list())),
+            Some(Inside::Backups(backups)) => backups.update(cx, |backups, _| f(backups.list())),
             None => f(&mut self.list),
         }
     }
@@ -224,8 +236,12 @@ impl Worlds {
     pub fn revalidate(&mut self, cx: &mut Context<Self>) {
         self.asked.clear();
         self.read_again(cx);
-        if let Some(packs) = &self.packs {
-            packs.update(cx, |packs, cx| packs.revalidate(cx));
+        match &self.inside {
+            Some(Inside::Packs(packs)) => packs.update(cx, |packs, cx| packs.revalidate(cx)),
+            Some(Inside::Backups(backups)) => {
+                backups.update(cx, |backups, cx| backups.revalidate(cx))
+            }
+            None => {}
         }
     }
 
@@ -267,10 +283,10 @@ impl Worlds {
         cx.notify();
     }
 
-    /// Closes the data packs of a world, if they are open. The page's own way
+    /// Closes the data packs or the backups, if they are open. The page's own way
     /// back asks this first.
     pub fn back(&mut self, cx: &mut Context<Self>) -> bool {
-        let was_open = self.packs.take().is_some();
+        let was_open = self.inside.take().is_some();
         if was_open {
             self.coming.come((), PART);
             cx.notify();
@@ -286,7 +302,20 @@ impl Worlds {
             this.back(cx);
         })
         .detach();
-        self.packs = Some(packs);
+        self.inside = Some(Inside::Packs(packs));
+        cx.notify();
+    }
+
+    /// Shows the backups of `world`, or of all.
+    fn open_backups(&mut self, world: Option<World>, window: &mut Window, cx: &mut Context<Self>) {
+        let id = self.id.clone();
+        let top = self.top.clone();
+        let backups = cx.new(|cx| Backups::new(id, world, window, cx).below(top));
+        cx.subscribe(&backups, |this, _, _: &Back, cx| {
+            this.back(cx);
+        })
+        .detach();
+        self.inside = Some(Inside::Backups(backups));
         cx.notify();
     }
 
@@ -352,8 +381,10 @@ impl Render for Worlds {
             .debug_selector(|| "worlds".into())
             .size_full()
             .relative();
-        if let Some(packs) = &self.packs {
-            return view.child(packs.clone());
+        match &self.inside {
+            Some(Inside::Packs(packs)) => return view.child(packs.clone()),
+            Some(Inside::Backups(backups)) => return view.child(backups.clone()),
+            None => {}
         }
         self.pictures
             .update(cx, |pictures, cx| pictures.next_drawing(cx));

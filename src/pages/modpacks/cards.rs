@@ -26,6 +26,7 @@ use super::{
     cloud::{CloudList, CloudPack},
     install::Installer,
     list::ModpackList,
+    menu::share,
     op::Op,
     prism::PrismMenus,
     sync_panel::unreadable_cloud,
@@ -36,7 +37,7 @@ use crate::{
     assets::MdIcon,
     i18n::{t, t_with},
     motion::{self, CardId},
-    ops::{InFlight, op_button, start},
+    ops::{InFlight, op_button, opener, start},
     pages::{
         entry_icon::{Own, Size, beside, entry_icon, icon_of},
         notes,
@@ -225,7 +226,13 @@ impl Cards {
             let button =
                 widgets::pill_button("share", Tone::Neutral, t("share"), Some(MdIcon::Share), cx)
                     .map(widgets::disabled_when(!changeable(modpack)));
-            op_button(button, Op::Share(modpack.name.clone()), start, cx)
+            let (name, shared) = (modpack.name.clone(), modpack.clone());
+            opener(
+                button,
+                move |op| matches!(op, Op::Share { name: running, .. } if *running == name),
+                move |_, window, cx| share(&shared, window, cx),
+                cx,
+            )
         };
         let stop = (!is_shown).then(|| {
             let button =

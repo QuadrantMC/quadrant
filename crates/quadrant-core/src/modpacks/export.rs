@@ -18,9 +18,18 @@ use std::{
 };
 use zip::write::{ExtendedFileOptions, FileOptions};
 
+/// What goes along with a modpack that is given to others, beside its mods that
+/// are on.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Extras {
+    /// The mods that are off. An archive has them still off. Without this it
+    /// doesn't have them, and its manifest doesn't list them.
+    pub off: bool,
+    /// The name and address of its server, if it has one.
+    pub server: bool,
+}
+
 /// Exports a modpack folder as a Quadrant zip archive at the provided path.
-/// `with_off` keeps the files that are turned off, still off. Without it the
-/// archive doesn't have them, and its manifest doesn't list them.
 ///
 /// Progress is emitted through [`HostEvent::ExportProgress`]. Given up, it
 /// leaves nothing, and an archive that was there stays.
@@ -28,7 +37,7 @@ pub fn export_modpack_to(
     mc_folder: &Path,
     modpack: &str,
     destination: &Path,
-    with_off: bool,
+    extras: Extras,
     give_up: &GiveUp,
     event_sink: &impl EventSink,
 ) -> Result<()> {
@@ -39,11 +48,7 @@ pub fn export_modpack_to(
     );
     let pack = PackDir::at(mc_folder, modpack);
     let modpack_folder = pack.path();
-    let manifest = if with_off {
-        None
-    } else {
-        manifest_of_what_is_on(&pack)?
-    };
+    let manifest = manifest_with(&pack, extras)?;
     // Only regular files belong in the archive. Subdirectories (for example a
     // staging folder left by an interrupted install) must not abort the export.
     let listed = pack.manifest().ok().flatten();
@@ -62,11 +67,19 @@ pub fn export_modpack_to(
             let name = name_of(&there.file, &there.path);
             (name, Contents::File(there.path.clone()))
         }))
-        .filter(|(name, _)| is_exported_file(name) && (with_off || read_name(name).1))
+        .filter(|(name, _)| is_exported_file(name) && (extras.off || read_name(name).1))
         .collect::<Vec<_>>();
     if let Some(manifest) = manifest {
-        files.retain(|(name, _)| name != MANIFEST && name != LEGACY_MANIFEST);
+        files.retain(|(name, _)| !is_manifest(name));
         files.push((MANIFEST.to_string(), Contents::Text(manifest)));
+    } else if !extras.server
+        && let Some(at) = files.iter().position(|(name, _)| is_manifest(name))
+        && let Contents::File(path) = &files[at].1
+    {
+        match without_server(&std::fs::read_to_string(path)?) {
+            Some(manifest) => files[at].1 = Contents::Text(manifest),
+            None => drop(files.remove(at)),
+        }
     }
     files.sort_by(|(a, _), (b, _)| a.cmp(b));
 
@@ -106,17 +119,36 @@ fn name_of(file: &FileInPack, path: &Path) -> String {
     file.renamed(on_disk.into_owned()).to_string()
 }
 
-/// The pack's manifest without the mods that are off, if it lists any. One
-/// that can't be read goes into the archive as it is.
-fn manifest_of_what_is_on(pack: &PackDir) -> Result<Option<String>> {
+pub(crate) fn is_manifest(name: &str) -> bool {
+    name == MANIFEST || name == LEGACY_MANIFEST
+}
+
+/// The `manifest` of a modpack without the modpack's server. `None` for one that
+/// can't be read, since nobody can tell whether it has an address in it.
+pub(crate) fn without_server(manifest: &str) -> Option<String> {
+    let mut read: serde_json::Value = serde_json::from_str(manifest).ok()?;
+    let had_one = read.as_object_mut()?.remove("server").is_some();
+    Some(if had_one {
+        format!("{read:#}")
+    } else {
+        manifest.to_string()
+    })
+}
+
+/// The pack's manifest without what `extras` leaves out, if it has any of that
+/// and can be read.
+fn manifest_with(pack: &PackDir, extras: Extras) -> Result<Option<String>> {
     let Ok(Some(mut manifest)) = pack.manifest() else {
         return Ok(None);
     };
     let (folder, listed) = (pack.path(), manifest.mods.len());
-    manifest
-        .mods
-        .retain(|entry| entry_file(&folder, entry).is_none_or(|file| file.is_on));
-    (manifest.mods.len() < listed)
+    if !extras.off {
+        manifest
+            .mods
+            .retain(|entry| entry_file(&folder, entry).is_none_or(|file| file.is_on));
+    }
+    let hides_server = !extras.server && manifest.server.take().is_some();
+    (hides_server || manifest.mods.len() < listed)
         .then(|| pack.manifest_text(manifest))
         .transpose()
 }
@@ -177,11 +209,17 @@ fn write_export_archive(
 mod tests {
     use super::*;
     use crate::{
-        models::{InstalledModpack, ModLoader, ModType, modpack_path},
-        modpacks::edit::create_modpack,
+        models::{InstalledModpack, ModLoader, ModType, PackServer, modpack_path},
+        modpacks::{edit::create_modpack, set_server},
+        pack_file::PackFile,
         test_support::{CollectingEvents, content, online_mod, seed_pack, setup_mc_folder},
     };
     use std::io::Read as _;
+
+    const OFF_TOO: Extras = Extras {
+        off: true,
+        server: false,
+    };
 
     #[test]
     fn export_modpack_to_zip() {
@@ -200,7 +238,7 @@ mod tests {
             &mc_folder,
             "alpha",
             &destination,
-            false,
+            Extras::default(),
             &GiveUp::default(),
             &events,
         )
@@ -246,7 +284,7 @@ mod tests {
             &mc_folder,
             "alpha",
             &destination,
-            true,
+            OFF_TOO,
             &GiveUp::default(),
             &CollectingEvents::default(),
         )
@@ -272,7 +310,7 @@ mod tests {
                 &mc_folder,
                 "alpha",
                 &missing_parent,
-                false,
+                Extras::default(),
                 &GiveUp::default(),
                 &CollectingEvents::default(),
             )
@@ -291,7 +329,15 @@ mod tests {
         let give_up = GiveUp::default();
         give_up.now();
         let events = CollectingEvents::default();
-        export_modpack_to(&mc_folder, "alpha", &destination, true, &give_up, &events).unwrap_err();
+        export_modpack_to(
+            &mc_folder,
+            "alpha",
+            &destination,
+            OFF_TOO,
+            &give_up,
+            &events,
+        )
+        .unwrap_err();
         assert_eq!(std::fs::read(&destination).unwrap(), b"before");
         assert!(!mc_folder.join("alpha.zip.part").exists());
     }
@@ -319,13 +365,13 @@ mod tests {
             ],
         );
         let destination = mc_folder.join("alpha.zip");
-        let exported = |with_off| {
+        let exported = |extras| {
             let events = CollectingEvents::default();
             export_modpack_to(
                 &mc_folder,
                 "alpha",
                 &destination,
-                with_off,
+                extras,
                 &GiveUp::default(),
                 &events,
             )
@@ -344,10 +390,10 @@ mod tests {
             (names, listed)
         };
 
-        let (names, listed) = exported(false);
+        let (names, listed) = exported(Extras::default());
         assert_eq!(names, [MANIFEST, "on.jar", "resourcepacks/Look.zip"]);
         assert_eq!(listed, ["on", "Look.zip"]);
-        let (names, listed) = exported(true);
+        let (names, listed) = exported(OFF_TOO);
         assert_eq!(
             names,
             [
@@ -360,5 +406,50 @@ mod tests {
             ]
         );
         assert_eq!(listed, ["on", "off", "Look.zip", "Glow.zip"]);
+    }
+
+    #[test]
+    fn the_server_goes_along_only_if_it_is_wanted() {
+        let (_dir, mc_folder) = setup_mc_folder();
+        create_modpack(&mc_folder, "alpha", "1.20.1", ModLoader::Fabric).unwrap();
+        let server = PackServer::new("Ours", "play.example.net").unwrap();
+        set_server(&mc_folder, "alpha", Some(server.clone())).unwrap();
+        let destination = mc_folder.join("alpha.zip");
+        for (server_too, exported) in [(false, None), (true, Some(server))] {
+            let extras = Extras {
+                off: true,
+                server: server_too,
+            };
+            let (events, give_up) = (CollectingEvents::default(), GiveUp::default());
+            export_modpack_to(&mc_folder, "alpha", &destination, extras, &give_up, &events)
+                .unwrap();
+            assert_eq!(PackFile::read(&destination).unwrap().server, exported);
+        }
+    }
+
+    #[test]
+    fn a_damaged_manifest_gives_no_address_away() {
+        let (_dir, mc_folder) = setup_mc_folder();
+        create_modpack(&mc_folder, "alpha", "1.20.1", ModLoader::Fabric).unwrap();
+        let manifest = modpack_path(&mc_folder, "alpha").join(MANIFEST);
+        let destination = mc_folder.join("alpha.zip");
+        let wrong_type = r#"{"mods": 1, "server": {"address": "a.example"}}"#;
+        let no_server = r#"{"server": {"address": "a b"}}"#;
+        for (text, exported) in [
+            (wrong_type, Some(r#"{"mods":1}"#)),
+            (no_server, Some("{}")),
+            (r#"{"server": {"address": "a.example"}"#, None),
+        ] {
+            std::fs::write(&manifest, text).unwrap();
+            let (events, give_up) = (CollectingEvents::default(), GiveUp::default());
+            let (to, none) = (&destination, Extras::default());
+            export_modpack_to(&mc_folder, "alpha", to, none, &give_up, &events).unwrap();
+            let file = std::fs::File::open(&destination).unwrap();
+            let mut archive = zip::ZipArchive::new(file).unwrap();
+            let there = archive.by_name(MANIFEST).ok();
+            let there = there.map(|file| std::io::read_to_string(file).unwrap());
+            let there = there.map(|text| text.split_whitespace().collect::<String>());
+            assert_eq!(there.as_deref(), exported, "{text}");
+        }
     }
 }

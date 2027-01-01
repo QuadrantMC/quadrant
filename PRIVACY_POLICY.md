@@ -72,6 +72,7 @@ Quadrant Share creates a short code that other people can use to import your mod
 - **Who can see it:** anyone who has the code. They can view the modpack on usequadrant.dev or import it in the app.
 - **What it requires:** Quadrant Share requires usage statistics to be on, because each share is tied to your installation ID. When you are signed in, the share is tied to both your account and your installation ID.
 - **Retention:** a share is deleted once all of its uses are spent, when you create a new one on the same computer with the same account (or, for anonymous shares, while signed out again), or when you delete your usage data (for anonymous shares) or your account (for account shares).
+- **Statistics:** we count how many shares have ever been created and publish that number at [usequadrant.dev/usage](https://usequadrant.dev/usage). The count doesn't say who shared or what, and it stays when a share is deleted.
 
 ## 4. Quadrant ID
 
@@ -157,6 +158,7 @@ These features require a Quadrant ID.
 - **Quadrant Sync** stores each synced modpack's name, Minecraft version, mod loader, mod list and the time it was last synced.
   - Every member of a modpack can see its contents and the usernames of the other members. Its administrators also see who was invited and hasn't answered yet.
   - When someone changes, deletes, joins or leaves the modpack, the other members are notified with that person's display name. When someone invites or removes you, you are notified with theirs.
+  - We publish statistics about all synced modpacks together at [usequadrant.dev/usage](https://usequadrant.dev/usage): how many there are, and which mods are in the most of them. They never name a modpack or a person. A mod is named only if it is from Modrinth or CurseForge and is in synced modpacks of at least three accounts. Mods from other websites and uploaded mod files are never named.
 - **Settings sync** is on by default when you are signed in. It stores a selected set of app preferences: data collection, enabled mod sources, news feeds, theme, interface scale, cache duration and similar options, and which page of the app you last opened.
   - Only you can read it, in the app and in other apps you give access to it (see section 6). It isn't encrypted in a way that keeps us from reading it.
   - It never includes your installation ID, file paths, your Minecraft folder's location, the groups and icons of your modpacks, or how your games start, such as Java, memory, commands and environment variables.
@@ -268,6 +270,7 @@ To do its job, the app connects directly to these services. We operate none of t
   - **Mesa for Windows** (`github.com/pal1000/mesa-dist-win`): only if you turn on Zink on Windows.
 - **Minecraft servers in a game's list:** only if the app has a Play page, and only when you look at the list there or ask `quadrantmc` about a server. The app looks up where the server is with your computer's DNS server. Then it asks the server for its version, its icon and how many people play on it, as Minecraft's own list does. The server receives your IP address, also if you set a proxy (section 10).
 - **mclo.gs** (`api.mclo.gs`): only when you share a log of a game and confirm it. The app sends the log, with the crash report if you want that, the versions of Minecraft and the mod loader, and Quadrant's version. Before that it takes out, on your computer, your sign-in, the names and IDs of your Minecraft accounts, your computer's user name in folder names, IP addresses, the address of a server where the game says that it connects to it, and e-mail addresses. You can read exactly what will be sent first. Chat messages, other players' names, a server's name anywhere else, and the names of your worlds and mods can be in a log and are not taken out. Anyone with the link can read it. The site deletes a log 90 days after it was last read, and you can delete it sooner from the app.
+- **Discord**, only if you turn on "Show your game in Discord" in Settings, which is off at first. While a game runs, the app gives the Discord program on your computer the name of the modpack or game, the Minecraft version, the mod loader and when you started. Discord shows that on your profile under its own privacy policy. The app never gives it your player name, a server or a world.
 - **Minecraft itself**, once it runs, connects to Mojang's services and to the servers you play on, as it does from any launcher. Mods can connect to more.
 - **blog.mrquantumoff.dev**, our own blog: the news in the app, which it gets each time it starts. The blog receives your IP address and the app's version.
 
@@ -301,6 +304,7 @@ If you connected Minecraft accounts, the app keeps this on your computer as well
 If you use the app's Play page, it keeps the following on your computer too. None of it is uploaded, except for a log that you share yourself (section 9).
 
 - A game folder and options for each modpack or Minecraft that you play there, in the data folder or in the folder you choose for them in Settings. Your worlds are in there. A modpack's worlds stay when you delete only the modpack. If you move the games to another drive, the old copies stay in a folder called `instances-old-1` or similar until you delete them. The game's files, mod loaders and Java, which all of them share, are in the data folder.
+- Backups of your worlds, in the folder `backups` of the game. The app makes them when you ask for one, and by itself before a game starts with other mods or another version than a world was last played with, unless you turn that off. Of those it made by itself, it keeps the last three of each world. To know when to make one, it keeps when each of the last 500 games started and ended, with which Minecraft version and mod loader, and a fingerprint of its mods.
 - When you last played each of them, and for how long in total. This goes once you have deleted both the worlds and the modpack.
 - If you chose a Minecraft account for one of them, the ID (UUID) of that account. It stays when you sign out or disconnect the account, until you choose again or delete the worlds.
 - Small copies of the screenshots you look at in the app, in its cache folder. The app deletes them when it starts, once they are 60 days old. Until then a copy stays even if you delete the screenshot.

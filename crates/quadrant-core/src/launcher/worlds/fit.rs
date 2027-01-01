@@ -11,7 +11,7 @@ use crate::{
     archive::Archive,
     jar::{about::About, has_jar_extension},
     launcher::manifest::{VersionList, is_older},
-    models::ModLoader,
+    models::{ModLoader, Side},
 };
 
 /// What to warn of before a world is copied. Nothing of it keeps the copy from
@@ -96,7 +96,8 @@ fn about(jar: &Path) -> Option<Vec<(String, String)>> {
         .unwrap_or_default();
     let mods = about.mods.iter();
     let names = mods.map(|it| (it.id.clone(), it.name().to_string()));
-    (!about.is_client_only).then(|| names.collect())
+    let is_client = about.side == Some(Side::Client) || about.seems_client;
+    (!is_client).then(|| names.collect())
 }
 
 #[cfg(test)]

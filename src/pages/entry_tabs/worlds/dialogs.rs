@@ -2,24 +2,27 @@
 
 use gpui::{
     App, AppContext as _, Context, Div, Entity, IntoElement, ParentElement as _, Render,
-    SharedString, Styled as _, Window, div, rems,
+    SharedString, Styled as _, Window,
 };
 use gpui_component::{WindowExt as _, input::InputState, v_flex};
 use quadrant_core::launcher::{
-    servers::{self, Server, ServerRow},
-    worlds::{World, fit::WorldFit},
+    servers::{Server, ServerRow},
+    worlds::{World, backups::Backup, fit::WorldFit},
 };
 
-use super::op::{Act, Op};
+use super::{
+    backups,
+    op::{Act, Op},
+};
 use crate::{
     backend::Backend,
     dialog::{self, Ask, Ready},
-    i18n::{describe, t, t_count, t_with},
+    i18n::{t, t_count, t_with},
     instances::Instances,
     loadable::Loadable,
     ops::InFlight,
     pages::{
-        entry_tabs::ui,
+        entry_tabs::{ServerFields, ui},
         pack_ui::{field, muted},
     },
     widgets::{self, Choice, Picker},
@@ -68,6 +71,45 @@ pub fn delete_world(of: String, world: &World, window: &mut Window, cx: &mut App
     );
 }
 
+/// Asks what the world of a backup is called next to the one there is.
+pub fn restore_as_new(of: String, backup: &Backup, window: &mut Window, cx: &mut App) {
+    let file = backup.file.clone();
+    let name = t_with("backupName", &[("name", &backup.name)]);
+    let input = cx.new(|cx| InputState::new(window, cx).default_value(name));
+    let (typed, chosen) = (input.clone(), input.clone());
+    Ask::new(t("restoreAsNewTitle"), t("restore"))
+        .of_launcher()
+        .open_form(
+            move |_, _| ui::text_field("world-name", t("name"), &input),
+            move |cx| match ui::name(&typed.read(cx).value()) {
+                Some(_) => Ready::Yes,
+                None => Ready::No,
+            },
+            move |dialog, window, cx| {
+                if let Some(name) = ui::name(&chosen.read(cx).value()) {
+                    window.close_dialog_by_id(dialog, cx);
+                    let backup = file.clone();
+                    start(&of, Act::RestoreAsNew { backup, name }, cx);
+                }
+            },
+            window,
+            cx,
+        );
+}
+
+/// Says what becomes of the world there is before a backup takes its place.
+pub fn restore_in_place(of: String, backup: &Backup, window: &mut Window, cx: &mut App) {
+    let title = t_with("restoreInPlaceTitle", &[("name", &backup.name)]);
+    let text = t_with("restoreInPlaceText", &[("date", &backups::made(backup))]);
+    let act = Act::restore_in_place(backup);
+    Ask::new(title, t("restore")).of_launcher().open(
+        dialog::text(text),
+        move |_, cx| start(&of, act, cx),
+        window,
+        cx,
+    );
+}
+
 pub fn remove_server(
     of: String,
     server: &Server,
@@ -101,46 +143,21 @@ pub fn describe_server(
     let (name, address) = server
         .map(|server| (server.name, server.address))
         .unwrap_or_default();
-    let name = cx.new(|cx| {
-        InputState::new(window, cx)
-            .default_value(name)
-            .placeholder(t("serverNamePlaceholder"))
-    });
-    let address = cx.new(|cx| {
-        InputState::new(window, cx)
-            .default_value(address)
-            .placeholder("play.example.net")
-    });
-    let read = |input: &Entity<InputState>, cx: &App| input.read(cx).value().trim().to_string();
-    let (typed_name, typed_address) = (name.clone(), address.clone());
-    let checked = address.clone();
+    let fields = ServerFields::new(name, address, window, cx);
+    let (shown, asked) = (fields.clone(), fields.clone());
     Ask::new(title, confirm).of_launcher().open_form(
-        move |_, cx| {
-            let typed = read(&address, cx);
-            let wrong = servers::check_address(&typed).err();
-            let wrong = wrong.filter(|_| !typed.is_empty()).map(describe);
-            let problem = div().min_h(rems(1.25)).children(wrong.map(widgets::note));
-            v_flex()
-                .gap_4()
-                .child(ui::text_field("server-name", t("serverName"), &name))
-                .child(
-                    v_flex()
-                        .gap_1()
-                        .child(ui::text_field(
-                            "server-address",
-                            t("quickPlayAddress"),
-                            &address,
-                        ))
-                        .child(problem),
-                )
-        },
-        move |cx| match servers::check_address(&read(&checked, cx)) {
-            Ok(()) => Ready::Yes,
-            Err(_) => Ready::No,
+        move |_, cx| shown.draw(cx),
+        move |cx| match asked.server(cx) {
+            Some(_) => Ready::Yes,
+            None => Ready::No,
         },
         move |dialog, window, cx| {
+            let Some(server) = fields.server(cx) else {
+                return;
+            };
             window.close_dialog_by_id(dialog, cx);
-            let (name, address) = (read(&typed_name, cx), read(&typed_address, cx));
+            let name = server.name().to_string();
+            let address = server.address().to_string();
             let act = match row.clone() {
                 Some(row) => Act::EditServer { row, name, address },
                 None => Act::AddServer { name, address },

@@ -24,7 +24,7 @@ use crate::{
     instances::{Instances, Op, Outcome},
     loadable::Loadable,
     ops::InFlight,
-    pages::{installed_content::format_size, pack_ui::muted},
+    pages::{installed_content::format_size, pack_server, pack_ui::muted},
     theme, widgets,
 };
 
@@ -188,7 +188,14 @@ impl PrismParts {
 
     fn render_row(&self, ix: usize, choice: &ExportChoice, cx: &mut Context<Self>) -> AnyElement {
         let part = choice.part.clone();
-        let (label, hint) = words(&part);
+        let (label, mut hint) = words(&part);
+        if part == ExportPart::ModpackServer
+            && let Loadable::Ready(choices) = &self.choices
+            && let Some(server) = &choices.server
+        {
+            let about = t("exportServerHint");
+            hint = Some(format!("{}. {about}", pack_server::in_words(server)).into());
+        }
         let state = Toggled::from(self.ticked.contains(&part));
         let size = (choice.bytes > 0).then(|| {
             div()
@@ -289,17 +296,23 @@ impl Drop for PrismParts {
 }
 
 /// What a part is called, and what the name doesn't say.
-fn words(part: &ExportPart) -> (SharedString, Option<SharedString>) {
+pub fn words(part: &ExportPart) -> (SharedString, Option<SharedString>) {
     let label = match part {
         ExportPart::Settings => return (t("exportSettings"), Some(t("exportSettingsHint"))),
         ExportPart::Commands => return (t("exportCommands"), Some(t("exportCommandsHint"))),
+        ExportPart::WorldBackups => {
+            return (t("exportWorldBackups"), Some(t("exportWorldBackupsHint")));
+        }
         ExportPart::World(name) => t_with("exportWorld", &[("name", name)]),
         ExportPart::Mods => t("mods"),
         ExportPart::Config => t("exportConfig"),
         ExportPart::ResourcePacks => t("contentResourcePacks"),
         ExportPart::ShaderPacks => t("contentShaders"),
         ExportPart::Screenshots => t("exportScreenshots"),
-        ExportPart::GameOptions => t("exportGameOptions"),
+        ExportPart::ModpackServer => t("packServerTitle"),
+        ExportPart::GameOptions => {
+            return (t("exportGameOptions"), Some(t("exportGameOptionsHint")));
+        }
         ExportPart::Other(name) => name.clone().into(),
     };
     (label, None)

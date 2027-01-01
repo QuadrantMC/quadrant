@@ -54,15 +54,19 @@ async fn an_instance_is_changed_copied_and_deleted() {
 
     let line = format!(
         "set {id} --loader fabric --loader-version 0.16.9 --max-memory 4096 --env A=1 \
-         --env B=2=3 --window 1280x720 --server example.org --jvm-args -Dx=y"
+         --env B=2=3 --window 1280x720 --server example.org --jvm-args -Dx=y \
+         --back-up-worlds off"
     );
     let changed = json(&ctx, &line).await;
     assert_eq!(changed["id"], id.as_str());
     assert_eq!(changed["state"]["kind"], "idle");
     assert!(changed["loader"].to_string().contains("0.16.9"));
 
+    assert_eq!(changed["options"]["backUpWorlds"], false);
+    assert!(typed(&format!("set {id} --back-up-worlds maybe")).is_err());
+
     // One change leaves the others alone.
-    let line = format!("set {id} --env A --unset window,jvm-args --name Islands");
+    let line = format!("set {id} --env A --unset window,jvm-args,back-up-worlds --name Islands");
     json(&ctx, &line).await;
     let instance = ctx.host.launcher().get(&id).unwrap().instance;
     let options = &instance.options;
@@ -70,6 +74,7 @@ async fn an_instance_is_changed_copied_and_deleted() {
     assert_eq!((env[0].name.as_str(), env[0].value.as_str()), ("B", "2=3"));
     assert_eq!((env.len(), options.max_memory), (1, Some(4096)));
     assert!(options.window.is_none() && options.jvm_args.is_none());
+    assert_eq!(options.back_up_worlds, None);
     assert!(options.quick_play.is_some());
 
     // By its name too. Another loader doesn't keep the version of the last one.
@@ -236,6 +241,7 @@ async fn an_export_has_what_was_asked_for() {
         "saves/A/level.dat",
         "saves/B/level.dat",
         "screenshots/1.png",
+        "backups/automatic/2026-12-31_10-00-00_B.zip",
     ] {
         let path = game.join(path);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -260,6 +266,11 @@ async fn an_export_has_what_was_asked_for() {
     let line = export("--yes --without worlds --with screenshots");
     text(&ctx, &line).await;
     assert_eq!(names(), [".minecraft/screenshots/1.png"]);
+
+    let line = export("--yes --without worlds --with backups");
+    text(&ctx, &line).await;
+    let backup = ".minecraft/backups/automatic/2026-12-31_10-00-00_B.zip";
+    assert_eq!(names(), [backup]);
 
     // What another instance has may be left out of this one.
     text(&ctx, &export("--yes --without mods")).await;
@@ -443,4 +454,73 @@ async fn a_log_is_only_shared_after_a_yes() {
             .await
             .contains("shared-logs")
     );
+}
+
+#[test]
+fn each_step_of_a_search_for_a_broken_mod_is_a_command() {
+    for right in [
+        "find-broken-mod a",
+        "find-broken-mod a status",
+        "find-broken-mod a start --world Home",
+        "find-broken-mod a play --demo --detach",
+        "find-broken-mod a answer unsure",
+        "find-broken-mod a turn-off sodium.jar",
+        "find-broken-mod a other-version",
+        "find-broken-mod a stop",
+    ] {
+        assert!(typed(right).is_ok(), "{right}");
+    }
+    for wrong in [
+        "find-broken-mod",
+        "find-broken-mod a answer",
+        "find-broken-mod a answer maybe",
+        "find-broken-mod a play --world Home",
+        "find-broken-mod a play --demo --offline",
+    ] {
+        assert!(typed(wrong).is_err(), "{wrong}");
+    }
+}
+
+#[tokio::test]
+async fn a_search_for_a_broken_mod_is_begun_read_and_ended() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Ctx::in_dir(dir.path());
+    let id = existing(&ctx, "Mine");
+    let line = |step: &str| format!("find-broken-mod {id} {step}");
+    assert_eq!(json(&ctx, &line("")).await["state"], "none");
+    assert!(
+        failure(&ctx, &line("start"))
+            .await
+            .contains("errorNoModsOn")
+    );
+    assert!(failure(&ctx, &line("undo")).await.contains("start"));
+
+    let mods = ctx.host.launcher().game_folder(&id).unwrap().join("mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    for file in ["a.jar", "b.jar"] {
+        std::fs::write(mods.join(file), "no jar").unwrap();
+    }
+    let begun = json(&ctx, &line("start")).await;
+    assert_eq!(
+        (&begun["state"], &begun["round"]["number"]),
+        (&json!("play"), &json!(1))
+    );
+    assert_eq!(begun["round"]["kind"], "withAll");
+    assert_eq!(begun["round"]["mods"].as_array().unwrap().len(), 2);
+    assert!(
+        text(&ctx, &line("status"))
+            .await
+            .contains("Round 1, with all mods")
+    );
+    assert_eq!(json(&ctx, "list").await.as_array().unwrap().len(), 1);
+    for (step, says) in [
+        ("start", "under way"),
+        ("answer yes", "nothing to answer"),
+        ("undo", "nothing was answered"),
+        ("turn-off", "no mod was found"),
+    ] {
+        assert!(failure(&ctx, &line(step)).await.contains(says), "{step}");
+    }
+    text(&ctx, &line("stop")).await;
+    assert_eq!(json(&ctx, &line("status")).await["state"], "none");
 }

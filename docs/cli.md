@@ -53,15 +53,19 @@ quadrantmc modpack list [--query TEXT] [--include-free]
 quadrantmc modpack show NAME [--no-details]
 quadrantmc modpack create NAME --loader fabric [--version 1.21.1]
 quadrantmc modpack edit NAME [--rename NEW] [--version V] [--loader L]
+quadrantmc modpack history NAME [POINT]
+quadrantmc modpack go-back NAME POINT
 quadrantmc modpack delete NAME [--yes]
 quadrantmc modpack apply NAME
 quadrantmc modpack clear
+quadrantmc modpack move NAME --version V [--loader L] [--name NEW] [--leave-out] [--plan]
+quadrantmc modpack compare NAME OTHER | --code CODE | --file FILE | --synced ID
 quadrantmc modpack export NAME [--format quadrant|modrinth|curseforge] [-o PATH] [--with-off] [--yes]
-                      [--plan] [--pack-version V] [--no-settings] [--no-content] [--with-blocked]
+                      [--plan] [--pack-version V] [--no-settings] [--no-content] [--with-blocked] [--without-server]
 quadrantmc modpack updates NAME [--apply]
 quadrantmc modpack identify NAME
 quadrantmc modpack register NAME --id ID --source modrinth --download-url URL
-quadrantmc modpack share NAME [--with-off]
+quadrantmc modpack share NAME [--with-off] [--without-server]
 quadrantmc modpack import CODE_OR_LINK_OR_FILE [--name NAME] [--with-optional] [--memory MB] [--yes]
 quadrantmc modpack install ID --source S [--file-id F] [--name NAME] [--with-optional] [--memory MB] [--yes]
 quadrantmc modpack add-file NAME FILE... [--dry-run]
@@ -73,9 +77,17 @@ quadrantmc modpack folder [--open]
 
 `list` orders modpacks as the app does: the applied one first, then the most recently synced, then by name. `create` defaults to the latest release. `clear` applies the empty `free` modpack, as the app's "Stop using" button does. `export` writes `./NAME.quadrantExport.zip` unless `-o` says otherwise, and asks before overwriting a file that is already there. `export` and `share` leave out what is turned off unless `--with-off` is passed. It stays off in an archive, while a share code has it turned on. `updates` lists the mods, resource packs and shaders with a newer file for the modpack's version and loader, and beside them the links and the uploaded files, which nobody can check. With the setting `showUnupgradeableMods` on it lists all of them, also the locked ones. A file older than the installed one is never an update, and neither is anything while the provider no longer knows the installed file. `--apply` installs all of them, with the mods the new files need. `updates` names every mod it couldn't check, and exits with status 1 when there was one, after `--apply` has installed the updates it did find. `show` says of each mod whether it is off, locked, or has its own choice about prereleases. `identify` matches files the modpack doesn't track and prints a `register` command for each candidate. `delete` asks first, and without a terminal to ask on it needs `--yes`. What it deletes can be [put back](#what-was-deleted). So does `import` when a local modpack already has the name it installs under, since installing over it deletes the files that the imported copy lacks.
 
+`history` lists what was changed in a modpack on this computer, by whatever did it: the app, a command or a pulled update from Quadrant Sync. One command is one change, however many mods it was about. Each has a number, and with one `history` shows what is different from how the modpack is now. `go-back` with the number makes the modpack what it was before that change, with its files, its version and loader, what was turned off and which updates are offered. That undoes the later changes too, and is a change of its own, so it prints the number that leads forward again. It is refused while the modpack is being played. If it was cut short, for example by a power cut, the next change or start of the game finishes it first. A synced modpack is pushed afterwards like after any edit. Turning mods on and off several times within five minutes is one change. The last 30 changes of the last 30 days are kept, and fewer while the drive is nearly full. They go where the modpack goes when it is renamed, deleted or put back. Copies, exports and shares don't have them.
+
 A modpack has resource packs and shaders beside its mods. `show` lists them apart, and every command that takes a mod's `ID` takes theirs. Applying a modpack puts them among the game's own ones, one by one, and applying another one or `clear` takes only those back. A file of yours with the same name stays, and the command names it on stderr. It names what couldn't be put there too, which comes when the modpack is applied again.
 
 `note` writes down why a modpack is the way it is, in up to 2000 characters, and `tag` gives it up to 10 tags of up to 30 characters. Without a text or a tag they print what there is. `tag` adds to the tags there are, and `--remove` takes some away. `mod note` and `mod tag` do the same for one mod, resource pack or shader in a modpack. `list --query` finds modpacks by their notes and tags, `list --query "#tag"` only those with that very tag, and `show` prints them. Several tags can be written as one argument with commas between them, also for `--remove`. Nobody else gets them: they aren't in a share code or an export, and the other members of a synced modpack don't see them. The notes of a modpack in Quadrant Sync are kept with your Quadrant ID (see `sync library`), and those of any other modpack stay on this computer. They go along when the modpack is renamed, duplicated, deleted or put back, and a mod keeps them when it is updated or comes from the other provider. Tags are not the groups that the app's list has: a modpack is in one group, and can have many tags.
+
+#### Another Minecraft version, and comparing
+
+`move` makes a copy of a modpack for another Minecraft version, another loader or both, and leaves the modpack itself as it is. The copy is called what the modpack is, with the new version in it, or what `--name` says. `--plan` changes nothing and lists everything in the modpack by what there is of it: a file that is ready, only a beta or an alpha, only one on the website it isn't from, nothing yet, or something that can't be told, as for a link, an uploaded file, a file only this computer has, or a website that didn't answer. NeoForge 1.20.1 runs what was made for Forge 1.20.1, so that counts there too. What the new files need comes along, and the command says what can't, what is needed but off, and what doesn't work together. What has no file for the target is in the copy but off, with the file it has now; `--leave-out` leaves it out. What is off stays off, and locks and choices about prereleases are kept. The other website is only asked while it is on in the settings. A modpack whose loader Quadrant doesn't know needs `--loader`. When a website says it is asked too much, `move` waits up to a minute for it. All of the copy is made or, when it fails or is stopped with Ctrl+C, nothing.
+
+`compare` shows what another modpack has that yours doesn't, what only yours has, and what both have as another file, or on in one and off in the other. The other one is a modpack on this computer, one behind a share code, which spends no use of it, one in a file, or one in Sync, by the id `sync list` shows. What is off is only compared where both say it, which a share code and Sync don't. `mod install` adds what you miss.
 
 #### Modpacks as files
 
@@ -88,6 +100,24 @@ Some authors on CurseForge don't let other apps download their files. Quadrant t
 `add-file` copies mods, resource packs and shaders into the modpack and leaves the files where they are. It says of each what it is, whether it is made for another loader or Minecraft version, and what is there already. One that Modrinth or CurseForge has is listed in the modpack like any other mod; the rest stay on this computer, without updates, and aren't shared. `--dry-run` only looks. The command exits with status 1 when a file couldn't be added.
 
 `export --format` writes a file for other launchers. `--plan` first shows what goes in as a link and what has to go in as a file because nobody publishes it. A file that is only published on the other site is left out with a warning, unless `--with-blocked` puts a copy in, for which you need its author's permission if you publish the export. Mods that are turned off are left out; `--with-off` adds them as optional ones. The settings, and resource packs and shaders that the modpack doesn't have, come from the game that plays it; `--no-content` leaves out all resource packs and shaders. The same modpack gives the same file, byte for byte.
+
+#### Modpacks and servers
+
+Only with the [launcher](#instances).
+
+```sh
+quadrantmc modpack server NAME [--set ADDRESS [--name NAME] | --remove]
+quadrantmc modpack export-server NAME [--plan] [-o PATH] [--zip] [--leave-out MOD]... [--keep MOD]...
+                      [--with PART]... [--without PART]... [--memory MB] [--yes]
+```
+
+`server` says which server a modpack is for, or sets it. The instances that play the modpack get it in their list of servers, once: one that you delete there doesn't come back. `--remove` leaves it in those lists. The address goes along in share codes and in the archive that `export` writes without `--format`, and both commands say so. `--without-server` leaves it out. `import` shows the address that came with a modpack before it installs anything. Quadrant Sync doesn't carry it, so it stays as it is on each computer. `instance play --modpack NAME --join` starts the modpack and joins its server. Nothing else connects to it.
+
+`export-server` makes a folder that runs the modpack as a server, or a zip with `--zip` or a PATH that ends with `.zip`. It works for Fabric, Quilt, Forge and NeoForge. In it are the mods that servers run, parts of the game's folder, the server of Minecraft and the loader from where they are published, `start.sh` and `start.bat`, and a `README.txt`. A folder has to be new or empty.
+
+Mods that only players need stay out. First the mod's own file says so, then Modrinth or CurseForge. A mod of which nobody says it goes in, and the list names it. `--plan` only prints that list with who says what, and what each mod needs that the server wouldn't have. `--leave-out` and `--keep` change it, by the name of a mod or of its file. The settings of mods go along. A PART is one of those of `instance export`, and `--plan` names those there are. `--memory` is the most that the server takes; otherwise it is what Quadrant suggests for this computer.
+
+Nobody agrees to Minecraft's EULA for you. The server ends right after its first start until you do that in its `eula.txt`, as `README.txt` says. The folder has Mojang's server in it, so don't publish it.
 
 ### Mods and packs
 
@@ -193,8 +223,8 @@ quadrantmc instance versions [--all]
 quadrantmc instance loaders MINECRAFT [--loader LOADER]
 quadrantmc instance java [--check PATH]
 quadrantmc instance install ID [--repair]
-quadrantmc instance play ID [--modpack NAME] [--account ACCOUNT] [--offline | --password-stdin | --demo] [--world WORLD | --server ADDRESS] [--any-java] [--record] [--detach]
-quadrantmc instance play --modpack NAME [--new] [--account ACCOUNT] [--offline | --password-stdin | --demo] [--world WORLD | --server ADDRESS] [--any-java] [--record] [--detach]
+quadrantmc instance play ID [--modpack NAME] [--account ACCOUNT] [--offline | --password-stdin | --demo] [--world WORLD | --server ADDRESS | --join] [--any-java] [--record] [--no-backup] [--detach]
+quadrantmc instance play --modpack NAME [--new] [--account ACCOUNT] [--offline | --password-stdin | --demo] [--world WORLD | --server ADDRESS | --join] [--any-java] [--record] [--no-backup] [--detach]
 quadrantmc instance bind MODPACK ID
 quadrantmc instance unbind MODPACK
 quadrantmc instance stop ID [--force]
@@ -202,6 +232,13 @@ quadrantmc instance logs ID [--run NAME] [--errors] [--search TEXT] [-n LINES]
 quadrantmc instance logs ID --list
 quadrantmc instance logs ID --folder
 quadrantmc instance crash ID [--run NAME]
+quadrantmc instance find-broken-mod ID [status]
+quadrantmc instance find-broken-mod ID start [--world WORLD]
+quadrantmc instance find-broken-mod ID play [--account ACCOUNT] [--offline | --password-stdin | --demo] [--any-java] [--detach]
+quadrantmc instance find-broken-mod ID answer yes|no|unsure
+quadrantmc instance find-broken-mod ID undo
+quadrantmc instance find-broken-mod ID turn-off|other-version [MOD]
+quadrantmc instance find-broken-mod ID stop
 quadrantmc instance share-log ID [--run NAME] [--no-report] [--preview | --yes]
 quadrantmc instance shared-logs
 quadrantmc instance unshare-log LINK
@@ -211,11 +248,11 @@ quadrantmc instance shortcut ID [--menu]
 quadrantmc instance folder [PATH | --reset] [--yes]
 ```
 
-The options of `create` and `set` say how the game starts: `--java auto|VENDOR-auto|MAJOR|VENDOR-MAJOR|PATH`, `--min-memory MB`, `--max-memory MB`, `--jvm-args ARGS`, `--game-args ARGS`, `--env NAME=VALUE`, `--wrapper COMMAND`, `--pre-launch COMMAND`, `--post-exit COMMAND`, `--window default|fullscreen|WIDTHxHEIGHT`, `--world FOLDER`, `--server ADDRESS`, `--graphics default|zink` and `--graphics-card default|fast`. A vendor is `temurin`, `zulu`, `semeru` or `mojang`, as in `zulu-21`; without one it is `temurin`. `zulu-auto` takes the version that Minecraft asks for, from that vendor where it has one. What an instance doesn't say comes from the settings, and `--unset` goes back to that. The first `--env` of an instance starts from the variables in the settings, since the game gets those of one place only. `--world` and `--server` are unset with `quick-play`.
+The options of `create` and `set` say how the game starts: `--java auto|VENDOR-auto|MAJOR|VENDOR-MAJOR|PATH`, `--min-memory MB`, `--max-memory MB`, `--jvm-args ARGS`, `--game-args ARGS`, `--env NAME=VALUE`, `--wrapper COMMAND`, `--pre-launch COMMAND`, `--post-exit COMMAND`, `--window default|fullscreen|WIDTHxHEIGHT`, `--world FOLDER`, `--server ADDRESS`, `--graphics default|zink`, `--graphics-card default|fast` and `--back-up-worlds on|off`. A vendor is `temurin`, `zulu`, `semeru` or `mojang`, as in `zulu-21`; without one it is `temurin`. `zulu-auto` takes the version that Minecraft asks for, from that vendor where it has one. What an instance doesn't say comes from the settings, and `--unset` goes back to that. The first `--env` of an instance starts from the variables in the settings, since the game gets those of one place only. `--world` and `--server` are unset with `quick-play`.
 
 `show` also says when the instance's modpack is made for another Minecraft version or loader (`modpackMadeFor` in JSON), and when its mods come from a folder that isn't its modpack's or no longer exists (`strayMods`). `--no-modpack` gives it its own mods back. `play` refuses to start an instance with a loader whose modpack was deleted, because worlds lose the blocks of mods that are missing.
 
-`export` writes `./NAME.zip` unless `-o` names another file or a folder, for Prism Launcher's "Add Instance", and asks before overwriting a file. A PART is `settings`, `commands` (the path of Java, the variables and the commands), `worlds` or one as `saves/FOLDER`, `mods`, `config`, `resourcepacks`, `shaderpacks`, `screenshots`, `options`, or the name of something else in the game's folder. All are in it except `commands`, `screenshots`, the history of commands, hidden folders and mods that were set aside, which `--with` adds. `--without` takes the names above for an instance that has nothing of the kind too.
+`export` writes `./NAME.zip` unless `-o` names another file or a folder, for Prism Launcher's "Add Instance", and asks before overwriting a file. A PART is `settings`, `modpack-server` (the address of [the modpack's server](#modpacks-and-servers), which only `--with` adds), `commands` (the path of Java, the variables and the commands), `worlds` or one as `saves/FOLDER`, `mods`, `config`, `resourcepacks`, `shaderpacks`, `screenshots`, `backups` (those of its worlds), `options`, or the name of something else in the game's folder. All are in it except `commands`, `screenshots`, `backups`, the history of commands, hidden folders and mods that were set aside, which `--with` adds. `--without` takes the names above for an instance that has nothing of the kind too.
 
 `import` makes an instance of an archive that Prism Launcher or `export` wrote, or of the folder of one of Prism Launcher's instances. It takes over the memory and the window's size, and no arguments, variables or commands, since somebody else may have written them.
 
@@ -227,11 +264,19 @@ The arguments and commands can have `$NAME` or `${NAME}` in them for `INST_NAME`
 
 `play` refuses, before it downloads anything, a Java that was chosen and can't run the Minecraft version. `--any-java` starts it all the same. `--record` has Java's Flight Recorder write down what the game does with its time and memory; `recordings` lists the files, which JDK Mission Control opens. `profile` opens VisualVM or JProfiler on the game that runs, once `launcherVisualvm` or `launcherJprofiler` in the settings says where it is.
 
+`play` backs up a world first if Minecraft's version, the loader or the mods are others than when it was last played. What can't be backed up is told and doesn't keep the game from starting. `--no-backup` leaves it out once, `set --back-up-worlds off` for the instance, and `settings set launcherBackUpWorlds false` for all.
+
+With `settings set discord true`, Discord shows the modpack or the instance, Minecraft's version, the loader and since when, as long as `play` or the app waits for the game. With `--detach`, only the app does.
+
 `shortcut` puts a shortcut on the desktop, or with `--menu` among the system's programs, which has the app play the instance. `folder` says where the instances are and moves all of them. On another drive it copies and compares them first and keeps the old ones in `instances-old-1`; Ctrl+C before that is done leaves everything as it was. While one of them runs it refuses.
 
 `logs` prints what the last game that Quadrant started printed. `--list` names everything else there is to read, the newest first: the game's own logs, packed ones too, its crash reports and Java's. A game that crashed says so and, in JSON, has the name of its crash report in `report`. `--run` takes one of those names, here and in the commands below. `--errors` leaves only errors and their stack traces, `--search` only lines with a text, and `-n` only the end of what is left. Of a log over 25 MB, the middle is left out.
 
 `crash` says what it finds in the log and the crash report: the reasons that the game or Java names itself, such as too little memory, another Java, a mod that is missing or is there twice, or the graphics driver, each with what to do about it (`causes` in JSON, with a `nextStep`, with `names` and `files`, the jars, for the ids of mods), and the mods that are named in the crash (`suspects`). A suspect often is the cause but not always.
+
+`find-broken-mod` finds the mod that causes a problem which `crash` can't explain. `start` makes a temporary copy of the instance with its mods, configuration and packs, and without its worlds. `--world` puts a copy of one in, which each round gets as it was at first. `--dry-run` only says how much space that takes, with twice the world; without enough of it `start` fails before it copies anything. Mods in subfolders of `mods` are in no round, and `leftOut` in JSON names them. The instance and its modpack don't change until the end. `play` starts the game with some of the mods, always with those that they need: in the first round with all, then with none, then with about half of those that are left. When it has ended, `answer yes` says that the problem is still there, `no` that it is gone, and `unsure` that you can't tell. A crash that says why answers the first round by itself, and the same crash the later ones, so `play` can follow `play` then. `undo` takes back the last answer, one that a crash gave too. A search stays until `stop`, or until `turn-off` or `other-version` did something about the mod that was found, also over a restart of the computer. After `oneOf` only `stop` ends it, so that you can try one mod after the other.
+
+Each step prints what comes next, and in JSON the `state`: `play` (play the round), `playing`, `answer` (`crash` is there if the game crashed), `over` (see `verdict`), or `none` without a search. `round` has its `number`, its `kind` (`withAll`, `withNone`, `withSome` or `alone`) and its `mods`, and `roundsLeft` says about how many there are, with this one. The `kind` of the `verdict` is `found`, with the mods that cause the problem together in `mods` and what they need in `needs`; `oneOf`, when nobody could tell which of `mods` it is, each with what it is `now`: `on`, `off` or `changed`; `notTheMods`, when the problem is there without any; or `notHere`, when it wasn't there with all. `turn-off` turns the mod off where you play with it, with those that need it, and `other-version` installs another version if it is one of a modpack.
 
 `share-log` puts a log and the crash report that belongs to it on [mclo.gs](https://mclo.gs), where anyone with the link can read it, and prints the link. It asks first, unless `--yes` is given. Before anything is sent, your sign-in, the names and IDs of your Minecraft accounts, the user name in paths, IP addresses, the addresses of servers and e-mail addresses are taken out on this computer. Chat messages and the names of other players stay. `--preview` prints exactly what would be sent and sends nothing. The site takes 25,000 lines and 10 MB, so a longer log loses its middle, and it deletes a log 90 days after somebody last read it. `shared-logs` lists what was shared from this computer, and `unshare-log` deletes one from the site, which only works from here.
 
@@ -249,6 +294,8 @@ quadrantmc world seed ID WORLD
 quadrantmc world rename ID WORLD NAME
 quadrantmc world copy ID WORLD [--to ID] [--name NAME] [--yes]
 quadrantmc world backup ID WORLD
+quadrantmc world backups ID [WORLD]
+quadrantmc world restore ID BACKUP [--name NAME | --in-place [--yes]]
 quadrantmc world import ID ZIP|FOLDER
 quadrantmc world delete ID WORLD [--yes]
 
@@ -272,7 +319,7 @@ quadrantmc datapack rules ID WORLD FILE [--lock | --unlock] [--prereleases defau
 quadrantmc datapack delete ID WORLD FILE... [--yes]
 ```
 
-`WORLD` is a world's folder or its name. `rename` changes only the name, since the game's settings and mods find a world by its folder. `copy` asks before a world goes to an instance with an older or newer Minecraft, or without mods that the world's own has. `backup` writes a zip into the instance's `backups` folder, as Minecraft does. `import` takes one world or a folder of them, such as another launcher's `saves`, and leaves the original alone. A server's number is its place in `server list`; `server ping` and `--ping` ask the server itself, and only then is it contacted. Worlds, servers and data packs don't change while the game runs, and a world that another program has open doesn't either.
+`WORLD` is a world's folder or its name. `rename` changes only the name, since the game's settings and mods find a world by its folder. `copy` asks before a world goes to an instance with an older or newer Minecraft, or without mods that the world's own has. `backup` writes a zip into the instance's `backups` folder, as Minecraft does. `backups` lists those and the automatic ones, of which a world has the last three; the rest stay until you delete them. `restore` makes a new world of one, or with `--in-place` puts it back where it was, and the world that is there now moves to `deleted list`. `import` takes one world or a folder of them, such as another launcher's `saves`, and leaves the original alone. A server's number is its place in `server list`; `server ping` and `--ping` ask the server itself, and only then is it contacted. Worlds, servers and data packs don't change while the game runs, and a world that another program has open doesn't either.
 
 ### Quadrant ID, Minecraft, notifications and Sync
 

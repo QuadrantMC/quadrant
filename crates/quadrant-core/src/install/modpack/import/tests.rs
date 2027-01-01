@@ -15,7 +15,7 @@ use crate::{
     modpacks::{
         duplicate::duplicate_modpack,
         edit::{PackChange, create_modpack, delete_modpack, restore_modpack, update_modpack},
-        export::export_modpack_to,
+        export::{Extras, export_modpack_to},
     },
     test_support::{
         CollectingEvents, MemorySettings, ProviderServer, content, hashed, online_mod,
@@ -356,7 +356,10 @@ async fn a_mod_that_was_off_in_an_export_comes_back_off_without_a_download() {
         &mc_folder,
         "alpha",
         &file,
-        true,
+        Extras {
+            off: true,
+            server: true,
+        },
         &GiveUp::default(),
         &events,
     )

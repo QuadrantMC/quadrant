@@ -32,6 +32,14 @@ pub(super) struct JarMod {
     /// Those and what the jars inside it have.
     pub brings: Vec<String>,
     pub needs: Vec<Need>,
+    #[cfg(feature = "launcher")]
+    pub server_needs: Vec<Need>,
+    /// Where the mod does something, if it says so.
+    #[cfg(feature = "launcher")]
+    pub side: Option<crate::models::Side>,
+    /// See [`About`].
+    #[cfg(feature = "launcher")]
+    pub seems_client: bool,
     /// Which versions it asks for of what it needs, by lowercase ids. The game
     /// is one of them.
     #[cfg(feature = "launcher")]
@@ -104,6 +112,14 @@ impl From<About> for JarMod {
             name: about.mods.first().and_then(|it| it.name.clone()),
             version: about.mods.first().and_then(|it| it.version.clone()),
             needs: about.needs.into_iter().filter_map(Need::new).collect(),
+            #[cfg(feature = "launcher")]
+            server_needs: (about.server_needs.into_iter())
+                .filter_map(Need::new)
+                .collect(),
+            #[cfg(feature = "launcher")]
+            side: about.side,
+            #[cfg(feature = "launcher")]
+            seems_client: about.seems_client,
         }
     }
 }
@@ -156,6 +172,12 @@ fn read_archive(
     let mut needs = std::mem::take(&mut jar.needs);
     needs.retain(|need| !jar.brings(need));
     jar.needs = needs;
+    #[cfg(feature = "launcher")]
+    {
+        let mut needs = std::mem::take(&mut jar.server_needs);
+        needs.retain(|need| !jar.brings(need));
+        jar.server_needs = needs;
+    }
     jar
 }
 

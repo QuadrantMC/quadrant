@@ -28,6 +28,8 @@ mod pack_files;
 mod provider;
 mod related;
 pub(crate) mod release;
+#[cfg(feature = "launcher")]
+mod sides;
 
 pub use changelog::{Block, Changelog, changelog, changelogs_since};
 pub use files::{FilePage, FileQuery, ProjectFile, ReleaseType};
@@ -41,6 +43,8 @@ pub use release::{
     DependencyKind, FileDependency, FileTarget, Release, UpdateCheck, check_update, newer_release,
     newest_release, pick,
 };
+#[cfg(feature = "launcher")]
+pub(crate) use sides::sides_of;
 
 /// What is known of a mod, a resource pack or a shader pack: its provider's
 /// record, or what the manifest says of an installed one.

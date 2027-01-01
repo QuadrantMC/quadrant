@@ -30,6 +30,8 @@ pub(crate) enum Links<'a> {
         folder: &'a Path,
         but: Option<&'a Path>,
     },
+    /// The copy has what they lead to.
+    Followed,
     /// Those within the folder lead into the copy, and all others are left out:
     /// somebody else made them, and the user doesn't know where they lead.
     Inside,
@@ -60,7 +62,19 @@ impl Folder {
     }
 }
 
-impl Tree<'_> {
+impl<'a> Tree<'a> {
+    /// All of `root` but what `skip` names, with what links lead to and not the
+    /// links.
+    pub fn followed(root: &'a Path, skip: &'a dyn Fn(&Path) -> bool) -> Self {
+        Self {
+            root,
+            skip,
+            never: &[],
+            links: Links::Followed,
+            is_lenient: false,
+        }
+    }
+
     /// How many bytes its files have. `counted` hears of each, and ends it by
     /// failing.
     pub fn size(&self, counted: &mut dyn FnMut(u64) -> Result<()>) -> Result<u64> {
@@ -112,7 +126,7 @@ impl Tree<'_> {
     pub fn walk(&self, each: &mut dyn FnMut(&Path, &Path, Item) -> Result<bool>) -> Result<()> {
         let root = self.root.canonicalize()?;
         let without = match self.links {
-            Links::Same | Links::Inside => None,
+            Links::Same | Links::Followed | Links::Inside => None,
             Links::Without { folder, but } => Some((folder.canonicalize()?, but)),
         };
         let mut folders = vec![Folder {
@@ -155,6 +169,7 @@ impl Tree<'_> {
                         Some((without, but)) if *but != Some(&path) => {
                             self.target(&source, &folder, &root, without)?
                         }
+                        None if matches!(self.links, Links::Followed) => None,
                         _ => Some(source.read_link()?),
                     };
                     if let Some(target) = target

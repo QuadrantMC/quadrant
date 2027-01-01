@@ -32,6 +32,8 @@ mod local_packs;
 mod log_window;
 mod minecraft_versions;
 mod mod_catalog;
+#[cfg(feature = "launcher")]
+mod mod_search;
 mod motion;
 mod notifications;
 #[cfg(feature = "launcher")]

@@ -6,6 +6,7 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+use chrono::Utc;
 use quadrant_core::{
     events::{GameEnd, InstanceChange},
     launcher::{
@@ -69,6 +70,7 @@ impl Launcher {
         let exit_code = wait(&mut child, record.process, &mut stops).await;
         let seconds = started.elapsed().as_secs();
         log::info!("{id:?} ended after {seconds} s with {exit_code:?}");
+        self.note_end(&id, Utc::now());
 
         let mut stopped = stops.borrow().is_some();
         if let Ok(folder) = self.inner.instances.run_folder(&id) {
@@ -120,14 +122,20 @@ impl Launcher {
         {
             following.abort();
         }
-        let launcher = self.clone();
-        slot.farewell = Some(InstanceChange::Ended(GameEnd {
+        let end = GameEnd {
             exit_code,
             stopped,
             crash_report,
             seconds_played: seconds,
-        }));
+        };
+        let (launcher, has_crashed) = (self.clone(), end.is_crash());
+        // Whoever hears of the end finds the round answered, if it can be.
+        let noted =
+            tokio::task::spawn_blocking(move || launcher.round_ended(&id, begun, has_crashed));
+        let _ = noted.await;
+        slot.farewell = Some(InstanceChange::Ended(end));
         drop(slot);
+        let launcher = self.clone();
         let tidied = tokio::task::spawn_blocking(move || launcher.tidy()).await;
         if let Ok(Err(error)) = tidied {
             log::warn!("Couldn't delete what updates have replaced: {error:#}");

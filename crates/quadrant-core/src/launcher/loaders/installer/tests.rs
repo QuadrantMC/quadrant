@@ -153,28 +153,15 @@ async fn a_current_installer_brings_its_libraries() {
 /// file after `--in` to the one after `--out`.
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 fn offer_java(servers: &Servers) {
-    let script = r#"#!/bin/sh
+    servers.has_java(
+        r#"#!/bin/sh
 [ "$3" = tools.a.very.long.name.Copy ] || exit 3
 [ "$4 $6" = "--in --out" ] || exit 4
 echo run >> "$0.runs"
 sleep 0.1
 cat "$5" "$PWD/libraries/../data/data/client.lzma" > "$7"
-"#;
-    let manifest = json!({"files": {"bin/java": {
-        "type": "file",
-        "executable": true,
-        "downloads": {"raw": {"sha1": sha1(script), "size": script.len(), "url": servers.server.url("/java")}},
-    }}});
-    let manifest = manifest.to_string();
-    servers.has("/java", script);
-    servers.has("/java.json", &manifest);
-    let build = json!([{
-        "availability": {"group": 1, "progress": 100},
-        "manifest": {"sha1": sha1(&manifest), "size": manifest.len(), "url": servers.server.url("/java.json")},
-        "version": {"name": "8u202", "released": "2024-01-01T00:00:00+00:00"},
-    }]);
-    let list = json!({"linux": {"jre-legacy": build}});
-    servers.has("/java/all.json", list.to_string());
+"#,
+    );
 }
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]

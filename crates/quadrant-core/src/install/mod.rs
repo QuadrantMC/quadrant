@@ -19,6 +19,8 @@ use std::path::PathBuf;
 
 mod choose;
 pub mod modpack;
+pub mod moving;
+mod patience;
 mod place;
 pub mod plan;
 pub mod several;
@@ -248,6 +250,7 @@ mod tests {
             items::{PackItem, RulesChange, set_rules},
             notes::change_note,
         },
+        pack_dir::history,
         test_support::{
             CollectingEvents, MemorySettings, ProviderServer, game_with_packs, set_cache_dir,
             without_its_modpack,
@@ -279,7 +282,7 @@ mod tests {
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
         names.sort();
-        assert_eq!(names, ["mod.jar", "modConfigV2.json"]);
+        assert_eq!(names, [history::FOLDER, "mod.jar", "modConfigV2.json"]);
     }
 
     #[tokio::test]

@@ -20,14 +20,15 @@ use quadrant_host::launcher::InstanceInfo;
 use super::{
     cards::{At, Cards, OpenMods, id},
     cloud::CloudPack,
-    duplicate, form, groups,
+    compare, duplicate, form, groups,
     list::ModpackList,
     look::{self, Of},
+    moving,
     op::Op,
     sync_panel,
 };
 #[cfg(feature = "launcher")]
-use super::{entry::Tab, list::Shown, places::in_words};
+use super::{entry::Tab, list::Shown, places::in_words, server};
 use crate::{
     assets::MdIcon,
     i18n::{t, t_with},
@@ -35,7 +36,7 @@ use crate::{
     local_packs::LocalPacks,
     ops::InFlight,
     pages::{
-        Target, content_words, export, notes,
+        Target, content_words, export, notes, pack_history,
         pack_ui::{changeable, muted},
     },
     theme::{self, Tone},
@@ -50,6 +51,7 @@ use crate::{
     pages::{
         add_files,
         instances::{self, choose_worlds, is_changing_worlds},
+        pack_server,
     },
 };
 
@@ -168,7 +170,7 @@ impl Cards {
         let busy = InFlight::<Op>::is_any(cx, |op| match op {
             Op::Update { from: running, .. } | Op::Duplicate { of: running, .. } => running == name,
             Op::Delete(running) => running == name,
-            Op::Share(running) => shares && running == name,
+            Op::Share { name: running, .. } => shares && running == name,
             Op::Sync { modpack, .. } => !first_sync && modpack.name == *name,
             _ => false,
         });
@@ -182,6 +184,7 @@ impl Cards {
             .debug_selector(move || format!("more-{at}"));
         let list = cx.entity();
         let modpack = modpack.clone();
+        let all_synced = self.cloud.clone();
         let syncs = !first_sync && self.cloud.read(cx).account().is_some();
         button.with_menu(move |menu, window, cx| {
             let broken = !changeable(&modpack);
@@ -205,6 +208,10 @@ impl Cards {
                 )
                 .disabled(broken)
             });
+            let menu = menu.item(entry("menu-history", "historyMenu", MdIcon::History, {
+                let name = modpack.name.clone();
+                move |window, cx| pack_history::open(name.clone(), window, cx)
+            }));
             let menu = menu.item({
                 let name = modpack.name.clone();
                 entry(
@@ -216,11 +223,33 @@ impl Cards {
             });
             // Its files are copied, with those of its worlds if it has any.
             let copies = !broken && !is_held(&modpack.name, cx);
+            let (moved, compared) = (modpack.clone(), modpack.clone());
+            let all_synced = all_synced.clone();
             copying(menu, of, copies)
+                .item(
+                    entry(
+                        "menu-move",
+                        "moveMenu",
+                        MdIcon::Update,
+                        move |window, cx| {
+                            moving::open(as_it_is_now(&moved, cx), None, window, cx);
+                        },
+                    )
+                    .disabled(!copies || modpack.mods.is_empty()),
+                )
+                .item(
+                    entry("menu-compare", "compareMenu", MdIcon::ViewList, {
+                        move |window, cx| {
+                            let synced = all_synced.read(cx).packs().to_vec();
+                            compare::open(compared.name.clone(), &synced, window, cx);
+                        }
+                    })
+                    .disabled(broken),
+                )
                 .when(shares, |menu| {
-                    let op = Op::Share(modpack.name.clone());
-                    let share = entry("menu-share", "share", MdIcon::Share, move |_, cx| {
-                        InFlight::start(op.clone(), cx);
+                    let modpack = modpack.clone();
+                    let share = entry("menu-share", "share", MdIcon::Share, move |window, cx| {
+                        share(&as_it_is_now(&modpack, cx), window, cx);
                     });
                     menu.item(share.disabled(broken))
                 })
@@ -407,6 +436,21 @@ fn is_playing(name: &str, cx: &mut App) -> bool {
     }
 }
 
+/// Shares `modpack`. Whether the address of its server goes along is asked
+/// first.
+pub(super) fn share(modpack: &LocalModpack, window: &mut Window, cx: &mut App) {
+    #[cfg(feature = "launcher")]
+    if let Some(server) = pack_server::of(modpack, cx).cloned() {
+        return server::ask_to_share(modpack.name.clone(), server, window, cx);
+    }
+    let _ = window;
+    let op = Op::Share {
+        name: modpack.name.clone(),
+        with_server: false,
+    };
+    InFlight::start(op, cx);
+}
+
 /// Whether something is done with the worlds of the modpack `name`.
 fn is_held(name: &str, cx: &mut App) -> bool {
     #[cfg(feature = "launcher")]
@@ -472,12 +516,30 @@ fn worlds_entries(
         })
         .disabled(is_playing(&modpack.name, cx) || is_changing_worlds(&modpack.name, cx))
     });
+    let server = entry("menu-server", "packServerMenu", MdIcon::Dns, {
+        let name = name.clone();
+        move |window, cx| {
+            let packs = LocalPacks::global(cx);
+            if let Some(modpack) = packs.read(cx).named(&name).cloned() {
+                server::choose(&modpack, window, cx);
+            }
+        }
+    });
+    let make_server = entry("menu-make-server", "serverPackMenu", MdIcon::Archive, {
+        let name = name.clone();
+        move |window, cx| {
+            export::open_server(&name, window, cx);
+        }
+    })
+    .disabled(!changeable(modpack));
     let shortcut = instances::menu::shortcut_entry(Target::of_modpack(name, cx));
     menu.when(info.is_some(), |menu| {
         let shown = Shown::Local(name.clone());
         menu.item(settings_entry(shown, list))
     })
     .when_some(share, PopupMenu::item)
+    .item(server.disabled(!changeable(modpack)))
+    .item(make_server)
     .item(shortcut)
     .when_some(info.as_ref(), |menu, info| {
         instances::menu::entries(menu, info, Some(name), cx)

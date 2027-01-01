@@ -92,6 +92,7 @@ impl SyncedModpack {
             version: self.minecraft_version.clone(),
             mod_loader: self.mod_loader,
             mods,
+            server: None,
         })
     }
 }
@@ -329,6 +330,7 @@ mod tests {
             modpack_id: Some("modpack-1".to_string()),
             manifest_error: None,
             mod_states: Vec::new(),
+            server: None,
             notes: Default::default(),
         }
     }

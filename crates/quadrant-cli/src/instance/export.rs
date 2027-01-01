@@ -14,6 +14,7 @@ use super::{find, until_given_up};
 use crate::{
     Ctx,
     output::{Report, confirm},
+    pack_server::in_words,
 };
 
 #[derive(Debug, Args)]
@@ -31,18 +32,20 @@ pub struct ExportArgs {
     #[arg(long, value_name = "PART")]
     pub without: Vec<String>,
     /// Add this, which is left out otherwise: commands for the path of Java, the
-    /// variables and the commands, screenshots, or a hidden or set aside folder.
+    /// variables and the commands, screenshots, modpack-server for the address of
+    /// the modpack's server, or a hidden or set aside folder.
     #[arg(long, value_name = "PART")]
     pub with: Vec<String>,
 }
 
 /// Parts to leave out that an instance needs not have.
-const ALWAYS: [&str; 10] = [
+const ALWAYS: [&str; 11] = [
     "settings",
     "commands",
     "worlds",
     "saves",
     "mods",
+    "modpack-server",
     "config",
     "resourcepacks",
     "shaderpacks",
@@ -106,6 +109,17 @@ pub async fn run(args: ExportArgs, ctx: &Ctx) -> Result<Report> {
             });
         }
     }
+    if let Some(server) = &choices.server {
+        let has_it = [ExportPart::Mods, ExportPart::ModpackServer];
+        ctx.out
+            .note(match has_it.iter().all(|part| parts.contains(part)) {
+                true => format!("This includes {}.", in_words(server)),
+                false => format!(
+                    "The modpack is for {}, which stays out. --with modpack-server adds it.",
+                    in_words(server)
+                ),
+            });
+    }
     let names: Vec<_> = parts.iter().map(name_of).collect();
     ctx.out.note(format!("Exporting {}", names.join(", ")));
     let exported = {
@@ -122,23 +136,25 @@ pub async fn run(args: ExportArgs, ctx: &Ctx) -> Result<Report> {
     Report::new(&to, |to| format!("Exported to {}", to.display()))
 }
 
-fn name_of(part: &ExportPart) -> String {
+pub(crate) fn name_of(part: &ExportPart) -> String {
     let name = match part {
         ExportPart::Settings => "settings",
         ExportPart::Commands => "commands",
         ExportPart::World(name) => return format!("saves/{name}"),
         ExportPart::Mods => "mods",
+        ExportPart::ModpackServer => "modpack-server",
         ExportPart::Config => "config",
         ExportPart::ResourcePacks => "resourcepacks",
         ExportPart::ShaderPacks => "shaderpacks",
         ExportPart::Screenshots => "screenshots",
+        ExportPart::WorldBackups => "backups",
         ExportPart::GameOptions => "options",
         ExportPart::Other(name) => name,
     };
     name.to_string()
 }
 
-fn is_named(part: &ExportPart, typed: &str) -> bool {
+pub(crate) fn is_named(part: &ExportPart, typed: &str) -> bool {
     let is_world = matches!(part, ExportPart::World(_));
     is_world && matches!(typed, "worlds" | "saves") || name_of(part) == typed
 }

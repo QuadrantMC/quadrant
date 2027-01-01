@@ -12,6 +12,7 @@ use crate::{
     error::{is_temporary, user_facing},
     install::FileChoice,
     models::InstalledModpack,
+    modpacks::needs::PackNeeds,
     pack_dir::PackDir,
     ports::SettingsStore,
 };
@@ -52,7 +53,8 @@ impl<'a> Rest<'a> {
             let asked = self.ask_all(settings).await?;
             let target = needed_target(&self.wishes, &self.manifest, &asked);
             let mods = self.manifest.mods.clone();
-            let mut planner = Planner::new(self.pack, mods, target, asked, settings).await?;
+            let mut planner = Planner::new(self.pack, mods, target, asked, settings)?;
+            planner.needs = PackNeeds::read(self.pack).await?;
             match planner.follow_all(settings).await {
                 Ok(()) => {
                     let mut plan = planner.finish();

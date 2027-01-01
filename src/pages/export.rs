@@ -5,6 +5,8 @@
 //! For the first two it says beforehand what can only go in as a copy, by the
 //! host's [`ExportPlan`]. It is made once per format, when that is picked.
 //!
+//! [`server`] asks what goes into a server with the modpack, in a dialog of its own.
+//!
 //! [`op`] runs what the dialog started. There is one export at a time, and while
 //! it runs the dialog offers to cancel it.
 
@@ -24,6 +26,8 @@ use gpui_component::{
 use quadrant_core::{
     error::ErrorCode,
     fs::file_name_for,
+    models::PackServer,
+    modpacks::export::Extras,
     pack_export::{ExportFormat, ExportOptions, ExportPlan, PlannedFile, Way},
     providers::Provider,
 };
@@ -35,7 +39,7 @@ use crate::{
     loadable::Loadable,
     local_packs::LocalPacks,
     ops::InFlight,
-    pages::{content_words, dialog_choice, pack_ui::muted, target::Target},
+    pages::{content_words, dialog_choice, pack_server, pack_ui::muted, target::Target},
     snackbar::{self, SnackbarKind},
     theme::{self, Colors, Tone},
     widgets::{self, Glow},
@@ -46,10 +50,16 @@ mod op;
 mod preview;
 #[cfg(feature = "launcher")]
 mod prism;
+#[cfg(feature = "launcher")]
+mod server;
 
 use op::{Export, What};
 #[cfg(feature = "screenshot")]
 pub use preview::preview_running;
+#[cfg(feature = "launcher")]
+pub use server::open as open_server;
+#[cfg(all(feature = "launcher", feature = "screenshot"))]
+pub use server::{ServerForm, preview::plan as sample_server};
 
 /// How high the row about an export that runs is.
 const RUNNING: Rems = rems(2.75);
@@ -136,6 +146,9 @@ pub struct ExportForm {
     with_content: bool,
     with_off: bool,
     with_blocked: bool,
+    /// The server of the modpack, and whether its address goes along.
+    server: Option<PackServer>,
+    with_server: bool,
     #[cfg(feature = "launcher")]
     parts: Option<Entity<prism::PrismParts>>,
     /// Of the dialog, which has it at first: on a switch or on Cancel, Enter
@@ -211,6 +224,7 @@ impl ExportForm {
         let packs = LocalPacks::global(cx);
         let pack = target.modpack().and_then(|name| packs.read(cx).named(name));
         let has_packs = pack.is_some_and(|pack| content_words::holds_packs(pack));
+        let server = pack.and_then(|pack| pack_server::of(pack, cx)).cloned();
         let mut this = Self {
             target,
             has_packs,
@@ -223,6 +237,8 @@ impl ExportForm {
             with_content: true,
             with_off: false,
             with_blocked: false,
+            server,
+            with_server: true,
             #[cfg(feature = "launcher")]
             parts: None,
             focus: cx.focus_handle(),
@@ -355,7 +371,10 @@ impl ExportForm {
                 };
                 What::Whole {
                     modpack: modpack.to_string(),
-                    with_off: self.with_off,
+                    extras: Extras {
+                        off: self.with_off,
+                        server: self.with_server && self.server.is_some(),
+                    },
                 }
             }
         };
@@ -575,7 +594,21 @@ impl ExportForm {
                     true => "exportOffAnyFile",
                     false => "exportOffAny",
                 };
-                switches().child(self.render_off(t(off), Some(t("exportOffStays")), cx))
+                let server = self.server.as_ref().map(|server| {
+                    let press = cx.listener(|this: &mut Self, _: &ClickEvent, _, cx| {
+                        this.with_server = !this.with_server;
+                        cx.notify();
+                    });
+                    let address = Some(pack_server::in_words(server));
+                    let label = t("includeServer");
+                    switch("export-server", label, address, self.with_server, press)
+                });
+                let hint = (self.server.is_some() && self.with_server)
+                    .then(|| div().px_2().child(widgets::hint(t("exportServerHint"))));
+                switches()
+                    .child(self.render_off(t(off), Some(t("exportOffStays")), cx))
+                    .children(server)
+                    .children(hint)
             }
         }
     }
@@ -596,7 +629,7 @@ fn switches() -> Div {
 }
 
 /// `label` with `hint` beside it, and a switch after them. A press on any of it counts.
-fn switch(
+pub fn switch(
     id: &'static str,
     label: SharedString,
     hint: Option<SharedString>,
@@ -679,6 +712,25 @@ fn stop(cx: &App) {
     });
 }
 
+/// The row about the export that runs, which can be ended here.
+fn render_running(cx: &App) -> Option<Div> {
+    is_exporting(cx).then(|| {
+        let cancel =
+            widgets::small_pill_button("cancel-export", Tone::Control, t("cancelExport"), None, cx);
+        h_flex()
+            .debug_selector(|| "export-running".into())
+            .h(RUNNING)
+            .gap_3()
+            .child(widgets::spinner())
+            .child(div().flex_1().min_w_0().child(t("exportRunning")))
+            .child(
+                cancel
+                    .debug_selector(|| "cancel-export".into())
+                    .on_click(|_, _, cx| stop(cx)),
+            )
+    })
+}
+
 impl Render for ExportForm {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rem = window.rem_size();
@@ -695,26 +747,7 @@ impl Render for ExportForm {
                 .gap_2()
                 .children(formats)
         });
-        let running = is_exporting(cx).then(|| {
-            let cancel = widgets::small_pill_button(
-                "cancel-export",
-                Tone::Control,
-                t("cancelExport"),
-                None,
-                cx,
-            );
-            h_flex()
-                .debug_selector(|| "export-running".into())
-                .h(RUNNING)
-                .gap_3()
-                .child(widgets::spinner())
-                .child(div().flex_1().min_w_0().child(t("exportRunning")))
-                .child(
-                    cancel
-                        .debug_selector(|| "cancel-export".into())
-                        .on_click(|_, _, cx| stop(cx)),
-                )
-        });
+        let running = render_running(cx);
         let mut room = dialog::room(window);
         if running.is_some() {
             room -= (RUNNING + rems(1.)).to_pixels(rem);

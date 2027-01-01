@@ -13,6 +13,7 @@ use crate::{
 };
 
 /// The file to install.
+#[derive(Clone)]
 pub(super) struct Chosen {
     /// Of the provider that has the file, which may not be the one asked for.
     pub project: ProjectRef,

@@ -220,6 +220,40 @@ fn quadrants_own_archive_leaves_out_what_is_off(cx: &mut TestAppContext) {
     assert_eq!(app.export(), ["map.jar", "modConfigV2.json", "on.jar"]);
 }
 
+#[cfg(feature = "launcher")]
+#[gpui::test]
+fn the_server_goes_along_unless_its_switch_is_off(cx: &mut TestAppContext) {
+    let mut app = App::new(&MAP, cx);
+    from_host(&mut app.cx, |host| async move {
+        let server = PackServer::new("Friends", "play.example.net")?;
+        host.set_modpack_server("Alpha", Some(server)).await
+    });
+    app.cx.update(|_, cx| LocalPacks::changed(cx));
+    wait_for(&mut app.cx, "the server", |cx| {
+        cx.update(|_, cx| {
+            let packs = LocalPacks::global(cx);
+            let pack = packs.read(cx).named("Alpha");
+            pack.is_some_and(|pack| pack.server.is_some())
+        })
+    });
+    for is_on in [true, false] {
+        app.ask(|cx| Target::of_modpack("Alpha", cx));
+        app.click("format-Quadrant");
+        app.wait_shown("export-server");
+        if !is_on {
+            app.click("export-server");
+        }
+        app.export();
+        let exported = std::fs::File::open(app.dir.path().join("out")).unwrap();
+        let mut exported = zip::ZipArchive::new(exported).unwrap();
+        let manifest = exported.by_name("modConfigV2.json").unwrap();
+        let manifest: serde_json::Value = serde_json::from_reader(manifest).unwrap();
+        let address = manifest["server"]["address"].as_str();
+        assert_eq!(address, is_on.then_some("play.example.net"));
+        std::fs::remove_file(app.dir.path().join("out")).unwrap();
+    }
+}
+
 #[gpui::test]
 fn a_place_that_is_not_chosen_leaves_the_dialog(cx: &mut TestAppContext) {
     let mut app = App::open(&MAP, cx);
@@ -234,7 +268,7 @@ fn the_dialog_cancels_the_export_that_runs(cx: &mut TestAppContext) {
     let mut app = App::new(&MAP, cx);
     let what = What::Whole {
         modpack: "Alpha".into(),
-        with_off: false,
+        extras: Default::default(),
     };
     let export = Export::new(what, app.dir.path().join("out"));
     let running = export.clone();
@@ -294,8 +328,8 @@ mod prism {
     use super::*;
     use crate::instances::{Instances, Op};
 
-    /// The dialog over an instance without a modpack that has a world, a mod
-    /// and a screenshot.
+    /// The dialog over an instance without a modpack that has a world, its
+    /// backup, a mod and a screenshot.
     fn open_survival(cx: &mut TestAppContext) -> App {
         let mut app = App::new(&MAP, cx);
         let host = app.cx.update(|_, cx| Backend::global(cx).host());
@@ -316,7 +350,12 @@ mod prism {
         };
         host.launcher().create(survival).unwrap();
         let game = host.launcher().game_folder("Survival").unwrap();
-        for path in ["saves/Home/level.dat", "mods/mod.jar", "screenshots/1.png"] {
+        for path in [
+            "saves/Home/level.dat",
+            "mods/mod.jar",
+            "screenshots/1.png",
+            "backups/automatic/2026-12-31_10-00-00_Home.zip",
+        ] {
             let path = game.join(path);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, vec![0; 1024]).unwrap();
@@ -330,7 +369,7 @@ mod prism {
     fn the_ticked_parts_are_exported(cx: &mut TestAppContext) {
         let mut app = open_survival(cx);
         assert!(!app.shows("format-Quadrant"), "it has no modpack");
-        assert!(app.shows("export-Commands"));
+        assert!(app.shows("export-Commands") && app.shows("export-WorldBackups"));
         app.click("export-Mods");
         let expected = [
             ".minecraft/saves/Home/level.dat",

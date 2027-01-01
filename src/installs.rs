@@ -27,7 +27,7 @@ use crate::{
     i18n::{t, t_with},
     local_packs::LocalPacks,
     ops::{Ended, InFlight, Op},
-    pages::{is_installing, is_pack},
+    pages::{is_installing, is_pack, pack_history},
     snackbar::{self, Action, SnackbarKind},
 };
 
@@ -255,7 +255,18 @@ impl Op for ModOp {
             _ => None,
         };
         let Some((modpack, plan, see)) = quick else {
-            return snackbar::show(cx, kind, text);
+            // The page shows a new mod, but not the file that it had before.
+            let updated = match (self, result) {
+                (Self::Install(request), Ok(Some(plan))) if plan.undo().is_none() => {
+                    request.modpack.clone().zip(plan.point)
+                }
+                _ => None,
+            };
+            let Some((modpack, point)) = updated else {
+                return snackbar::show(cx, kind, text);
+            };
+            let undo = pack_history::undo(modpack, point);
+            return snackbar::offer(cx, kind, text, vec![undo]);
         };
         offer_undo(modpack, plan, (kind, text), see, cx);
     }
@@ -282,6 +293,8 @@ fn offer_undo(
         actions.push(Action::new("undo", move |_, cx| {
             InFlight::start(undo.clone(), cx);
         }));
+    } else if let Some(point) = plan.point {
+        actions.push(pack_history::undo(modpack.to_string(), point));
     }
     snackbar::offer(cx, kind, text, actions);
 }
@@ -289,7 +302,7 @@ fn offer_undo(
 /// Takes back what an install did.
 #[derive(Clone, Debug)]
 pub struct UndoInstall {
-    modpack: String,
+    pub modpack: String,
     install: Undo,
 }
 
@@ -526,7 +539,7 @@ impl Installs {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::{app::QuadrantApp, route::Route, test_app};
     use gpui::{Empty, TestAppContext};
@@ -569,7 +582,7 @@ mod tests {
     }
 
     /// No provider has an Online mod, so installing it asks nothing and fails.
-    fn install(id: &str, modpack: &str) -> ModOp {
+    pub fn install(id: &str, modpack: &str) -> ModOp {
         ModOp::Install(InstallRequest {
             id: id.into(),
             source: ModSource::Online,

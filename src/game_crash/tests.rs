@@ -8,13 +8,13 @@ use quadrant_core::{
     models::JavaChoice,
 };
 use quadrant_host::QuadrantHost;
-use serde_json::json;
 use tempfile::TempDir;
 
 use super::*;
 use crate::{
     events,
     instances::Instances,
+    mod_search::samples::make_pack,
     test_app::{self, click, leave_game, wait_for},
 };
 
@@ -131,36 +131,13 @@ impl App {
     }
 }
 
-/// Alpha with two mods, of which one needs the other.
+/// A modpack with two mods, of which one needs the other.
 fn write_pack(folder: &std::path::Path) {
-    std::fs::create_dir_all(folder).unwrap();
-    let mut mods = Vec::new();
-    for (id, name, needs) in [
+    let mods = [
         ("iris", "Iris Shaders", "minecraft"),
         ("looks", "Better Looks", "iris"),
-    ] {
-        let file = std::fs::File::create(folder.join(format!("{id}.jar"))).unwrap();
-        let mut jar = zip::ZipWriter::new(file);
-        jar.start_file::<_, ()>("fabric.mod.json", Default::default())
-            .unwrap();
-        let about = json!({
-            "schemaVersion": 1, "id": id, "version": "1.8", "name": name,
-            "depends": {needs: "*"},
-        });
-        std::io::Write::write_all(&mut jar, about.to_string().as_bytes()).unwrap();
-        jar.finish().unwrap();
-        mods.push(json!({
-            "name": name, "id": format!("fixture-{id}"), "downloadCount": 0, "version": "1.8",
-            "modType": "Mod", "source": "ModSource.modRinth", "slug": id, "thumbnailUrls": [],
-            "description": "", "license": "", "modIconUrl": "",
-            "downloadUrl": format!("https://cdn.modrinth.com/data/fixture/{id}.jar"),
-        }));
-    }
-    let manifest = json!({
-        "modConfigVersion": "2", "quadrantVersion": "", "name": "Alpha",
-        "version": "1.21.1", "modLoader": "Fabric", "mods": mods,
-    });
-    std::fs::write(folder.join("modConfigV2.json"), manifest.to_string()).unwrap();
+    ];
+    make_pack(folder, &mods).unwrap();
 }
 
 #[gpui::test]

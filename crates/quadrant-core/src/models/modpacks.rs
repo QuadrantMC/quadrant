@@ -9,7 +9,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize, de::Error as DeError};
 use serde_json::{Value, json};
 
-use super::{InstalledMod, ModLoader, ModSource, ModType, PackNotes};
+use super::{InstalledMod, ModLoader, ModSource, ModType, PackNotes, PackServer};
 use crate::fs::sha512_hex;
 
 static QUADRANT_VERSION: OnceLock<String> = OnceLock::new();
@@ -55,6 +55,14 @@ pub struct InstalledModpack {
     pub mod_loader: ModLoader,
     /// Mods currently registered in the modpack manifest.
     pub mods: Vec<InstalledMod>,
+    /// The server it is for. An older Quadrant ignores it, and two modpacks
+    /// that differ only in it have the same contents.
+    #[serde(
+        default,
+        deserialize_with = "PackServer::read_lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub server: Option<PackServer>,
 }
 
 impl InstalledModpack {
@@ -76,6 +84,14 @@ pub struct LocalModpack {
     pub mod_loader: ModLoader,
     /// Mods currently registered in the modpack manifest.
     pub mods: Vec<InstalledMod>,
+    /// The server it is for. An older Quadrant ignores it, and two modpacks
+    /// that differ only in it have the same contents.
+    #[serde(
+        default,
+        deserialize_with = "PackServer::read_lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub server: Option<PackServer>,
     /// Whether the modpack directory holds jars, resource packs or shaders the
     /// manifest doesn't name.
     pub unknown_mods: bool,
@@ -256,6 +272,7 @@ impl From<LocalModpack> for InstalledModpack {
             version: modpack.version,
             mod_loader: modpack.mod_loader,
             mods: modpack.mods,
+            server: modpack.server,
         }
     }
 }
@@ -326,6 +343,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_modpack_is_read_whatever_its_server_is() {
+        let read = |server: Value| {
+            let manifest = json!({
+                "name": "alpha", "version": "1.20.1", "modLoader": "Fabric", "mods": [],
+                "server": server,
+            });
+            let manifest: InstalledModpack = serde_json::from_value(manifest).unwrap();
+            let written = serde_json::to_value(&manifest).unwrap();
+            (manifest.server, written.get("server").cloned())
+        };
+        let ours = json!({ "name": "Ours", "address": "play.example.net" });
+        let (server, written) = read(ours.clone());
+        assert_eq!(server.unwrap().address(), "play.example.net");
+        assert_eq!(written, Some(ours));
+        for wrong in [
+            json!(null),
+            json!(7),
+            json!({ "address": "a b" }),
+            json!({}),
+        ] {
+            assert_eq!(read(wrong), (None, None));
+        }
+    }
+
+    #[test]
     fn installed_modpack_serde_pins_field_names_and_defaults() {
         let modpack = InstalledModpack {
             mod_config_version: "2".to_string(),
@@ -334,6 +376,7 @@ mod tests {
             version: "1.20.1".to_string(),
             mod_loader: ModLoader::BtaBabric,
             mods: Vec::new(),
+            server: None,
         };
         let value = serde_json::to_value(&modpack).unwrap();
         assert_eq!(value["modConfigVersion"], json!("2"));
@@ -425,6 +468,7 @@ mod tests {
             modpack_id: Some("pack-1".to_string()),
             manifest_error: None,
             mod_states: Vec::new(),
+            server: None,
             notes: Default::default(),
         };
         let installed = InstalledModpack::from(local);

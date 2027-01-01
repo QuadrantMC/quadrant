@@ -8,7 +8,8 @@ use serde::Serialize;
 use crate::models::{Notification, QuadrantShareSubmissionResponse};
 #[cfg(feature = "launcher")]
 pub use launcher::{
-    GameEnd, ImportProgress, InstanceChange, InstanceEvent, PlayingAs, RunningGame, RunningLoader,
+    GameEnd, ImportProgress, InstanceChange, InstanceEvent, NotBackedUp, PlayingAs, RunningGame,
+    RunningLoader,
 };
 
 /// How much of some work is done.

@@ -188,6 +188,7 @@ fn own() -> InstanceOptions {
         graphics_card: Some(GraphicsCard::Fast),
         while_playing: Some(WhilePlaying::Quit),
         open_log: Some(true),
+        back_up_worlds: Some(false),
         ..InstanceOptions::default()
     }
 }

@@ -2,7 +2,10 @@
 
 use std::time::Duration;
 
+use quadrant_core::models::PackServer;
+
 use super::*;
+use crate::pages::mod_install::tests::from_host;
 
 const MS: Duration = Duration::from_millis(1);
 
@@ -256,6 +259,36 @@ fn a_modpack_is_exported_and_copied_as_itself(cx: &mut TestAppContext) {
             .iter()
             .any(|info| info.instance.name == *name)
     });
+}
+
+/// Whoever exports it decides whether others get the address.
+#[gpui::test]
+fn an_export_for_prism_offers_the_server_of_the_modpack(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.shares(InstanceOptions::default());
+    from_host(&mut app.cx, |host| async move {
+        let server = PackServer::new("Friends", "play.example.net")?;
+        host.set_modpack_server("Alpha", Some(server)).await
+    });
+    for is_wanted in [false, true] {
+        app.click("more-0");
+        app.click("menu-export");
+        app.click("format-Prism Launcher");
+        app.wait_shown("export-ModpackServer");
+        if is_wanted {
+            app.click("export-ModpackServer");
+        }
+        app.click("confirm");
+        let to = app.dir.path().join(format!("{is_wanted}.zip"));
+        let chosen = to.clone();
+        app.cx.simulate_new_path_selection(|_| Some(chosen));
+        app.wait("the export", |_| to.exists());
+        app.wait_idle();
+        let mut archive = zip::ZipArchive::new(std::fs::File::open(&to).unwrap()).unwrap();
+        let manifest = archive.by_name(".minecraft/mods/modConfigV2.json").unwrap();
+        let manifest = std::io::read_to_string(manifest).unwrap();
+        assert_eq!(manifest.contains("play.example.net"), is_wanted);
+    }
 }
 
 /// It can be the first thing that the app does.

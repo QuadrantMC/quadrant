@@ -134,10 +134,19 @@ pub(crate) fn remove_partial(folder: &Path) {
 /// well: only what is too old for anybody to be at it still.
 pub(crate) fn remove_abandoned(folder: &Path) {
     let is_unfinished = |name: &str| is_partial(name) || is_half_written(name);
-    remove_named(folder, is_unfinished, |entry| {
-        let changed = entry.metadata().and_then(|metadata| metadata.modified());
-        changed.is_ok_and(|it| it.elapsed().is_ok_and(|age| age > ABANDONED))
-    });
+    remove_named(folder, is_unfinished, is_abandoned);
+}
+
+/// [`remove_abandoned`] in a folder of the user's own, where other programs have
+/// files that are named like one cut short.
+#[cfg(feature = "launcher")]
+pub(crate) fn remove_abandoned_partial(folder: &Path) {
+    remove_named(folder, is_partial, is_abandoned);
+}
+
+fn is_abandoned(entry: &DirEntry) -> bool {
+    let changed = entry.metadata().and_then(|metadata| metadata.modified());
+    changed.is_ok_and(|it| it.elapsed().is_ok_and(|age| age > ABANDONED))
 }
 
 fn remove_named(folder: &Path, is_named: impl Fn(&str) -> bool, goes: impl Fn(&DirEntry) -> bool) {
@@ -151,8 +160,9 @@ fn remove_named(folder: &Path, is_named: impl Fn(&str) -> bool, goes: impl Fn(&D
     }
 }
 
-/// How many bytes the files of `path` have, without what links lead to. What
-/// can't be read counts as nothing.
+/// How many bytes the files of `path` have, without what links lead to. A file
+/// that is there under two names counts once, except on Windows, which doesn't
+/// say. What can't be read counts as nothing.
 pub(crate) fn size_of(path: &Path) -> u64 {
     let Ok(metadata) = path.symlink_metadata() else {
         return 0;
@@ -165,13 +175,27 @@ pub(crate) fn size_of(path: &Path) -> u64 {
         };
     }
     let mut size = 0;
+    let mut seen = std::collections::HashSet::new();
+    let mut is_new = |metadata: &std::fs::Metadata| {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt as _;
+            metadata.nlink() < 2 || seen.insert((metadata.dev(), metadata.ino()))
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = metadata;
+            seen.insert(seen.len())
+        }
+    };
     let mut folders = vec![path.to_path_buf()];
     while let Some(folder) = folders.pop() {
         for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
             match entry.file_type() {
                 Ok(kind) if kind.is_dir() => folders.push(entry.path()),
                 Ok(kind) if kind.is_file() => {
-                    size += entry.metadata().map_or(0, |metadata| metadata.len());
+                    let metadata = entry.metadata().ok().filter(&mut is_new);
+                    size += metadata.map_or(0, |metadata| metadata.len());
                 }
                 _ => {}
             }
@@ -292,6 +316,9 @@ mod tests {
         let link = dir.path().join("link");
         create_link(&elsewhere, &link).unwrap();
         assert_eq!(size_of(&link), 0);
+        std::fs::hard_link(elsewhere.join("mine.txt"), elsewhere.join("again.txt")).unwrap();
+        assert_eq!(size_of(&elsewhere), 4);
+        std::fs::remove_file(elsewhere.join("again.txt")).unwrap();
         let copy = dir.path().join("copy");
         copy_any(&link, &copy).unwrap();
         assert_eq!(copy.read_link().unwrap(), elsewhere);

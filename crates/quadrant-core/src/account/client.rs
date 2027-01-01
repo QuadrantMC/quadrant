@@ -361,14 +361,21 @@ pub(super) async fn checked(response: Response) -> Result<Response> {
         return Ok(response);
     }
     let path = response.url().path().to_string();
-    Err(refusal(&path, status, &response.text().await?))
+    let body = response.text().await;
+    Err(refusal(
+        &path,
+        status,
+        &body.map_err(reqwest::Error::without_url)?,
+    ))
 }
 
 /// The JSON a request was answered with.
 pub(super) async fn json<T: DeserializeOwned>(response: Response) -> Result<T> {
     let response = checked(response).await?;
     let path = response.url().path().to_string();
-    let body = response.text().await?;
+    // What is asked for in an address can be a secret, as a share code is.
+    let body = response.text().await;
+    let body = body.map_err(reqwest::Error::without_url)?;
     serde_json::from_str(&body)
         .with_context(|| format!("{path} answered with {}", preview(&body)))
         .context(ErrorCode::BadResponse)

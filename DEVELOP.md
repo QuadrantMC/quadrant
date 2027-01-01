@@ -22,7 +22,7 @@ cargo build --release
 cargo test
 ```
 
-The default build needs `ETERNAL_API_TOKEN`, the CurseForge API token, at compile time. Without one, build with `--no-default-features --features launcher`, which leaves CurseForge out. Quadrant ID, Quadrant Share and telemetry pick up `QUADRANT_OAUTH2_CLIENT_ID`, `QUADRANT_OAUTH2_CLIENT_SECRET` and `QUADRANT_API_KEY` at compile time when they are set, as the Quadrant CLI does.
+The default build needs `ETERNAL_API_TOKEN`, the CurseForge API token, at compile time. Without one, build with `--no-default-features --features launcher`, which leaves CurseForge out. Quadrant ID, Quadrant Share and telemetry pick up `QUADRANT_OAUTH2_CLIENT_ID`, `QUADRANT_OAUTH2_CLIENT_SECRET` and `QUADRANT_API_KEY` at compile time when they are set, as the Quadrant CLI does. Games are shown in Discord under the name of Quadrant's own application there, whose ID is public and in the source (`DISCORD_APPLICATION_ID` in quadrant-host). `QUADRANT_DISCORD_APP_ID` at compile time puts another in its place.
 
 At startup the app refreshes the Minecraft version list in the background and, when data collection is on in Settings, sends the usage report. Only an interactive run on the user's own data folder with `QUADRANT_API_KEY` built in reports usage: a `--data-dir` sandbox, screenshot, perf and `QUADRANT_NATIVE_BACKGROUND` runs never do.
 
@@ -150,7 +150,7 @@ To try it from a build, put both files under a scratch folder's `krunner/dbusplu
 
 ## Rollouts
 
-A release can contain a feature that only some accounts see. The first is `launcher`: the Play page, which is the Apply page without it, playing, the Minecraft accounts, their settings and `quadrantmc`'s `minecraft`, `instance`, `world`, `server`, `screenshot` and `datapack`. Who has it is set on Quadrant ID's admin page, through groups and for a share of everybody, and the account that the API answers with names it in `features`. What everybody has, `GET /api/v3/features` says without a sign-in. Names that a build doesn't know are ignored. This decides what Quadrant shows and is no security barrier: anybody can build Quadrant with it shown.
+A release can contain a feature that only some accounts see. The first is `launcher`: the Play page, which is the Apply page without it, playing, the Minecraft accounts, their settings and `quadrantmc`'s `minecraft`, `instance`, `world`, `server`, `screenshot`, `datapack`, `modpack server` and `modpack export-server`. Who has it is set on Quadrant ID's admin page, through groups and for a share of everybody, and the account that the API answers with names it in `features`. What everybody has, `GET /api/v3/features` says without a sign-in. Names that a build doesn't know are ignored. This decides what Quadrant shows and is no security barrier: anybody can build Quadrant with it shown.
 
 `crates/quadrant-host/src/launcher/gate.rs` decides what there is of the launcher (`LauncherAccess`: `Hidden`, `NeedsQuadrantId` or `Shown`), for the app (`src/launcher.rs`), `quadrantmc` and the host itself:
 
@@ -255,6 +255,8 @@ Everything there can be downloaded again. "Repair" in an entry's menu (`quadrant
 
 The game's own logs and crash reports are read where the game leaves them (`launcher/logs` in quadrant-core), at most 25 MB of each. `launcher/crash` finds out why a game crashed: `signs.rs` has a pattern for each thing that the game, a mod loader or Java says about itself, with such a line as its test, and `suspects.rs` follows the stack trace to the jars in the `mods` folder. A new pattern goes there. What the app says of a crash and offers to do about it, on the Log tab, on the instance and as a message, is `src/game_crash`. `launcher/repair.rs` finds what a crashed modpack needs: a missing mod, only from the projects that the mods which need it name on their provider, or another version of a mod. It reads each candidate's jar to see whether it works with the modpack's Minecraft and its other mods, since the versions listed on a provider often don't say. A file that was tried and still crashed isn't taken again until Quadrant restarts (`Crashes::tried`). If no version works, the note offers to turn the mod off or delete it. `launcher/share` takes out what is private and puts a log on mclo.gs. `shared-logs.json` in the data folder has the token of each log that was shared, without which nobody can delete it again, so an instance's end leaves it alone.
 
+When nothing says which mod it is, "Find the broken mod" plays with some of them at a time (`src/mod_search`, and `instance find-broken-mod` in `quadrantmc`). `launcher/broken_mod` in quadrant-core decides what to play next and knows no files: first all mods and then none, to be sure that they are to blame, then halves of what is left. A mod is only ever on with everything it needs, and a second mod that takes part is found too. The rounds are played in an instance of their own, `instances/mod-search`, whose `instance.json` names the one it `standsInFor`. It has copies of the mods that are on, the configuration and the packs, follows every link instead of copying it, and has none of the worlds, nor jars in subfolders of `mods`, which only some loaders read. A world that the user chooses is copied once into `kept` and from there anew for each round, since a world loses the blocks of mods that are missing. Worlds that are made while playing go before the next round for the same reason. That instance is in no list, counts no time, runs no commands of the user's, and is erased when the search ends or the real one is deleted. If several mods can be the one, the search stays after one of them was turned off, and shows what became of each. `search.json` in it has every answer, so a search goes on after a restart. A game that crashes as it did in the first round answers by itself. After any other crash the user is asked, as that one may come from the mods that were left out, and after one that gives no reason too, as nobody knows whether it is the same. In the app a round is answered in a dialog that can be closed at any time: the card of the entry leads back to it, and so does a message once a round ends out of sight. While a round is played the app waits in the tray where it would otherwise quit for a game, since it has something to ask afterwards.
+
 The Log tab (`src/pages/entry_tabs/log.rs`) can open in a window of its own (`src/log_window.rs`), one for each game, to keep beside the game. It is the same view in the frame that the main window has too (`src/app/frame.rs`). It closes when the game is deleted, the launcher is hidden or the user signs out. A page or a link still opens in the main window (`app::go_to`), and a message shows in the window that was used last.
 
 The app has one list of what can be played, on the first page in the rail (`src/pages/modpacks.rs`), which is called Play then and Apply while the launcher is hidden. The user sees no instances there, only entries (`src/instances/entries.rs`): each modpack, together with the instance it is played with, and each instance that no modpack is played with, which is a Minecraft without mods or what is left of a deleted modpack. The first press on a modpack's Play button makes an instance for it. The arrow of that button lists the other ways to start the game (see "Starting") and where else the modpack can go, the Minecraft folder or an instance of Prism Launcher. The button then does that again (`packPlaces` in config.json, `launcher::places` in quadrant-core), and the menu offers to play in Quadrant instead. There Quadrant also keeps when each modpack was last played, since an instance that modpacks share only knows when it was. What is deleted stays in Recently deleted for 30 days.
@@ -280,6 +282,18 @@ A start can be recorded with Java's Flight Recorder. The events that hold the co
 `PlayOptions::straight_into` is a world or a server for one start only. The option of the instance stays as it is. Versions with Quick Play (1.20) get its arguments, older ones `--server` and `--port`, and a world can't be opened by itself before 1.20.
 
 The menu beside Play (`src/pages/modpacks/starts.rs`) starts a game in another way once: with another account, offline, recorded, or straight into one of the two worlds and two servers that `launcher::destinations` names first. The pin beside an account is the only thing there that lasts, since it changes the account of the instance. The menu opens once the worlds and servers are read, so that nothing moves in it. The accounts in it are those of the store `instances::Players`, which falls back to the ones who have played on this computer while the server can't be asked. While the game runs, the menu has the profilers whose path is set, and nothing else that starts something. In streamer mode an account is a number there and wherever else the app says who plays.
+
+### Backups before a start
+
+A world that opens with mods missing or changed can lose what they put into it. So before a start, and after everything is installed, the host backs up the worlds that were last played with something else (`launcher/backups.rs` there), unless the setting or the instance says no. The start waits for it and can skip it, and no failure stops the game. If the command before the game changes the mods, as an updater does, it looks once more.
+
+What a world was played with isn't written into it. `setups.json`, next to `instance.json`, has every game of the instance from its start to its end, and what it was played with (`worlds/played_with.rs` in quadrant-core): Minecraft's version, the kind of loader, and a hash of the names and sizes of the mods that are on. The game during which a world was "last played", as its `level.dat` says, is the one it was played with. That also holds for a world that was copied or restored within its instance. If Quadrant didn't see a game end, its log says when that was. A world that was last played outside of all those games, such as in another instance or with a clock that was wrong, counts as changed. The loader's own version doesn't count, since the newest is looked for at each start. For a world from before there was such a file, the version in its `level.dat` and the time of the mods folder decide.
+
+A world has three automatic backups, in `backups/automatic`. Quadrant deletes only files there that also say in the zip's comment that Quadrant made them, so Minecraft's and the user's own are never touched. A duplicate of the instance doesn't get them. A world that hasn't changed since its last backup isn't packed again. One is only made if 2.5 GB stay free, since below 2 GB Recently deleted is emptied early. Restoring one in place unpacks it whole first, and then moves the world that is there to Recently deleted.
+
+### Discord
+
+While a game runs, `launcher/discord.rs` in quadrant-host tells the Discord on this computer what is played, over the socket that it has for that (a pipe on Windows). It is off until the user turns it on. It sends the name of the modpack or else of the instance, Minecraft's version, the loader and when the game started, and nothing else may be added there. If Discord isn't there, it is looked for once a minute, and only while a game runs. The app also shows games that `quadrantmc` started with `--detach`. Tests make a Discord of their own (`launcher/tests/discord.rs`) and never reach the one on the computer, since the host says nothing without the application ID, which only the app and `quadrantmc` give it.
 
 ### Worlds, servers and screenshots
 
@@ -328,7 +342,7 @@ GPUI puts only text on the clipboard of Linux, so `src/platform/clipboard.rs` co
 - Prism Launcher's server can lack the newest Forge or NeoForge, and an instance with a version that isn't there doesn't start. So an instance on the latest or the recommended version gets the newest that is there. An exact version stays, and the user is told to choose another one in Prism Launcher.
 - The settings are those the instance starts with, its own and those it follows. A game that starts in fullscreen gets a maximized window, and arguments for the game and the version of a Java that Quadrant installs stay behind: Prism Launcher has nothing closer. Memory among the arguments for Java moves to the memory settings, since Prism Launcher refuses to start with it there.
 - The path of Java, variables and commands are a part of their own that isn't ticked at first, since people keep secrets in them. Screenshots, the history of commands, hidden folders and mods that were set aside aren't either.
-- Links are followed, so the mods of an applied modpack are in the archive.
+- Links are followed, so the mods of an applied modpack are in the archive. Its manifest is among them, but without the address of [the modpack's server](#a-modpacks-server) unless the user ticks that.
 - `logs`, `crash-reports`, what Java leaves when it crashes and the files in which mods keep accounts are never in it. The last two let somebody else sign in as the player.
 - A file that can't be read doesn't keep its part from being listed. An export with that part fails and names the file.
 
@@ -391,6 +405,64 @@ Minecraft Launcher's and Prism Launcher's games only get the files. In Quadrant'
 
 In the app `pages/content_words.rs` has the words for the three types: what they are called, how they are counted and which comes first. The Mods tab, and the page of a shared modpack, list the mods first, then the resource packs, then the shaders. The headings, the counts and the words that say "files" only come up where a modpack has more than mods. The install page offers every modpack beside the games to a resource pack or shader, and starts on the one that Search is for, or else on the first game. The scene `pack-content` takes the pictures of all this.
 
+### Another Minecraft version or loader
+
+"Move to another version" in a modpack's menu makes a copy of it for that version or loader, and `quadrantmc modpack move` does the same. The modpack itself is never changed. `install::moving` in quadrant-core first plans and then carries it out.
+
+- The plan has one answer for each mod, resource pack and shader: there is a file, there is only a beta or alpha, only the other provider has one, there is nothing yet, or it can't be told. The last is for links, uploads and files from this computer, and for a provider that doesn't answer or that Quadrant may not use. So "nothing yet" always means that whoever could have it was asked and answered.
+- The other provider is only asked when the mod's own has nothing. What the new files need comes along, as with any other install. A needed mod that is off in the modpack stays off, and the plan names it.
+- NeoForge 1.20.1 still runs the mods of Forge 1.20.1, so there both count.
+- A question that fails isn't asked again in the same plan. "Try again" only asks what wasn't answered. When a provider says that it is asked too much, all questions wait for 20 seconds, three times at most.
+- A mod that gets no updates keeps its file where that one is for the new version too. Otherwise it gets a new one like the rest.
+- What has no file for the new version is turned off in the copy or left out, as the user picks. A file that was off stays off, and the rules for updates, the group and the icon are kept.
+- All files are downloaded before anything is made. The copy is put together in a hidden folder and gets its name at the end, so a failure or Cancel leaves nothing of it.
+- When the modpack isn't what was planned any more, no copy is made and the dialog looks again.
+- Where the modpack's folder of resource packs or shaders is a link, the copy gets a folder of its own with the same files, as with Duplicate. Otherwise both would write in one folder.
+- A file that the modpack lists and doesn't have isn't in the copy, unless there is one for the new version. What an imported modpack still misses isn't asked for in the copy.
+- The copy isn't in Quadrant Sync, also when the modpack is.
+
+### Comparing two modpacks
+
+"Compare" shows what one modpack has and the other doesn't, what both have in another version, and what is on in only one of them. The other one can be on this computer, in Quadrant Sync, behind a share code or in a file (`compare` in quadrant-core, `quadrantmc modpack compare`). A share code is asked for with `X-Quadrant-Share-Preview: 1`, so looking at it isn't a use of it.
+
+Mods, resource packs and shaders can be taken over one at a time, through the same plan as every install. What a share or a file calls a mod is only what somebody wrote there, so the dialog shows the provider's own name before anything is installed.
+
+### Its history
+
+Every change to a modpack can be undone. Before one, `pack_dir/history` in quadrant-core keeps a point in `.quadrantHistory` in the modpack's folder: its manifest, its rules, and which files it had, where, and whether they were on. In the app it is History in the modpack's menu and on its page, in the CLI `modpack history` and `modpack go-back`.
+
+- `<n>.json` is a point with its time and reason. `files` has the contents, each once, as hard links or else as copies. So a point of a large modpack takes a moment and next to no space, until an update or a deletion would have freed some.
+- `PackDir::change` is the one place that keeps a point, and what writes a manifest needs what it returns, so no change gets by without one. What does several steps for one action of the user wraps them in `PackDir::as_one`, and they are one point. If somebody else changed the modpack between two steps, the next one keeps another point, and no Undo is offered.
+- Turning mods on and off is one change for five minutes.
+- A file is known by its name, size and time. Nothing is hashed, and only files of the same size are compared. What changed nothing leaves no point.
+- There are at most 30 points, or 5 while less than 2 GiB are free, and none older than 30 days. A content that no point needs goes with the last one that did. So no text may promise the 30 days.
+- A point that can't be kept, for example on a full disk, never stops the change. The log says so.
+- Going back is a change with a point of its own, so it can be undone too. Everything that takes space is put beside the files first, and then there are only renames, which can be taken back on a full disk too. Where it goes is in `goingBack.json` until it is there. It isn't possible while the modpack is played.
+- A way back that a crash cut short is finished when the app starts, before the next change, or before the game does (`finish_going_back` in the host), but not while the modpack is played. What came into the folder meanwhile gets a point first. Until it is finished `PackDir::lock` fails with `HistoryUnfinished`, and the modpack can only be renamed or deleted.
+- Quadrant Sync takes going back for an edit.
+- Undo in a snackbar takes back only the newest change that did anything, and says so if the modpack has changed since.
+- A program that writes into a mod's file instead of replacing it changes the kept one too, where they are hard links. Going back notices that and refuses, if it needs that file.
+- A link to a file outside the Minecraft folder is only made again if the modpack has it now. Otherwise whoever gives away a modpack with its history could have any file read.
+- The history goes with a modpack that is renamed, or deleted and restored. A duplicate starts without one, and exports, share codes and Quadrant Sync never have it.
+
+The scene `pack-history` takes the pictures.
+
+### Files from this computer
+
+Files can be dropped anywhere on the window or picked with `Ctrl+O` (`Cmd+O` on a Mac). They go to the modpack or instance whose page is open, and where none is, the user picks one. `src/pages/add_files.rs` asks and `local_files` in quadrant-core adds.
+
+- What a file is comes from what is in it (`identify`). Its name says nothing: a world, a resource pack and a modpack are all `.zip`.
+- One mod that Modrinth or CurseForge has and that fits is added at once. Everything else is listed first, with what each file becomes. One that doesn't fit the modpack, or that would be there twice, starts unticked.
+- A modpack and an instance exported from Prism Launcher become a new one, whatever page is open.
+- Worlds and data packs need an instance that isn't running. While the launcher is hidden they are only named.
+- An open dialog keeps files out, except for the one that lists what an imported modpack misses, which takes them itself.
+
+### Exports
+
+`src/pages/export.rs` asks what a modpack or an instance is exported for. For Modrinth and CurseForge, `pack_export::plan` in quadrant-core says beforehand which files can be links. A file that only the other site has can't be one, and whoever publishes a copy needs its author's permission, so it stays out unless the user puts it in. A site that doesn't answer fails the plan, since the export would have copies of what could be links.
+
+There is one export at a time. What was at the place it writes to stays until the new file is whole.
+
 ### Notes and tags
 
 A note and tags about a modpack or a mod in it (`models/notes.rs` and `modpacks/notes.rs` in quadrant-core, `src/pages/notes.rs` in the app) are in `.quadrantNotes.json` in the modpack's folder. They have a file of their own beside `.quadrantPack.json`, because an older Quadrant that writes that one drops what it doesn't know. In the folder they follow the modpack when it is renamed, copied, deleted or restored, and a mod's note goes on to its new file and to the other provider's. Nobody else gets them: the manifest doesn't have them, so a share or the modpack in Quadrant Sync doesn't either, and every export leaves out the hidden files of Quadrant in `mods` (`export_parts.rs`). What doesn't keep to the limits in that file, or what this Quadrant doesn't know, is shown as far as it can be and stays there until the user changes that part. A file that isn't JSON any more is set aside as `.quadrantNotes-damaged.json` at the next change. One that can't be opened stops the change. Tags are only words to search by. A press on one searches for `#tag`, which finds what has that very tag, and nothing by its text. The groups of the list are something else (`entries/groups.rs`): an entry is in one of them at most.
@@ -417,27 +489,33 @@ They are kept with the Quadrant ID, each for itself and only for its owner. Core
 - An API from before this answers 404 without `x-quadrant-error-code`. Then nothing about syncing shows (`LibraryState::is_unavailable`).
 - No key and no value is in a log or an error.
 
-### Files from this computer
+### A modpack's server
 
-Files can be dropped anywhere on the window or picked with `Ctrl+O` (`Cmd+O` on a Mac). They go to the modpack or instance whose page is open, and where none is, the user picks one. `src/pages/add_files.rs` asks and `local_files` in quadrant-core adds.
+A modpack can be for one server (`models::server` in quadrant-core), which its manifest has as `server` with a `name` and an `address`. Versions of Quadrant that don't know the field ignore it, and so does the website. It isn't part of what Quadrant Sync compares, and Sync doesn't carry it: a pulled modpack keeps the one this computer has.
 
-- What a file is comes from what is in it (`identify`). Its name says nothing: a world, a resource pack and a modpack are all `.zip`.
-- One mod that Modrinth or CurseForge has and that fits is added at once. Everything else is listed first, with what each file becomes. One that doesn't fit the modpack, or that would be there twice, starts unticked.
-- A modpack and an instance exported from Prism Launcher become a new one, whatever page is open.
-- Worlds and data packs need an instance that isn't running. While the launcher is hidden they are only named.
-- An open dialog keeps files out, except for the one that lists what an imported modpack misses, which takes them itself.
+- `models::Address` reads an address wherever one comes in and writes it as the game connects to it, so a ping asks the server that the game joins. A host that isn't ASCII is shown in Punycode, and one with anything but letters, digits, `-`, `_` and `.` is refused. A modpack whose server has a wrong address is a modpack without a server.
+- It goes along in share codes and in Quadrant's own export, and the user is told and can leave it out. An export for Prism Launcher only has it if the user ticks it, since it can be the address of somebody's home.
+- Who receives it sees the address before anything is installed. The instance that plays the modpack gets it in its list of servers once (`launcher::instance::given` remembers that), so deleting it there lasts, also when the modpack gets another name. When the modpack's server moves, the one in the list follows if Quadrant added it. One that the player had there before stays as it is.
+- While the launcher is hidden it is neither shown, given away nor taken, and a modpack that has one keeps it.
+- Only "Play on <name>" and `instance play --join` connect to it.
 
-### Exports
+### Servers from modpacks
 
-`src/pages/export.rs` asks what a modpack or an instance is exported for. For Modrinth and CurseForge, `pack_export::plan` in quadrant-core says beforehand which files can be links. A file that only the other site has can't be one, and whoever publishes a copy needs its author's permission, so it stays out unless the user puts it in. A site that doesn't answer fails the plan, since the export would have copies of what could be links.
+"Make a server" in a modpack's menu and `quadrantmc modpack export-server` make a folder or a zip that runs the modpack (`launcher::server_pack` in quadrant-core, `src/pages/export/server.rs`). `loaders::WITH_SERVER` has the loaders it works for.
 
-There is one export at a time. What was at the place it writes to stays until the new file is whole.
+- Where a mod runs is asked of its jar first, then of the websites (`providers::sides`). A Fabric jar that says "*" says nothing, since templates have that; it only counts when no website knows better. Neither does a Forge jar that asks for the game only where a player is: servers load it, and a mod that needs it brings it back. What needs a mod that is only for players is only for players too, and what a mod on the server needs goes along. A mod of which nobody says anything goes in, at the top of the list, for the user to decide.
+- Fabric's and Quilt's servers are put together from the libraries that their metadata names. For Forge and NeoForge, the jars that their installer would download are fetched first, with the hash that the installer lists or the one of their repository. Then the installer runs with the Java of that Minecraft version. All of these files pass `launcher::sources`. The installer itself only gets text files over HTTPS, without a hash: Forge's list of mirrors, and for Forge since Minecraft 1.17 Mojang's names for the game's classes. `servers_are_set_up` in `tests/launcher_loaders.rs` sets up real servers of every kind.
+- Servers of Minecraft 1.7 to 1.16 get the log settings that Mojang published against Log4Shell, whatever their loader (`log_config::for_server`). Forge's own log what a player says as it is. Later ones get the switch `log4j2.formatMsgNoLookups`, which older versions of Log4j don't know.
+- There is never an `eula.txt` in it, also not one from the game's folder. The user agrees to the EULA at the first start.
+- It is made beside where it goes and gets its name once it is whole. What a crash left there is deleted a day later, when the next server is made in that folder.
+
+To see that a server starts, make one in a sandbox, set `server-ip=127.0.0.1` and a free `server-port` in its `server.properties`, and run `start.sh`.
 
 ## What was deleted
 
 A deleted modpack, resource pack, shader, instance, world, screenshot or data pack is moved into `.quadrant-deleted`, which is in the Minecraft folder, in Prism Launcher's folder of instances, and in `instances` in the data folder. That is always the same drive, so it takes a moment however large it is. `<id>.json` says what it was and where, and the folder `<id>` has it. `crates/quadrant-core/src/recently_deleted.rs` does this, and the host's `recently_deleted.rs` looks through all of them.
 
-When the app starts it deletes for good what was there for 30 days, and with less than 2 GB free on the drive also the oldest of the rest, except for the last hour's. What was in an instance goes with the instance. Mods in a modpack and files replaced by an update aren't kept.
+When the app starts it deletes for good what was there for 30 days, and with less than 2 GB free on the drive also the oldest of the rest, except for the last hour's. What was in an instance goes with the instance. Mods in a modpack and files replaced by an update go to the modpack's history instead.
 
 The app lists all of it in a dialog, which `pages::recently_deleted::open` shows over any page. Whoever moves something there says so with `recently_deleted::offer_undo`, a snackbar with an Undo button. Views that list what can come back follow `InFlight<recently_deleted::Op>`.
 
@@ -499,9 +577,11 @@ A stable release also brings the Microsoft Store page up to date, through the St
 
 - **What's new** is the version's entry in the metainfo file. It is English in every language unless the entry has a translation of each point, as `<p xml:lang="uk">` or `<p xml:lang="tr">`. The Store takes 1,500 characters, so the last points of a longer entry give way to a link to the release.
 - **The description, the short description and the features** come from `packaging/msstore/listing.toml`, in English, Ukrainian and Turkish.
-- **The screenshots** are those in `Screenshots/`, with the captions from `listing.toml`. Nothing takes them by itself: run `scripts/store-screenshots.sh` before a stable release that changed how the app looks.
+- **The screenshots** are those in `Screenshots/`, with the captions from `listing.toml`. Take them again after a change to how the app looks (see below).
 
-The price, logos, keywords, license and age rating stay as they are in Partner Center. What someone changes there in one of the texts above is gone with the next stable release. `python3 packaging/msstore/listing.py check` says whether everything fits the Store's limits. `validate.yml` runs it, and so does a stable release before it builds anything.
+The price, logos, keywords, license and age rating stay as they are in Partner Center. What someone changes there in one of the texts above is gone with the next stable release. To take the screenshots again, run the workflow "Take the store screenshots": `gh workflow run screenshots.yml`, or its button on GitHub's Actions page. A Windows runner takes them with `scripts\store-screenshots.ps1`, and they are committed to the branch it ran on. The Microsoft Store gets them at once with their captions and nothing else, unless `store` is off. It takes one submission at a time, so that part fails while it still reviews another. The next stable release brings them anyway. The pictures show what is in the branch, which the Store may not have yet. The website has copies of its own, in `public/screenshots`.
+
+`python3 packaging/msstore/listing.py check` says whether everything fits the Store's limits. `validate.yml` runs it, and so does a stable release before it builds anything.
 
 Secrets:
 

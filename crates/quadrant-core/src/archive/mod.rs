@@ -18,7 +18,7 @@ use serde::de::DeserializeOwned;
 use crate::{
     Result,
     error::ErrorCode,
-    fs::{Hasher, copy_hashing, is_portable_file_name},
+    fs::{Hasher, copy_hashing, is_portable_file_name, is_single_path_component},
     give_up::GiveUp,
 };
 
@@ -50,6 +50,17 @@ pub(crate) struct Archive<R = BufReader<File>> {
     entries: Vec<Entry>,
     /// How much may still come out.
     left: u64,
+    whose: Whose,
+}
+
+/// Whose archive it is, and so what it can have.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Whose {
+    /// Made for every system by anybody.
+    Anybodys,
+    /// A backup, which has to come out as it went in.
+    #[cfg(feature = "launcher")]
+    Backup,
 }
 
 impl Archive {
@@ -70,6 +81,17 @@ impl Archive {
             modified: about.modified().ok(),
         };
         Ok((Self::new(BufReader::new(file), seen.length)?, seen))
+    }
+
+    /// [`Self::open`] for a backup of a world, which is as large as the world
+    /// was. Only what it says of its size limits what comes out, so look for the
+    /// room first. And every name has to be one that this system can have.
+    #[cfg(feature = "launcher")]
+    pub fn open_backup(path: &Path) -> Result<Self> {
+        let mut archive = Self::read_names(BufReader::new(File::open(path)?), Whose::Backup)?;
+        let sizes = archive.entries.iter().map(|entry| entry.size);
+        archive.left = sizes.fold(0, u64::saturating_add);
+        Ok(archive)
     }
 }
 
@@ -106,8 +128,16 @@ impl Archive<Cursor<Vec<u8>>> {
 
 impl<R: Read + Seek> Archive<R> {
     fn new(from: R, length: u64) -> Result<Self> {
+        let mut archive = Self::read_names(from, Whose::Anybodys)?;
+        let allowed = length.saturating_mul(MAX_GROWTH).max(ALWAYS_ALLOWED);
+        archive.left = allowed.min(NEVER_MORE_THAN);
+        Ok(archive)
+    }
+
+    /// One that nothing may come out of yet.
+    fn read_names(from: R, whose: Whose) -> Result<Self> {
         let zip = zip::ZipArchive::new(from).context(ErrorCode::ArchiveUnreadable)?;
-        if zip.len() > MAX_ENTRIES {
+        if whose == Whose::Anybodys && zip.len() > MAX_ENTRIES {
             return Err(ErrorCode::ArchiveTooLarge.into());
         }
         let mut entries = Vec::new();
@@ -120,7 +150,10 @@ impl<R: Read + Seek> Archive<R> {
             if entry.is_dir() || entry.is_symlink() {
                 continue;
             }
-            let path = name.replace('\\', "/");
+            let path = match whose.keeps_backslashes(&name) {
+                true => name.to_string(),
+                false => name.replace('\\', "/"),
+            };
             if path.ends_with('/') {
                 continue;
             }
@@ -130,12 +163,18 @@ impl<R: Read + Seek> Archive<R> {
                 size: entry.size(),
             });
         }
-        let allowed = length.saturating_mul(MAX_GROWTH).max(ALWAYS_ALLOWED);
         Ok(Self {
             zip,
             entries,
-            left: allowed.min(NEVER_MORE_THAN),
+            left: 0,
+            whose,
         })
+    }
+
+    /// What the archive says of itself.
+    #[cfg(feature = "launcher")]
+    pub fn comment(&self) -> &[u8] {
+        self.zip.comment()
     }
 
     pub fn entries(&self) -> &[Entry] {
@@ -224,7 +263,7 @@ impl<R: Read + Seek> Archive<R> {
 
     /// Writes every file that `place` gives a path for to that path in `to`,
     /// and returns how many it wrote. One whose name some system can't have is
-    /// left out. One that leads out of `to` fails it all with
+    /// left out, but not of a backup. One that leads out of `to` fails it all with
     /// [`ErrorCode::UnsafeArchive`], since nobody makes such a file by
     /// accident.
     pub fn unpack(
@@ -238,7 +277,7 @@ impl<R: Read + Seek> Archive<R> {
             let Some(path) = place(&entry.path) else {
                 continue;
             };
-            match relative(&path)? {
+            match self.whose.place(&path)? {
                 Some(path) => files.push((entry.clone(), path)),
                 None => log::warn!("Leaving out {path:?}, which not every system can have"),
             }
@@ -259,6 +298,35 @@ impl<R: Read + Seek> Archive<R> {
     }
 }
 
+impl Whose {
+    /// Whether the backslashes of `name` are part of it. Whoever puts slashes
+    /// between the folders has them for nothing else.
+    fn keeps_backslashes(self, name: &str) -> bool {
+        self != Self::Anybodys && cfg!(unix) && name.contains('/')
+    }
+
+    /// Where `path` goes in a folder. See [`relative`].
+    fn place(self, path: &str) -> Result<Option<PathBuf>> {
+        if self == Self::Anybodys {
+            return relative(path);
+        }
+        if cfg!(not(unix)) {
+            let place = relative(path)?;
+            return place.map(Some).ok_or_else(|| {
+                anyhow!("{path:?} can't be written here").context(ErrorCode::BackupNames)
+            });
+        }
+        if !path.split('/').all(is_single_path_component) {
+            return Err(unsafe_path(path));
+        }
+        Ok(Some(path.into()))
+    }
+}
+
+fn unsafe_path(path: &str) -> anyhow::Error {
+    anyhow!("the path {path:?} is not allowed").context(ErrorCode::UnsafeArchive)
+}
+
 /// `path` as one that can be joined to a folder, or `None` if it stays in there
 /// but has a name that some system can't have. Fails if it doesn't stay.
 pub(crate) fn relative(path: &str) -> Result<Option<PathBuf>> {
@@ -268,7 +336,7 @@ pub(crate) fn relative(path: &str) -> Result<Option<PathBuf>> {
         part.is_empty() || matches!(*part, "." | "..") || is_drive || part.contains('\\')
     };
     if parts.iter().any(leaves) {
-        return Err(anyhow!("the path {path:?} is not allowed").context(ErrorCode::UnsafeArchive));
+        return Err(unsafe_path(path));
     }
     Ok(parts
         .iter()

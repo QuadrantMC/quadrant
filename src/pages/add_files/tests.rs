@@ -323,6 +323,23 @@ fn a_modpack_becomes_one_of_its_own_and_is_opened(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_server_of_a_modpack_file_is_shown_before_it_is_imported(cx: &mut TestAppContext) {
+    let manifest = json!({
+        "modConfigVersion": "2", "quadrantVersion": "", "name": "Theirs",
+        "version": "1.21.1", "modLoader": "Fabric", "mods": [],
+        "server": { "name": "Friends", "address": "play.example.net" },
+    });
+    for is_shown in [cfg!(feature = "launcher"), false] {
+        let features: &[&str] = if is_shown { &["launcher"] } else { &[] };
+        let mut app = App::open(features, cx);
+        let pack = app.file("theirs.zip", &[("modConfigV2.json", &manifest.to_string())]);
+        app.drop(&[pack]);
+        app.wait_shown("import-file");
+        assert_eq!(app.shows("received-server"), is_shown);
+    }
+}
+
+#[gpui::test]
 fn several_modpacks_are_only_ticked_if_websites_have_their_files(cx: &mut TestAppContext) {
     let mut app = App::open(&[], cx);
     let own = write_mrpack(&app);

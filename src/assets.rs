@@ -101,7 +101,6 @@ md_icons! {
     Build => "build",
     #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
     CloudOff => "cloud-off",
-    #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
     Dns => "dns",
     #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
     FiberManualRecord => "fiber-manual-record",

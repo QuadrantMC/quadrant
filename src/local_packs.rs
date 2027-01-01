@@ -74,6 +74,11 @@ impl LocalPacks {
         packs
     }
 
+    /// The store, if anything asked for it yet, for what only reads.
+    pub fn known(cx: &App) -> Option<&Entity<Self>> {
+        cx.try_global::<GlobalPacks>().map(|packs| &packs.0)
+    }
+
     /// Something the app did may have changed the modpacks.
     pub fn changed(cx: &mut App) {
         Self::global(cx).update(cx, |packs, cx| packs.refresh(cx));
@@ -150,7 +155,7 @@ impl LocalPacks {
 
     fn start_read(&mut self, cx: &mut Context<Self>) {
         Arrangement::changed(cx);
-        let known = self.known();
+        let known = self.read_before();
         let task = Backend::global(cx).run(cx, |host| async move {
             let read = host.get_modpacks(false).await?;
             Ok(news(known, read))
@@ -166,7 +171,7 @@ impl LocalPacks {
         }));
     }
 
-    fn known(&self) -> Option<Vec<Arc<LocalModpack>>> {
+    fn read_before(&self) -> Option<Vec<Arc<LocalModpack>>> {
         match &self.packs {
             Loadable::Ready(packs) => Some(packs.clone()),
             Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => None,
@@ -180,7 +185,7 @@ impl LocalPacks {
     pub fn found(&mut self, read: anyhow::Result<Vec<LocalModpack>>, cx: &mut Context<Self>) {
         self.made_up = true;
         self.reading = Reload::default();
-        let known = self.known();
+        let known = self.read_before();
         self.show(read.map(|packs| news(known, packs)), cx);
     }
 

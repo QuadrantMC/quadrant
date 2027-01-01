@@ -63,7 +63,7 @@ mod op;
 #[cfg(feature = "screenshot")]
 mod preview;
 mod rows;
-mod text;
+pub mod text;
 mod toolbar;
 mod unlisted;
 mod updates;
@@ -75,7 +75,8 @@ mod tests;
 #[cfg(feature = "screenshot")]
 pub use preview::Press;
 
-use op::{Change, PackOp};
+use op::Change;
+pub use op::PackOp;
 use rows::{ModRow, Part};
 use unlisted::Unlisted;
 use updates::Updates;

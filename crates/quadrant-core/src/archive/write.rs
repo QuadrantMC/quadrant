@@ -35,7 +35,23 @@ impl ArchiveWriter {
     }
 
     /// Adds the file `name`, with slashes between its folders.
-    pub fn add(&mut self, name: &str, mut contents: impl Read, give_up: &GiveUp) -> Result<()> {
+    pub fn add(&mut self, name: &str, contents: impl Read, give_up: &GiveUp) -> Result<()> {
+        self.add_as(name, 0o644, contents, give_up)
+    }
+
+    /// [`Self::add`] for what Unix is to run.
+    #[cfg(feature = "launcher")]
+    pub fn add_program(&mut self, name: &str, contents: impl Read, give_up: &GiveUp) -> Result<()> {
+        self.add_as(name, 0o755, contents, give_up)
+    }
+
+    fn add_as(
+        &mut self,
+        name: &str,
+        mode: u32,
+        mut contents: impl Read,
+        give_up: &GiveUp,
+    ) -> Result<()> {
         // Jars and zips are compressed already.
         let extension = name.rsplit('.').next().unwrap_or_default();
         let is_packed = ["jar", "zip"]
@@ -50,7 +66,7 @@ impl ArchiveWriter {
             .compression_method(method)
             .last_modified_time(zip::DateTime::default())
             .system(System::Unix)
-            .unix_permissions(0o644)
+            .unix_permissions(mode)
             .large_file(true);
         let zip = self.zip.as_mut().expect("it is not finished");
         zip.start_file(name, options)?;

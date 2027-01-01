@@ -9,6 +9,7 @@ use crate::{
     fs::{
         folders::{copy_folder, free_path, numbered, partial_beside, remove_any, remove_partial},
         is_portable_file_name, is_refused_in_names,
+        tree::Tree,
     },
     recently_deleted::{DeletedFrom, DeletedItem, DeletedKind},
 };
@@ -52,14 +53,39 @@ pub fn copy(
     to_game: &Path,
     name: Option<&str>,
 ) -> Result<String> {
+    copy_with(game_folder, folder, to_game, name, copy_folder)
+}
+
+/// Like [`copy`], but the copy has what links in the world lead to. So whatever
+/// happens to it, nothing else changes.
+pub fn copy_without_links(game_folder: &Path, folder: &str, to_game: &Path) -> Result<String> {
+    copy_with(game_folder, folder, to_game, None, |from, to, skip| {
+        Tree::followed(from, skip).copy(to, &mut |_| Ok(()))
+    })
+}
+
+/// How many bytes [`copy_without_links`] copies.
+pub fn size_without_links(game_folder: &Path, folder: &str) -> Result<u64> {
+    let world = world_path(game_folder, folder)?;
+    Tree::followed(&world, &|_| false).size(&mut |_| Ok(()))
+}
+
+fn copy_with<E: Into<anyhow::Error>>(
+    game_folder: &Path,
+    folder: &str,
+    to_game: &Path,
+    name: Option<&str>,
+    copy_files: impl FnOnce(&Path, &Path, &dyn Fn(&Path) -> bool) -> std::result::Result<(), E>,
+) -> Result<String> {
     let name = name.map(checked_name).transpose()?;
     let world = world_path(game_folder, folder)?;
     let _session = SessionLock::take(&world)?;
     let mut level = Level::open(&world)?;
     let incoming = Incoming::into_saves(&saves_of(to_game)?)?;
-    copy_folder(&world, &incoming.partial, &|path| {
+    copy_files(&world, &incoming.partial, &|path| {
         path == Path::new(session::FILE) || path == Path::new(LEVEL)
-    })?;
+    })
+    .map_err(Into::into)?;
     if let Some(name) = name {
         level.rename(name);
     }
@@ -69,16 +95,17 @@ pub fn copy(
 
 /// Moves a world to what was recently deleted.
 pub fn delete(game_folder: &Path, folder: &str, from: &DeletedFrom) -> Result<DeletedItem> {
-    let world = world_path(game_folder, folder)?;
-    let session = SessionLock::take(&world)?;
-    let name = Level::open(&world).ok().and_then(|level| level.name());
+    delete_any(&world_path(game_folder, folder)?, folder, from)
+}
+
+/// [`delete`] for what is at `path`, whether or not that is still a world.
+pub(super) fn delete_any(path: &Path, folder: &str, from: &DeletedFrom) -> Result<DeletedItem> {
+    let is_folder = path.is_dir();
+    let session = is_folder.then(|| SessionLock::take(path)).transpose()?;
+    let name = Level::open(path).ok().and_then(|level| level.name());
     // Windows doesn't move a folder with an open file in it.
     drop(session);
-    from.put(
-        DeletedKind::World,
-        &world,
-        name.as_deref().unwrap_or(folder),
-    )
+    from.put(DeletedKind::World, path, name.as_deref().unwrap_or(folder))
 }
 
 /// The folder that a game's worlds are in, without what was cut short there.
@@ -101,6 +128,18 @@ impl Incoming {
             saves: saves.to_path_buf(),
             partial: partial_beside(&saves.join("world"))?,
         })
+    }
+
+    /// Has the world be called `name`.
+    pub fn rename(&self, name: &str) -> Result<()> {
+        let mut level = Level::open(&self.partial)?;
+        level.rename(checked_name(name)?);
+        level.save(&self.partial)
+    }
+
+    /// Makes it the world in the folder `name`, where nothing is.
+    pub fn finish_as(self, name: &str) -> Result<()> {
+        Ok(std::fs::rename(&self.partial, self.saves.join(name))?)
     }
 
     /// Makes it a world, in a folder called `name` as far as every system allows,

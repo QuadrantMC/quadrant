@@ -120,7 +120,7 @@ fn a_page_shows_the_note(features: &[&str], cx: &mut TestAppContext) {
     // Without anything in it there is none.
     click(cx, "change-note");
     click(cx, "note-text");
-    cx.simulate_keystrokes("ctrl-a backspace");
+    cx.simulate_keystrokes("secondary-a backspace");
     click(cx, "confirm");
     wait_for(cx, "the note to go", |cx| !shows("pack-note", cx));
     assert_eq!(note_of("Alpha", cx), (String::new(), Vec::new()));
@@ -166,7 +166,7 @@ fn what_is_too_long_cant_be_saved(cx: &mut TestAppContext) {
     press(cx, "confirm");
     assert!(shows("note-text", cx), "it stays open");
 
-    cx.simulate_keystrokes("ctrl-a backspace");
+    cx.simulate_keystrokes("secondary-a backspace");
     cx.simulate_input("short");
     assert!(!shows("wrong-note", cx));
     click(cx, "confirm");

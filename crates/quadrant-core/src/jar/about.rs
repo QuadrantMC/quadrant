@@ -5,7 +5,10 @@ use std::io::{Read, Seek};
 use serde_json::Value;
 
 use super::ranges;
-use crate::{archive::Archive, models::ModLoader};
+use crate::{
+    archive::Archive,
+    models::{ModLoader, Side},
+};
 
 /// The most that one of these files may have.
 pub(crate) const MAX_ABOUT: u64 = 1024 * 1024;
@@ -34,8 +37,13 @@ pub(crate) struct About {
     /// The versions it asks for of what it needs, the game too, by its id. Any
     /// of the ranges will do.
     pub versions: Vec<(String, Vec<Range>)>,
-    /// Whether it only does something to what a player sees and hears.
-    pub is_client_only: bool,
+    /// What a dedicated server with it doesn't start without.
+    pub server_needs: Vec<Vec<String>>,
+    /// Where it does something, if it says so.
+    pub side: Option<Side>,
+    /// Whether it asks for the game only where a player is. That makes it one for
+    /// players most of the time, but a server loads it all the same.
+    pub seems_client: bool,
 }
 
 /// A mod as its jar names it.
@@ -202,14 +210,27 @@ fn fabric(file: &Value) -> About {
         text_of(&file["version"]),
     );
     let needs = || file["depends"].as_object().into_iter().flatten();
+    let ids: Vec<_> = needs().map(|(id, _)| vec![id.clone()]).collect();
     About {
         mods: own.into_iter().collect(),
         provides: list(&file["provides"]).iter().filter_map(text_of).collect(),
-        needs: needs().map(|(id, _)| vec![id.clone()]).collect(),
+        needs: ids.clone(),
+        server_needs: ids,
         versions: needs()
             .map(|(id, wanted)| (id.clone(), ranges(wanted)))
             .collect(),
-        is_client_only: file["environment"] == "client",
+        side: side(&file["environment"]),
+        seems_client: false,
+    }
+}
+
+/// What the loaders call an environment.
+fn side(value: &Value) -> Option<Side> {
+    match value.as_str()? {
+        "client" => Some(Side::Client),
+        "server" | "dedicated_server" => Some(Side::Server),
+        "*" => Some(Side::Both),
+        _ => None,
     }
 }
 
@@ -241,12 +262,15 @@ fn quilt(file: &Value) -> About {
     let versions = needed
         .clone()
         .filter_map(|need| Some((id(need)?, ranges(&need["versions"]))));
+    let ids: Vec<_> = needed.clone().map(any_of).collect();
     About {
         mods: own.into_iter().collect(),
         provides: list(&loader["provides"]).iter().filter_map(id).collect(),
         versions: versions.collect(),
-        needs: needed.map(any_of).collect(),
-        is_client_only: file["minecraft"]["environment"] == "client",
+        needs: ids.clone(),
+        server_needs: ids,
+        side: side(&file["minecraft"]["environment"]),
+        seems_client: false,
     }
 }
 
@@ -264,14 +288,24 @@ fn forge(file: &toml::Table) -> About {
         is(need, "type", "required")
             .or_else(is_mandatory)
             .unwrap_or(true)
-            && is(need, "side", "server") != Some(true)
     };
+    let is_for = |need: &toml::Table, side: &str| is(need, "side", side) == Some(true);
     let of_mods = file.get("dependencies").and_then(toml::Value::as_table);
     let of_mods = of_mods.into_iter().flat_map(|table| table.values());
-    let needs: Vec<_> = of_mods
+    let all: Vec<_> = of_mods
         .flat_map(|needs| tables(Some(needs)))
         .filter(is_needed)
         .collect();
+    let mut of_game = all.iter().filter(|need| {
+        let id = field(need, "modId").map(|id| id.to_lowercase());
+        id.is_some_and(|id| ["minecraft", "forge", "neoforge"].contains(&id.as_str()))
+    });
+    let seems_client =
+        of_game.clone().next().is_some() && of_game.all(|need| is_for(need, "client"));
+    let is_client_only = file.get("clientSideOnly").and_then(toml::Value::as_bool) == Some(true);
+    let but = |side: &'static str| all.iter().filter(move |need| !is_for(need, side));
+    let ids = |need: &&toml::Table| Some(vec![field(need, "modId")?]);
+    let needs: Vec<_> = but("server").collect();
     let versions = needs.iter().filter_map(|need| {
         let range = field(need, "versionRange").map(Range::Maven);
         Some((field(need, "modId")?, range.into_iter().collect()))
@@ -287,11 +321,10 @@ fn forge(file: &toml::Table) -> About {
         mods: mods.collect(),
         provides: Vec::new(),
         versions: versions.collect(),
-        needs: needs
-            .iter()
-            .filter_map(|need| Some(vec![field(need, "modId")?]))
-            .collect(),
-        is_client_only: false,
+        needs: needs.iter().copied().filter_map(ids).collect(),
+        server_needs: but("client").filter_map(ids).collect(),
+        side: is_client_only.then_some(Side::Client),
+        seems_client,
     }
 }
 
@@ -368,7 +401,7 @@ mod tests {
         assert_eq!(needs(&about), ["minecraft", "sodium"]);
         let versions = ["1.21", "1.21.1"].map(|it| Range::Fabric(it.into()));
         assert_eq!(about.minecraft(), versions);
-        assert!(about.is_client_only);
+        assert_eq!(about.side, Some(Side::Client));
         for nonsense in ["", "not json", "null", "[]", "{}", r#"{"id": 1}"#] {
             assert_eq!(Format::Fabric.read(nonsense.as_bytes()), None, "{nonsense}");
         }
@@ -440,6 +473,8 @@ side="SERVER"
         );
         assert_eq!(needs(&forge), ["minecraft", "Flywheel"]);
         assert_eq!(forge.minecraft(), [Range::Maven("[1.20.1]".into())]);
+        assert_eq!(forge.server_needs, [["minecraft"], ["serverthing"]]);
+        assert_eq!(forge.side, None);
 
         let neoforge = Format::NeoForge
             .read(
@@ -461,6 +496,29 @@ type="incompatible"
             )
             .unwrap();
         assert_eq!(needs(&neoforge), ["flywheel", "sable"]);
+    }
+
+    #[test]
+    fn forge_mods_say_in_two_ways_that_only_a_player_has_use_for_them() {
+        let read = |file: &str| Format::Forge.read(file.as_bytes()).unwrap();
+        let side = |file: &str| read(file).side;
+        let seems = |file: &str| read(file).seems_client;
+        let needs = |id: &str, side: &str| {
+            format!("[[dependencies.a]]\nmodId=\"{id}\"\nmandatory=true\nside=\"{side}\"\n")
+        };
+        let own = "[[mods]]\nmodId=\"a\"\n";
+        assert_eq!(side(own), None);
+        assert_eq!(
+            side(&format!("clientSideOnly=true\n{own}")),
+            Some(Side::Client)
+        );
+        let both = [needs("forge", "CLIENT"), needs("minecraft", "CLIENT")].concat();
+        assert!(seems(&format!("{own}{both}")));
+        assert_eq!(side(&format!("{own}{both}")), None, "servers load it");
+        let one = [needs("forge", "BOTH"), needs("minecraft", "CLIENT")].concat();
+        assert!(!seems(&format!("{own}{one}")));
+        // What only its looks need says nothing of the rest.
+        assert!(!seems(&format!("{own}{}", needs("other", "CLIENT"))));
     }
 
     #[test]

@@ -11,7 +11,7 @@ use crate::{
 };
 
 /// With less space than this on its drive, the oldest things go early.
-const NEARLY_FULL: u64 = 2 << 30;
+pub(crate) const NEARLY_FULL: u64 = 2 << 30;
 /// How long something stays even then, so that Undo works.
 const HOURS_KEPT: i64 = 1;
 

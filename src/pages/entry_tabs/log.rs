@@ -204,7 +204,9 @@ impl LogTab {
                 self.read_runs(cx);
                 self.complete(cx);
             }
-            InstanceChange::Installing(_) | InstanceChange::NotInstalling => {}
+            InstanceChange::Installing(_)
+            | InstanceChange::NotInstalling
+            | InstanceChange::NotBackedUp(_) => {}
         }
     }
 

@@ -170,6 +170,7 @@ pub async fn import_modpack(
             .unwrap_or_else(|| NO_VERSION.to_string()),
         mod_loader: file.mod_loader,
         mods: mods.into_iter().map(|it| it.entry).collect(),
+        server: file.server.clone(),
     };
     keep_one_per_file(&mut config.mods, enabled.first().copied())?;
     let mut wanted = files_of(&config.mods)?;

@@ -35,12 +35,18 @@ mod log_text;
 mod log_window;
 #[cfg(feature = "launcher")]
 mod minecraft;
+#[cfg(feature = "launcher")]
+mod mod_search;
 mod modpacks;
 mod mods;
 mod mods_tab;
 mod motion;
+mod moves;
 mod notes;
 mod pack_content;
+mod pack_history;
+#[cfg(feature = "launcher")]
+mod pack_server;
 #[cfg(feature = "launcher")]
 mod play;
 mod samples;
@@ -91,6 +97,8 @@ enum Scene {
     /// The mods of a modpack with everything that is done to them.
     ModsTab,
     PackContent,
+    /// What was changed in a modpack, and the question before it goes back.
+    PackHistory,
     /// Search for modpacks, the page of one, and the files only the player can
     /// download.
     Packs,
@@ -117,6 +125,8 @@ enum Scene {
     InstalledContent,
     /// Files dropped on the window, what they are, and the export dialog.
     Files,
+    /// A modpack taken to another version, and compared with another one.
+    Moves,
     Account,
     /// The Play page and what it opens, with games made for it.
     #[cfg(feature = "launcher")]
@@ -137,12 +147,18 @@ enum Scene {
     /// The Log tab, its dialogs, and a crash wherever it is told of.
     #[cfg(feature = "launcher")]
     LogTab,
+    /// The search for a broken mod.
+    #[cfg(feature = "launcher")]
+    ModSearch,
     /// The log in a window of its own.
     #[cfg(feature = "launcher")]
     LogWindow,
     /// The worlds, servers and data packs of a game.
     #[cfg(feature = "launcher")]
     Worlds,
+    /// A modpack that is for a server, and the server that is made of one.
+    #[cfg(feature = "launcher")]
+    PackServer,
     /// The pictures taken in a game.
     #[cfg(feature = "launcher")]
     Screenshots,
@@ -182,6 +198,7 @@ impl Scene {
         Scene::Mods,
         Scene::ModsTab,
         Scene::PackContent,
+        Scene::PackHistory,
         Scene::Packs,
         Scene::Widths,
         Scene::Busy,
@@ -196,6 +213,7 @@ impl Scene {
         Scene::Fonts,
         Scene::InstalledContent,
         Scene::Files,
+        Scene::Moves,
         Scene::Account,
         #[cfg(feature = "launcher")]
         Scene::Play,
@@ -210,9 +228,13 @@ impl Scene {
         #[cfg(feature = "launcher")]
         Scene::LogTab,
         #[cfg(feature = "launcher")]
+        Scene::ModSearch,
+        #[cfg(feature = "launcher")]
         Scene::LogWindow,
         #[cfg(feature = "launcher")]
         Scene::Worlds,
+        #[cfg(feature = "launcher")]
+        Scene::PackServer,
         #[cfg(feature = "launcher")]
         Scene::Screenshots,
         #[cfg(feature = "launcher")]
@@ -239,6 +261,7 @@ impl Scene {
             Scene::Mods => "mods",
             Scene::ModsTab => "mods-tab",
             Scene::PackContent => "pack-content",
+            Scene::PackHistory => "pack-history",
             Scene::Packs => "packs",
             Scene::Widths => "widths",
             Scene::Busy => "busy",
@@ -253,6 +276,7 @@ impl Scene {
             Scene::Fonts => "fonts",
             Scene::InstalledContent => "installed-content",
             Scene::Files => "files",
+            Scene::Moves => "moves",
             Scene::Account => "account",
             #[cfg(feature = "launcher")]
             Scene::Play => "play",
@@ -267,9 +291,13 @@ impl Scene {
             #[cfg(feature = "launcher")]
             Scene::LogTab => "log-tab",
             #[cfg(feature = "launcher")]
+            Scene::ModSearch => "mod-search",
+            #[cfg(feature = "launcher")]
             Scene::LogWindow => "log-window",
             #[cfg(feature = "launcher")]
             Scene::Worlds => "worlds",
+            #[cfg(feature = "launcher")]
+            Scene::PackServer => "pack-server",
             #[cfg(feature = "launcher")]
             Scene::Screenshots => "screenshots",
             #[cfg(feature = "launcher")]
@@ -298,8 +326,10 @@ impl Scene {
                 | Scene::Start
                 | Scene::Log
                 | Scene::LogTab
+                | Scene::ModSearch
                 | Scene::LogWindow
                 | Scene::Worlds
+                | Scene::PackServer
                 | Scene::Screenshots
                 | Scene::SignIn
                 | Scene::LauncherOnly
@@ -335,6 +365,7 @@ impl Scene {
             Scene::Mods => mods::pages(stage, camera).await,
             Scene::ModsTab => mods_tab::tab(stage, camera).await,
             Scene::PackContent => pack_content::pages(stage, camera).await,
+            Scene::PackHistory => pack_history::dialogs(stage, camera).await,
             Scene::Packs => mods::packs(stage, camera).await,
             Scene::Widths => mods::widths(stage, camera).await,
             Scene::Busy => mods::busy(stage, camera).await,
@@ -349,6 +380,7 @@ impl Scene {
             Scene::Fonts => settings::fonts(stage, camera).await,
             Scene::InstalledContent => installed_content::page(stage, camera).await,
             Scene::Files => files::page(stage, camera).await,
+            Scene::Moves => moves::dialogs(stage, camera).await,
             Scene::Account => account::page(stage, camera).await,
             #[cfg(feature = "launcher")]
             Scene::Play => play::page(stage, camera).await,
@@ -363,9 +395,13 @@ impl Scene {
             #[cfg(feature = "launcher")]
             Scene::LogTab => log_tab::tab(stage, camera).await,
             #[cfg(feature = "launcher")]
+            Scene::ModSearch => mod_search::dialog(stage, camera).await,
+            #[cfg(feature = "launcher")]
             Scene::LogWindow => log_window::window(stage, camera).await,
             #[cfg(feature = "launcher")]
             Scene::Worlds => entry_tabs::worlds(stage, camera).await,
+            #[cfg(feature = "launcher")]
+            Scene::PackServer => pack_server::page(stage, camera).await,
             #[cfg(feature = "launcher")]
             Scene::Screenshots => entry_tabs::screenshots(stage, camera).await,
             #[cfg(feature = "launcher")]
@@ -398,7 +434,8 @@ fn in_private_session() -> bool {
 
 /// Opens the window and renders everything into `dir`. Outside a private
 /// session the window never shows or takes focus, so the user's clicks can't
-/// reach it.
+/// reach it. There `QUADRANT_NATIVE_SCREENSHOT_ONLY=store` takes the published
+/// pictures (`scripts\store-screenshots.ps1`).
 pub fn run(dir: PathBuf, cx: &mut App) {
     #[cfg(feature = "launcher")]
     crate::fonts::find_log_font(cx);
@@ -407,10 +444,12 @@ pub fn run(dir: PathBuf, cx: &mut App) {
     options.focus = options.show;
     Stage::open("screenshot", options, cx, async move |stage| {
         let camera = Camera::new(dir)?;
-        if in_private_session() && std::env::var_os("QUADRANT_NATIVE_SCREENSHOT_ALL").is_none() {
+        let only = std::env::var("QUADRANT_NATIVE_SCREENSHOT_ONLY").ok();
+        let published =
+            in_private_session() && std::env::var_os("QUADRANT_NATIVE_SCREENSHOT_ALL").is_none();
+        if published || only.as_deref() == Some("store") {
             return store::published(stage, &camera).await;
         }
-        let only = std::env::var("QUADRANT_NATIVE_SCREENSHOT_ONLY").ok();
         let mut failed = Vec::new();
         let launcher = stage.update(|_, cx| launcher::is_shown(cx))?;
         for scene in Scene::picked(only.as_deref(), launcher)? {

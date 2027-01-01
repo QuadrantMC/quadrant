@@ -84,9 +84,8 @@ impl Launcher {
 
     async fn claim_all(&self) -> Result<Vec<Slot>> {
         let list = self.inner.instances.list()?;
-        let readable = list.instances.iter().map(|instance| instance.id());
         let mut slots = Vec::new();
-        for id in readable.chain(list.unreadable.iter().map(String::as_str)) {
+        for id in list.ids() {
             slots.push(self.claim(id).await?);
         }
         // They keep the files of the logs open.

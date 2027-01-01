@@ -50,6 +50,11 @@ impl TwoInstances {
 
 /// A `level.dat` with a name and the version it is for.
 fn level() -> Vec<u8> {
+    level_played("1.20.1", DateTime::UNIX_EPOCH)
+}
+
+/// The same with when it was played.
+pub(super) fn level_played(version: &str, played: DateTime<Utc>) -> Vec<u8> {
     let named = |kind: u8, name: &str| {
         let mut tag = vec![kind];
         tag.extend((name.len() as u16).to_be_bytes());
@@ -66,8 +71,10 @@ fn level() -> Vec<u8> {
         named(10, ""),
         named(10, "Data"),
         text("LevelName", "Home"),
+        named(4, "LastPlayed"),
+        played.timestamp_millis().to_be_bytes().to_vec(),
         named(10, "Version"),
-        text("Name", "1.20.1"),
+        text("Name", version),
         vec![0; 3],
     ]
     .concat()

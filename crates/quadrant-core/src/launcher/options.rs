@@ -51,6 +51,10 @@ pub struct InstanceOptions {
     pub while_playing: Option<WhilePlaying>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub open_log: Option<bool>,
+    /// Whether a world is backed up before the game starts with other mods than
+    /// it was last played with.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub back_up_worlds: Option<bool>,
 }
 
 /// What the game is really started with.
@@ -71,6 +75,7 @@ pub struct StartOptions {
     pub quick_play: Option<QuickPlay>,
     pub graphics: GraphicsChoice,
     pub graphics_card: GraphicsCard,
+    pub back_up_worlds: bool,
 }
 
 impl InstanceOptions {
@@ -93,6 +98,7 @@ impl InstanceOptions {
             graphics_card: Some(settings::LAUNCHER_GRAPHICS_CARD.read(values)),
             while_playing: Some(settings::LAUNCHER_WHILE_PLAYING.read(values)),
             open_log: Some(settings::LAUNCHER_OPEN_LOG.read(values)),
+            back_up_worlds: Some(settings::LAUNCHER_BACK_UP_WORLDS.read(values)),
         }
     }
 
@@ -113,6 +119,7 @@ impl InstanceOptions {
         settings::LAUNCHER_GRAPHICS_CARD.write(values, self.graphics_card.unwrap_or_default());
         settings::LAUNCHER_WHILE_PLAYING.write(values, self.while_playing.unwrap_or_default());
         settings::LAUNCHER_OPEN_LOG.write(values, self.open_log.unwrap_or_default());
+        settings::LAUNCHER_BACK_UP_WORLDS.write(values, self.back_up_worlds.unwrap_or(true));
     }
 
     /// These options, and those of `others` for what isn't chosen.
@@ -134,6 +141,7 @@ impl InstanceOptions {
             graphics_card: self.graphics_card.or(others.graphics_card),
             while_playing: self.while_playing.or(others.while_playing),
             open_log: self.open_log.or(others.open_log),
+            back_up_worlds: self.back_up_worlds.or(others.back_up_worlds),
         }
     }
 
@@ -175,6 +183,9 @@ impl InstanceOptions {
             graphics_card: chosen
                 .graphics_card
                 .unwrap_or_else(|| settings::LAUNCHER_GRAPHICS_CARD.read(values)),
+            back_up_worlds: chosen
+                .back_up_worlds
+                .unwrap_or_else(|| settings::LAUNCHER_BACK_UP_WORLDS.read(values)),
         })
     }
 
@@ -282,6 +293,7 @@ mod tests {
             "launcherMaxMemory": 2048,
             "launcherJvmArgs": "-Da=1 -Db=2",
             "launcherGraphics": "zink",
+            "launcherBackUpWorlds": false,
             "launcherEnv": [{"name": "A", "value": "1"}],
         });
         let values = values.as_object().unwrap();
@@ -291,15 +303,20 @@ mod tests {
         assert_eq!(followed.graphics, GraphicsChoice::Zink);
         assert_eq!(followed.env.len(), 1);
         assert_eq!(followed.java, JavaChoice::default());
+        assert!(!followed.back_up_worlds);
+        let unset = InstanceOptions::default().resolve(&Values::new());
+        assert!(unset.unwrap().back_up_worlds, "it is on by default");
 
         let own = InstanceOptions {
             min_memory: Some(4096),
             jvm_args: Some(String::new()),
             env: Some(Vec::new()),
             graphics: Some(GraphicsChoice::Default),
+            back_up_worlds: Some(true),
             ..Default::default()
         };
         let own = own.resolve(values).unwrap();
+        assert!(own.back_up_worlds);
         assert_eq!(own.min_memory, Some(2048));
         assert!(own.jvm_args.is_empty() && own.env.is_empty());
         assert_eq!(own.graphics, GraphicsChoice::Default);
@@ -330,6 +347,7 @@ mod tests {
             graphics_card: Some(GraphicsCard::Fast),
             while_playing: Some(WhilePlaying::Tray),
             open_log: Some(true),
+            back_up_worlds: Some(false),
         };
         let mut values = Values::new();
         options.clone().save_as_defaults(&mut values);

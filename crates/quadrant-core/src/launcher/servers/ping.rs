@@ -12,11 +12,12 @@ use tokio::{
     time::timeout,
 };
 
-use super::{
-    address::{Address, PORT},
-    dns, read_icon,
+use super::{dns, read_icon};
+use crate::{
+    Result,
+    error::ErrorCode,
+    models::{Address, server::visible},
 };
-use crate::{Result, error::ErrorCode};
 
 const PATIENCE: Duration = Duration::from_secs(5);
 /// More than an answer with the largest icon has.
@@ -53,7 +54,7 @@ async fn ask(address: &Address) -> Result<ServerStatus> {
         Some(domain) => dns::find_server(domain).await,
         None => None,
     };
-    let port = address.port.unwrap_or(PORT);
+    let port = address.port.unwrap_or(Address::PORT);
     let target = named.unwrap_or_else(|| (address.host(), port));
     let mut server = BufReader::new(TcpStream::connect(target).await?);
     let _ = server.get_ref().set_nodelay(true);
@@ -105,18 +106,9 @@ fn describe(status: &Value, milliseconds: u32) -> ServerStatus {
     }
 }
 
-/// Text without the game's marks for colors, and not more of it than fits.
+/// What can be seen of a text, and not more of it than fits.
 fn plain(text: &str) -> String {
-    let mut plain = String::new();
-    let mut characters = text.chars();
-    while let Some(character) = characters.next() {
-        if character == '\u{a7}' {
-            characters.next();
-        } else if !character.is_control() {
-            plain.push(character);
-        }
-    }
-    plain.trim().chars().take(MAX_VERSION).collect()
+    visible(text).chars().take(MAX_VERSION).collect()
 }
 
 async fn send(server: &mut BufReader<TcpStream>, contents: &[u8]) -> Result<()> {

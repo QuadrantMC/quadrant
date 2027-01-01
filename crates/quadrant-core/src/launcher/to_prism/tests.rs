@@ -309,3 +309,32 @@ fn prism_is_told_how_to_install_a_loader_it_does_not_know() {
     assert_eq!(patch["compatibleJavaMajors"], json!([8, 17, 21, 25]));
     assert_eq!(patch["minecraftArguments"], "${auth_player_name} --gameDir");
 }
+
+#[test]
+fn the_server_of_the_modpack_goes_along_only_if_it_is_wanted() {
+    let folders = Folders::new();
+    folders.write("mods/mod.jar", "a jar");
+    assert_eq!(
+        folders.export().choices(&mut || Ok(())).unwrap().server,
+        None
+    );
+    let manifest = json!({
+        "modConfigVersion": "2", "quadrantVersion": "1", "name": "a", "version": "1.21.1",
+        "modLoader": "Fabric", "mods": [],
+        "server": {"name": "Ours", "address": "play.example.net"}, "later": 1,
+    });
+    folders.write("mods/modConfigV2.json", &manifest.to_string());
+    let server = folders.export().choices(&mut || Ok(())).unwrap().server;
+    assert_eq!(server.unwrap().address(), "play.example.net");
+
+    let all = folders.all();
+    assert!(all.contains(&ExportPart::ModpackServer));
+    let usual = all.iter().filter(|part| part.is_usual()).cloned().collect();
+    for (parts, has_it) in [(usual, false), (all, true)] {
+        let written = folders.written(&parts);
+        let text = &written[".minecraft/mods/modConfigV2.json"];
+        let text: Value = serde_json::from_str(text).unwrap();
+        assert_eq!(text.get("server").is_some(), has_it);
+        assert_eq!(text["later"], 1);
+    }
+}

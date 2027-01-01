@@ -15,11 +15,14 @@ use crate::{
     providers::{FileTarget, Project, ProjectFile},
 };
 
+mod around;
 mod carry_out;
 mod planner;
 mod rest;
 
+pub(super) use around::plan_around;
 pub use carry_out::install_with_needed;
+pub(super) use planner::Answers;
 use rest::Rest;
 
 /// A mod someone asked for.
@@ -52,9 +55,12 @@ pub struct InstallPlan {
     pub missing: Vec<Unavailable>,
     /// The updates that can't be had, or whose needs can't. They are left out.
     pub failed: Vec<FailedUpdate>,
+    /// The point in the pack's [history](crate::pack_dir::history) from before,
+    /// once it is done and if one could be kept.
+    pub point: Option<u32>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlannedFile {
     pub details: Project,
@@ -67,16 +73,32 @@ pub struct PlannedFile {
     #[serde(skip)]
     mod_type: ModType,
     #[serde(skip)]
-    chosen: Chosen,
+    pub(super) chosen: Chosen,
     /// The id its progress goes by: the one it was asked for by.
     #[serde(skip)]
     progress_id: String,
     /// What is off needs nothing.
     #[serde(skip)]
-    is_off: bool,
+    pub(super) is_off: bool,
     /// Whether the pack had no file of it, from either provider.
     #[serde(skip)]
     is_new: bool,
+}
+
+impl PlannedFile {
+    /// A file that was asked for.
+    pub(super) fn asked(details: Project, chosen: Chosen, is_off: bool) -> Self {
+        Self {
+            listed: chosen.listed.clone(),
+            needed_by: Vec::new(),
+            mod_type: details.mod_type,
+            progress_id: chosen.project.id.clone(),
+            is_new: true,
+            details,
+            chosen,
+            is_off,
+        }
+    }
 }
 
 /// What takes an install back.
@@ -139,7 +161,7 @@ impl InstallPlan {
     }
 }
 
-const LOOKUPS_AT_ONCE: usize = 8;
+pub(super) const LOOKUPS_AT_ONCE: usize = 8;
 
 /// Finds the files of `wishes` and of everything those need that `pack` doesn't
 /// have from either provider. An error when a file that was asked for can't be

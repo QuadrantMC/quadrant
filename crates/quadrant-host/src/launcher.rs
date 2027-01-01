@@ -16,14 +16,17 @@
 //! nothing imported, shared or synced may ever get into one, and a copy of
 //! another launcher's instance goes without.
 
+mod backups;
 mod copying;
 mod data_packs;
+mod discord;
 mod duplicate;
 mod follow;
 pub(crate) mod gate;
 mod hooks;
 mod importing;
 mod logs;
+mod mod_search;
 mod moving;
 mod other_games;
 mod others;
@@ -34,6 +37,7 @@ mod process;
 mod record;
 mod run;
 mod screenshots;
+mod server_pack;
 mod servers;
 mod shared_logs;
 mod shortcut;
@@ -79,6 +83,7 @@ use crate::{
 };
 
 pub use logs::LAST_RUN;
+pub use mod_search::{SearchInfo, SuspectNow};
 pub(crate) use moving::instances;
 pub use other_games::{GameChoice, Imported};
 pub use performance::Profiler;
@@ -89,6 +94,7 @@ pub use shortcut::{AppStart, PLAY, Place};
 pub use slot::Stop;
 pub use to_prism::Exported;
 
+pub(crate) use discord::Discord;
 use output::Output;
 use screenshots::THUMBNAILS_AT_ONCE;
 use slot::Job;
@@ -147,6 +153,9 @@ pub struct InstanceInfos {
     pub instances: Vec<InstanceInfo>,
     /// The ids of those whose file can't be read.
     pub unreadable: Vec<String>,
+    /// The searches for a broken mod that aren't over, each of one of
+    /// [`Self::instances`].
+    pub searches: Vec<SearchInfo>,
 }
 
 /// All copies are the same launcher.
@@ -161,6 +170,7 @@ struct Inner {
     config: ConfigStore,
     events: Events,
     minecraft: Arc<Minecraft>,
+    discord: Discord,
     /// What this process does, by the ids of the instances.
     jobs: Mutex<HashMap<String, Arc<Job>>>,
     /// What each instance's last start here printed.
@@ -197,6 +207,7 @@ impl Launcher {
         events: Events,
         minecraft: Arc<Minecraft>,
         development_features: &[String],
+        discord: Discord,
     ) -> Self {
         let launcher = Self {
             inner: Arc::new(Inner {
@@ -205,6 +216,7 @@ impl Launcher {
                 config,
                 events,
                 minecraft,
+                discord,
                 jobs: Mutex::default(),
                 outputs: Mutex::default(),
                 watched: Mutex::default(),
@@ -233,14 +245,17 @@ impl Launcher {
         self.inner.cleaned.call_once(|| {
             let instances = self.inner.instances.clone();
             std::thread::spawn(move || {
+                mod_search::erase_lost(&instances);
                 if let Err(error) = instances.delete_leftovers() {
                     log::warn!("Couldn't delete what is left of instances: {error:#}");
                 }
             });
         });
         let list = self.inner.instances.list()?;
+        let searches = self.searches(&list);
         let instances = list.instances.into_iter();
         Ok(InstanceInfos {
+            searches,
             instances: instances
                 .map(|instance| self.describe(instance))
                 .collect::<Result<_>>()?,
@@ -297,12 +312,14 @@ impl Launcher {
         slot.unlock_file();
         lock(&self.inner.outputs).remove(id);
         let instances = self.inner.instances.clone();
-        let id = id.to_string();
+        let (of, id) = (id.to_string(), id.to_string());
         let erased = tokio::task::spawn_blocking(move || {
             let _slot = slot;
             instances.erase(&id)
         });
-        erased.await?
+        erased.await??;
+        self.try_to_end_search(&of).await;
+        Ok(())
     }
 
     /// Moves the instance with its worlds to what was recently deleted, and
@@ -315,12 +332,14 @@ impl Launcher {
         slot.unlock_file();
         lock(&self.inner.outputs).remove(id);
         let instances = self.inner.instances.clone();
-        let id = id.to_string();
+        let (of, id) = (id.to_string(), id.to_string());
         let deleted = tokio::task::spawn_blocking(move || {
             let _slot = slot;
             instances.delete(&id)
         });
-        deleted.await?
+        let deleted = deleted.await??;
+        self.try_to_end_search(&of).await;
+        Ok(deleted)
     }
 
     pub(crate) fn restore(&self, deleted: &str) -> Result<String> {
@@ -433,6 +452,7 @@ impl Launcher {
         if let Some(game) = game {
             self.edit(id, |instance| game.give(instance))?;
         }
+        self.give_server(id);
         settle_games(&self.inner.config);
         Ok(())
     }
@@ -508,6 +528,7 @@ impl Launcher {
             instances.erase(instance.id())?;
             return Err(error);
         }
+        self.give_server(instance.id());
         Ok(instance)
     }
 
@@ -558,7 +579,18 @@ impl Launcher {
         Ok(printed.map_or_else(|| output::read_kept(&folder), |output| output.lines()))
     }
 
+    /// Follows the settings that were just changed.
+    pub(crate) fn settings_changed(&self) -> Result<()> {
+        self.inner.discord.look_again();
+        self.decide_only().map(drop)
+    }
+
     fn tell(&self, id: &str, change: InstanceChange) {
+        match &change {
+            InstanceChange::Started(game) => self.show_in_discord(id, game),
+            InstanceChange::Ended(_) => self.inner.discord.ended(id),
+            _ => {}
+        }
         let is_over = matches!(
             change,
             InstanceChange::Ended(_) | InstanceChange::NotInstalling

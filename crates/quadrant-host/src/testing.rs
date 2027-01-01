@@ -183,6 +183,7 @@ impl Folders {
             version: "1.21.1".to_string(),
             mod_loader: ModLoader::Fabric,
             mods: mods.to_vec(),
+            server: None,
         };
         fs::write(
             self.pack_file("modConfigV2.json"),

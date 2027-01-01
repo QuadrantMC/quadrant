@@ -8,7 +8,7 @@ use crate::{
     modpacks::{
         duplicate::duplicate_modpack,
         edit::{PackChange, create_modpack, delete_modpack, restore_modpack, update_modpack},
-        export::export_modpack_to,
+        export::{Extras, export_modpack_to},
         get_modpack,
         items::delete_mods,
     },
@@ -105,7 +105,10 @@ async fn nobody_else_gets_the_notes() {
         mc,
         "Alpha",
         &archive,
-        true,
+        Extras {
+            off: true,
+            server: true,
+        },
         &GiveUp::default(),
         &CollectingEvents::default(),
     )

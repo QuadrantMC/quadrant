@@ -15,6 +15,7 @@ use crate::{
     pack_dir::{
         PackDir,
         files::{is_of_a_pack, pack_files},
+        history::Reason,
     },
 };
 
@@ -52,7 +53,7 @@ pub struct RulesChange {
 /// Turns mods of a pack on or off, all of them or, if one can't be, none.
 /// Returns how many it had to change.
 pub fn switch_mods(pack: &PackDir, items: &[PackItem], on: bool) -> Result<usize> {
-    let _lock = pack.lock()?;
+    let lock = pack.lock()?;
     let manifest = pack.manifest_or_empty()?;
     let folder = pack.path();
     let mut files: Vec<(PathBuf, String)> = Vec::new();
@@ -75,6 +76,14 @@ pub fn switch_mods(pack: &PackDir, items: &[PackItem], on: bool) -> Result<usize
     }
 
     log::info!("Turning {files:?} of \"{}\" on: {on}", pack.name());
+    pack.change(
+        &lock,
+        if on {
+            Reason::TurnedOn
+        } else {
+            Reason::TurnedOff
+        },
+    );
     let mut switched: Vec<&(PathBuf, String)> = Vec::new();
     for file in &files {
         match switch_file(&file.0, &file.1, on) {
@@ -113,7 +122,7 @@ pub fn delete_mods(pack: &PackDir, items: &[PackItem]) -> Result<()> {
 
     // Before anything is deleted, so that a failure changes nothing.
     let mut notes = pack.notes_to_change(&lock)?;
-
+    let changing = pack.change(&lock, Reason::Deleted);
     let mut failure = None;
     let mut keep_first = |error: std::io::Error| {
         failure.get_or_insert(error);
@@ -140,7 +149,7 @@ pub fn delete_mods(pack: &PackDir, items: &[PackItem]) -> Result<()> {
         pack.write_rules(&lock, pack.rules(), &manifest.mods)?;
         notes.keep_only(&manifest.mods);
         pack.write_notes(&lock, notes)?;
-        pack.write_manifest(&lock, manifest)?;
+        pack.write_manifest(&changing, manifest)?;
     }
     failure.map_or(Ok(()), |error| Err(error.into()))
 }
