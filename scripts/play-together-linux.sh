@@ -30,12 +30,15 @@ if [ "${1:-}" = do ]; then
     curl -sSf -o /dev/null -X PATCH -H "Authorization: Bearer $(session admin)" \
       -H 'Content-Type: application/json' -d "$2" "$api/api/v3/admin/users/$1/groups"
   }
+  said() { # name: what the relay alone logs for the API
+    sed -n "s/.*PLAY_RELAY_$1 of the API: //p" "$work/relay.log" | tail -n 1
+  }
   up() { # api|relay
     local play=(PLAY_RELAY_ADDRESS="127.0.0.1:$relay_port")
     if [ -n "$in_api" ]; then
       play+=(PLAY_RELAY_LISTEN="127.0.0.1:$relay_port" PLAY_RELAY_KEY_FILE="$work/relay.key")
-    else
-      play+=(PLAY_RELAY_SECRET="$secret" PLAY_RELAY_PUBLIC_KEY="$(cat "$work/relay.pub" 2>/dev/null || true)")
+    elif [ "$1" = api ]; then
+      play+=(PLAY_RELAY_SECRET="$secret" PLAY_RELAY_PUBLIC_KEY="$(said PUBLIC_KEY)" PLAY_RELAY_CERT="$(said CERT)")
     fi
     case $1 in
       api) (cd "$work/api" && exec setsid env -i PATH="$PATH" HOME="$work/api" NO_COLOR=1 \
@@ -43,6 +46,7 @@ if [ "${1:-}" = do ]; then
         API_BASE_URL="$api" ALLOW_OIDC_KEY_AUTOGENERATE=1 \
         "${play[@]}" "$target/qntapi" </dev/null >>"$work/api.log" 2>&1) & ;;
       relay) (cd "$work" && exec setsid env -i PATH="$PATH" NO_COLOR=1 RUST_LOG=play_relay=debug \
+        PLAY_RELAY_ADDRESS="127.0.0.1:$relay_port" \
         PLAY_RELAY_LISTEN="127.0.0.1:$relay_port" PLAY_RELAY_KEY_FILE="$work/relay.key" \
         PLAY_RELAY_API="$api" PLAY_RELAY_SECRET="$secret" \
         "$target/qntapi" play-relay </dev/null >>"$work/relay.log" 2>&1) & ;;
@@ -87,7 +91,17 @@ java=$(realpath "${3:?a java 21}") work=${4:?a folder to make}
 mkdir -p "$work"/{api,server}
 work=$(realpath "$work")
 cd "$(dirname "$0")/.."
-free_port() { python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
+free_port() { # for TCP, and for UDP as the relay needs it
+  python3 -c '
+import socket
+while True:
+    tcp, udp = socket.socket(), socket.socket(type=socket.SOCK_DGRAM)
+    tcp.bind(("127.0.0.1", 0))
+    try: udp.bind(tcp.getsockname())
+    except OSError: continue
+    print(tcp.getsockname()[1])
+    break'
+}
 
 export QUADRANT_TEST_PLAY=$work
 pg=quadrant-play-$$-$RANDOM
@@ -125,11 +139,11 @@ for _ in $(seq 120); do
 done
 docker exec "$pg" psql -U postgres -qc 'CREATE SCHEMA qntdb'
 
-# A relay alone makes its key on its first start, and the API has to know it.
+# A relay alone makes its key and certificate on its first start, and the API has to know them.
 if [ -z "${RELAY_IN_API:-}" ]; then
   "$self" do up relay
   for _ in $(seq 100); do
-    grep -oE '[A-Za-z0-9+/]{43}=' "$work/relay.log" >"$work/relay.pub" && break
+    grep -q 'PLAY_RELAY_CERT of the API: ' "$work/relay.log" && break
     sleep 0.1
   done
 fi

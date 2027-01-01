@@ -166,6 +166,16 @@ impl Player {
         (instance, address)
     }
 
+    /// As the user answers, for the next world. Nobody was asked before.
+    fn connects_directly(&self, answer: bool) {
+        let change = |values: &mut _| PLAY_DIRECTLY.write(values, answer);
+        self.quadrant.change_settings(change).unwrap();
+    }
+
+    fn way(&self) -> Option<WayTaken> {
+        self.quadrant.joining().unwrap().way
+    }
+
     async fn stop(&self, instance: &str) {
         let launcher = self.quadrant.launcher();
         launcher.stop(instance, Stop::Politely).await.unwrap();
@@ -363,6 +373,8 @@ async fn friends_play_together() {
     assert_eq!((playing.world_name, playing.mod_count), (world.name, 1));
 
     step("Sam accepts, gets the modpack and starts into the world");
+    // Alex was never asked, so that isn't enough.
+    sam.connects_directly(true);
     let by = JoinBy::Session(session.clone());
     sam.quadrant.join_world(by.clone()).unwrap();
     let plan = sam.until_ready().await;
@@ -374,6 +386,7 @@ async fn friends_play_together() {
     assert_eq!(fs::read(jar).unwrap(), b"jar of shared");
     assert_ne!(address, format!("127.0.0.1:{port}"));
     assert_is_the_world(&address).await;
+    assert_eq!(sam.way(), Some(WayTaken::Relay));
 
     step("Kim asks with the code and is refused");
     let code = first.code.clone();
@@ -467,14 +480,15 @@ async fn friends_play_together() {
     let seen = sam.quadrant.friends().await.unwrap();
     assert_eq!(seen.friends[0].playing, None);
 
-    step("Sam comes to a world for all friends and loses the privilege");
+    step("both agreed, so Sam comes directly to a world for all friends");
+    alex.connects_directly(true);
     open_world().await;
     alex.open_to(&instance, Visibility::Friends).await;
-    let seen = sam.quadrant.friends().await.unwrap();
-    let playing = seen.friends[0].playing.clone().unwrap();
-    let by = JoinBy::Session(playing.session_id);
     let come_in = async || {
-        sam.quadrant.join_world(by.clone()).unwrap();
+        let seen = sam.quadrant.friends().await.unwrap();
+        let playing = seen.friends[0].playing.clone().unwrap();
+        let by = JoinBy::Session(playing.session_id);
+        sam.quadrant.join_world(by).unwrap();
         let asking = until("Sam in the list", || {
             let guests = alex.open()?.guests;
             guests
@@ -486,8 +500,49 @@ async fn friends_play_together() {
         sam.until_ready().await;
         sam.play().await
     };
-    let (_, address) = come_in().await;
+    let come_in_directly = async || {
+        let (_, address) = come_in().await;
+        let connection = assert_is_the_world(&address).await;
+        assert_eq!(sam.way(), Some(WayTaken::Direct));
+        (address, connection)
+    };
+    let (address, mut connection) = come_in_directly().await;
+
+    step("the relay restarts, and a direct game goes on");
+    outside(&["down", relay]);
+    until("the way to be lost", || {
+        (!alex.open()?.is_connected).then_some(())
+    })
+    .await;
+    let silent = tokio::time::timeout(Duration::from_secs(5), connection.read(&mut rest));
+    assert!(silent.await.is_err(), "the game ended");
     assert_is_the_world(&address).await;
+    outside(&["up", relay]);
+    until("the way to be back", || {
+        alex.open()?.is_connected.then_some(())
+    })
+    .await;
+    assert_is_the_world(&address).await;
+    assert_eq!(sam.way(), Some(WayTaken::Direct));
+
+    step("Sam is taken out of a direct game");
+    let mut connection = assert_is_the_world(&address).await;
+    let guests = alex.open().unwrap().guests;
+    let sams = guests.iter().find(|it| it.person.username == "sam");
+    let begun = Instant::now();
+    let removed = alex.quadrant.remove_guest(&sams.unwrap().id);
+    removed.await.unwrap();
+    let cut = tokio::time::timeout(Duration::from_secs(5), connection.read(&mut rest));
+    assert!(matches!(cut.await, Ok(Ok(0) | Err(_))), "still connected");
+    println!("   the connection is gone, {:?}", begun.elapsed());
+    assert!(status(&address).await.is_err());
+    assert_eq!(sam.until_out().await, ErrorCode::PlayRefused);
+    sam.stop(&sams_game).await;
+
+    step("Sam comes to the next world directly and loses the privilege");
+    alex.quadrant.stop_playing_together().await;
+    alex.open_to(&instance, Visibility::Friends).await;
+    let (address, _connection) = come_in_directly().await;
     outside(&["take", "sam", "p2p"]);
     until_world(&address, false).await;
     assert_eq!(sam.until_out().await, ErrorCode::PlayUnavailable);
@@ -499,12 +554,14 @@ async fn friends_play_together() {
     assert!(sam.quadrant.join_world(by.clone()).is_err());
     sam.stop(&sams_game).await;
 
-    step("Sam has it again, and Alex loses it");
+    step("Sam has it again and changed their mind, and Alex loses it");
+    sam.connects_directly(false);
     outside(&["give", "sam", "p2p"]);
     sam.quadrant.get_account_info().await.unwrap();
     assert!(sam.quadrant.shows_play_together());
     let (_, address) = come_in().await;
     assert_is_the_world(&address).await;
+    assert_eq!(sam.way(), Some(WayTaken::Relay));
     outside(&["take", "alex", "social"]);
     assert_eq!(alex.until_not_hosting().await, ErrorCode::SocialUnavailable);
     until_world(&address, false).await;
