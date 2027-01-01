@@ -92,6 +92,7 @@ pub(super) fn read(manifest: Manifest, archive: SeenFile) -> Result<PackFile> {
         mod_loader,
         loader_version,
         memory: minecraft.recommended_ram.filter(|memory| *memory > 0),
+        server: None,
         unlisted: 0,
         files: PackFiles::CurseForge(
             manifest

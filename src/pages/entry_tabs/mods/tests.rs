@@ -313,6 +313,11 @@ fn several_mods_are_selected_and_deleted(cx: &mut TestAppContext) {
     });
     assert!(!folder(dir.path()).join("iris-1.0.jar").exists());
     assert!(!has(&mut cx, "selection-bar"));
+    cx.update(|window, cx| snackbar::press("undo", window, cx));
+    wait_for(&mut cx, "the mods to come back", |cx| {
+        names(&tab, cx).len() == 3
+    });
+    assert!(is_on(dir.path(), "iris") && is_on(dir.path(), "lithium"));
 
     click(&mut cx, "select");
     click(&mut cx, "select-all");
@@ -322,6 +327,9 @@ fn several_mods_are_selected_and_deleted(cx: &mut TestAppContext) {
     // Escape leaves the selection.
     tab.update(&mut cx, |tab, cx| assert!(tab.back(cx)));
     assert!(!has(&mut cx, "selection-bar"));
+
+    click(&mut cx, "history");
+    wait_for(&mut cx, "the history", |cx| has(cx, "change-3"));
 }
 
 #[gpui::test]
@@ -603,4 +611,29 @@ fn nothing_changes_the_files_of_a_game_that_runs(cx: &mut TestAppContext) {
     for id in ["sodium", "iris", "lithium"] {
         assert!(is_on(dir.path(), id), "{id}");
     }
+}
+
+#[gpui::test]
+fn the_search_finds_a_mod_by_its_note_and_its_tags(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    write_pack(dir.path());
+    let (_, mut cx) = open(dir.path(), cx);
+    let cx = &mut cx;
+    click(cx, "more-Iris");
+    click(cx, "mod-note");
+    click(cx, "note-text");
+    cx.simulate_input("Only for the trailer");
+    click(cx, "note-tags");
+    cx.simulate_input("looks");
+    click(cx, "confirm");
+    wait_for(cx, "the note", |cx| has(cx, "row-note"));
+    assert!(has(cx, "mod-Sodium"));
+
+    click(cx, "tag-looks");
+    wait_for(cx, "the others to go", |cx| !has(cx, "mod-Sodium"));
+    assert!(has(cx, "mod-Iris"));
+    click(cx, "clear-find");
+    cx.simulate_input("trailer");
+    wait_for(cx, "only that one again", |cx| !has(cx, "mod-Sodium"));
+    assert!(has(cx, "mod-Iris"));
 }

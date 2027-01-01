@@ -8,8 +8,13 @@ use super::{
     planner::{Held, Planner},
 };
 use crate::{
-    Error, Result, error::user_facing, models::InstalledModpack, modpacks::needs::PackNeeds,
-    pack_dir::PackDir, ports::SettingsStore,
+    Error, Result,
+    error::{is_temporary, user_facing},
+    install::FileChoice,
+    models::InstalledModpack,
+    modpacks::needs::PackNeeds,
+    pack_dir::PackDir,
+    ports::SettingsStore,
 };
 
 pub(super) struct Rest<'a> {
@@ -18,6 +23,8 @@ pub(super) struct Rest<'a> {
     wishes: Vec<Wish>,
     /// Whether there was only one from the start. Its error is the install's.
     is_single: bool,
+    /// Whether a new mod that has no file is given up like an update.
+    only_what_exists: bool,
     failed: Vec<FailedUpdate>,
 }
 
@@ -28,7 +35,16 @@ impl<'a> Rest<'a> {
             manifest: pack.manifest_or_empty()?,
             wishes: wishes.to_vec(),
             is_single: wishes.len() == 1,
+            only_what_exists: false,
             failed: Vec::new(),
+        })
+    }
+
+    pub fn of_what_exists(wishes: &[Wish], pack: &'a PackDir) -> Result<Self> {
+        Ok(Self {
+            is_single: false,
+            only_what_exists: true,
+            ..Self::of(wishes, pack)?
         })
     }
 
@@ -105,16 +121,30 @@ impl<'a> Rest<'a> {
         let (held, rest): (Vec<_>, _) = std::mem::take(&mut self.wishes)
             .into_iter()
             .partition(|wish| ids.contains(&wish.project.id));
-        if self.is_single || !held.iter().all(Wish::is_update) {
+        let can_give_up = match self.only_what_exists {
+            true => !is_temporary(&error),
+            false => !self.is_single && held.iter().all(Wish::is_update),
+        };
+        if !can_give_up {
             return Err(error);
         }
         self.wishes = rest;
         let reason = format!("{:#}", user_facing(error));
-        for Wish { project, .. } in held {
+        for Wish { project, file } in held {
             let mut mods = self.manifest.mods.iter();
             let entry = mods.find(|entry| entry.id == project.id);
-            let name = entry.map_or(&*project.id, |entry| entry.display_name());
-            log::warn!("Leaving out the update of {name}: {reason}");
+            let name = match (&file, entry) {
+                (
+                    FileChoice::Newest {
+                        record: Some(record),
+                        ..
+                    },
+                    _,
+                ) => &record.name,
+                (_, Some(entry)) => entry.display_name(),
+                (_, None) => &project.id,
+            };
+            log::warn!("Leaving out {name}: {reason}");
             self.failed.push(FailedUpdate {
                 name: name.to_string(),
                 id: project.id,

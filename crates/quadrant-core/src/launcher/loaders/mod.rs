@@ -17,6 +17,7 @@ mod order;
 mod pinned;
 mod processors;
 mod record;
+mod server;
 
 use std::{path::PathBuf, time::Duration};
 
@@ -36,6 +37,7 @@ use crate::{
 };
 pub use pinned::{PinnedLoader, pin, version_file};
 use record::{Record, Stamp};
+pub use server::{ServerStart, WITH_SERVER, put_server};
 
 /// The loaders that Quadrant can install, in the order they are offered. The
 /// others have no source that could be installed from.
@@ -440,6 +442,6 @@ pub fn delete_replaced(shared: &Shared, used: &[(&str, &InstanceLoader)]) -> usi
 }
 
 #[cfg(test)]
-mod test_support;
+pub(super) mod test_support;
 #[cfg(test)]
 mod tests;

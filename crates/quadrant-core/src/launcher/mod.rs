@@ -12,6 +12,7 @@
 //! To cancel something, drop its future.
 
 pub mod assets;
+pub mod broken_mod;
 pub mod command;
 pub mod crash;
 pub mod destinations;
@@ -37,6 +38,7 @@ pub mod recording;
 pub mod repair;
 pub mod rules;
 pub mod screenshots;
+pub mod server_pack;
 pub mod servers;
 pub mod share;
 pub mod shared;

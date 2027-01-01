@@ -33,10 +33,18 @@ mod pictures {
     use gpui::{App, Context, Entity, Window};
     use quadrant_core::{account::quadrant_sync::SyncedModpack, models::LocalModpack};
 
+    #[cfg(feature = "launcher")]
+    use super::super::server;
     use super::super::{
         ModpacksPage, Op, Shown, details::Origin, duplicate, groups, install, look, review::Review,
     };
-    use crate::{mod_catalog::ModCatalog, ops::InFlight, pages::entry_tabs::mods::ModsTab};
+    use crate::{
+        mod_catalog::ModCatalog,
+        ops::InFlight,
+        pages::{entry_tabs::mods::ModsTab, notes},
+    };
+    #[cfg(feature = "launcher")]
+    use quadrant_core::models::InstalledModpack;
 
     #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
     #[derive(Clone, Copy)]
@@ -44,6 +52,10 @@ mod pictures {
         Look,
         Group,
         Duplicate,
+        #[cfg(feature = "launcher")]
+        Server,
+        #[cfg(feature = "launcher")]
+        Share,
     }
 
     impl ModpacksPage {
@@ -52,6 +64,16 @@ mod pictures {
         pub fn preview_synced(&mut self, records: Vec<SyncedModpack>, cx: &mut Context<Self>) {
             let cloud = self.list.read(cx).cloud.clone();
             cloud.update(cx, |cloud, cx| cloud.preview(records, cx));
+        }
+
+        pub fn write_note(
+            &mut self,
+            modpack: &str,
+            of_mod: Option<notes::OfMod>,
+            window: &mut Window,
+            cx: &mut Context<Self>,
+        ) {
+            notes::open(modpack, of_mod, window, cx);
         }
 
         /// The mods of the open modpack.
@@ -109,6 +131,20 @@ mod pictures {
             install::confirm(op, &synced.name, review, window, cx);
         }
 
+        /// Opens `modpack` as if it came from a code. Nothing is asked of the
+        /// providers.
+        #[cfg(feature = "launcher")]
+        pub fn preview_received(
+            &mut self,
+            modpack: &LocalModpack,
+            window: &mut Window,
+            cx: &mut Context<Self>,
+        ) {
+            let modpack = InstalledModpack::from(modpack.clone());
+            ModCatalog::global(cx).update(cx, |catalog, _| catalog.preview_pending(&modpack));
+            self.open_shared(modpack, Origin::Share("123456".into()), window, cx);
+        }
+
         /// Opens the dialog about `modpack` that `what` names.
         #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
         pub fn preview_dialog(
@@ -118,11 +154,23 @@ mod pictures {
             window: &mut Window,
             cx: &mut Context<Self>,
         ) {
+            #[cfg(feature = "launcher")]
+            let (name, tied) = (modpack.name.clone(), modpack.server.clone());
+            #[cfg(feature = "launcher")]
+            match (what, tied) {
+                (Dialog::Server, _) => return server::choose(&modpack, window, cx),
+                (Dialog::Share, Some(tied)) => {
+                    return server::ask_to_share(name, tied, window, cx);
+                }
+                _ => {}
+            }
             let of = look::Of::Pack(modpack);
             match what {
                 Dialog::Look => look::open(of, window, cx),
                 Dialog::Group => groups::choose(of.key(), window, cx),
                 Dialog::Duplicate => duplicate::open(of, window, cx),
+                #[cfg(feature = "launcher")]
+                Dialog::Server | Dialog::Share => {}
             }
         }
 
@@ -135,7 +183,10 @@ mod pictures {
         /// Shows `name` as being shared, or nothing running with `None`. Nothing
         /// is shared.
         pub fn preview_sharing(&mut self, name: Option<&str>, cx: &mut Context<Self>) {
-            let op = name.map(|name| Op::Share(name.to_string()));
+            let op = name.map(|name| Op::Share {
+                name: name.to_string(),
+                with_server: false,
+            });
             InFlight::global(cx).update(cx, |ops, cx| ops.preview(op, cx));
         }
 

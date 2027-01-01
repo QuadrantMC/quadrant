@@ -90,7 +90,7 @@ async fn what_was_answered_is_not_asked_again() {
     let libs: Vec<_> = (0..20).map(|it| format!("lib{it}")).collect();
     let news: Vec<_> = names.iter().map(|it| format!("{it}-new")).collect();
     let needs: Vec<_> = libs.iter().map(|lib| [lib.as_str()]).collect();
-    let mods: Vec<[(&str, &str, &str, &[&str]); 1]> = news
+    let mods: Vec<[File; 1]> = news
         .iter()
         .zip(&needs)
         .map(|(new, needs)| [(new.as_str(), "1.21.1", "release", &needs[..])])

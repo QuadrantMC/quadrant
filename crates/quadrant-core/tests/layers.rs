@@ -16,6 +16,8 @@ type ModulePath = Vec<String>;
 fn modules_do_not_depend_on_each_other_in_a_circle() {
     let sources: BTreeMap<ModulePath, String> = source_files()
         .iter()
+        // Tests reach up to whatever makes what they look at.
+        .filter(|path| !path.ends_with("tests.rs"))
         .map(|path| (module_path(path), production_code(path)))
         .collect();
 

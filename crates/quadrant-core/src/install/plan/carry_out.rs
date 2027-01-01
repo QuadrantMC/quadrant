@@ -11,7 +11,7 @@ use super::{
 use crate::{
     Result,
     modpacks::items::switch_mods,
-    pack_dir::PackDir,
+    pack_dir::{PackDir, history::Reason},
     ports::{EventSink, SettingsStore},
 };
 
@@ -34,14 +34,20 @@ pub async fn install_with_needed(
     events: &impl EventSink,
     may_change: impl Fn(&InstallPlan) -> Result<()>,
 ) -> Result<InstallPlan> {
+    let pack = &pack.as_one(if wishes.iter().all(Wish::is_update) {
+        Reason::Updated
+    } else {
+        Reason::Installed
+    });
     let mut rest = Rest::of(wishes, pack)?;
     loop {
-        let plan = rest.plan(settings).await?;
+        let mut plan = rest.plan(settings).await?;
         may_change(&plan)?;
         // What is here by now comes from the cache the next time.
         if let Some(downloads) = download(&plan, &mut rest, pack, events).await? {
             may_change(&plan)?;
             put(&plan, downloads, pack, settings).await?;
+            plan.point = pack.point();
             return Ok(plan);
         }
     }

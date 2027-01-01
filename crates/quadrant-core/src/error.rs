@@ -116,6 +116,8 @@ error_codes! {
     InvalidArguments => "errorInvalidArguments",
     InvalidProxy => "errorInvalidProxy",
     InstanceRunning => "errorInstanceRunning",
+    /// None of the mods to search among is on.
+    NoModsOn => "errorNoModsOn",
     /// The modpack an instance plays with is gone.
     InstanceModpackMissing => "errorInstanceModpackMissing",
     /// The file is no picture that Minecraft takes as a skin.
@@ -131,12 +133,19 @@ error_codes! {
     WorldUnreadable => "errorWorldUnreadable",
     WorldInUse => "errorWorldInUse",
     InvalidWorldName => "errorInvalidWorldName",
+    BackupMissing => "errorBackupMissing",
     NoWorldFound => "errorNoWorldFound",
     NotADataPack => "errorNotADataPack",
     ServersUnreadable => "errorServersUnreadable",
     ServerMissing => "errorServerMissing",
     InvalidServerAddress => "errorInvalidServerAddress",
     ServerSilent => "errorServerSilent",
+    /// Nobody has told how to set up a server of this loader.
+    ServerLoaderUnsupported => "errorServerLoaderUnsupported",
+    /// Minecraft's first versions have no server to download.
+    ServerUnavailable => "errorServerUnavailable",
+    /// A folder that should be made is there with files in it.
+    FolderNotEmpty => "errorFolderNotEmpty",
     ScreenshotMissing => "errorScreenshotMissing",
     ScreenshotUnreadable => "errorScreenshotUnreadable",
     NotSwitchable => "errorNotSwitchable",
@@ -162,6 +171,20 @@ error_codes! {
     LocalFileChanged => "errorLocalFileChanged",
     /// A file is none of those that are missing.
     WrongFile => "errorWrongFile",
+    /// The modpack's history no longer goes back that far.
+    HistoryPointMissing => "errorHistoryPointMissing",
+    /// A file that was kept for going back isn't what it was.
+    HistoryFileChanged => "errorHistoryFileChanged",
+    /// A modpack once had a link to a file outside the Minecraft folder.
+    HistoryLinkOutside => "errorHistoryLinkOutside",
+    /// Going back in a modpack's history was cut short and can't be finished yet.
+    HistoryUnfinished => "errorHistoryUnfinished",
+    /// The change to undo isn't the modpack's last one any more.
+    ModpackChangedSince => "errorModpackChangedSince",
+    NoteTooLong => "errorNoteTooLong",
+    TagTooLong => "errorTagTooLong",
+    TooManyTags => "errorTooManyTags",
+    TooManyFavorites => "errorTooManyFavorites",
 }
 
 impl ErrorCode {

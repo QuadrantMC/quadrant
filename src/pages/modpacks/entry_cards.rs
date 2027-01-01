@@ -26,6 +26,7 @@ use super::{
     main_button::{self, Subject},
     menu::instance_menu,
     places::{self, in_words},
+    server,
 };
 use crate::{
     arrangement::Arrangement,
@@ -36,9 +37,10 @@ use crate::{
         entries::{Doing, Entry, doing},
         mismatch, play,
     },
+    mod_search,
     pages::{
         entry_icon::{Size, beside, entry_icon},
-        last_played,
+        last_played, notes,
         pack_ui::{self, local_facts, muted, sync_dates},
         time_played,
     },
@@ -114,6 +116,8 @@ pub struct Head {
     pub about: Div,
     pub buttons: Vec<AnyElement>,
     pub activity: Option<AnyElement>,
+    /// The server that the modpack is for.
+    pub server: Option<AnyElement>,
 }
 
 impl Cards {
@@ -136,6 +140,7 @@ impl Cards {
         let plays = plays.filter(|info| info.modpack.as_ref() == Some(name));
         let last = instances.last_played(name);
         let game = plays.map(|info| info.instance.clone());
+        let searched = game.as_ref().map(|game| game.id().to_string());
         let plays = here.is_some_and(is_running);
         let activity = here.and_then(|info| play::activity_line(info, cx));
         let shared = match &entry {
@@ -146,6 +151,7 @@ impl Cards {
         let facts = with_played(at, &local_facts(modpack), plays, last, game.as_ref(), cx);
         let crash = game.filter(|_| matches!(at, At::OnTop(_)) && activity.is_none());
         let crash = crash.and_then(|game| self.crash.note(&game, cx));
+        let search = searched.and_then(|id| mod_search::strip(&id, cx));
         let applied = places::applied_line(modpack, self.prism.read(cx));
         let subject = Subject::Pack(modpack.clone());
         let main = main_button::split(&subject, at, &self.prism, cx);
@@ -153,7 +159,7 @@ impl Cards {
             facts,
             lines: applied.into_iter().chain(shared).collect(),
             main: Some(main.into_any_element()),
-            activity: activity.or(crash),
+            activity: activity.or(search).or(crash),
         }
     }
 
@@ -178,6 +184,7 @@ impl Cards {
         let activity = play::activity_line(info, cx);
         let crash = matches!(at, At::OnTop(_)) && activity.is_none();
         let crash = crash.then(|| self.crash.note(&info.instance, cx)).flatten();
+        let search = mod_search::strip(info.instance.id(), cx);
         Parts {
             facts: with_played(
                 at,
@@ -189,7 +196,7 @@ impl Cards {
             ),
             lines: runs.into_iter().collect(),
             main: Some(main.into_any_element()),
-            activity: activity.or(crash),
+            activity: activity.or(search).or(crash),
         }
     }
 
@@ -254,13 +261,15 @@ impl Cards {
         let badge = cloud.map(|cloud| sync_badge(modpack, cloud));
         let dates = sync_dates(modpack, cloud.map(|cloud| cloud.record.synced_at()));
         let lines = dates.into_iter().chain(parts.lines);
-        let about = pack_ui::about(&modpack.name, parts.facts, badge, lines);
+        let about = pack_ui::about(&modpack.name, parts.facts, badge, lines)
+            .children(notes::on_page(modpack, cx));
         let key = EntryKey::pack(&modpack.name);
         let icon = entry_icon(&key, &modpack.name, Size::Large, cx);
         Head {
             about: beside(icon, about, Size::Large),
             buttons: parts.main.into_iter().chain([menu]).collect(),
             activity: parts.activity,
+            server: server::line(modpack, &self.prism, cx),
         }
     }
 
@@ -274,6 +283,7 @@ impl Cards {
             about: beside(icon, about, Size::Large),
             buttons: parts.main.into_iter().chain([menu]).collect(),
             activity: parts.activity,
+            server: None,
         }
     }
 }

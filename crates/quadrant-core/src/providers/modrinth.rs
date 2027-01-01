@@ -3,6 +3,8 @@ use std::collections::{HashMap, HashSet};
 use serde::Deserialize;
 use serde_json::json;
 
+#[cfg(feature = "launcher")]
+use crate::models::Side;
 use crate::{
     Result,
     error::{ErrorCode, is_not_found},
@@ -308,6 +310,33 @@ pub(super) async fn without_files_for(
     Ok(without)
 }
 
+/// Where the mods of these projects do something, if their authors said so.
+#[cfg(feature = "launcher")]
+pub(super) async fn sides(ids: &[String]) -> Result<HashMap<String, Side>> {
+    #[derive(Deserialize)]
+    struct Sided {
+        id: String,
+        client_side: Option<String>,
+        server_side: Option<String>,
+    }
+    let mut sides = HashMap::new();
+    for ids in ids.chunks(PROJECTS_PER_REQUEST) {
+        let query = [("ids", serde_json::to_string(ids)?)];
+        let projects: List<Sided> = API.get("/v2/projects", &query).await?;
+        sides.extend(projects.into_iter().filter_map(|project| {
+            let on_client = project.client_side.as_deref() != Some("unsupported");
+            let side = match project.server_side.as_deref()? {
+                "unsupported" if on_client => Side::Client,
+                "required" | "optional" if on_client => Side::Both,
+                "required" | "optional" => Side::Server,
+                _ => return None,
+            };
+            Some((project.id, side))
+        }));
+    }
+    Ok(sides)
+}
+
 /// Which of `project_ids` anyone can still open. The others were never
 /// approved, were withdrawn, or were taken down by the moderators.
 async fn public_projects(project_ids: &HashSet<&str>) -> Result<HashSet<String>> {
@@ -423,6 +452,7 @@ mod tests {
                 version: "1.20.1".to_string(),
                 mod_loader: ModLoader::Fabric,
                 mods: Vec::new(),
+                server: None,
             })
             .unwrap(),
         )

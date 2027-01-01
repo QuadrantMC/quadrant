@@ -22,7 +22,9 @@ mod twins;
 /// Files of a project at Modrinth: what each is called, its version of
 /// Minecraft, its type and what it needs. Modrinth can't say what those of a
 /// project without any are.
-type Files<'a> = &'a [(&'a str, &'a str, &'a str, &'a [&'a str])];
+type Files<'a> = &'a [File<'a>];
+
+type File<'a> = (&'a str, &'a str, &'a str, &'a [&'a str]);
 
 /// Returns what answers for the files of each.
 fn serve<'a>(server: &'a ProviderServer, projects: &[(&str, Files)]) -> Vec<httpmock::Mock<'a>> {

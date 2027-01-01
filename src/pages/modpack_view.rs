@@ -7,21 +7,25 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use gpui::{
-    AnyView, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, WeakEntity, Window, div,
+    AnyView, App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, Styled as _, WeakEntity, Window, div,
 };
 use quadrant_core::models::LocalModpack;
 
 use crate::{
+    assets::MdIcon,
+    i18n::t,
     local_packs::LocalPacks,
     pages::{
         entry_tabs::mods::ModsTab,
+        notes,
         pack_ui::{
             Back, Badge, about, back_button, facts, header_bar, header_notes, sync_dates,
             unreadable_notice,
         },
     },
-    widgets::Button,
+    theme::Tone,
+    widgets,
 };
 
 /// Where else a pack is, as the list says too.
@@ -37,7 +41,11 @@ pub struct Elsewhere {
 
 /// What the header says of `modpack`, and in Details also where `elsewhere` it
 /// is.
-fn details(modpack: &LocalModpack, elsewhere: Option<&Elsewhere>) -> impl IntoElement + use<> {
+fn details(
+    modpack: &LocalModpack,
+    elsewhere: Option<&Elsewhere>,
+    cx: &App,
+) -> impl IntoElement + use<> {
     let in_sync = elsewhere.and_then(|elsewhere| elsewhere.synced_at);
     let synced = match elsewhere {
         Some(_) => in_sync.is_some(),
@@ -59,6 +67,7 @@ fn details(modpack: &LocalModpack, elsewhere: Option<&Elsewhere>) -> impl IntoEl
         badges,
         sync_dates(modpack, in_sync).into_iter().chain(prism),
     )
+    .children(notes::on_page(modpack, cx))
 }
 
 pub struct ModpackView {
@@ -154,7 +163,17 @@ impl ModpackView {
         let back = elsewhere
             .is_some()
             .then(|| back_button("backToModpacks", cx));
-        header_bar(back, details(&self.modpack, elsewhere), [] as [Button; 0])
+        // Once there is one, its own button changes it.
+        let write = self.modpack.notes.pack.is_empty().then(|| {
+            let name = self.modpack.name.clone();
+            let size = widgets::Round::Toolbar;
+            widgets::round_button("write-note", Tone::Control, MdIcon::Label, size, cx)
+                .debug_selector(|| "write-note".into())
+                .accessibility_label(t("noteAndTags"))
+                .tooltip(t("noteAndTags"))
+                .on_click(move |_, window, cx| notes::open(&name, None, window, cx))
+        });
+        header_bar(back, details(&self.modpack, elsewhere, cx), write)
             .debug_selector(|| "pack-header".into())
             .children(header_notes(unreadable_notice(&self.modpack)))
     }

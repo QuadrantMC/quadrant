@@ -56,6 +56,10 @@ const icons = {
   person: "MdPerson",
   update: "MdUpdate",
   "wb-sunny": "MdWbSunny",
+  // What the user likes, and what they wrote down
+  favorite: "MdFavorite",
+  "favorite-border": "MdFavoriteBorder",
+  label: "MdLabel",
   // Content, settings and account pages
   "content-copy": "MdContentCopy",
   "open-in-browser": "MdOpenInBrowser",

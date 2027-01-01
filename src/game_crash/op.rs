@@ -114,7 +114,7 @@ impl ops::Op for Op {
                     return Ok(Done::Repaired(Vec::new()));
                 };
                 let all: Vec<_> = repairs.iter().map(|it| it.repair.clone()).collect();
-                let mut done = host.repair_mods(pack, &all, game, &tried).await;
+                let mut done = host.repair_mods(pack, &all, game, &tried).await?;
                 if let [_] = repairs.as_slice()
                     && let Some(only) = done.pop()
                 {
@@ -142,9 +142,8 @@ impl ops::Op for Op {
                 match way {
                     Way::Off => items.insert(0, item),
                     Way::Deleted => {
-                        // It goes last, so that nothing is left without it.
-                        host.switch_mods(&jar.pack, items.clone(), false).await?;
-                        host.delete_mods(&jar.pack, vec![item]).await?;
+                        host.delete_needed_mod(&jar.pack, item, items.clone())
+                            .await?;
                         return Ok(Done::Switched(items));
                     }
                 }
@@ -263,7 +262,8 @@ fn told(repairs: &[ModRepair], done: &[anyhow::Result<Repaired>]) -> (SnackbarKi
     (SnackbarKind::Warning, text)
 }
 
-fn told_one(repair: &ModRepair, done: &Repaired) -> (SnackbarKind, SharedString) {
+/// How to say what came of `repair`.
+pub fn told_one(repair: &ModRepair, done: &Repaired) -> (SnackbarKind, SharedString) {
     let name = repair.name.as_str();
     match done {
         Repaired::Installed { plan, version, .. } => {

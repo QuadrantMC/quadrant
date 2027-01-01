@@ -221,6 +221,7 @@ fn install_line(change: &InstanceChange) -> Option<(String, bool)> {
         Step::Assets => "Downloading sounds and languages",
         Step::Java => "Downloading Java",
         Step::Graphics => "Downloading Zink",
+        Step::Backup => "Backing up worlds",
     };
     let transfer = progress.transfer;
     // Nothing is missing, or it isn't known yet what is.

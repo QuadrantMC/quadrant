@@ -13,10 +13,18 @@ use gpui::{
 use gpui_component::{Root, h_flex, v_flex};
 use quadrant_core::{
     install::ProjectRef,
-    launcher::{instance::NewInstance, options::InstanceOptions, servers::ping::ServerStatus},
+    launcher::{
+        instance::NewInstance,
+        options::InstanceOptions,
+        servers::ping::ServerStatus,
+        worlds::backups::{self, Backup},
+    },
     providers::Provider,
 };
-use quadrant_host::QuadrantHost;
+use quadrant_host::{
+    QuadrantHost,
+    launcher::{GiveUp, Launcher},
+};
 
 use super::{Camera, NETWORK_SETTLE, Stage, WINDOW, settings::apply};
 use crate::{
@@ -174,9 +182,30 @@ async fn make(stage: &Stage) -> Result<Made> {
         launcher
             .switch_data_packs(&id, "hilltop", vec!["my-recipes.zip".into()], false)
             .await?;
+        back_up(launcher, &id, &game).await?;
         Ok(Made { id, other, game })
     })
     .await
+}
+
+/// Makes backups of the first world by hand and as a start does, and of one that
+/// is gone.
+async fn back_up(launcher: &Launcher, id: &str, game: &Path) -> Result<()> {
+    let give_up = GiveUp::default();
+    backups::back_up_automatically(game, "hilltop", &|_| {}, &give_up)?;
+    launcher.back_up_world(id, "hilltop").await?;
+    let level = Level {
+        name: "A world that is gone",
+        mode: 0,
+        difficulty: 3,
+        hardcore: false,
+        played: Utc::now(),
+        version: "1.20.4",
+    };
+    let gone = make_world(game, "gone", &level)?;
+    backups::back_up_automatically(game, "gone", &|_| {}, &give_up)?;
+    std::fs::remove_dir_all(gone)?;
+    Ok(())
 }
 
 /// Puts worlds, data packs and screenshots into a game's folder.
@@ -368,7 +397,44 @@ async fn worlds_in(
     stage.timer(NETWORK_SETTLE).await;
     camera.take(stage, &picture("-packs-find")).await?;
     stage.close_dialogs().await?;
+    backups_in(stage, camera, tab, suffix).await?;
     stage.update(|_, cx| tab.update(cx, |tab, cx| tab.back(cx)))?;
+    Ok(())
+}
+
+/// The backups of one world and of all, and what is asked before one comes back.
+async fn backups_in(
+    stage: &Stage,
+    camera: &Camera,
+    tab: &Entity<Worlds>,
+    suffix: &str,
+) -> Result<()> {
+    let picture = |part: &str| format!("worlds-backups{part}{suffix}.png");
+    for (world, name) in [(Some("hilltop"), ""), (None, "-all")] {
+        stage.update(|window, cx| {
+            tab.update(cx, |tab, cx| tab.preview_backups(world, window, cx))
+        })?;
+        stage.timer(NETWORK_SETTLE).await;
+        camera.take(stage, &picture(name)).await?;
+    }
+    let backup = Backup {
+        file: "automatic/hilltop.zip".into(),
+        world: "hilltop".into(),
+        name: "Hilltop".into(),
+        made: Utc::now(),
+        is_automatic: true,
+        version: None,
+        size: 0,
+    };
+    for (in_place, name) in [(false, "-as-new"), (true, "-in-place")] {
+        stage.update(|window, cx| {
+            tab.update(cx, |tab, cx| {
+                tab.preview_restore(&backup, in_place, window, cx)
+            })
+        })?;
+        camera.take(stage, &picture(name)).await?;
+        stage.close_dialogs().await?;
+    }
     Ok(())
 }
 

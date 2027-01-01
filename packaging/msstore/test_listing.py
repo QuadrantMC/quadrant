@@ -47,16 +47,28 @@ class Store(BaseHTTPRequestHandler):
             self.server.hiccups -= 1
             return self.answer(status=503)
         assert self.headers["Authorization"] == "Bearer token"
-        self.answer({"pendingApplicationSubmission": {"id": "7"}} if self.path == APP else self.server.submission)
+        if self.path == APP:
+            return self.answer({"pendingApplicationSubmission": self.server.draft})
+        if self.path.endswith("/status"):
+            return self.answer({"status": self.server.statuses.pop(0), "statusDetails": {"errors": ["bad"]}})
+        self.answer(self.server.submission)
 
     def do_POST(self):
         self.body()
         self.server.calls.append("login" if "oauth2" in self.path else self.path)
+        if self.path == f"{APP}/submissions":
+            return self.answer(self.server.submission | {"id": "8"})
         self.answer({"access_token": "token", "status": "CommitStarted"})
+
+    def do_DELETE(self):
+        self.server.calls.append("delete")
+        self.answer(status=204)
 
     def do_PUT(self):
         body = self.body()
         query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        if self.server.refuses:
+            return self.answer(status=400)
         if "comp" not in query:
             self.server.calls.append("update")
             self.server.submission = json.loads(body)
@@ -79,6 +91,7 @@ class Submitting(unittest.TestCase):
         self.addCleanup(self.store.server_close)
         here = f"http://127.0.0.1:{self.store.server_port}"
         self.store.calls, self.store.blocks, self.store.hiccups = [], {}, 0
+        self.store.draft, self.store.statuses, self.store.refuses = {"id": "7"}, [], False
         self.store.submission = {
             "pricing": {"priceId": "Free"},
             "fileUploadUrl": f"{here}/blob?sig=a+b",
@@ -132,6 +145,42 @@ class Submitting(unittest.TestCase):
         with self.assertRaises(SystemExit):
             listing.submit(self.bundle)
         self.assertEqual(self.store.calls, ["login"])
+
+    def test_sends_the_pictures_alone(self):
+        self.store.draft = None
+        self.store.statuses = ["CommitStarted", "PreProcessing"]
+        self.store.submission["applicationPackages"] = [{"fileName": "old.msixbundle", "fileStatus": "Uploaded"}]
+        listing.submit_pictures()
+        self.assertEqual(
+            self.store.calls,
+            ["login", f"{APP}/submissions", "update", "upload", f"{APP}/submissions/8/commit"],
+        )
+        sent = self.store.submission
+        self.assertEqual(sent["applicationPackages"], [{"fileName": "old.msixbundle", "fileStatus": "Uploaded"}])
+        named = set()
+        for language in ("en-us", "uk-ua", "tr-tr"):
+            base = sent["listings"][language]["baseListing"]
+            self.assertEqual(base["description"], "old")
+            self.assertNotIn("releaseNotes", base)
+            self.assertEqual(base["images"][0]["fileStatus"], "PendingDelete")
+            named |= {image["fileName"] for image in base["images"][2:]}
+        self.assertEqual(set(zipfile.ZipFile(io.BytesIO(self.store.uploaded)).namelist()), named)
+
+    def test_leaves_a_submission_under_way_alone(self):
+        with self.assertRaises(SystemExit):
+            listing.submit_pictures()
+        self.assertEqual(self.store.calls, ["login"])
+
+    def test_takes_its_draft_back_when_the_store_refuses_it(self):
+        self.store.draft, self.store.refuses = None, True
+        with self.assertRaises(SystemExit):
+            listing.submit_pictures()
+        self.assertEqual(self.store.calls, ["login", f"{APP}/submissions", "delete"])
+
+    def test_says_when_the_store_finds_fault_with_the_pictures(self):
+        self.store.draft, self.store.statuses = None, ["CommitStarted", "CommitFailed"]
+        with self.assertRaisesRegex(SystemExit, "bad"):
+            listing.submit_pictures()
 
 
 class WhatsNew(unittest.TestCase):

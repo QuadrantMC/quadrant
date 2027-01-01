@@ -58,6 +58,8 @@ fn every_file_belongs_to_a_part() {
         "resourcepacks/pack.zip",
         "shaderpacks/pack.zip",
         "screenshots/one.png",
+        "backups/2026-12-31_10-00-00_Home.zip",
+        "backups/automatic/2026-12-31_10-00-00_Away.zip",
         "options.txt",
         "optionsof.txt",
         "servers.dat",
@@ -72,6 +74,7 @@ fn every_file_belongs_to_a_part() {
         unusual,
         [
             ExportPart::Screenshots,
+            ExportPart::WorldBackups,
             other("command_history.txt"),
             other("mods-backup-1")
         ]
@@ -86,6 +89,7 @@ fn every_file_belongs_to_a_part() {
             (ExportPart::ResourcePacks, 5),
             (ExportPart::ShaderPacks, 5),
             (ExportPart::Screenshots, 5),
+            (ExportPart::WorldBackups, 10),
             (ExportPart::GameOptions, 15),
             (other("command_history.txt"), 5),
             (other("journeymap"), 5),
@@ -165,12 +169,20 @@ fn what_lets_others_sign_in_as_the_user_never_is_in_it() {
 #[test]
 fn the_files_behind_links_are_in_it() {
     use std::os::unix::fs::symlink;
-    let (game, pack) = (game(&["options.txt"]), game(&["mod.jar"]));
+    let pack = game(&[
+        "mod.jar",
+        ".index/mod.pw.toml",
+        ".quadrantNotes.json",
+        ".quadrantNotes-damaged.json",
+        ".quadrantPack.json",
+    ]);
+    let game = game(&["options.txt"]);
     symlink(pack.path(), game.path().join("mods")).unwrap();
     symlink(game.path(), game.path().join("around")).unwrap();
     symlink("nowhere", game.path().join("dead")).unwrap();
     let names = names(game.path(), all(game.path()));
-    assert_eq!(names, ["mods/mod.jar", "options.txt"]);
+    let expected = ["mods/.index/mod.pw.toml", "mods/mod.jar", "options.txt"];
+    assert_eq!(names, expected);
 }
 
 #[cfg(target_os = "linux")]

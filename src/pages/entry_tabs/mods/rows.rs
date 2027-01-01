@@ -4,6 +4,7 @@
 use std::{
     cmp::Reverse,
     path::{Path, PathBuf},
+    rc::Rc,
 };
 
 use gpui::{
@@ -16,7 +17,9 @@ use gpui::{
 };
 use gpui_component::{h_flex, v_flex};
 use quadrant_core::{
-    models::{ContentKind, FileInPack, InstalledMod, LocalModpack, ModState, PrereleaseChoice},
+    models::{
+        ContentKind, FileInPack, InstalledMod, LocalModpack, ModState, Note, PrereleaseChoice,
+    },
     modpacks::{items::PackItem, needs::PackNeeds},
 };
 
@@ -28,9 +31,10 @@ use crate::{
     motion,
     pages::{
         content_words::{self, kind_of, place_of},
+        heart,
         mod_cards::Query,
         mod_ui::{ModCard, Offer, mod_icon, source_label},
-        pack_ui,
+        notes, pack_ui,
     },
     prefs::Prefs,
     theme::{self, Colors, Tone},
@@ -48,6 +52,8 @@ pub struct ModRow {
     pub listed: Option<Listed>,
     pub name: SharedString,
     pub state: State,
+    /// What the user wrote about it.
+    pub note: Note,
     /// What its jar says, unless that wasn't read yet.
     pub jar: Option<Jar>,
 }
@@ -87,12 +93,21 @@ impl ModRow {
         matches!(self.jar, Some(Jar::Missing))
     }
 
+    /// The note of the row, where a tag in it can't be pressed.
+    pub(super) fn written(&self, cx: &App) -> Option<Div> {
+        notes::in_row(&self.key, &self.note, None, cx)
+    }
+
     fn is_found_by(&self, query: &Query) -> bool {
-        let file = match &self.item {
+        let mut text = match &self.item {
             PackItem::File(name) => format!("{}\n{name}", self.name),
             PackItem::Mod { .. } => String::new(),
         };
-        query.finds(&file, self.listed.as_ref().map(|listed| &listed.card))
+        for written in self.note.tags.iter().chain([&self.note.text]) {
+            text.push('\n');
+            text.push_str(written);
+        }
+        query.finds(&text, self.listed.as_ref().map(|listed| &listed.card))
     }
 
     /// "0.6.13 · Modrinth", or nothing before the jar was read, so that no
@@ -201,6 +216,7 @@ pub fn rows(pack: Option<&LocalModpack>, needs: Option<&PackNeeds>, cx: &mut App
                 locked,
                 prereleases,
             },
+            note: pack.notes.of(entry).cloned().unwrap_or_default(),
             jar,
             item,
             listed: Some(Listed {
@@ -223,6 +239,7 @@ pub fn rows(pack: Option<&LocalModpack>, needs: Option<&PackNeeds>, cx: &mut App
                 locked: false,
                 prereleases: PrereleaseChoice::default(),
             },
+            note: Note::default(),
             // One that was added since the jars were read isn't missing.
             jar: jar(&item).filter(|jar| matches!(jar, Jar::There { .. })),
             item,
@@ -391,6 +408,20 @@ impl ModsTab {
         let line = self
             .proposed_name(row)
             .map(|name| t_with("jarIs", &[("name", &name)]));
+        let liked = row.listed.as_ref().map(|it| it.card.project.clone());
+        let heart = liked.and_then(|it| heart::in_row(id("heart", row), vec![it], cx));
+        let find: notes::Find = {
+            let tab = cx.weak_entity();
+            Rc::new(move |tag, window, cx| {
+                let _ = tab.update(cx, |tab, cx| {
+                    let search = &tab.search;
+                    search.update(cx, |search, cx| search.set_value(tag.clone(), window, cx));
+                });
+            })
+        };
+        // While mods are selected a press on a row is one on its tick.
+        let find = selecting.is_none().then_some(&find);
+        let note = notes::in_row(&row.key, &row.note, find, cx);
         let card = row_card(row, is_selected)
             .when(selecting.is_some(), |this| {
                 let item = row.item.clone();
@@ -398,8 +429,9 @@ impl ModsTab {
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle(item.clone(), cx)))
             })
             .children(tick)
-            .child(self.render_about(row, self.is_on(row), self.badges(row, cx), line, cx))
+            .child(self.render_about(row, self.is_on(row), self.badges(row, cx), line, note, cx))
             .children(self.render_proposals(row, cx))
+            .children(heart)
             .child(self.render_switch(row, cx))
             .child(menu::button(self, row, cx));
         div().child(card)
@@ -413,6 +445,7 @@ impl ModsTab {
         is_on: bool,
         badges: Vec<Div>,
         line: Option<SharedString>,
+        note: Option<Div>,
         cx: &App,
     ) -> impl IntoElement + use<> {
         let p = theme::palette();
@@ -455,7 +488,8 @@ impl ModsTab {
                             .text_sm()
                             .text_color(p.text_muted)
                             .child(line.unwrap_or_else(|| row.facts())),
-                    ),
+                    )
+                    .children(note),
             );
         motion::gliding(about, id("about", row), f32::from(is_on), |about, on| {
             about.opacity(0.55 + 0.45 * on.clamp(0., 1.))

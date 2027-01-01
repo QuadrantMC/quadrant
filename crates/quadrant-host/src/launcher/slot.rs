@@ -12,6 +12,7 @@ use quadrant_core::{
     Result,
     error::ErrorCode,
     events::{GameEnd, InstanceChange},
+    give_up::GiveUp,
 };
 use tokio::sync::watch;
 
@@ -29,6 +30,8 @@ pub enum Stop {
 /// What this process does with an instance.
 pub(super) struct Job {
     pub(super) state: Mutex<InstanceState>,
+    /// Gives up the backups that a start waits for now.
+    pub(super) backups: Mutex<Option<GiveUp>>,
     stop: watch::Sender<Option<Stop>>,
     /// Set once the job is over, with how the game ended if there was one.
     over: watch::Sender<Option<Option<GameEnd>>>,
@@ -119,6 +122,7 @@ impl Launcher {
         let folder = self.inner.instances.run_folder(id)?;
         let job = Arc::new(Job {
             state: Mutex::default(),
+            backups: Mutex::default(),
             stop: watch::Sender::new(None),
             over: watch::Sender::new(None),
         });

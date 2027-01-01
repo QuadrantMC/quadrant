@@ -9,7 +9,7 @@ use std::{
 use quadrant_core::{Result, events::RunningGame, fs::write_file_atomically};
 use serde::{Deserialize, Serialize};
 
-use super::{Launcher, output, process::Process, slot::try_lock};
+use super::{Launcher, output, process::Process, run::crash_report, slot::try_lock};
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub(super) struct Record {
@@ -82,6 +82,9 @@ impl Launcher {
                 u64::try_from((last - started).num_seconds()).unwrap_or(0)
             });
             self.edit(id, |instance| instance.played(started, seconds))?;
+            let has_crashed = !record.was_stopped(&run_folder)
+                && crash_report(&game_folder, started.into()).is_some();
+            self.round_ended(id, has_crashed);
             Record::delete(&run_folder);
             Result::<()>::Ok(())
         })();

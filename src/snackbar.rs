@@ -402,7 +402,7 @@ pub fn text(cx: &App) -> Option<SharedString> {
 
 /// Presses the button `name` of the snackbar that is up, for the test of a page
 /// that is shown without one.
-#[cfg(all(test, unix))]
+#[cfg(test)]
 pub fn press(name: &str, window: &mut Window, cx: &mut App) {
     let shown = view(cx).read(cx).shown.as_ref().expect("a snackbar");
     let action = shown.actions.iter().find(|action| action.name == name);

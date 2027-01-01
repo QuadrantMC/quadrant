@@ -339,6 +339,13 @@ impl ModpackList {
         .detach();
     }
 
+    /// Searches for `text`.
+    pub(super) fn find(&mut self, text: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        self.search
+            .update(cx, |search, cx| search.set_value(text, window, cx));
+        self.relist(cx);
+    }
+
     pub fn focus_search(&self, window: &mut Window, cx: &mut App) {
         self.search
             .update(cx, |search, cx| search.focus(window, cx));
@@ -1125,6 +1132,8 @@ mod tests {
             modpack_id: None,
             manifest_error: None,
             mod_states: Vec::new(),
+            server: None,
+            notes: Default::default(),
         }
     }
 

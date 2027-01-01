@@ -11,7 +11,7 @@ use quadrant_core::{
     Result,
     error::ErrorCode,
     events::{HostEvent, LauncherAccess},
-    launcher::instance::{Instance, InstanceList, Instances},
+    launcher::instance::{InstanceList, Instances},
     ports::{EventSink as _, SettingsStore as _},
     settings::{INSTANCES_FOLDER, LAUNCHER_ONLY, Setting, Values},
 };
@@ -125,8 +125,7 @@ pub(super) fn any(
     list: &InstanceList,
     is: impl Fn(&Path) -> bool,
 ) -> Result<bool> {
-    let ids = list.instances.iter().map(Instance::id);
-    for id in ids.chain(list.unreadable.iter().map(String::as_str)) {
+    for id in list.ids() {
         if is(&instances.run_folder(id)?) {
             return Ok(true);
         }

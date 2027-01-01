@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Updates Quadrant's page in the Microsoft Store with a stable release.
+"""Updates Quadrant's page in the Microsoft Store, with a stable release or its pictures alone.
 
     listing.py check            whether the texts and pictures fit the Store
     listing.py submit <bundle>  fills in the draft that `msstore publish
                                 --noCommit <bundle>` made, and submits it
+    listing.py pictures         submits the pictures and their captions alone,
+                                and waits until the Store has taken them
 
 The texts are in listing.toml, "What's new" is this version's entry in the
 metainfo file and the pictures are those in Screenshots/. All else of the
@@ -124,15 +126,16 @@ def read_listings():
     return listings
 
 
-def fill_in(submission, listings):
-    """Puts the listings into the submission. Returns the pictures to upload, by their name in the ZIP."""
+def fill_in(submission, listings, texts=True):
+    """Puts the listings into the submission, or only their pictures. Returns the pictures to upload, by their name in the ZIP."""
     there = {language.lower(): listing["baseListing"] for language, listing in submission["listings"].items()}
     if set(there) != set(listings):
         raise SystemExit(f"The Store has listings in {sorted(there)}, listing.toml in {sorted(listings)}")
     uploads = {}
     for language, listing in listings.items():
         base = there[language]
-        base.update(listing["texts"])
+        if texts:
+            base.update(listing["texts"])
         # A picture that was never uploaded can only be left out.
         images = [image for image in base.get("images") or [] if image["fileStatus"] != "PendingUpload"]
         for image in images:
@@ -175,9 +178,8 @@ def upload(url, file):
     request("PUT", f"{url}&comp=blocklist", f"<BlockList>{listed}</BlockList>".encode())
 
 
-def submit(bundle):
-    listings = read_listings()
-    app = os.environ["MSSTORE_PRODUCT_ID"]
+def sign_in():
+    """The address of the app, and the headers of every request to it."""
     form = {
         "grant_type": "client_credentials",
         "client_id": os.environ["AZURE_AD_APPLICATION_CLIENT_ID"],
@@ -187,8 +189,28 @@ def submit(bundle):
     login = f"{LOGIN}/{os.environ['AZURE_AD_TENANT_ID']}/oauth2/token"
     token = json.loads(request("POST", login, urllib.parse.urlencode(form).encode()))["access_token"]
     headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+    return f"{API}/v1.0/my/applications/{os.environ['MSSTORE_PRODUCT_ID']}", headers
 
-    address = f"{API}/v1.0/my/applications/{app}"
+
+def send(address, headers, submission, files):
+    """Saves the submission and uploads its files, by their name in the ZIP."""
+    request("PUT", address, json.dumps(submission).encode(), headers)
+    with tempfile.TemporaryFile() as archive:
+        with zipfile.ZipFile(archive, "w") as packed:
+            for name, path in files.items():
+                packed.write(path, name)
+        archive.seek(0)
+        upload(submission["fileUploadUrl"], archive)
+
+
+def commit(address, headers):
+    # Not sent again: the first may have arrived, and then a second is refused.
+    request("POST", f"{address}/commit", b"", headers, tries=1)
+
+
+def submit(bundle):
+    listings = read_listings()
+    address, headers = sign_in()
     draft = json.loads(request("GET", address, headers=headers)).get("pendingApplicationSubmission")
     if not draft:
         raise SystemExit("The app has no draft. `msstore publish --noCommit` makes it")
@@ -198,17 +220,40 @@ def submit(bundle):
     if waiting != [bundle.name]:
         raise SystemExit(f"The draft waits for {waiting}, not for {bundle.name}")
 
-    files = {bundle.name: bundle} | fill_in(submission, listings)
-    request("PUT", address, json.dumps(submission).encode(), headers)
-    with tempfile.TemporaryFile() as archive:
-        with zipfile.ZipFile(archive, "w") as packed:
-            for name, path in files.items():
-                packed.write(path, name)
-        archive.seek(0)
-        upload(submission["fileUploadUrl"], archive)
-    # Not sent again: the first may have arrived, and then a second is refused.
-    request("POST", f"{address}/commit", b"", headers, tries=1)
+    send(address, headers, submission, {bundle.name: bundle} | fill_in(submission, listings))
+    commit(address, headers)
     print(f"Submitted {bundle.name} with the listings in {', '.join(listings)}")
+
+
+def submit_pictures():
+    listings = read_listings()
+    address, headers = sign_in()
+    if json.loads(request("GET", address, headers=headers)).get("pendingApplicationSubmission"):
+        raise SystemExit("The Store still has a draft or reviews a submission. Try again once that is published")
+    # A copy of the published one. Not sent again, or the first may be in the way.
+    submission = json.loads(request("POST", f"{address}/submissions", b"", headers, tries=1))
+    address += f"/submissions/{submission['id']}"
+    try:
+        send(address, headers, submission, fill_in(submission, listings, texts=False))
+    except BaseException:
+        # Left there, it would be in the way of the next one.
+        request("DELETE", address, headers=headers)
+        raise
+    commit(address, headers)
+    wait(address, headers)
+    print(f"Submitted the pictures in {', '.join(listings)}")
+
+
+def wait(address, headers):
+    """Until the Store has looked through what was committed, which takes minutes. Its review comes after that."""
+    for _ in range(60):
+        answer = json.loads(request("GET", f"{address}/status", headers=headers))
+        if answer["status"] == "CommitFailed":
+            raise SystemExit(f"The Store refused it: {json.dumps(answer.get('statusDetails'))}")
+        if answer["status"] != "CommitStarted":
+            return
+        time.sleep(30)
+    raise SystemExit("The Store hasn't taken it within half an hour. Partner Center shows how it goes on")
 
 
 if __name__ == "__main__":
@@ -217,5 +262,7 @@ if __name__ == "__main__":
             read_listings()
         case ["submit", bundle]:
             submit(Path(bundle))
+        case ["pictures"]:
+            submit_pictures()
         case _:
             raise SystemExit(__doc__)

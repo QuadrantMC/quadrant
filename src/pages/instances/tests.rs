@@ -10,7 +10,9 @@ use gpui_component::WindowExt as _;
 use httpmock::{Method::GET, MockServer};
 use quadrant_core::{
     error::ErrorCode,
-    events::{GameEnd, HostEvent, InstanceChange, InstanceEvent, RunningGame, RunningLoader},
+    events::{
+        GameEnd, HostEvent, InstanceChange, InstanceEvent, NotBackedUp, RunningGame, RunningLoader,
+    },
     launcher::{
         instance::{Instance, InstanceLoader, LoaderVersion, NewInstance},
         options::InstanceOptions,
@@ -36,6 +38,7 @@ use crate::{
     i18n::{describe, t, t_with},
     instances::{Change, Group, Instances, Op},
     local_packs::LocalPacks,
+    mod_search::samples::make_pack,
     ops::InFlight,
     pages::{
         ModpacksPage,
@@ -966,6 +969,32 @@ fn the_settings_have_what_every_instance_follows(cx: &mut TestAppContext) {
             && defaults.graphics == Some(GraphicsChoice::Zink)
     });
     assert_eq!(defaults(&mut app).max_memory, None, "it stays automatic");
+}
+
+/// A start that backs up worlds can go on without, and says what it couldn't.
+#[gpui::test]
+fn a_start_can_skip_its_backups(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    let id = app.make("Survival", InstanceOptions::default());
+    let skip: &'static str = format!("skip-backup-{id}").leak();
+    app.report(&id, InstanceChange::Installing(assets()));
+    assert!(!app.shows(skip));
+    let step = Step::Backup;
+    app.report(
+        &id,
+        InstanceChange::Installing(InstallProgress { step, ..assets() }),
+    );
+    assert!(app.shows(skip));
+    app.click(skip);
+
+    for (no_room, said) in [(false, "log"), (true, "space")] {
+        let worlds = vec!["Home".to_string(), "Away".to_string()];
+        let failed = NotBackedUp { worlds, no_room };
+        app.report(&id, InstanceChange::NotBackedUp(failed));
+        let told = app.told().unwrap();
+        assert!(told.contains("Home, Away") && told.contains(said), "{told}");
+    }
+    assert!(app.shows("cancel-pack-0"), "it is still being started");
 }
 
 #[gpui::test]

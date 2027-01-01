@@ -55,6 +55,9 @@ pub struct InstallPlan {
     pub missing: Vec<Unavailable>,
     /// The updates that can't be had, or whose needs can't. They are left out.
     pub failed: Vec<FailedUpdate>,
+    /// The point in the pack's [history](crate::pack_dir::history) from before,
+    /// once it is done and if one could be kept.
+    pub point: Option<u32>,
 }
 
 #[derive(Clone, Serialize)]
@@ -125,7 +128,8 @@ pub struct Unavailable {
     pub reason: String,
 }
 
-/// An update that isn't installed. The pack keeps the file it has.
+/// An update that isn't installed, so that the pack keeps the file it has, or
+/// one of several new mods that can't be.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FailedUpdate {
     /// As in its [`Wish`].
@@ -169,6 +173,16 @@ pub async fn plan_install(
     settings: &impl SettingsStore,
 ) -> Result<InstallPlan> {
     Rest::of(wishes, pack)?.plan(settings).await
+}
+
+/// [`plan_install`] for many new mods, of which those that have no file are left
+/// out too, and are in [`InstallPlan::failed`].
+pub(super) async fn plan_what_exists(
+    wishes: &[Wish],
+    pack: &PackDir,
+    settings: &impl SettingsStore,
+) -> Result<InstallPlan> {
+    Rest::of_what_exists(wishes, pack)?.plan(settings).await
 }
 
 /// What was asked for: a mod, a resource pack or a shader. The pack or the
@@ -286,6 +300,7 @@ mod tests {
     use crate::{
         cache::file_hash,
         fs::sha512_hex,
+        install::several::plan_several,
         models::UniversalModFile,
         modpacks::items::switch_mods,
         providers::Provider,
@@ -770,6 +785,76 @@ mod tests {
             ("iris-old.jar", false),
         ] {
             assert_eq!(pack.path().join(jar).is_file(), is_there, "{jar}");
+        }
+    }
+
+    #[tokio::test]
+    async fn of_several_new_mods_those_are_named_that_the_pack_cannot_have() {
+        let _guard = set_cache_dir();
+        let server = modrinth(&[("iris", needs("api")), ("api", needs(""))]).await;
+        server.mock(|when, then| {
+            when.path("/v2/project/old/version");
+            then.status(200).json_body(json!([]));
+        });
+        let mut down = server.mock(|when, then| {
+            when.path("/v2/project/down/version");
+            then.status(503);
+        });
+        let (_dir, mc_folder) = setup_mc_folder();
+        seed_pack(&mc_folder, vec![entry("there")], &[("there.jar", "jar")]);
+        let pack = PackDir::open(&mc_folder, "alpha").unwrap();
+        let settings = MemorySettings::default();
+        let liked = |ids: &[&str]| -> Vec<Project> {
+            ids.iter().map(|id| Project::from(&entry(id))).collect()
+        };
+
+        let bundle = Project {
+            mod_type: ModType::Modpack,
+            ..liked(&["bundle"]).remove(0)
+        };
+        let asked = [liked(&["iris", "there", "old", "iris"]), vec![bundle]].concat();
+        let several = plan_several(asked, &pack, &settings).await.unwrap();
+        let names = |projects: &[FailedUpdate]| -> Vec<_> {
+            projects.iter().map(|it| it.name.clone()).collect()
+        };
+        assert_eq!(several.present, liked(&["there"]));
+        assert_eq!(names(&several.unavailable), ["BUNDLE", "OLD"]);
+        assert_eq!(several.unavailable[1].reason, "noVersion");
+        assert_eq!(
+            files(&several.plan),
+            [("api", "IRIS".to_string()), ("iris", String::new())]
+        );
+        assert!(!pack.path().join("iris.jar").exists());
+        let done = install(&pack, &settings, &several.wishes).await.unwrap();
+        assert_eq!(done.files.len(), 2);
+        assert!(pack.path().join("iris.jar").exists());
+
+        // One that nobody could ask about isn't one that doesn't exist.
+        let error = plan_several(liked(&["down"]), &pack, &settings).await;
+        assert!(crate::error::is_temporary(&error.err().unwrap()));
+        down.delete();
+        let none = plan_several(liked(&["old"]), &pack, &settings)
+            .await
+            .unwrap();
+        assert!(none.wishes.is_empty() && none.plan.files.is_empty());
+
+        // Nor is one that the other provider may have.
+        #[cfg(feature = "curseforge")]
+        for first in ["modrinth", "curseforge"] {
+            let _down = server.mock(|when, then| {
+                when.path_prefix("/v1/mods");
+                then.status(503);
+            });
+            settings
+                .edit(|values| drop(values.insert("preferredProvider".into(), json!(first))))
+                .unwrap();
+            let old = Project {
+                slug: "old".into(),
+                ..liked(&["old"]).remove(0)
+            };
+            let error = plan_several(vec![old], &pack, &settings).await;
+            let error = error.err().expect(first);
+            assert!(crate::error::is_temporary(&error), "{first}: {error:#}");
         }
     }
 }

@@ -8,6 +8,7 @@ mod content;
 mod datapack;
 mod deeplink;
 mod deleted;
+mod favorites;
 mod i18n;
 #[cfg(feature = "launcher")]
 mod instance;
@@ -21,17 +22,22 @@ mod minecraft;
 mod misc;
 mod modpack;
 mod mods;
+mod notes;
 mod notifications;
 mod output;
 mod pack_files;
+mod pack_history;
 mod pack_mods;
 mod pack_moves;
+mod pack_server;
 mod prism;
 mod proxy;
 #[cfg(feature = "launcher")]
 mod screenshot;
 #[cfg(feature = "launcher")]
 mod server;
+#[cfg(feature = "launcher")]
+mod server_pack;
 mod settings;
 mod sync;
 mod updates;
@@ -43,7 +49,7 @@ use std::{path::PathBuf, process::ExitCode};
 
 use anyhow::{Context, Result, anyhow, bail};
 use clap::{ArgAction, Args, Parser, Subcommand};
-use quadrant_host::{QuadrantHost, QuadrantHostOptions};
+use quadrant_host::{DISCORD_APPLICATION_ID, QuadrantHost, QuadrantHostOptions};
 
 use crate::output::{Output, Report};
 
@@ -369,6 +375,7 @@ fn host_options(
         option_env!("QUADRANT_OAUTH2_CLIENT_SECRET").unwrap_or_default(),
         option_env!("QUADRANT_API_KEY").unwrap_or_default(),
     );
+    options.discord_application_id = Some(DISCORD_APPLICATION_ID.to_string());
     options.api_base_url = api_url;
     if let Some(keyring_service) = keyring_service {
         options.keyring_service_name = keyring_service;

@@ -121,6 +121,7 @@ mod tests {
                 ModSource::Modrinth,
                 "https://example.com/mod.jar".to_string(),
             )],
+            server: None,
         }
     }
 

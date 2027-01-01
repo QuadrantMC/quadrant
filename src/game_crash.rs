@@ -26,10 +26,11 @@ use quadrant_core::{
 };
 use quadrant_host::launcher::LAST_RUN;
 
-pub use self::note::{CrashNote, Place};
-use self::{
-    fix::{Fix, ModRepair},
-    offers::Progress,
+use self::{fix::Fix, offers::Progress};
+pub use self::{
+    fix::ModRepair,
+    note::{CrashNote, Place},
+    op::told_one as how_repaired,
 };
 use crate::{
     app,

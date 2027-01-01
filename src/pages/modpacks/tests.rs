@@ -19,6 +19,8 @@ use crate::{
 
 mod arranged;
 #[cfg(feature = "launcher")]
+mod server;
+#[cfg(feature = "launcher")]
 mod shown;
 
 pub fn cloud(name: &str, id: &str, last_synced: i64) -> SyncedModpack {
@@ -58,6 +60,11 @@ pub fn account() -> AccountInfo {
     }
 }
 
+/// The op that deletes the modpack `name`.
+pub fn delete(name: &str) -> Op {
+    Op::Delete(name.into())
+}
+
 fn local(name: &str, id: Option<&str>) -> Arc<LocalModpack> {
     Arc::new(LocalModpack {
         name: name.into(),
@@ -71,6 +78,8 @@ fn local(name: &str, id: Option<&str>) -> Arc<LocalModpack> {
         modpack_id: id.map(Into::into),
         manifest_error: None,
         mod_states: Vec::new(),
+        server: None,
+        notes: Default::default(),
     })
 }
 
@@ -95,6 +104,7 @@ fn press_download(
         version: "1.21.1".into(),
         mod_loader: ModLoader::Fabric,
         mods,
+        server: None,
     };
     let mine = InstalledMod {
         // An unnamed mod is looked up at its provider.
@@ -597,6 +607,12 @@ fn the_menu_edits_and_exports_a_modpack(cx: &mut gpui::TestAppContext) {
     assert!(asks(&mut cx));
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
+    pick("more-0", "menu-history", &mut cx);
+    crate::test_app::wait_for(&mut cx, "the history", |cx| {
+        cx.debug_bounds("no-history").is_some()
+    });
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
     pick("more-0", "menu-export", &mut cx);
     assert!(asks(&mut cx));
     press("format-Quadrant", &mut cx);
@@ -1062,6 +1078,7 @@ fn pressing_download_twice_asks_once(cx: &mut gpui::TestAppContext) {
                 version: "1.21.1".into(),
                 mod_loader: ModLoader::Fabric,
                 mods: Vec::new(),
+                server: None,
             };
             page.installer.update(cx, |installer, cx| {
                 installer.install(Rc::new(modpack), "Pack".into(), None, window, cx)
@@ -1094,6 +1111,7 @@ fn open_shared(
         version: "1.21.1".into(),
         mod_loader: ModLoader::Fabric,
         mods,
+        server: None,
     };
     page.update_in(&mut cx, |page, window, cx| {
         ModCatalog::global(cx).update(cx, |catalog, _| catalog.preview_pending(&modpack));
@@ -1221,6 +1239,7 @@ fn pressing_again_during_an_install_asks_nothing(cx: &mut gpui::TestAppContext) 
                 version: "1.21.1".into(),
                 mod_loader: ModLoader::Fabric,
                 mods: Vec::new(),
+                server: None,
             };
             let op = Op::Install {
                 modpack: Box::new(modpack.clone()),

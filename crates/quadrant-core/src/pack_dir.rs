@@ -1,6 +1,8 @@
-//! A modpack's folder, and the only code that reads or writes the three files
-//! Quadrant keeps in it: the manifest, the link to its cloud copy and the
-//! [`rules`] for single mods, which stay on this computer.
+//! A modpack's folder, and the only code that reads or writes the four files
+//! Quadrant keeps in it: the manifest, the link to its cloud copy, and the
+//! [`rules`] for single mods and the [`notes`], which stay on this computer.
+//! Beside them is its [`history`], which every change to the modpack passes
+//! first.
 
 use crate::{
     Result,
@@ -15,19 +17,25 @@ use crate::{
     },
 };
 use files::move_into_folders;
+use history::{Changing, Leaves, OneChange, Reason};
 use std::{
     io::ErrorKind,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 pub(crate) mod files;
+pub mod history;
 pub(crate) mod importing;
+pub(crate) mod notes;
 pub(crate) mod rules;
 
 pub(crate) const MANIFEST: &str = "modConfigV2.json";
 /// The manifest of packs last saved before `modConfigV2.json`.
 pub(crate) const LEGACY_MANIFEST: &str = "modConfig.json";
 pub(crate) const SYNC_INFO: &str = "quadrantSync.json";
+/// What an imported pack still misses, see [`missing_files`](crate::missing_files).
+pub(crate) const MISSING_FILES: &str = ".quadrantMissing.json";
 /// What the folder of a pack that is being imported is called at first, which
 /// is no pack yet.
 pub(crate) const IMPORTING: &str = ".quadrant-import-";
@@ -48,6 +56,8 @@ pub(crate) fn is_own_file(name: &str) -> bool {
 /// lock on `<mcFolder>/modpacks/.modpacks.lock` that the other apps sharing
 /// the game folder take too.
 pub(crate) struct PacksLock {
+    /// Dropped first, while the lock still holds.
+    _leaves: Option<Leaves>,
     _file: std::fs::File,
     _guard: std::sync::MutexGuard<'static, ()>,
 }
@@ -60,6 +70,7 @@ pub(crate) fn lock_packs(mc_folder: &Path) -> Result<PacksLock> {
     let modpacks_folder = mc_folder.join("modpacks");
     std::fs::create_dir_all(&modpacks_folder)?;
     Ok(PacksLock {
+        _leaves: None,
         _file: lock_file(&modpacks_folder.join(".modpacks.lock"))?,
         _guard: guard,
     })
@@ -103,11 +114,21 @@ pub fn clean_name(typed: &str) -> Option<String> {
 
 /// The folder of one modpack. It holds no contents: every method reads what is
 /// on disk now, so a change can't start from an old copy.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct PackDir {
     mc_folder: PathBuf,
     name: String,
+    /// What everything done through this belongs to, see [`Self::as_one`].
+    one: Option<Arc<OneChange>>,
 }
+
+impl PartialEq for PackDir {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name && self.mc_folder == other.mc_folder
+    }
+}
+
+impl Eq for PackDir {}
 
 impl PackDir {
     /// The folder of the pack `name`, or `ModpackMissing`.
@@ -126,6 +147,7 @@ impl PackDir {
         Self {
             mc_folder: mc_folder.to_path_buf(),
             name: name.to_string(),
+            one: None,
         }
     }
 
@@ -199,6 +221,13 @@ impl PackDir {
         }
     }
 
+    /// Whether the pack is for this game already, as far as one is given.
+    pub(crate) fn is_for(&self, version: Option<&str>, loader: Option<ModLoader>) -> Result<bool> {
+        let manifest = self.manifest_or_empty()?;
+        Ok(version.is_none_or(|it| it == manifest.version)
+            && loader.is_none_or(|it| it == manifest.mod_loader))
+    }
+
     pub(crate) fn empty_manifest(&self) -> InstalledModpack {
         InstalledModpack {
             mod_config_version: String::new(),
@@ -207,6 +236,7 @@ impl PackDir {
             version: NO_VERSION.to_string(),
             mod_loader: ModLoader::Unknown,
             mods: Vec::new(),
+            server: None,
         }
     }
 
@@ -219,45 +249,70 @@ impl PackDir {
 
     /// Changes the manifest as it is now, or fails with `ModpackMissing`
     /// without one. Nothing is written when `change` or the reading fails.
+    #[cfg(test)]
     pub(crate) fn edit<T>(
         &self,
         change: impl FnOnce(&mut InstalledModpack) -> Result<T>,
     ) -> Result<T> {
         let lock = self.lock()?;
-        let manifest = self.manifest()?.ok_or(ErrorCode::ModpackMissing)?;
-        self.write_changed(&lock, manifest, change)
+        let mut manifest = self.manifest()?.ok_or(ErrorCode::ModpackMissing)?;
+        let result = change(&mut manifest)?;
+        self.write_manifest(&self.change(&lock, Reason::Edited), manifest)?;
+        Ok(result)
     }
 
-    /// [`Self::edit`] that gives a pack folder without a manifest one.
+    /// Writes what Quadrant learned about the mods into the manifest as it is
+    /// now, which nobody wants to go back from. Fails with `ModpackMissing`
+    /// without one.
+    pub(crate) fn note<T>(
+        &self,
+        change: impl FnOnce(&mut InstalledModpack) -> Result<T>,
+    ) -> Result<T> {
+        let lock = self.lock()?;
+        let mut manifest = self.manifest()?.ok_or(ErrorCode::ModpackMissing)?;
+        let result = change(&mut manifest)?;
+        self.write_manifest(&Changing::nothing(&lock), manifest)?;
+        Ok(result)
+    }
+
+    /// Changes the manifest as it is now, and gives a pack folder without one
+    /// its own. Nothing is written when `change` or the reading fails.
     pub(crate) fn edit_or_create<T>(
         &self,
         change: impl FnOnce(&mut InstalledModpack) -> Result<T>,
     ) -> Result<T> {
         let lock = self.lock()?;
-        let manifest = self.manifest_or_empty()?;
-        self.write_changed(&lock, manifest, change)
-    }
-
-    fn write_changed<T>(
-        &self,
-        lock: &PacksLock,
-        mut manifest: InstalledModpack,
-        change: impl FnOnce(&mut InstalledModpack) -> Result<T>,
-    ) -> Result<T> {
+        let mut manifest = self.manifest_or_empty()?;
         let result = change(&mut manifest)?;
-        self.write_manifest(lock, manifest)?;
+        self.write_manifest(&self.change(&lock, Reason::Edited), manifest)?;
         Ok(result)
     }
 
+    /// Fails with `HistoryUnfinished` while the pack is between two points of its
+    /// history, where a change would mix with what is still to come. See
+    /// [`history::finish`].
     pub(crate) fn lock(&self) -> Result<PacksLock> {
-        lock_packs(&self.mc_folder)
+        let lock = self.lock_as_it_is()?;
+        if history::is_unfinished(self) {
+            return Err(ErrorCode::HistoryUnfinished.into());
+        }
+        Ok(lock)
+    }
+
+    /// [`Self::lock`] for what does the same to every file, such as moving or
+    /// deleting the whole folder.
+    pub(crate) fn lock_as_it_is(&self) -> Result<PacksLock> {
+        Ok(PacksLock {
+            _leaves: Leaves::of(self),
+            ..lock_packs(&self.mc_folder)?
+        })
     }
 
     /// Files that an older version put at the top move into their folders with
     /// it.
     pub(crate) fn write_manifest(
         &self,
-        _lock: &PacksLock,
+        _changing: &Changing<'_>,
         manifest: InstalledModpack,
     ) -> Result<()> {
         let folder = self.path();

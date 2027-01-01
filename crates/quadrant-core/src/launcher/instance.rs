@@ -1,20 +1,23 @@
 //! Instances and the folder they are kept in: `<data_dir>/instances/<id>` has
-//! an `instance.json`, the game's own folder `minecraft`, and `run`, where the
-//! host keeps what it knows of the last start.
+//! an `instance.json`, the game's own folder `minecraft`, `setups.json`, which has
+//! what its worlds were played with (see `worlds::played_with`), and `run`, where
+//! the host keeps what it knows of the last start.
 
 mod bindings;
 mod deleted;
 pub(super) mod folders;
 mod from_minecraft;
 mod from_prism;
+mod given;
 mod journal;
 mod moving;
 mod other_game;
 mod place;
 mod prepared;
+mod stand_in;
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     io::ErrorKind,
     path::{Path, PathBuf},
 };
@@ -44,6 +47,7 @@ pub use other_game::{GameId, OtherGame};
 pub use place::Chosen;
 use place::free_id;
 pub use prepared::PreparedInstance;
+pub use stand_in::ModSearch;
 
 const FILE: &str = "instance.json";
 const RUN: &str = "run";
@@ -91,6 +95,10 @@ pub struct Instance {
     /// them is applied now. See [`Instances::bind`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     bound_modpacks: Vec<String>,
+    /// The address of each modpack's server that is or was in the game's list.
+    /// See [`Instances::give_server`].
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    given_servers: BTreeMap<String, String>,
     /// The id of the Minecraft account that plays it, where that isn't the
     /// default one. It is on this computer only, and may not be connected.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -103,6 +111,9 @@ pub struct Instance {
     /// The key of the Minecraft Launcher profile it was copied from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     minecraft_profile: Option<String>,
+    /// For a temporary one, the id of the instance that is searched in it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stands_in_for: Option<String>,
     /// The Java that the user wants although it isn't the right one. Another
     /// one, or another Minecraft version, is asked about again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -127,10 +138,12 @@ impl Instance {
             minecraft_version: new.minecraft_version,
             loader: new.loader,
             bound_modpacks: Vec::new(),
+            given_servers: BTreeMap::new(),
             account: None,
             options: new.options,
             prism_instance: None,
             minecraft_profile: None,
+            stands_in_for: None,
             accepted_java: None,
             created: Utc::now(),
             last_played: None,
@@ -153,8 +166,12 @@ impl Instance {
         self.bound_modpacks.iter().any(|bound| bound == pack)
     }
 
-    /// Counts a game that ran from `started` for `seconds`.
+    /// Counts a game that ran from `started` for `seconds`, unless that was to
+    /// find a broken mod.
     pub fn played(&mut self, started: DateTime<Utc>, seconds: u64) {
+        if self.stands_in_for.is_some() {
+            return;
+        }
         self.last_played = Some(self.last_played.map_or(started, |last| last.max(started)));
         self.seconds_played = self.seconds_played.saturating_add(seconds);
     }
@@ -195,6 +212,18 @@ pub struct InstanceList {
     pub instances: Vec<Instance>,
     /// The ids of those whose file can't be read.
     pub unreadable: Vec<String>,
+    /// The temporary ones to find a broken mod in, which aren't shown as
+    /// instances. See [`Instance::stands_in_for`].
+    pub stand_ins: Vec<Instance>,
+}
+
+impl InstanceList {
+    /// Every folder with a game that could run.
+    pub fn ids(&self) -> impl Iterator<Item = &str> {
+        let readable = self.instances.iter().chain(&self.stand_ins);
+        let unreadable = self.unreadable.iter().map(String::as_str);
+        readable.map(Instance::id).chain(unreadable)
+    }
 }
 
 impl Instances {
@@ -243,6 +272,7 @@ impl Instances {
         let mut list = InstanceList::default();
         for id in self.ids()? {
             match self.get(&id) {
+                Ok(instance) if instance.stands_in_for.is_some() => list.stand_ins.push(instance),
                 Ok(instance) => list.instances.push(instance),
                 Err(error) => {
                     log::warn!("The instance {id:?} can't be read: {error:#}");
@@ -343,7 +373,11 @@ impl Instances {
     /// Makes the folder `partial` the instance `new`, which gets its id here.
     fn take_in(&self, partial: Leftover, mut new: Instance) -> Result<Instance> {
         let lock = self.lock()?;
-        new.id = free_id(&lock.root, &new.name)?;
+        let wanted = match new.stands_in_for {
+            Some(_) => stand_in::NAME,
+            None => &new.name,
+        };
+        new.id = free_id(&lock.root, wanted)?;
         std::fs::write(partial.folder.join(FILE), serde_json::to_vec_pretty(&new)?)?;
         std::fs::rename(&partial.folder, lock.root.join(&new.id))?;
         Ok(new)
@@ -395,7 +429,7 @@ impl Instances {
     pub fn follow_modpack(&self, id: &str, mc_folder: &Path, pack: &str) -> Result<()> {
         let game_dir = self.game_dir(id)?;
         let pack = PackDir::open(mc_folder, pack)?;
-        game_dir.link_mods(&pack.lock()?, &pack)
+        game_dir.link_mods(&pack.lock_as_it_is()?, &pack)
     }
 
     /// Gives the instance its own `mods` folder back.

@@ -101,6 +101,7 @@ toggles! {
     ShowUnupgradeableMods { setting: SHOW_UNUPGRADEABLE_MODS, label: t("showUnupgradeableMods") },
     ModPrereleases { setting: MOD_PRERELEASES, label: t("modPrereleases") },
     LauncherOnly { setting: LAUNCHER_ONLY, label: t("launcherOnly") },
+    Discord { setting: DISCORD, label: t("discord") },
     PrismLauncher { setting: PRISM_LAUNCHER, label: t("prismLauncher") },
     ExperimentalFeatures { setting: EXPERIMENTAL_FEATURES, label: t("experimentalFeatures") },
     DevMode { setting: DEV_MODE, label: t("devMode") },
@@ -112,6 +113,7 @@ impl Toggle {
         match self {
             Self::StreamerMode => Some(t("streamerModeHint")),
             Self::LauncherOnly => Some(t("launcherOnlyHint")),
+            Self::Discord => Some(t("discordHint")),
             // Linux changes the open window.
             Self::NativeDecorations if !cfg!(target_os = "linux") => Some(t("afterRelaunch")),
             _ => None,
@@ -607,7 +609,13 @@ impl SettingsPage {
             .map(|each| toggle(each, cx))
             .into(),
             Section::Launchers => self.render_launchers(settings, cx),
-            Section::Start => self.launcher_defaults(window, cx),
+            Section::Start => {
+                let mut rows = self.launcher_defaults(window, cx);
+                if Self::offers(Toggle::Discord, cx) {
+                    rows.push(toggle(Toggle::Discord, cx));
+                }
+                rows
+            }
             Section::System => {
                 let mut rows = Vec::new();
                 if let Some(on) = self.autostart {
@@ -679,11 +687,13 @@ impl SettingsPage {
     }
 
     /// Whether the page has `toggle`. The one for the only launcher is there
-    /// while it has an effect, and Prism Launcher's while that is a launcher.
+    /// while it has an effect, Prism Launcher's while that is a launcher, and
+    /// Discord's with the launcher, whose games it is about.
     fn offers(toggle: Toggle, cx: &App) -> bool {
         match toggle {
             Toggle::LauncherOnly => launcher::can_play(cx),
             Toggle::PrismLauncher => !launcher::is_only(cx),
+            Toggle::Discord => launcher::is_shown(cx),
             _ => true,
         }
     }
@@ -1104,10 +1114,26 @@ mod tests {
         let (_, mut cx) = open(dir.path(), cx);
         crate::test_app::at_rest(&mut cx);
         for toggle in Toggle::ALL {
-            // It is only there for those who can play.
-            let is_shown = toggle != Toggle::LauncherOnly;
+            // These are only there for those who can play.
+            let is_shown = !matches!(toggle, Toggle::LauncherOnly | Toggle::Discord);
             let key = toggle.setting().key;
             assert_eq!(cx.debug_bounds(key).is_some(), is_shown, "{key}");
+        }
+    }
+
+    #[cfg(feature = "launcher")]
+    #[gpui::test]
+    fn discord_is_offered_with_the_launcher(cx: &mut gpui::TestAppContext) {
+        for (feature, is_shown) in [("launcher", true), ("none", false)] {
+            let dir = tempfile::tempdir().unwrap();
+            let (page, mut cx) = open_showing(&[feature], dir.path(), cx);
+            type_in_search("discord", &page, &mut cx);
+            assert_eq!(cx.debug_bounds("discord").is_some(), is_shown);
+            if is_shown {
+                assert!(!page.read_with(&cx, |page, _| shown(page, Toggle::Discord)));
+                crate::test_app::click(&mut cx, "discord");
+                wait_until_saved(&page, dir.path(), &[("discord", true.into())], &mut cx);
+            }
         }
     }
 

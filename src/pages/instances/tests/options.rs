@@ -63,6 +63,24 @@ fn what_happens_while_it_runs_is_its_own_or_the_settings(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn an_instance_can_go_without_backups_of_its_worlds(cx: &mut TestAppContext) {
+    let (mut app, id) = App::details(InstanceOptions::default(), Tab::GameSettings, cx);
+    assert!(app.shows("summary-backups"));
+    app.click("follow-backups");
+    app.wait("its own", |app| {
+        app.instance(&id).options.back_up_worlds == Some(true)
+    });
+    app.click("back-up-worlds");
+    app.wait("no backups", |app| {
+        app.instance(&id).options.back_up_worlds == Some(false)
+    });
+    app.click("follow-backups");
+    app.wait("the settings again", |app| {
+        app.instance(&id).options.back_up_worlds.is_none()
+    });
+}
+
+#[gpui::test]
 fn the_settings_say_what_happens_while_a_game_runs(cx: &mut TestAppContext) {
     let mut app = App::with(cx, |_, cx| {
         preview_cards(&CARDS, cx);
@@ -70,11 +88,13 @@ fn the_settings_say_what_happens_while_a_game_runs(cx: &mut TestAppContext) {
     });
     app.pick("while-playing", 1);
     app.click("opens-log");
+    app.click("back-up-worlds");
     app.pick("graphics-card", 1);
     app.wait("the settings", |app| {
         let defaults = defaults(app);
         defaults.while_playing == Some(WhilePlaying::Tray)
             && defaults.open_log == Some(true)
+            && defaults.back_up_worlds == Some(false)
             && defaults.graphics_card == Some(GraphicsCard::Fast)
     });
 }

@@ -4,8 +4,8 @@ use crate::{
     Result,
     game_dir::GameDir,
     models::{
-        ContentKind, InstalledMod, LocalModpack, ModLoader, ModSource, NO_VERSION, UnlistedFile,
-        UnreadableManifest, pack_matches,
+        ContentKind, InstalledMod, LocalModpack, ModLoader, ModSource, NO_VERSION, PackServer,
+        UnlistedFile, UnreadableManifest, pack_matches,
     },
     modpacks::{
         enrich::{enrich_unnamed_mods, record_names},
@@ -24,9 +24,11 @@ pub mod duplicate;
 pub mod edit;
 pub(crate) mod enrich;
 pub mod export;
+pub mod history;
 pub mod items;
 pub(crate) mod jars;
 pub mod needs;
+pub mod notes;
 pub mod review;
 
 /// The empty pack that is applied so that no mods are.
@@ -107,6 +109,14 @@ pub async fn get_modpack(mc_folder: &Path, name: &str) -> Result<Option<LocalMod
     list_modpack(&pack).await
 }
 
+/// Says which server a modpack is for, or that it is for none.
+pub fn set_server(mc_folder: &Path, modpack: &str, server: Option<PackServer>) -> Result<()> {
+    PackDir::open(mc_folder, modpack)?.edit_or_create(|manifest| {
+        manifest.server = server;
+        Ok(())
+    })
+}
+
 /// What a frontend shows of a pack. Names the manifest lacks are fetched and
 /// written back to it, so this can wait for the network: a change to a pack
 /// reads its [`PackDir`] instead.
@@ -136,6 +146,8 @@ async fn list_modpack(pack: &PackDir) -> Result<Option<LocalModpack>> {
         unlisted: Vec::new(),
         manifest_error: None,
         mod_states: Vec::new(),
+        server: None,
+        notes: pack.notes(),
     };
     let Some(manifest) = pack.manifest().transpose() else {
         listed.unlisted = unlisted_files(pack, files, &[]).await?;
@@ -174,9 +186,11 @@ async fn list_modpack(pack: &PackDir) -> Result<Option<LocalModpack>> {
     listed.unlisted = unlisted_files(pack, files, &manifest.mods).await?;
     listed.unknown_mods = !listed.unlisted.is_empty();
     listed.mod_states = mod_states(pack, &manifest.mods);
+    listed.notes.keep_only(&manifest.mods);
     listed.version = manifest.version;
     listed.mod_loader = manifest.mod_loader;
     listed.mods = manifest.mods;
+    listed.server = manifest.server;
     Ok(Some(listed))
 }
 
@@ -260,6 +274,7 @@ mod tests {
                 version: "1.20.1".to_string(),
                 mod_loader: ModLoader::Fabric,
                 mods: Vec::new(),
+                server: None,
             })
             .unwrap(),
         )
@@ -474,6 +489,8 @@ mod tests {
             modpack_id: None,
             manifest_error: None,
             mod_states: Vec::new(),
+            server: None,
+            notes: Default::default(),
         };
         let mut packs = [
             pack("beta", 0, false),

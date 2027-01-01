@@ -12,7 +12,7 @@ use crate::{
     models::{ModSource, PrereleaseChoice},
 };
 
-const FILE: &str = ".quadrantPack.json";
+pub(crate) const FILE: &str = ".quadrantPack.json";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

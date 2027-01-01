@@ -15,6 +15,7 @@ use crate::{
     pack_dir::{
         PackDir,
         files::{is_of_a_pack, pack_files},
+        history::Reason,
     },
 };
 
@@ -52,14 +53,14 @@ pub struct RulesChange {
 /// Turns mods of a pack on or off, all of them or, if one can't be, none.
 /// Returns how many it had to change.
 pub fn switch_mods(pack: &PackDir, items: &[PackItem], on: bool) -> Result<usize> {
-    let _lock = pack.lock()?;
+    let lock = pack.lock()?;
     let manifest = pack.manifest_or_empty()?;
     let folder = pack.path();
     let mut files: Vec<(PathBuf, String)> = Vec::new();
     for item in items {
         let file = match item {
             PackItem::Mod { .. } => {
-                let there = entry_file(&folder, listed(&manifest, item)?);
+                let there = entry_file(&folder, listed(&manifest.mods, item)?);
                 there.ok_or(ErrorCode::ModFileMissing)?.path
             }
             PackItem::File(name) => unlisted_file(pack, &manifest, name)?,
@@ -75,6 +76,14 @@ pub fn switch_mods(pack: &PackDir, items: &[PackItem], on: bool) -> Result<usize
     }
 
     log::info!("Turning {files:?} of \"{}\" on: {on}", pack.name());
+    pack.change(
+        &lock,
+        if on {
+            Reason::TurnedOn
+        } else {
+            Reason::TurnedOff
+        },
+    );
     let mut switched: Vec<&(PathBuf, String)> = Vec::new();
     for file in &files {
         match switch_file(&file.0, &file.1, on) {
@@ -106,11 +115,14 @@ pub fn delete_mods(pack: &PackDir, items: &[PackItem]) -> Result<()> {
     let mut files = Vec::new();
     for item in items {
         match item {
-            PackItem::Mod { .. } => drop(listed(&manifest, item)?),
+            PackItem::Mod { .. } => drop(listed(&manifest.mods, item)?),
             PackItem::File(name) => files.push(unlisted_file(pack, &manifest, name)?),
         }
     }
 
+    // Before anything is deleted, so that a failure changes nothing.
+    let mut notes = pack.notes_to_change(&lock)?;
+    let changing = pack.change(&lock, Reason::Deleted);
     let mut failure = None;
     let mut keep_first = |error: std::io::Error| {
         failure.get_or_insert(error);
@@ -135,7 +147,9 @@ pub fn delete_mods(pack: &PackDir, items: &[PackItem]) -> Result<()> {
     }
     if manifest.mods.len() < listed {
         pack.write_rules(&lock, pack.rules(), &manifest.mods)?;
-        pack.write_manifest(&lock, manifest)?;
+        notes.keep_only(&manifest.mods);
+        pack.write_notes(&lock, notes)?;
+        pack.write_manifest(&changing, manifest)?;
     }
     failure.map_or(Ok(()), |error| Err(error.into()))
 }
@@ -146,7 +160,7 @@ pub fn set_rules(pack: &PackDir, items: &[PackItem], change: RulesChange) -> Res
     let manifest = pack.manifest_or_empty()?;
     let mut rules = pack.rules();
     for item in items {
-        let entry = listed(&manifest, item)?;
+        let entry = listed(&manifest.mods, item)?;
         let mut changed = rules.of(&entry.source, &entry.id);
         changed.locked = change.locked.unwrap_or(changed.locked);
         changed.prereleases = change.prereleases.unwrap_or(changed.prereleases);
@@ -155,8 +169,8 @@ pub fn set_rules(pack: &PackDir, items: &[PackItem], change: RulesChange) -> Res
     pack.write_rules(&lock, rules, &manifest.mods)
 }
 
-fn listed<'a>(manifest: &'a InstalledModpack, item: &PackItem) -> Result<&'a InstalledMod> {
-    let mut mods = manifest.mods.iter();
+pub(super) fn listed<'a>(mods: &'a [InstalledMod], item: &PackItem) -> Result<&'a InstalledMod> {
+    let mut mods = mods.iter();
     Ok(mods
         .find(|entry| item.is(entry))
         .ok_or(ErrorCode::ModMissing)?)

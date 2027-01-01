@@ -9,7 +9,9 @@ use super::{ListedLoader, order};
 use crate::{
     Result,
     http::List,
-    launcher::{files, paths::untrusted, shared::Shared, sources, version::VersionFile},
+    launcher::{
+        files, library::Library, paths::untrusted, shared::Shared, sources, version::VersionFile,
+    },
     models::ModLoader,
 };
 
@@ -87,6 +89,33 @@ fn marked(mut loaders: Vec<LoaderVersion>) -> Vec<ListedLoader> {
             version: loader.version,
         });
     listed.collect()
+}
+
+/// What the loader's makers say a server of it needs.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ServerFile {
+    pub libraries: Vec<Library>,
+    pub main_class: String,
+    /// What starts it. Only Quilt says so.
+    pub launcher_main_class: Option<String>,
+}
+
+pub(super) async fn server_file(
+    shared: &Shared,
+    kind: ModLoader,
+    minecraft: &str,
+    version: &str,
+) -> Result<ServerFile> {
+    let (address, name) = server(shared, kind).expect("only called for these loaders");
+    let address = format!(
+        "{address}/versions/{name}/{}/{}/server/json",
+        urlencoding::encode(minecraft),
+        urlencoding::encode(version),
+    );
+    let answer = sources::get(&address).await?;
+    serde_json::from_slice(&answer)
+        .map_err(|_| untrusted(format!("{address} answered no server file")))
 }
 
 /// The version file for `minecraft` with a version of the loader.

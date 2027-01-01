@@ -25,6 +25,12 @@ finish-args:
   - --talk-name=org.kde.StatusNotifierWatcher
   # Which graphics cards there are, and how a game gets the fast one.
   - --system-talk-name=net.hadess.SwitcherooControl
+  # Discord shows the game that runs, if the user wants that: its own package,
+  # the Flatpak's and the Snap's. The first has no folder of its own, so Discord
+  # has to run before Quadrant there.
+  - --filesystem=xdg-run/discord-ipc-0
+  - --filesystem=xdg-run/app/com.discordapp.Discord:create
+  - --filesystem=xdg-run/snap.discord
   # The user's cursor theme.
   - --env=XCURSOR_PATH=/run/host/user-share/icons:/run/host/share/icons
 

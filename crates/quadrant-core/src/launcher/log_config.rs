@@ -32,6 +32,48 @@ pub(super) fn fix_for(libraries: &[Library]) -> Option<LogConfig> {
     })
 }
 
+/// Mojang's configuration for a server.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct ServerLog {
+    pub name: &'static str,
+    pub sha1: &'static str,
+}
+
+/// For Minecraft 1.7 to 1.11, whose Log4j has no switch for the lookups: a
+/// message with one in it isn't logged.
+const OLD_SERVERS: ServerLog = ServerLog {
+    name: "log4j2_17-111.xml",
+    sha1: "4bb89a97a66f350bc9f73b3ca8509632682aea2e",
+};
+/// For 1.12 to 1.16.
+const SERVERS: ServerLog = ServerLog {
+    name: "log4j2_112-116.xml",
+    sha1: "02937d122c86ce73319ef9975b58896fc1b491d1",
+};
+
+/// The configuration for the server of a Minecraft version with `libraries`,
+/// unless the switch that [`command`](super::command) uses is enough or there is
+/// no Log4j. The libraries tell it of snapshots too.
+///
+/// It is for every loader and every version of one. Some builds of Forge bring a
+/// newer Log4j, but the old one is in Minecraft's server beside it, and the
+/// configuration does no harm to either.
+pub(super) fn for_server(libraries: &[Library]) -> Option<ServerLog> {
+    let log4j = libraries
+        .iter()
+        .find(|library| library.name.artifact == "log4j-core")?;
+    let version = log4j.name.version.as_str();
+    if version.starts_with("2.0-") {
+        return Some(OLD_SERVERS);
+    }
+    let mut numbers = version.split('.').map(|number| number.parse::<u32>().ok());
+    let numbers = numbers.next().flatten().zip(numbers.next().flatten());
+    match numbers {
+        Some(numbers) if numbers >= (2, 10) => None,
+        _ => Some(SERVERS),
+    }
+}
+
 /// Turns what the game prints into the lines of its log. With Mojang's
 /// configuration it prints every message as XML over several lines; what isn't
 /// XML stays as it is.
@@ -201,5 +243,25 @@ in two]]></log4j:Message>
         assert!(fix_for(&libraries("2.0-rc2")).is_some());
         assert!(fix_for(&libraries("2.16.0")).is_none());
         assert!(fix_for(&[]).is_none());
+    }
+
+    /// The versions of Log4j are those in Mojang's version files.
+    #[test]
+    fn a_server_gets_the_configuration_for_its_log4j() {
+        for (minecraft, log4j, expected) in [
+            ("1.7.10", "2.0-beta9", Some(OLD_SERVERS)),
+            ("1.11.2", "2.0-beta9", Some(OLD_SERVERS)),
+            ("1.12.2", "2.8.1", Some(SERVERS)),
+            ("20w14a", "2.8.1", Some(SERVERS)),
+            ("1.16.5", "2.8.1", Some(SERVERS)),
+            ("what can't be read", "odd", Some(SERVERS)),
+            ("1.18.1", "2.14.1", None),
+            ("1.21.1", "2.22.1", None),
+        ] {
+            let name = format!("org.apache.logging.log4j:log4j-core:{log4j}");
+            let libraries = serde_json::from_value::<Vec<Library>>(json!([{ "name": name }]));
+            assert_eq!(for_server(&libraries.unwrap()), expected, "{minecraft}");
+        }
+        assert_eq!(for_server(&[]), None, "1.6.4");
     }
 }

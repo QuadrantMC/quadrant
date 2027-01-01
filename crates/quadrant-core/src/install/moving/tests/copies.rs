@@ -142,7 +142,7 @@ async fn a_linked_folder_of_the_pack_stays_as_it_is() {
 }
 
 fn missing_files_name() -> &'static str {
-    crate::missing_files::FILE
+    crate::pack_dir::MISSING_FILES
 }
 
 #[tokio::test]

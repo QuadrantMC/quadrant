@@ -95,6 +95,7 @@ mod tests {
             version: "1.21.1".into(),
             mod_loader: ModLoader::Fabric,
             mods,
+            server: None,
         }
     }
 

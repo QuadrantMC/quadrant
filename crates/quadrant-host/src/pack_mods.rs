@@ -8,16 +8,19 @@ use quadrant_core::{
     install::{
         FileChoice, ProjectRef,
         plan::{self, InstallPlan, Undo, Wish, plan_install},
+        several::{SeveralPlan, plan_several},
     },
-    models::{InstalledMod, LocalModpack},
+    models::{InstalledMod, LocalModpack, Note},
     modpacks::{
         items::{PackItem, RulesChange, delete_mods, entry_of_file, set_rules, switch_mods},
         needs::PackNeeds,
+        notes::change_note,
     },
-    pack_dir::PackDir,
-    providers::{Changelog, FileTarget, Release, changelogs_since, newer_release},
+    pack_dir::{PackDir, history::Reason},
+    providers::{Changelog, FileTarget, Project, Release, changelogs_since, newer_release},
     settings,
 };
+use tokio::task::spawn_blocking;
 
 use crate::QuadrantHost;
 
@@ -72,24 +75,43 @@ impl QuadrantHost {
         on: bool,
     ) -> Result<usize> {
         self.require_stopped(modpack)?;
-        let pack = self.pack_dir(modpack)?;
-        let switched = tokio::task::spawn_blocking(move || switch_mods(&pack, &items, on)).await?;
-        self.inner.content.refresh(modpack).await;
+        self.finish_going_back(modpack).await?;
+        self.switch_mods_in(&self.pack_dir(modpack)?, items, on)
+            .await
+    }
+
+    pub(crate) async fn switch_mods_in(
+        &self,
+        pack: &PackDir,
+        items: Vec<PackItem>,
+        on: bool,
+    ) -> Result<usize> {
+        let changed = pack.clone();
+        let switched = spawn_blocking(move || switch_mods(&changed, &items, on)).await?;
+        self.inner.content.refresh(pack.name()).await;
         switched
     }
 
-    /// Deletes mods of a pack with their files. When a file can't be deleted
-    /// its mod stays and the others go.
-    pub async fn delete_mods(&self, modpack: &str, items: Vec<PackItem>) -> Result<()> {
+    /// Deletes mods of a pack with their files, and returns the point for
+    /// [`Self::undo_change`]. When a file can't be deleted its mod stays and the
+    /// others go.
+    pub async fn delete_mods(&self, modpack: &str, items: Vec<PackItem>) -> Result<Option<u32>> {
         self.require_stopped(modpack)?;
-        let pack = self.pack_dir(modpack)?;
+        self.finish_going_back(modpack).await?;
+        let pack = self.pack_dir(modpack)?.as_one(Reason::Deleted);
+        self.delete_mods_in(&pack, items).await?;
+        Ok(pack.point())
+    }
+
+    pub(crate) async fn delete_mods_in(&self, pack: &PackDir, items: Vec<PackItem>) -> Result<()> {
         let changes_manifest = items
             .iter()
             .any(|item| matches!(item, PackItem::Mod { .. }));
-        let deleted = tokio::task::spawn_blocking(move || delete_mods(&pack, &items)).await?;
-        self.inner.content.refresh(modpack).await;
+        let changed = pack.clone();
+        let deleted = spawn_blocking(move || delete_mods(&changed, &items)).await?;
+        self.inner.content.refresh(pack.name()).await;
         if changes_manifest {
-            self.inner.pushes.push_change(modpack).await;
+            self.inner.pushes.push_change(pack.name()).await;
         }
         deleted
     }
@@ -102,6 +124,17 @@ impl QuadrantHost {
         change: RulesChange,
     ) -> Result<()> {
         set_rules(&self.pack_dir(modpack)?, items, change)
+    }
+
+    /// Changes the note and the tags of the pack or, with `item`, of a mod in
+    /// it, on this computer, and returns what they are now.
+    pub fn change_note(
+        &self,
+        modpack: &str,
+        item: Option<&PackItem>,
+        change: impl FnOnce(&mut Note),
+    ) -> Result<Note> {
+        change_note(&self.pack_dir(modpack)?, item, change)
     }
 
     /// The mod of the pack whose jar is called `file`, unless it is one the
@@ -121,12 +154,28 @@ impl QuadrantHost {
         plan_install(wishes, &self.pack_dir(modpack)?, &self.inner.config_store).await
     }
 
+    /// Which of `projects` the pack can have, and what those bring along.
+    /// Changes nothing. [`Self::install_with_needed`] takes its wishes.
+    pub async fn plan_several(&self, modpack: &str, projects: Vec<Project>) -> Result<SeveralPlan> {
+        plan_several(projects, &self.pack_dir(modpack)?, &self.inner.config_store).await
+    }
+
     /// Installs `wishes`, new mods and updates, into the pack with everything
     /// they need that it doesn't have, and returns what it did. A mod that is
     /// off stays off. Of several updates those that can't be had are
     /// [left out](InstallPlan::failed).
     pub async fn install_with_needed(&self, modpack: &str, wishes: &[Wish]) -> Result<InstallPlan> {
-        let pack = self.pack_dir(modpack)?;
+        self.install_with_needed_in(&self.pack_dir(modpack)?, wishes)
+            .await
+    }
+
+    pub(crate) async fn install_with_needed_in(
+        &self,
+        pack: &PackDir,
+        wishes: &[Wish],
+    ) -> Result<InstallPlan> {
+        let modpack = pack.name();
+        self.finish_going_back(modpack).await?;
         let mods = pack.manifest()?.map_or_else(Vec::new, |pack| pack.mods);
         let may_change = |plan: &InstallPlan| {
             let mut files = plan.files.iter();
@@ -137,8 +186,7 @@ impl QuadrantHost {
             Ok(())
         };
         let (settings, events) = (&self.inner.config_store, &self.inner.events);
-        let installed =
-            plan::install_with_needed(wishes, &pack, settings, events, may_change).await;
+        let installed = plan::install_with_needed(wishes, pack, settings, events, may_change).await;
         // One that failed halfway changed the pack too.
         if installed.as_ref().is_ok_and(|plan| !plan.files.is_empty())
             || pack.changed_since_sync().unwrap_or(false)
@@ -150,8 +198,11 @@ impl QuadrantHost {
 
     /// Takes an install back, as long as its mods are still there.
     pub async fn undo_install(&self, modpack: &str, install: Undo) -> Result<()> {
-        self.delete_mods(modpack, install.installed).await?;
-        self.switch_mods(modpack, install.turned_on, false).await?;
+        self.require_stopped(modpack)?;
+        self.finish_going_back(modpack).await?;
+        let pack = self.pack_dir(modpack)?.as_one(Reason::Deleted);
+        self.delete_mods_in(&pack, install.installed).await?;
+        self.switch_mods_in(&pack, install.turned_on, false).await?;
         Ok(())
     }
 
@@ -292,6 +343,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_note_is_nobody_elses_business_and_goes_where_the_modpack_goes() {
+        let fixture = Fixture::new();
+        let pushes = fixture.accept_pushes();
+        let (host, folders) = (&fixture.host, &fixture.folders);
+        folders.write_pack(&["a", "b"].map(named_mod));
+        let item = &items(&["a"])[0];
+        let write = |note: &mut Note| note.text = "For the boss".into();
+        host.change_note(PACK, Some(item), write).unwrap();
+        let tag = |note: &mut Note| note.add_tags(&["friends".into()]);
+        assert_eq!(host.change_note(PACK, None, tag).unwrap().tags, ["friends"]);
+        assert_eq!(pushes.count(), 0);
+
+        let renamed = host.update_modpack(PACK.into(), Some("new".into()), None, None);
+        renamed.await.unwrap();
+        let deleted = host.move_modpack_to_deleted("new").unwrap();
+        host.restore_deleted(&deleted.id).await.unwrap();
+        let packs = host.get_modpacks(true).await.unwrap();
+        let pack = packs.iter().find(|pack| pack.name == "new").unwrap();
+        assert!(pack.matches("friends"));
+        let note = pack.notes.of(&named_mod("a")).unwrap();
+        assert_eq!(note.text, "For the boss");
+    }
+
+    #[tokio::test]
     async fn several_mods_are_deleted_with_one_push_and_turned_off_with_none() {
         let fixture = Fixture::new();
         let pushes = fixture.accept_pushes();
@@ -371,5 +446,14 @@ mod tests {
         assert!(folders.pack_file("locked.jar").is_file());
         assert_eq!(pushes.count(), 1);
         assert_eq!(pushes.last_mods(), ["a", "api", "eager", "locked", "same"]);
+
+        let point = installed.point.unwrap();
+        host.undo_change(PACK, point).await.unwrap();
+        for name in ["a.jar", "locked.jar", "eager.jar.disabled", "same.jar"] {
+            let text = std::fs::read_to_string(folders.pack_file(name)).unwrap();
+            assert_eq!(text, name);
+        }
+        assert!(!folders.pack_file("api-api2.jar").exists());
+        assert_eq!(pushes.last_mods(), ["a", "eager", "locked", "same"]);
     }
 }

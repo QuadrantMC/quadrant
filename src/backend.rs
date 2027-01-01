@@ -170,6 +170,12 @@ impl Backend {
         self.host.launcher().give_up_copies();
     }
 
+    /// Has the game of `id` start without waiting for its backups.
+    #[cfg(feature = "launcher")]
+    pub fn skip_backups(&self, id: &str) {
+        self.host.launcher().skip_backups(id);
+    }
+
     /// The client gpui's `img(url)` downloads remote images with. It runs
     /// each request on this runtime, as `run` does.
     pub fn http_client(&self) -> Arc<dyn HttpClient> {

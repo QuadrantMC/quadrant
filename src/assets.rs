@@ -70,6 +70,10 @@ md_icons! {
     Person => "person",
     Update => "update",
     WbSunny => "wb-sunny",
+    // What the user likes, and what they wrote down
+    Favorite => "favorite",
+    FavoriteBorder => "favorite-border",
+    Label => "label",
     // Content, settings and account pages
     ContentCopy => "content-copy",
     OpenInBrowser => "open-in-browser",
@@ -97,7 +101,6 @@ md_icons! {
     Build => "build",
     #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
     CloudOff => "cloud-off",
-    #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
     Dns => "dns",
     #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
     FiberManualRecord => "fiber-manual-record",
