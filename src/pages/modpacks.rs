@@ -5,6 +5,7 @@
 //! and edit a modpack (`form`), the server it is for (`server`), installing one
 //! (`install`, `review`), and the changes they all start (`op`). A modpack goes
 //! to another version in `moving`, and is compared with another one in `compare`.
+//! The Manage tab of its page has all of that in one place (`manage`).
 //!
 //! While the launcher is shown it is the Play page: the list is of all that can
 //! be played (`entry_cards`), each with a button that plays it or puts it where
@@ -19,19 +20,26 @@ use gpui::{
 };
 use quadrant_core::{
     account::quadrant_sync::Modpack,
-    models::{InstalledModpack, LocalModpack},
+    models::{InstalledModpack, LocalModpack, search_for},
 };
 
 #[cfg(feature = "launcher")]
-use crate::{app, launcher, pages::Page, route::Route};
+use crate::launcher;
 use crate::{
+    app,
     backend::Backend,
     dialog::{self, Ask},
     i18n::{self, t, t_with},
     local_packs::{LocalPacks, Watch},
     motion::{Flight, Ramp},
     ops::{Ended, InFlight},
-    pages::{Target, entry_tabs::mods::ModsTab, modpack_view::ModpackView, pack_ui::Back},
+    pages::{
+        Page, Target,
+        entry_tabs::mods::ModsTab,
+        modpack_view::ModpackView,
+        pack_ui::{Back, Gone},
+    },
+    route::Route,
     snackbar::{self, SnackbarKind},
     theme,
 };
@@ -53,6 +61,7 @@ mod list;
 mod look;
 #[cfg(feature = "launcher")]
 mod main_button;
+pub mod manage;
 pub(super) mod menu;
 pub mod moving;
 mod op;
@@ -72,6 +81,7 @@ mod sync_panel;
 pub(super) mod tests;
 
 use cards::OpenMods;
+pub(super) use cloud::CloudList;
 use cloud::CloudPack;
 use details::{Origin, SharedPack};
 #[cfg(feature = "launcher")]
@@ -81,7 +91,8 @@ pub use entry::Tab;
 pub use form::create;
 use install::Installer;
 use list::{ModpackList, Shown};
-use op::{Op, Outcome};
+pub(super) use op::Op;
+use op::Outcome;
 pub use op::{is_installing, is_moving};
 #[cfg(feature = "launcher")]
 pub use places::in_words;
@@ -97,7 +108,7 @@ enum View {
     /// A local pack's Details.
     Details {
         view: Entity<ModpackView>,
-        _events: Subscription,
+        _events: [Subscription; 2],
     },
     /// A Quadrant Share or Quadrant Sync pack, with its download.
     Shared {
@@ -141,6 +152,16 @@ impl View {
             #[cfg(feature = "launcher")]
             View::Entry { view, .. } => view.read(cx).mods().cloned(),
             View::List | View::Shared { .. } => None,
+        }
+    }
+
+    /// It isn't seen any more.
+    fn hidden(&self, cx: &mut App) {
+        match self {
+            View::List | View::Shared { .. } => {}
+            View::Details { view, .. } => view.update(cx, |view, cx| view.hidden(cx)),
+            #[cfg(feature = "launcher")]
+            View::Entry { view, .. } => view.update(cx, |view, cx| view.hidden(cx)),
         }
     }
 
@@ -237,9 +258,7 @@ impl ModpacksPage {
         self.leaving = None;
         self.installer
             .update(cx, |installer, _| installer.drop_questions());
-        if let Some(mods) = self.view.mods(cx) {
-            mods.update(cx, |mods, cx| mods.hidden(cx));
-        }
+        self.view.hidden(cx);
     }
 
     /// Does what only the page can once an op ended, which has said so itself.
@@ -297,9 +316,7 @@ impl ModpacksPage {
         self.installer
             .update(cx, |installer, _| installer.drop_questions());
         let left = std::mem::replace(&mut self.view, view);
-        if let Some(mods) = left.mods(cx) {
-            mods.update(cx, |mods, cx| mods.hidden(cx));
-        }
+        left.hidden(cx);
         if std::mem::discriminant(&left) != std::mem::discriminant(&self.view) {
             if !matches!(left, View::List) && !matches!(self.view, View::List) {
                 self.over = Ramp::default();
@@ -351,10 +368,8 @@ impl ModpacksPage {
         let was_inside = match &self.view {
             #[cfg(feature = "launcher")]
             View::Entry { view, .. } => view.update(cx, |view, cx| view.back(cx)),
-            view => {
-                let mods = view.mods(cx);
-                mods.is_some_and(|mods| mods.update(cx, |mods, cx| mods.back(cx)))
-            }
+            View::Details { view, .. } => view.update(cx, |view, cx| view.back(cx)),
+            View::List | View::Shared { .. } => false,
         };
         if !was_inside {
             self.show(View::List, cx);
@@ -418,11 +433,25 @@ impl ModpacksPage {
     }
 
     fn details_view(view: Entity<ModpackView>, cx: &mut Context<Self>) -> View {
-        let events = cx.subscribe(&view, |this, _, _: &Back, cx| this.show(View::List, cx));
+        let events = [
+            cx.subscribe(&view, |this, _, _: &Back, cx| this.show(View::List, cx)),
+            cx.subscribe(&view, |this, _, _: &Gone, cx| this.drop_view(cx)),
+        ];
         View::Details {
             view,
             _events: events,
         }
+    }
+
+    /// Is at the list at once, since there is nothing left that could go back
+    /// into it.
+    fn drop_view(&mut self, cx: &mut Context<Self>) {
+        self.view.hidden(cx);
+        self.view = View::List;
+        self.leaving = None;
+        self.flight = None;
+        self.over = Ramp::default();
+        cx.notify();
     }
 
     fn open_shared(
@@ -474,8 +503,18 @@ impl ModpacksPage {
     }
 }
 
+/// Shows the modpacks that have `tag`, wherever the press on it was.
+pub(super) fn find_tag(tag: &str, window: &mut Window, cx: &mut App) {
+    let found = SharedString::from(search_for(tag));
+    app::go_to(Route::Modpacks, window, cx);
+    in_page(window, cx, move |page, window, cx| {
+        page.show(View::List, cx);
+        page.list
+            .update(cx, |list, cx| list.find(found, window, cx));
+    });
+}
+
 /// Has the window's page do something, such as open what a dialog made.
-#[cfg(feature = "launcher")]
 pub(super) fn in_page(
     window: &mut Window,
     cx: &mut App,

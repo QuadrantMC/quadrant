@@ -1,31 +1,34 @@
 //! One local modpack with its mods, where no page of its own has them: the
 //! Current modpack page shows the applied pack in it, and a pack's Details on
-//! the Apply page opens it. What the pack is stands over its [`ModsTab`] and
-//! scrolls away with the mods.
+//! the Apply page opens it. What the pack is and the tabs stand over its
+//! [`ModsTab`] and its [`Manage`], and scroll away with either.
 
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use gpui::{
-    AnyView, App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, Styled as _, WeakEntity, Window, div,
+    AnyElement, AnyView, App, AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, ScrollHandle,
+    SharedString, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div, point, px,
 };
+use gpui_component::scroll::ScrollableElement as _;
 use quadrant_core::models::LocalModpack;
 
 use crate::{
-    assets::MdIcon,
-    i18n::t,
+    loadable::Loadable,
     local_packs::LocalPacks,
+    motion,
+    ops::{Ended, InFlight},
     pages::{
         entry_tabs::mods::ModsTab,
+        modpacks::{CloudList, Op, find_tag, manage::Manage},
         notes,
         pack_ui::{
-            Back, Badge, about, back_button, facts, header_bar, header_notes, sync_dates,
+            Back, Badge, Gone, about, back_button, facts, header_bar, header_notes, sync_dates,
             unreadable_notice,
         },
+        search::controls::tab_row,
     },
-    theme::Tone,
-    widgets,
 };
 
 /// Where else a pack is, as the list says too.
@@ -37,6 +40,27 @@ pub struct Elsewhere {
     pub sync_panel: Option<AnyView>,
     /// The Prism Launcher instances it is applied to, in a sentence.
     pub prism: Option<SharedString>,
+    /// What else is in Quadrant Sync.
+    pub cloud: Option<Entity<CloudList>>,
+}
+
+/// What of the modpack is shown.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Part {
+    Manage,
+    Mods,
+}
+
+impl Part {
+    const ALL: [Self; 2] = [Self::Manage, Self::Mods];
+
+    /// What the tests call its tab, and what the locales do.
+    fn names(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Manage => ("tabManage", "manage"),
+            Self::Mods => ("tabMods", "mods"),
+        }
+    }
 }
 
 /// What the header says of `modpack`, and in Details also where `elsewhere` it
@@ -67,17 +91,34 @@ fn details(
         badges,
         sync_dates(modpack, in_sync).into_iter().chain(prism),
     )
-    .children(notes::on_page(modpack, cx))
+    .children(notes::in_header(&modpack.notes.pack, find_tag, cx))
 }
 
 pub struct ModpackView {
     modpack: Arc<LocalModpack>,
     /// Where else the pack is, in Details.
     elsewhere: Option<Elsewhere>,
+    /// The name that the modpack has now, until the list has it too.
+    renamed: Option<String>,
+    /// Whether the list had the modpack, which is gone if it hasn't any more.
+    seen: bool,
+    part: Part,
+    /// Whether another tab was chosen, so that this one comes in.
+    changed_part: bool,
+    /// The tabs' own. Each part draws them in a view of its own, which would
+    /// forget who had the focus.
+    tab_focus: [FocusHandle; 2],
+    /// The header and the tabs.
+    top: AnyView,
     mods: Entity<ModsTab>,
+    /// Made once its tab is opened.
+    manage: Option<Entity<Manage>>,
+    /// Of [`Self::manage`] with what is over it.
+    scroll: ScrollHandle,
 }
 
 impl EventEmitter<Back> for ModpackView {}
+impl EventEmitter<Gone> for ModpackView {}
 
 impl ModpackView {
     /// Follows its pack's manifest in [`LocalPacks`] for as long as it lives.
@@ -88,7 +129,7 @@ impl ModpackView {
         cx: &mut Context<Self>,
     ) -> Self {
         let mods = cx.new(|cx| ModsTab::new(modpack.name.clone(), window, cx));
-        Self::with_mods(modpack, mods, elsewhere, cx)
+        Self::with_mods(modpack, mods, elsewhere, window, cx)
     }
 
     /// With the view of the mods that another page had.
@@ -96,29 +137,163 @@ impl ModpackView {
         modpack: Arc<LocalModpack>,
         mods: Entity<ModsTab>,
         elsewhere: Option<Elsewhere>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let packs = LocalPacks::global(cx);
-        cx.observe(&packs, |this, packs, cx| {
-            if let Some(modpack) = packs.read(cx).named(&this.modpack.name)
-                && !Arc::ptr_eq(modpack, &this.modpack)
+        cx.observe_in(&packs, window, |this, _, window, cx| {
+            this.follow(window, cx)
+        })
+        .detach();
+        let ops = InFlight::<Op>::follow(cx);
+        cx.subscribe_in(&ops, window, |this, _, ended: &Ended<Op>, window, cx| {
+            if let (Op::Update { from, to }, Ok(_)) = (&ended.op, &ended.result)
+                && *from != to.name
+                && *from == this.modpack.name
             {
-                this.modpack = modpack.clone();
-                cx.notify();
+                this.renamed = Some(to.name.clone());
+                this.follow(window, cx);
             }
         })
         .detach();
-        let panel = elsewhere.as_ref().and_then(|it| it.sync_panel.clone());
         let page = cx.entity().downgrade();
-        let top = cx.new(|_| Top(page)).into();
-        mods.update(cx, |mods, cx| {
+        let mut this = Self {
+            modpack,
+            elsewhere,
+            renamed: None,
+            seen: false,
+            part: Part::Mods,
+            changed_part: false,
+            tab_focus: std::array::from_fn(|_| cx.focus_handle()),
+            top: cx.new(|_| Top(page)).into(),
+            mods,
+            manage: None,
+            scroll: ScrollHandle::new(),
+        };
+        this.head_mods(cx);
+        this
+    }
+
+    /// Has the mods say what is over them.
+    fn head_mods(&mut self, cx: &mut Context<Self>) {
+        let panel = self.elsewhere.as_ref();
+        let panel = panel.and_then(|it| it.sync_panel.clone());
+        let top = self.top.clone();
+        self.mods.update(cx, |mods, cx| {
             mods.show_sync_panel(panel, cx);
             mods.set_top(top, cx);
         });
-        Self {
-            modpack,
-            elsewhere,
-            mods,
+    }
+
+    /// Takes the modpack as it is now, which may have another name or be gone.
+    fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = self.renamed.as_ref().unwrap_or(&self.modpack.name).clone();
+        let packs = LocalPacks::global(cx);
+        let packs = packs.read(cx);
+        if let Some(modpack) = packs.named(&name).cloned() {
+            self.seen = true;
+            if self.renamed.take().is_some() {
+                self.mods = cx.new(|cx| ModsTab::new(name, window, cx));
+                self.head_mods(cx);
+                self.manage = None;
+            } else if Arc::ptr_eq(&modpack, &self.modpack) {
+                return;
+            }
+            self.modpack = modpack;
+            self.fill(window, cx);
+            return cx.notify();
+        }
+        let are_read = matches!(packs.packs(), Loadable::Ready(_));
+        if self.seen && are_read && self.renamed.is_none() && self.new_name(cx).is_none() {
+            cx.emit(Gone);
+        }
+    }
+
+    /// What the modpack will be called, while its name changes.
+    fn new_name(&self, cx: &mut App) -> Option<String> {
+        let ops = InFlight::<Op>::global(cx);
+        ops.read(cx).iter().find_map(|op| match op {
+            Op::Update { from, to } if *from == self.modpack.name => Some(to.name.clone()),
+            _ => None,
+        })
+    }
+
+    /// Whether it shows the modpack `name`, or the one that has this name now.
+    pub fn is_of(&self, name: &str, cx: &mut Context<Self>) -> bool {
+        self.modpack.name == name
+            || self.renamed.as_deref() == Some(name)
+            || self.new_name(cx).as_deref() == Some(name)
+    }
+
+    /// Makes what the open tab shows.
+    fn fill(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.part == Part::Manage && self.manage.is_none() {
+            let cloud = self.elsewhere.as_ref().and_then(|it| it.cloud.clone());
+            let name = self.modpack.name.clone();
+            self.manage = Some(cx.new(|cx| Manage::new(name, cloud, window, cx)));
+        }
+    }
+
+    fn show_part(&mut self, part: Part, window: &mut Window, cx: &mut Context<Self>) {
+        if part == self.part {
+            return;
+        }
+        let scrolled = self.top_scrolled(cx);
+        self.hidden(cx);
+        self.part = part;
+        self.changed_part = true;
+        self.fill(window, cx);
+        match part {
+            Part::Mods => self.mods.update(cx, |mods, _| {
+                mods.list().start_into_first(scrolled);
+                mods.come_in();
+            }),
+            Part::Manage => self.scroll.set_offset(point(px(0.), -scrolled)),
+        }
+        cx.notify();
+    }
+
+    /// How far what is over the open tab is scrolled.
+    fn top_scrolled(&self, cx: &mut Context<Self>) -> Pixels {
+        match self.part {
+            Part::Mods => self.mods.update(cx, |mods, _| mods.list().first_scrolled()),
+            Part::Manage => {
+                let scrolled = -self.scroll.offset().y;
+                let head = self.scroll.bounds_for_item(0);
+                match head.is_some_and(|head| scrolled < head.size.height) {
+                    true => scrolled,
+                    false => px(0.),
+                }
+            }
+        }
+    }
+
+    #[cfg(feature = "launcher")]
+    pub fn manages(&self) -> bool {
+        self.part == Part::Manage
+    }
+
+    pub fn show_manage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_part(Part::Manage, window, cx);
+    }
+
+    /// The view of what the Manage tab shows, once it was opened.
+    #[cfg(any(test, feature = "screenshot"))]
+    pub fn manage(&self) -> Option<Entity<Manage>> {
+        self.manage.clone()
+    }
+
+    /// Leaves what the open tab shows in place of its own.
+    pub fn back(&self, cx: &mut Context<Self>) -> bool {
+        self.part == Part::Mods && self.mods.update(cx, |mods, cx| mods.back(cx))
+    }
+
+    /// What is open isn't seen any more.
+    pub fn hidden(&self, cx: &mut Context<Self>) {
+        match (self.part, &self.manage) {
+            (Part::Mods, _) => self.mods.update(cx, |mods, cx| mods.hidden(cx)),
+            (Part::Manage, Some(manage)) => manage.update(cx, |manage, cx| manage.hidden(cx)),
+            (Part::Manage, None) => {}
         }
     }
 
@@ -141,19 +316,28 @@ impl ModpackView {
         cx.notify();
     }
 
+    /// The search is that of the mods.
     pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_part(Part::Mods, window, cx);
         self.mods
             .update(cx, |mods, cx| mods.focus_search(window, cx));
     }
 }
 
-/// What the pack is, over its mods.
+/// What the pack is, and the tabs under it.
 struct Top(WeakEntity<ModpackView>);
 
 impl Render for Top {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let header = self.0.update(cx, |page, cx| page.render_header(cx)).ok();
-        div().px_4().pt_4().children(header)
+        let top = self.0.update(cx, |page, cx| {
+            let header = page.render_header(cx).into_any_element();
+            [header, page.render_tabs(cx)]
+        });
+        div()
+            .px_4()
+            .pt_4()
+            .pb_4()
+            .children(top.into_iter().flatten())
     }
 }
 
@@ -163,24 +347,43 @@ impl ModpackView {
         let back = elsewhere
             .is_some()
             .then(|| back_button("backToModpacks", cx));
-        // Once there is one, its own button changes it.
-        let write = self.modpack.notes.pack.is_empty().then(|| {
-            let name = self.modpack.name.clone();
-            let size = widgets::Round::Toolbar;
-            widgets::round_button("write-note", Tone::Control, MdIcon::Label, size, cx)
-                .debug_selector(|| "write-note".into())
-                .accessibility_label(t("noteAndTags"))
-                .tooltip(t("noteAndTags"))
-                .on_click(move |_, window, cx| notes::open(&name, None, window, cx))
-        });
-        header_bar(back, details(&self.modpack, elsewhere, cx), write)
+        let details = details(&self.modpack, elsewhere, cx);
+        header_bar(back, details, None::<AnyElement>)
             .debug_selector(|| "pack-header".into())
             .children(header_notes(unreadable_notice(&self.modpack)))
+    }
+
+    fn render_tabs(&self, cx: &mut Context<Self>) -> AnyElement {
+        let tabs = Part::ALL.map(|part| (part, part.names(), &self.tab_focus[part as usize]));
+        tab_row(tabs, self.part, Self::show_part, cx).into_any_element()
+    }
+
+    /// The page with the Manage tab open, which scrolls as one.
+    fn render_manage(&self, manage: Entity<Manage>) -> Div {
+        let body = div().w_full().child(manage);
+        let body = match self.changed_part {
+            true => motion::entering(body, "manage", motion::PART).into_any_element(),
+            false => body.into_any_element(),
+        };
+        let page = div()
+            .id("manage-scroll")
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .child(div().flex_none().w_full().child(self.top.clone()))
+            .child(body);
+        div()
+            .size_full()
+            .child(page)
+            .vertical_scrollbar(&self.scroll)
     }
 }
 
 impl Render for ModpackView {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().size_full().child(self.mods.clone())
+        match (self.part, self.manage.clone()) {
+            (Part::Manage, Some(manage)) => self.render_manage(manage),
+            _ => div().size_full().child(self.mods.clone()),
+        }
     }
 }

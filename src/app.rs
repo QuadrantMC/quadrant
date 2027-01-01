@@ -100,7 +100,6 @@ pub fn add_favorites_to(modpack: String, window: &mut Window, cx: &mut App) {
 }
 
 /// Opens `route`, once what is under way with the window is done.
-#[cfg(feature = "launcher")]
 pub fn go_to(route: Route, window: &mut Window, cx: &mut App) {
     in_app(window, cx, move |app, window, cx| {
         app.navigate(route, window, cx)

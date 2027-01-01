@@ -497,13 +497,11 @@ impl ModsTab {
     }
 
     /// The list, for the page to have its head where the tab before had it.
-    #[cfg(feature = "launcher")]
     pub fn list(&mut self) -> &mut HintedList {
         &mut self.list
     }
 
     /// Has all but the head come in, as another tab was shown until now.
-    #[cfg(feature = "launcher")]
     pub fn come_in(&mut self) {
         self.coming.come(self.newest(), PART);
     }

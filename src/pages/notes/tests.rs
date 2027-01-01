@@ -106,22 +106,18 @@ fn a_page_shows_the_note(features: &[&str], cx: &mut TestAppContext) {
     page.update_in(cx, |page, window, cx| {
         page.open_named("Alpha".into(), window, cx)
     });
-    if features.is_empty() {
-        click(cx, "write-note");
-    } else {
-        click(cx, "more-open");
-        click(cx, "menu-note");
-    }
-    write("Kept on 1.21.1 for the server", "", cx);
-    click(cx, "confirm");
-    wait_for(cx, "the note", |cx| shows("page-note", cx));
-    assert!(!shows("write-note", cx));
+    assert!(!shows("pack-note", cx));
+    click(cx, "tabManage");
+    click(cx, "note-text");
+    cx.simulate_input("Kept on 1.21.1 for the server");
+    click(cx, "tabMods");
+    wait_for(cx, "the note", |cx| shows("pack-note", cx));
 
     // Without anything in it there is none.
-    click(cx, "change-note");
+    click(cx, "tabManage");
     click(cx, "note-text");
     cx.simulate_keystrokes("secondary-a backspace");
-    click(cx, "confirm");
+    click(cx, "tabMods");
     wait_for(cx, "the note to go", |cx| !shows("pack-note", cx));
     assert_eq!(note_of("Alpha", cx), (String::new(), Vec::new()));
 }

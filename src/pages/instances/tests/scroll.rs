@@ -136,7 +136,7 @@ fn the_header_folds_away_over_the_log(cx: &mut TestAppContext) {
 fn a_tab_that_was_opened_keeps_the_keyboard(cx: &mut TestAppContext) {
     let mut app = App::with_many_mods(cx);
     // Back, Play, its arrow, the menu, then the tabs.
-    for _ in 0..6 {
+    for _ in 0..7 {
         app.press("tab");
     }
     app.press("enter");

@@ -14,8 +14,8 @@
 use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, FontWeight, InteractiveElement, Interactivity,
     IntoElement, ParentElement, RenderOnce, Rgba, SharedString, Stateful,
-    StatefulInteractiveElement, StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _,
-    px, rems,
+    StatefulInteractiveElement, StyleRefinement, Styled, Window, accesskit::Role, div,
+    prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{
     Disableable, Icon, Selectable,
@@ -23,9 +23,6 @@ use gpui_component::{
     h_flex,
     tooltip::Tooltip,
 };
-
-#[cfg(feature = "launcher")]
-use gpui::accesskit::Role;
 
 use crate::{
     assets::MdIcon,
@@ -82,7 +79,6 @@ impl Button {
 
     /// One of several tabs for a screen reader, which is told whether it is the
     /// `picked` one.
-    #[cfg(feature = "launcher")]
     pub fn tab(mut self, picked: bool) -> Self {
         self.base = self.base.role(Role::Tab).aria_selected(picked);
         self
@@ -90,7 +86,6 @@ impl Button {
 
     /// Has the button keep the focus under `focus`, also where it is drawn in
     /// another view than before.
-    #[cfg(feature = "launcher")]
     pub fn keep_focus(mut self, focus: &gpui::FocusHandle) -> Self {
         self.base = self.base.track_focus(focus);
         self

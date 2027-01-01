@@ -15,9 +15,7 @@ use crate::{
     assets::MdIcon,
     i18n::{t, t_count},
     ops,
-    pages::{
-        Target, add_files, modpacks::menu::entry, pack_history, pack_ui, search::logic::ContentType,
-    },
+    pages::{Target, add_files, modpacks::menu::entry, pack_ui, search::logic::ContentType},
     theme::{self, Tone},
     widgets::{self, Button, Round},
 };
@@ -40,21 +38,8 @@ impl ModsTab {
                         this.selection = Some(Vec::new());
                         cx.notify();
                     }));
-                let name = self.name.clone();
-                let history = widgets::round_button(
-                    "history",
-                    Tone::Control,
-                    MdIcon::History,
-                    Round::Toolbar,
-                    cx,
-                )
-                .debug_selector(|| "history".into())
-                .accessibility_label(t("historyMenu"))
-                .tooltip(t("historyMenu"))
-                .on_click(move |_, window, cx| pack_history::open(name.clone(), window, cx));
                 this.child(self.updates_button(cx))
                     .child(select)
-                    .child(history)
                     .child(self.add_button(cx))
             })
             .into_any_element()

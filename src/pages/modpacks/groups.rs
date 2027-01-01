@@ -290,8 +290,38 @@ impl Render for Chooser {
 /// Asks which group the entry `key` is in.
 pub fn choose(key: EntryKey, window: &mut Window, cx: &mut App) {
     let form = cx.new(|cx| Chooser::new(&key, window, cx));
+    ask(key, t("moveToGroup"), form, window, cx);
+}
+
+/// Asks what the new group is called that the entry `key` goes into.
+pub fn create(key: EntryKey, window: &mut Window, cx: &mut App) {
+    let form = cx.new(|cx| {
+        let mut form = Chooser::new(&key, window, cx);
+        form.groups.clear();
+        form.chosen = Chosen::New;
+        form
+    });
+    ask(key, t("newGroup"), form, window, cx);
+}
+
+/// Puts the entry `key` into `group`, or into none.
+pub fn put(key: EntryKey, group: Option<String>, cx: &mut App) {
+    Arrangement::change_groups(cx, move |groups| {
+        groups.put(&key, group.as_deref());
+        // So that it is seen where it went.
+        groups.fold(groups.of(&key).map(str::to_string).as_deref(), false);
+    });
+}
+
+fn ask(
+    key: EntryKey,
+    title: SharedString,
+    form: Entity<Chooser>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let (shown, asked) = (form.clone(), form.clone());
-    Ask::new(t("moveToGroup"), t("move")).open_form(
+    Ask::new(title, t("move")).open_form(
         move |_, _| shown.clone(),
         move |cx| match asked.read(cx).read(cx) {
             Some(_) => Ready::Yes,
@@ -302,12 +332,7 @@ pub fn choose(key: EntryKey, window: &mut Window, cx: &mut App) {
                 return;
             };
             window.close_dialog_by_id(dialog, cx);
-            let key = key.clone();
-            Arrangement::change_groups(cx, move |groups| {
-                groups.put(&key, group.as_deref());
-                // So that it is seen where it went.
-                groups.fold(groups.of(&key).map(str::to_string).as_deref(), false);
-            });
+            put(key.clone(), group, cx);
         },
         window,
         cx,
