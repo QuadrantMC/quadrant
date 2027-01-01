@@ -330,7 +330,6 @@ impl Computer {
         SyncFor {
             settings: self.settings.clone(),
             mc_folder: self.dir.path().to_path_buf(),
-            login: "login".into(),
             is_current: move || is_current,
         }
     }

@@ -49,7 +49,8 @@ const ROUNDS: usize = 5;
 #[derive(Clone)]
 pub struct Library {
     folder: PathBuf,
-    /// The last answer, and who was signed in then.
+    /// The last answer, and the token it was for. An ETag is only good for the
+    /// account that it came from.
     last: Arc<Mutex<Option<(String, CloudLibrary)>>>,
 }
 
@@ -58,9 +59,7 @@ pub struct Library {
 pub struct SyncFor<C, F> {
     pub settings: C,
     pub mc_folder: PathBuf,
-    /// Another one for every sign-in.
-    pub login: String,
-    /// Whether that is still the one, and a sync still wanted.
+    /// Whether the same account is still signed in, and a sync still wanted.
     pub is_current: F,
 }
 
@@ -178,8 +177,10 @@ impl Library {
         // Before the account is asked: what another process remembers after
         // that isn't in the answer, and would look deleted.
         let memory = self.memory()?;
-        let there = self.cloud(account, &sync_for.login).await?;
-        let is_same = memory.account == there.account_id;
+        let there = self.cloud(account).await?;
+        // A revision only grows. A lower one is from a backup of the server, which
+        // lacks what came after it: that wasn't deleted by anybody.
+        let is_same = memory.account == there.account_id && memory.revision <= there.revision;
         if is_same && there.cleared.is_some_and(|at| at > memory.revision) {
             if !(sync_for.is_current)() {
                 return Err(ErrorCode::SignedOut.into());
@@ -240,21 +241,18 @@ impl Library {
     }
 
     /// The account's library, which isn't sent again while it is the same.
-    async fn cloud<S: SecretStore>(
-        &self,
-        account: &AccountClient<S>,
-        login: &str,
-    ) -> Result<CloudLibrary> {
+    async fn cloud<S: SecretStore>(&self, account: &AccountClient<S>) -> Result<CloudLibrary> {
+        let token = account.access_token()?;
         let last = {
             let last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
-            let of_login = last.as_ref().filter(|(of, _)| of == login);
-            of_login.map(|(_, library)| library.clone())
+            let of_it = last.as_ref().filter(|(of, _)| *of == token);
+            of_it.map(|(_, library)| library.clone())
         };
         let etag = last.as_ref().and_then(|last| last.etag.as_deref());
         let Some(library) = account.library(etag).await? else {
             return Ok(last.ok_or(ErrorCode::BadResponse)?);
         };
-        let kept = Some((login.to_string(), library.clone()));
+        let kept = Some((token, library.clone()));
         *self.last.lock().unwrap_or_else(PoisonError::into_inner) = kept;
         Ok(library)
     }

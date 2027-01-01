@@ -152,7 +152,6 @@ impl LibrarySync {
         let sync_for = SyncFor {
             settings: self.config.clone(),
             mc_folder: self.config.minecraft_folder()?,
-            login: login.unwrap_or_default(),
             is_current,
         };
         let _syncing = self.syncing.lock().await;

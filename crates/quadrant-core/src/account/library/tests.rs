@@ -8,8 +8,11 @@ use serde_json::json;
 
 use super::*;
 use crate::{
-    account::client::testing::Api, favorites::Favorite, modpacks::notes::change_note,
-    providers::Project, settings::Values,
+    account::client::testing::{Api, MemorySecrets, client},
+    favorites::Favorite,
+    modpacks::notes::change_note,
+    providers::Project,
+    settings::Values,
 };
 use computers::{Cloud, Computer, NOTES, PACK, mod_key, named_mod};
 
@@ -407,4 +410,41 @@ async fn deleting_everything_stops_every_computer_and_leaves_what_it_has() {
     // Turned on again, it is there again.
     assert!(!two.sync().await.is_cleared);
     assert_eq!(cloud.favorites(), ["modrinth:x"]);
+}
+
+#[tokio::test]
+async fn a_server_brought_back_from_a_backup_gets_what_it_lost() {
+    let cloud = Cloud::start();
+    let [one, two] = [Computer::new(), Computer::new()];
+    one.write(None, "In the backup", &[]);
+    one.like("x", 1);
+    one.sync().await;
+    let (items, revision) = cloud.with(|kept| (kept.items.clone(), kept.revision));
+    one.like("y", 2);
+    one.write(None, "Edited", &[]);
+    one.write(Some("a"), "After it", &[]);
+    one.sync().await;
+    two.sync().await;
+    cloud.with(|kept| (kept.items, kept.revision) = (items, revision));
+    for computer in [&one, &two, &one] {
+        computer.sync().await;
+        assert_eq!(computer.favorites(), ["x", "y"]);
+        assert_eq!(computer.text(Some("a")), "After it");
+        assert!(computer.text(None).contains("Edited"));
+    }
+    assert_eq!(cloud.favorites(), ["modrinth:x", "modrinth:y"]);
+}
+
+#[tokio::test]
+async fn an_etag_is_only_sent_for_its_own_account() {
+    let cloud = Cloud::start();
+    let mut computer = Computer::new();
+    computer.sync().await;
+    computer.sync().await;
+    assert_eq!(cloud.with(|kept| kept.gets), 1);
+    let secrets = MemorySecrets::signed_in();
+    secrets.set_secret("accountToken", "another").unwrap();
+    computer.account = client(&secrets).pinned().unwrap();
+    computer.sync().await;
+    assert_eq!(cloud.with(|kept| kept.gets), 2);
 }
