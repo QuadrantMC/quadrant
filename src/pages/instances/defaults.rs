@@ -61,7 +61,7 @@ impl LauncherDefaults {
         cx.notify();
     }
 
-    #[cfg(any(test, feature = "screenshot"))]
+    #[cfg(test)]
     pub fn form(&self) -> Option<Entity<OptionsForm>> {
         self.form.clone()
     }

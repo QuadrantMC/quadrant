@@ -407,12 +407,13 @@ impl OptionsForm {
             .vendor
             .offer(vendors.collect(), &vendor, window, cx);
 
-        let about = t(match shown {
-            Version::Own | Version::Added(_) => "javaOwnPathHint",
-            Version::Major(_) if release == Some(true) => "javaPinnedHint",
-            Version::Major(_) => "javaManagedHint",
-            Version::Automatic => "javaAutomaticHint",
-        });
+        let about = match shown {
+            Version::Own | Version::Added(_) => Some("javaOwnPathHint"),
+            // What there is to know of it is said of the release.
+            Version::Major(_) if release == Some(true) => None,
+            Version::Major(_) => Some("javaManagedHint"),
+            Version::Automatic => Some("javaAutomaticHint"),
+        };
         let mut about_vendor = Vec::new();
         if vendor.is_none() {
             about_vendor.push(t("javaAnyProviderHint"));
@@ -428,15 +429,20 @@ impl OptionsForm {
         let is_listed = matches!(self.java.javas, Loadable::Ready(_));
         let version = style.picker("java-choice", &self.java.version);
         let provider = style.picker("java-provider", &self.java.vendor);
-        let version = style.row(t(version_label), Some(style.hint(about)), version);
+        let version = style.row(
+            t(version_label),
+            about.map(|about| style.hint(t(about))),
+            version,
+        );
         let provider = has_vendor.then(|| style.row(t(vendor_label), about_vendor, provider));
-        let release = release.map(|_| {
+        let release = release.map(|is_pinned| {
             let picker = style.picker("java-release", &self.java.releases.picker);
             let is_listed = self.java.releases.are_listed();
             let picker = picker.when(is_listed, |this| {
                 this.child(div().debug_selector(|| "releases-listed".into()))
             });
-            style.row(t(release_label), None, picker)
+            let hint = is_pinned.then(|| style.hint(t("javaPinnedHint")));
+            style.row(t(release_label), hint, picker)
         });
         let rows = [version].into_iter().chain(provider).chain(release);
         let rows = rows.map(Div::into_any_element);
