@@ -31,7 +31,7 @@ use crate::{
     widgets::{self, Choice, Picker},
 };
 
-struct AddForm {
+pub struct AddForm {
     chosen: Chosen,
     /// `None` until the user chooses one, where the one they came for can't be.
     modpack: Option<Arc<LocalModpack>>,
@@ -255,6 +255,27 @@ impl AddForm {
     }
 }
 
+#[cfg(feature = "screenshot")]
+impl AddForm {
+    /// Has one without a version and two that don't work together.
+    pub fn preview_warnings(&mut self, cx: &mut Context<Self>) {
+        use quadrant_core::install::plan::{Clash, FailedUpdate};
+
+        if let Loadable::Ready(plan) = &mut self.plan {
+            plan.unavailable.push(FailedUpdate {
+                id: "fixture".into(),
+                name: "Complementary Reimagined".into(),
+                reason: ErrorCode::NoVersion.key().into(),
+            });
+            plan.plan.clashes.push(Clash {
+                name: "Sodium".into(),
+                with: "OptiFabric".into(),
+            });
+        }
+        cx.notify();
+    }
+}
+
 impl Render for AddForm {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let answer = match &self.plan {
@@ -286,17 +307,25 @@ impl Render for AddForm {
     }
 }
 
-/// Asks which modpack gets what is `chosen`, `target` at first.
-pub fn open(chosen: Chosen, target: Option<String>, window: &mut Window, cx: &mut App) {
+/// Asks which modpack gets what is `chosen`, `target` at first. None when
+/// there is none to ask about.
+pub fn open(
+    chosen: Chosen,
+    target: Option<String>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<Entity<AddForm>> {
     let packs = fitting(cx);
     let first = match first_choice(target.as_ref(), &packs, cx) {
         Err(why) if packs.is_empty() => {
-            return snackbar::show(cx, SnackbarKind::Warning, why);
+            snackbar::show(cx, SnackbarKind::Warning, why);
+            return None;
         }
         first => first,
     };
     let form: Entity<AddForm> = cx.new(|cx| AddForm::new(chosen, &packs, first, window, cx));
     let (shown, asked, counted, warned) = (form.clone(), form.clone(), form.clone(), form.clone());
+    let opened = form.clone();
     Ask::new(t("addToModpack"), t("severalAdd"))
         .confirm_with(move |cx| match counted.read(cx).can_add(cx) {
             Some((_, plan)) => t_count("severalAddCount", plan.wishes.len(), &[]),
@@ -328,4 +357,5 @@ pub fn open(chosen: Chosen, target: Option<String>, window: &mut Window, cx: &mu
             window,
             cx,
         );
+    Some(opened)
 }

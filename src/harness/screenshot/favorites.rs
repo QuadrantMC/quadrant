@@ -77,13 +77,20 @@ async fn shoot(stage: &Stage, camera: &Camera, suffix: &str) -> Result<()> {
     camera
         .take(stage, &format!("favorites/choosing{suffix}.png"))
         .await?;
-    stage.search(|page, window, cx| {
+    let form = stage.search(|page, window, cx| {
         let view = page.favorites();
-        view.update(cx, |view, cx| view.add_chosen(window, cx));
+        view.update(cx, |view, cx| view.add_chosen(window, cx))
     })?;
     stage.timer(NETWORK_SETTLE).await;
     camera
         .take(stage, &format!("favorites/add{suffix}.png"))
+        .await?;
+    if let Some(form) = form {
+        stage.update(|_, cx| form.update(cx, |form, cx| form.preview_warnings(cx)))?;
+    }
+    stage.settle_frames().await?;
+    camera
+        .take(stage, &format!("favorites/add-warnings{suffix}.png"))
         .await?;
     stage.close_dialogs().await?;
     stage.search(|page, _, cx| {

@@ -293,10 +293,12 @@ impl FavoritesView {
     }
 
     /// Asks where the ticked ones go.
-    pub fn add_chosen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(chosen) = self.selection.clone() {
-            add::open(chosen, self.target.clone(), window, cx);
-        }
+    pub fn add_chosen(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<add::AddForm>> {
+        add::open(self.selection.clone()?, self.target.clone(), window, cx)
     }
 }
 
@@ -361,7 +363,9 @@ impl FavoritesView {
                     op.chosen.round == round || target.as_ref() == Some(&op.modpack)
                 }
             },
-            move |_, window, cx| add::open(chosen.clone(), target.clone(), window, cx),
+            move |_, window, cx| {
+                add::open(chosen.clone(), target.clone(), window, cx);
+            },
             cx,
         )
         .map(widgets::disabled_when(selection.projects.is_empty()));

@@ -366,12 +366,32 @@ impl Render for NoteForm {
 
 /// Asks for the note and the tags of `modpack`, or of a mod in it.
 pub fn open(modpack: &str, of_mod: Option<OfMod>, window: &mut Window, cx: &mut App) {
+    ask(modpack, of_mod, window, cx);
+}
+
+/// [`open`] with `text` typed in.
+#[cfg(feature = "screenshot")]
+pub fn open_typed(modpack: &str, text: String, window: &mut Window, cx: &mut App) {
+    ask(modpack, None, window, cx).update(cx, |form, cx| {
+        form.text
+            .update(cx, |typed, cx| typed.set_value(text, window, cx));
+        form.read(cx);
+    });
+}
+
+fn ask(
+    modpack: &str,
+    of_mod: Option<OfMod>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<NoteForm> {
     let (item, name) = match of_mod {
         Some((item, name)) => (Some(item), name),
         None => (None, modpack.to_string().into()),
     };
     let form = cx.new(|cx| NoteForm::new(modpack, item, window, cx));
     let (shown, asked, wrong) = (form.clone(), form.clone(), form.clone());
+    let opened = form.clone();
     Ask::new(t_with("noteOf", &[("name", &name)]), t("save"))
         .notes(move |cx| {
             let why = wrong.read(cx).written.clone().err();
@@ -385,6 +405,7 @@ pub fn open(modpack: &str, of_mod: Option<OfMod>, window: &mut Window, cx: &mut 
             window,
             cx,
         );
+    opened
 }
 
 #[cfg(test)]

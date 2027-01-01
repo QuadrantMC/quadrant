@@ -619,7 +619,15 @@ fn the_search_finds_a_mod_by_its_note_and_its_tags(cx: &mut TestAppContext) {
     cx.simulate_input("looks");
     click(cx, "confirm");
     wait_for(cx, "the note", |cx| has(cx, "row-note"));
-    assert!(has(cx, "mod-Sodium"));
+    // What says it in its text doesn't have the tag.
+    click(cx, "more-Sodium");
+    click(cx, "mod-note");
+    click(cx, "note-text");
+    cx.simulate_input("It looks right only with this");
+    click(cx, "note-tags");
+    cx.simulate_input("looks better");
+    click(cx, "confirm");
+    wait_for(cx, "the other note", |cx| has(cx, "tag-looks better"));
 
     click(cx, "tag-looks");
     wait_for(cx, "the others to go", |cx| !has(cx, "mod-Sodium"));
