@@ -374,9 +374,6 @@ settings! {
     /// Whether the user was asked for that.
     #[cfg(feature = "launcher")]
     LAUNCHER_ONLY_OFFERED: bool = Setting::new("launcherOnlyOffered", || false).left_unset();
-    /// Whether the user knows what letting friends into a world means.
-    #[cfg(feature = "launcher")]
-    HOSTED_A_WORLD: bool = Setting::new("hostedAWorld", || false).left_unset();
     /// Whether the user agreed to connect directly to those they play with, who
     /// see this computer's IP address then. Unset until they answered, which
     /// counts as no. It is about this computer's network, so it may never be
