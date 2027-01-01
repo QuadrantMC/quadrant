@@ -134,10 +134,19 @@ pub(crate) fn remove_partial(folder: &Path) {
 /// well: only what is too old for anybody to be at it still.
 pub(crate) fn remove_abandoned(folder: &Path) {
     let is_unfinished = |name: &str| is_partial(name) || is_half_written(name);
-    remove_named(folder, is_unfinished, |entry| {
-        let changed = entry.metadata().and_then(|metadata| metadata.modified());
-        changed.is_ok_and(|it| it.elapsed().is_ok_and(|age| age > ABANDONED))
-    });
+    remove_named(folder, is_unfinished, is_abandoned);
+}
+
+/// [`remove_abandoned`] in a folder of the user's own, where other programs have
+/// files that are named like one cut short.
+#[cfg(feature = "launcher")]
+pub(crate) fn remove_abandoned_partial(folder: &Path) {
+    remove_named(folder, is_partial, is_abandoned);
+}
+
+fn is_abandoned(entry: &DirEntry) -> bool {
+    let changed = entry.metadata().and_then(|metadata| metadata.modified());
+    changed.is_ok_and(|it| it.elapsed().is_ok_and(|age| age > ABANDONED))
 }
 
 fn remove_named(folder: &Path, is_named: impl Fn(&str) -> bool, goes: impl Fn(&DirEntry) -> bool) {
