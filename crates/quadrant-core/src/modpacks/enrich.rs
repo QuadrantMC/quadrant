@@ -129,7 +129,7 @@ pub(crate) async fn enrich_unnamed_mods(modpack: &mut InstalledModpack) -> bool 
 /// fetches took a while, and another write may have landed meanwhile. Writing
 /// also moves a `modConfig.json` to `modConfigV2.json`.
 pub(crate) fn record_names(pack: &PackDir, listed: &[InstalledMod]) -> Result<()> {
-    pack.edit(|manifest| {
+    pack.note(|manifest| {
         for mod_ in manifest.mods.iter_mut().filter(|mod_| mod_.name.is_empty()) {
             let enriched = listed.iter().find(|enriched| {
                 !enriched.name.is_empty()

@@ -160,6 +160,12 @@ error_codes! {
     LocalFileChanged => "errorLocalFileChanged",
     /// A file is none of those that are missing.
     WrongFile => "errorWrongFile",
+    /// The modpack's history no longer goes back that far.
+    HistoryPointMissing => "errorHistoryPointMissing",
+    /// A file that was kept for going back isn't what it was.
+    HistoryFileChanged => "errorHistoryFileChanged",
+    /// The change to undo isn't the modpack's last one any more.
+    ModpackChangedSince => "errorModpackChangedSince",
 }
 
 impl ErrorCode {

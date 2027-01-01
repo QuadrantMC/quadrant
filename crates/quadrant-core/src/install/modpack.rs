@@ -8,11 +8,12 @@ use crate::{
     events::{HostEvent, Progress},
     fs::hash_file,
     install::count_installed,
-    missing_files,
     models::{CloudLink, FileInPack, InstalledMod, InstalledModpack, ModSource, SyncInfo},
     modpacks::enrich::enrich_unnamed_mods,
     on_off::entry_file,
-    pack_dir::{PackDir, validate_modpack_name, validate_new_modpack_name},
+    pack_dir::{
+        MISSING_FILES, PackDir, history::Reason, validate_modpack_name, validate_new_modpack_name,
+    },
     ports::{EventSink, SettingsStore},
     providers::Provider,
     twins::enabled_providers,
@@ -276,6 +277,14 @@ async fn install_files(
     }
     let old_mods = current_mod_config.map_or_else(Vec::new, |old| old.mods);
     let is_own_copy = source.is_some_and(|source| is_copy_of(&pack, &source.link.modpack_id));
+    let changing = pack.change(
+        &lock,
+        if is_own_copy {
+            Reason::Synced
+        } else {
+            Reason::Replaced
+        },
+    );
     let mut files = FileSwap::new(&modpack_folder, &staging)?;
     move_files_in(
         &mut files,
@@ -291,7 +300,7 @@ async fn install_files(
     }
     if source.is_none() {
         // What another pack misses.
-        files.remove(missing_files::FILE.as_ref())?;
+        files.remove(MISSING_FILES.as_ref())?;
     }
 
     // The link goes just before the manifest it belongs to, and stays with one
@@ -299,7 +308,7 @@ async fn install_files(
     let old_link = pack.sync_info();
     pack.forget_sync_info(&lock)?;
     let contents = mod_config.contents();
-    if let Err(error) = pack.write_manifest(&lock, mod_config) {
+    if let Err(error) = pack.write_manifest(&changing, mod_config) {
         if let Some(old_link) = old_link {
             let _ = pack.set_sync_info(&lock, &old_link);
         }

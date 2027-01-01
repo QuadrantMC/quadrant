@@ -9,7 +9,7 @@ use crate::{
     game_dir::GameDir,
     models::{ContentKind, FileInPack, InstalledMod},
     on_off::{DiskFile, entry_file, file_of, find_file, off_name},
-    pack_dir::PackDir,
+    pack_dir::{PackDir, history::Reason},
 };
 
 /// Puts a file into the folder of its type in a pack, instead of the files its
@@ -58,6 +58,12 @@ pub(crate) fn put_in_pack(
     } else {
         on_path
     };
+    let reason = if replaced.is_empty() {
+        Reason::Installed
+    } else {
+        Reason::Updated
+    };
+    let changing = pack.change(&lock, reason);
     installed.sha512 = Some(copy_into_place(file, &target)?);
     let target = std::fs::canonicalize(target)?;
     // Old jars go before the manifest is committed: if one is locked (the
@@ -77,7 +83,7 @@ pub(crate) fn put_in_pack(
         .collect();
     let old = std::mem::replace(&mut manifest.mods, mods);
     pack.carry_rules(&lock, &old, &manifest.mods)?;
-    pack.write_manifest(&lock, manifest)?;
+    pack.write_manifest(&changing, manifest)?;
     Ok(target)
 }
 

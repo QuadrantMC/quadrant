@@ -1534,5 +1534,8 @@
   "exportLosesArguments": "Oyun için argümanlar var. Prism Launcher'da bunların ayarı olmadığından arşive girmezler.",
   "exportLosesJava": "Prism Launcher Java'yı kendisi seçer, bu yüzden burada ayarlanan sürüm arşive girmez.",
   "exportMissingLoader": "Dışa aktarıldı, ancak Prism Launcher şu anda {{loader}} sürümünü indiremiyor. Orada başka bir sürüm seçin.",
-  "exportSize": "En fazla {{size}}"
+  "exportSize": "En fazla {{size}}",
+  "errorHistoryPointMissing": "Buna artık geri dönülemiyor. Mod paketinin geçmişine yeniden bakın.",
+  "errorHistoryFileChanged": "Bunun için gereken bir dosya başka bir program tarafından değiştirilmiş veya silinmiş, bu yüzden Quadrant buna geri dönemiyor. Hiçbir şey değiştirilmedi.",
+  "errorModpackChangedSince": "Mod paketi o zamandan beri yeniden değişti. Geçmişinden yine de geri dönebilirsiniz."
 }

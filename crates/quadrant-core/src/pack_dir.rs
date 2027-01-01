@@ -1,6 +1,7 @@
 //! A modpack's folder, and the only code that reads or writes the three files
 //! Quadrant keeps in it: the manifest, the link to its cloud copy and the
-//! [`rules`] for single mods, which stay on this computer.
+//! [`rules`] for single mods, which stay on this computer. Beside them is its
+//! [`history`], which every change to the modpack passes first.
 
 use crate::{
     Result,
@@ -15,12 +16,15 @@ use crate::{
     },
 };
 use files::move_into_folders;
+use history::{Changing, OneChange, Reason};
 use std::{
     io::ErrorKind,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 pub(crate) mod files;
+pub mod history;
 pub(crate) mod importing;
 pub(crate) mod rules;
 
@@ -28,6 +32,8 @@ pub(crate) const MANIFEST: &str = "modConfigV2.json";
 /// The manifest of packs last saved before `modConfigV2.json`.
 pub(crate) const LEGACY_MANIFEST: &str = "modConfig.json";
 pub(crate) const SYNC_INFO: &str = "quadrantSync.json";
+/// What an imported pack still misses, see [`missing_files`](crate::missing_files).
+pub(crate) const MISSING_FILES: &str = ".quadrantMissing.json";
 /// What the folder of a pack that is being imported is called at first, which
 /// is no pack yet.
 pub(crate) const IMPORTING: &str = ".quadrant-import-";
@@ -103,11 +109,21 @@ pub fn clean_name(typed: &str) -> Option<String> {
 
 /// The folder of one modpack. It holds no contents: every method reads what is
 /// on disk now, so a change can't start from an old copy.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct PackDir {
     mc_folder: PathBuf,
     name: String,
+    /// What everything done through this belongs to, see [`Self::as_one`].
+    one: Option<Arc<OneChange>>,
 }
+
+impl PartialEq for PackDir {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name && self.mc_folder == other.mc_folder
+    }
+}
+
+impl Eq for PackDir {}
 
 impl PackDir {
     /// The folder of the pack `name`, or `ModpackMissing`.
@@ -126,6 +142,7 @@ impl PackDir {
         Self {
             mc_folder: mc_folder.to_path_buf(),
             name: name.to_string(),
+            one: None,
         }
     }
 
@@ -219,45 +236,56 @@ impl PackDir {
 
     /// Changes the manifest as it is now, or fails with `ModpackMissing`
     /// without one. Nothing is written when `change` or the reading fails.
+    #[cfg(test)]
     pub(crate) fn edit<T>(
         &self,
         change: impl FnOnce(&mut InstalledModpack) -> Result<T>,
     ) -> Result<T> {
         let lock = self.lock()?;
-        let manifest = self.manifest()?.ok_or(ErrorCode::ModpackMissing)?;
-        self.write_changed(&lock, manifest, change)
+        let mut manifest = self.manifest()?.ok_or(ErrorCode::ModpackMissing)?;
+        let result = change(&mut manifest)?;
+        self.write_manifest(&self.change(&lock, Reason::Edited), manifest)?;
+        Ok(result)
     }
 
-    /// [`Self::edit`] that gives a pack folder without a manifest one.
+    /// Writes what Quadrant learned about the mods into the manifest as it is
+    /// now, which nobody wants to go back from. Fails with `ModpackMissing`
+    /// without one.
+    pub(crate) fn note<T>(
+        &self,
+        change: impl FnOnce(&mut InstalledModpack) -> Result<T>,
+    ) -> Result<T> {
+        let lock = self.lock()?;
+        let mut manifest = self.manifest()?.ok_or(ErrorCode::ModpackMissing)?;
+        let result = change(&mut manifest)?;
+        self.write_manifest(&Changing::nothing(&lock), manifest)?;
+        Ok(result)
+    }
+
+    /// Changes the manifest as it is now, and gives a pack folder without one
+    /// its own. Nothing is written when `change` or the reading fails.
     pub(crate) fn edit_or_create<T>(
         &self,
         change: impl FnOnce(&mut InstalledModpack) -> Result<T>,
     ) -> Result<T> {
         let lock = self.lock()?;
-        let manifest = self.manifest_or_empty()?;
-        self.write_changed(&lock, manifest, change)
-    }
-
-    fn write_changed<T>(
-        &self,
-        lock: &PacksLock,
-        mut manifest: InstalledModpack,
-        change: impl FnOnce(&mut InstalledModpack) -> Result<T>,
-    ) -> Result<T> {
+        let mut manifest = self.manifest_or_empty()?;
         let result = change(&mut manifest)?;
-        self.write_manifest(lock, manifest)?;
+        self.write_manifest(&self.change(&lock, Reason::Edited), manifest)?;
         Ok(result)
     }
 
     pub(crate) fn lock(&self) -> Result<PacksLock> {
-        lock_packs(&self.mc_folder)
+        let lock = lock_packs(&self.mc_folder)?;
+        self.finish_going_back(&lock);
+        Ok(lock)
     }
 
     /// Files that an older version put at the top move into their folders with
     /// it.
     pub(crate) fn write_manifest(
         &self,
-        _lock: &PacksLock,
+        _changing: &Changing<'_>,
         manifest: InstalledModpack,
     ) -> Result<()> {
         let folder = self.path();

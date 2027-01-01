@@ -24,6 +24,7 @@ pub mod duplicate;
 pub mod edit;
 pub(crate) mod enrich;
 pub mod export;
+pub mod history;
 pub mod items;
 pub(crate) mod jars;
 pub mod needs;

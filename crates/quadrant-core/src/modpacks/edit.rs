@@ -14,7 +14,11 @@ use crate::{
         items::{PackItem, delete_mods},
     },
     on_off::{entry_file, file_of},
-    pack_dir::{PackDir, PacksLock, lock_packs, validate_modpack_name, validate_new_modpack_name},
+    pack_dir::{
+        PackDir, PacksLock,
+        history::{Changing, Reason},
+        lock_packs, validate_modpack_name, validate_new_modpack_name,
+    },
     prism,
     recently_deleted::{DeletedItem, DeletedKind, Deletion, ModpackPlaces, RecentlyDeleted},
 };
@@ -41,7 +45,7 @@ pub fn create_modpack(
         mod_loader,
         ..pack.manifest_or_empty()?
     };
-    pack.write_manifest(&lock, manifest)
+    pack.write_manifest(&Changing::nothing(&lock), manifest)
 }
 
 /// What to change about a modpack. `None` keeps what it has.
@@ -285,7 +289,7 @@ pub async fn register_mod(mc_folder: &Path, modpack: &str, mut mod_: InstalledMo
         mod_.sha512 = Some(sha512);
     }
 
-    pack.edit_or_create(|manifest| {
+    pack.as_one(Reason::Listed).edit_or_create(|manifest| {
         let registered = |existing: &InstalledMod| {
             existing.id == mod_.id || existing.source == mod_.source && existing.is_same_mod(&mod_)
         };
@@ -361,7 +365,7 @@ fn backfill_pack_hashes(pack: &PackDir) -> Result<usize> {
 
     // Hashing took a while, so only entries that still name the same download
     // take a hash.
-    pack.edit(|manifest| {
+    pack.note(|manifest| {
         let mut recorded = 0;
         for mod_ in manifest
             .mods

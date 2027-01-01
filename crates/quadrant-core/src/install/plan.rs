@@ -52,6 +52,9 @@ pub struct InstallPlan {
     pub missing: Vec<Unavailable>,
     /// The updates that can't be had, or whose needs can't. They are left out.
     pub failed: Vec<FailedUpdate>,
+    /// The point in the pack's [history](crate::pack_dir::history) from before,
+    /// once it is done and if one could be kept.
+    pub point: Option<u32>,
 }
 
 #[derive(Serialize)]

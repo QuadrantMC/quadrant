@@ -6,12 +6,14 @@ use crate::{
     Result,
     error::ErrorCode,
     fs::{folders::copy_folder, write_file_atomically},
-    pack_dir::{COPYING, LEGACY_MANIFEST, MANIFEST, PackDir, SYNC_INFO, validate_new_modpack_name},
+    pack_dir::{
+        COPYING, LEGACY_MANIFEST, MANIFEST, PackDir, SYNC_INFO, history, validate_new_modpack_name,
+    },
 };
 
 /// Makes the modpack `name` with the mods of `of`, those that are off and what
-/// was said about single ones. It is in no game and not in Quadrant Sync. This
-/// can take a while, and nothing is there under its name until all of it is.
+/// was said about single ones. It is in no game, not in Quadrant Sync and has no
+/// history. This can take a while, and nothing is there under its name until all of it is.
 pub fn duplicate_modpack(mc_folder: &Path, of: &str, name: &str) -> Result<()> {
     validate_new_modpack_name(name)?;
     let pack = PackDir::open(mc_folder, of)?;
@@ -26,7 +28,7 @@ pub fn duplicate_modpack(mc_folder: &Path, of: &str, name: &str) -> Result<()> {
     let partial = PackDir::at(mc_folder, COPYING).path();
     remove(&partial)?;
     let copied = copy_folder(&pack.path(), &partial, &|path| {
-        let own = [MANIFEST, LEGACY_MANIFEST, SYNC_INFO];
+        let own = [MANIFEST, LEGACY_MANIFEST, SYNC_INFO, history::FOLDER];
         own.iter().any(|name| path == Path::new(name))
     })
     .map_err(crate::Error::from)

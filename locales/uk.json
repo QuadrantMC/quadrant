@@ -1693,5 +1693,8 @@
   "exportLosesArguments": "Для гри задано аргументи. Prism Launcher не має для них налаштування, тому вони не потраплять в архів.",
   "exportLosesJava": "Prism Launcher сам обирає Java, тому вказана тут версія не потрапить в архів.",
   "exportMissingLoader": "Експортовано, але Prism Launcher зараз не може завантажити {{loader}}. Оберіть там іншу версію.",
-  "exportSize": "До {{size}}"
+  "exportSize": "До {{size}}",
+  "errorHistoryPointMissing": "До цього вже не можна повернутися. Відкрийте історію модпаку ще раз.",
+  "errorHistoryFileChanged": "Інша програма змінила або видалила потрібний для цього файл, тому Quadrant не може до цього повернутися. Нічого не змінено.",
+  "errorModpackChangedSince": "Відтоді модпак знову змінили. Повернутися можна в його історії."
 }
