@@ -110,7 +110,8 @@ fn whoever_plays_together_says_first_how_to_connect(cx: &mut TestAppContext) {
     let mut cx = open(dir.path(), cx);
     cx.update(|window, _| window.activate_window());
     show(None, None, &mut cx);
-    let ways: [(fn(&mut Window, &mut App), _); 2] = [
+    type Begin = fn(&mut Window, &mut App);
+    let ways: [(Begin, _); 2] = [
         (invites, "Host(\"isles\")"),
         (joins, "Join(Session(\"s-sam\"))"),
     ];
