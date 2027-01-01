@@ -5,9 +5,11 @@
 use std::{
     io,
     net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket},
+    sync::LazyLock,
     time::Duration,
 };
 
+use regex::Regex;
 use socket2::{Domain, Protocol, Socket, Type};
 use tokio::time::{sleep, timeout};
 
@@ -67,20 +69,22 @@ pub fn says_it_is_open(log: &[LogLine], port: u16) -> bool {
     log.iter().any(|line| opened_port(line) == Some(port))
 }
 
+/// The whole message of a line: the words of 1.13 and later, of up to 1.12, and
+/// of those that can close it again. The server logs chat too, in which a guest
+/// can say the same after their name or a `]: ` of their own.
+static OPENED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"^(?:(?:\[[^\]]*\] )+\[[^\]]*\]:",
+        r"|\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} (?:\[SERVER\] \[INFO\]|\[INFO\] \[Minecraft-Server\]))",
+        r" (?:Started serving on|Started on|Published LAN server on port) (?:\S*:)?(\d+)\s*$"
+    ))
+    .expect("a valid pattern")
+});
+
 /// The port that the game opened its world on, when `line` of its log is about
-/// that. A chat message can say anything.
+/// that.
 pub fn opened_port(line: &LogLine) -> Option<u16> {
-    /// The words of 1.13 and later, of up to 1.12, and of those that can close
-    /// it again.
-    const WORDS: [&str; 3] = [
-        "Started serving on ",
-        "Started on ",
-        "Published LAN server on port ",
-    ];
-    let text = line.text.trim_end();
-    let (before, address) = WORDS.iter().find_map(|words| text.split_once(words))?;
-    let port = address.rsplit(':').next()?.parse().ok()?;
-    (!before.contains("[CHAT]")).then_some(port)
+    OPENED.captures(&line.text)?[1].parse().ok()
 }
 
 /// Hears the games of this computer, and none of another.
@@ -191,6 +195,8 @@ mod tests {
             "[12:00:00] [Server thread/INFO]: Started on 5432",
             "2013-07-01 12:00:00 [SERVER] [INFO] Started on 192.168.1.4:5432",
             "[12:00:00] [Server thread/INFO]: Published LAN server on port 5432",
+            "[12:00:00] [Server thread/INFO] [minecraft/IntegratedServer]: Started serving on 5432",
+            "[01Jan2027 12:00:00.123] [Server thread/INFO] [net.minecraft.server.Main/]: Started serving on 5432",
         ] {
             assert!(says(text), "{text}");
         }
@@ -198,6 +204,15 @@ mod tests {
             "[12:00:00] [Server thread/INFO]: Started serving on 54321",
             "[12:00:00] [Render thread/INFO]: [CHAT] <Sam> Started serving on 5432",
             "[12:00:00] [Server thread/INFO]: Started serving on 5432 twice",
+            // What a guest writes, as the server logs it.
+            "[12:00:00] [Server thread/INFO]: <Sam> Started serving on 5432",
+            "[12:00:00] [Server thread/INFO]: [Not Secure] <Sam> Started serving on 5432",
+            "[12:00:00] [Server thread/INFO]: <Sam> x]: Started serving on 5432",
+            "[12:00:00] [Server thread/INFO]: [Sam] Started serving on 5432",
+            "[12:00:00] [Server thread/INFO]: [Sam: x]: Started serving on 5432",
+            "2013-07-01 12:00:00 [SERVER] [INFO] <Sam> Started on 192.168.1.4:5432",
+            "2013-07-01 12:00:00 [SERVER] [INFO] [Sam] Started on 192.168.1.4:5432",
+            "Started serving on 5432",
         ] {
             assert!(!says(text), "{text}");
         }
