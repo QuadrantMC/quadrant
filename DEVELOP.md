@@ -187,6 +187,14 @@ Only while it is shown (see "Rollouts"). Somebody opens a world to LAN, lets fri
 
 The host's Quadrant says every 20 seconds that it is there; without that the API ends the session after 90. Notifications only make both sides ask sooner, and nothing depends on one. Without the relay, games that run lose their connection, and the host tries it again until it is back. The tunnels are [mjolnir](https://github.com/mrquantumoff/mjolnir)'s. Quadrant and the relay have to pin the same commit.
 
+In the app, `src/social.rs` knows whether friends and playing together are shown, and everything that is about them asks it. Once they are hidden, their page, their dialogs and what was loaded go at once, and nothing asks the API for them.
+
+- The page Friends (`src/pages/friends.rs`) has the requests, the friends with what they play, and who is blocked. It asks again every 30 seconds while it is open, since nothing tells what friends play. The user's own open worlds and the friend's world they are in are above that, so that there is always a way back to them.
+- A world that opens is offered to friends by a snackbar, for a minute because the game is in front of it at that moment, and by a button on the page of its modpack or Minecraft. The host's dialog is `src/play_together/host.rs`. The first time, it says what it means to let others in, before anything is sent (`hostedAWorld` in config.json, which isn't synced).
+- The guest's dialog (`src/play_together/guest.rs`) opens from a notification, the Friends page or a link. Nothing is installed before its one button is pressed. To cancel it is to leave the world, except once the address was copied for another launcher: then the way in stays until the user leaves.
+- Streamer mode shows people as "Person 1" and hides the code (`src/social/person.rs`).
+- The scene `friends` takes the pictures, with made-up friends and worlds: `QUADRANT_FEATURES=launcher,social,p2p QUADRANT_NATIVE_SCREENSHOT_ONLY=friends scripts/screenshots-linux.sh <dir>`.
+
 `play_together/tests.rs` lets two Quadrants play through a real relay in the process, with a made-up API and games.
 
 ## Minecraft accounts

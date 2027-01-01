@@ -190,7 +190,7 @@ The Report button on a shared modpack opens a draft in your own email app, addre
 
 ### Friends
 
-We turn friends on for one group of accounts after another, so you may not see them yet. You have no friends, and nothing of this is stored, until you ask somebody or accept their request.
+We turn friends on for one group of accounts after another, so you may not see them yet. You have no friends, and nothing of this is stored, until you ask somebody, accept their request or block them, on the app's Friends page or the website's account page.
 
 - **What is stored:** who asked whom to be a friend, whether they accepted and when, and whom you blocked and when.
 - **Who can see it:** you and the other person see each other's username and display name, in the app and on the account page. Nobody else sees who your friends are. Whoever knows your username can ask you, unless you blocked them. People you block aren't told: to them it looks as if you hadn't answered.
@@ -198,7 +198,7 @@ We turn friends on for one group of accounts after another, so you may not see t
 
 ### Playing together
 
-With this, which we turn on separately, you can let others into a world on your computer, or join theirs, from the app. Nothing is sent to us about a world before you choose to let others in, and nobody gets in whom you didn't invite or accept.
+With this, which we turn on separately, you can let others into a world on your computer, or join theirs, from the app. The app says what that means before you let others in for the first time. Nothing is sent to us about a world before you choose to let others in, and nobody gets in whom you didn't invite or accept.
 
 - **What is stored while your world is open:** the world's name, its Minecraft version and mod loader, the modpack's name and number of mods, who may see it, a one-way hash of its code, who was invited, asks, is in or was refused, and a public key for you and for each guest, made anew each time. We don't store the world or the list of mods.
 - **Who can see it:** the people you invite, those you accept and, if you choose so, all of your friends see what you play and your username and display name. So does whoever joins with the link or the code, before you let them in. You see who asks and who is in.

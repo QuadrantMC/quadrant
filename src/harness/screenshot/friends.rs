@@ -2,9 +2,9 @@
 //! ID, no world is open and nobody comes in.
 
 use anyhow::{Result, ensure};
-use gpui::{App, Pixels, Size, px, size};
+use gpui::{App, Pixels, Point, Size, point, px, size};
 
-use super::{Camera, Stage, WINDOW, account::streamer_mode, samples, settings::apply};
+use super::{Camera, SETTLE, Stage, WINDOW, account::streamer_mode, samples, settings::apply};
 use crate::{
     color_theme,
     i18n::Locale,
@@ -17,6 +17,9 @@ use crate::{
 
 /// The smallest window there can be.
 const SMALLEST: Size<Pixels> = size(px(800.), px(500.));
+
+/// The menu of the second friend, in a window of the usual size.
+const MENU: Point<Pixels> = point(px(942.), px(453.));
 
 pub async fn page(stage: &Stage, camera: &Camera) -> Result<()> {
     ensure!(
@@ -61,6 +64,9 @@ pub async fn page(stage: &Stage, camera: &Camera) -> Result<()> {
         stage.resize(window)?;
         apply(stage, prefs)?;
         friends(stage, camera, name).await?;
+        if window == WINDOW {
+            menu(stage, camera, name).await?;
+        }
         #[cfg(feature = "launcher")]
         if stage.update(|_, cx| social::can_play_together(cx))? {
             together::pages(stage, camera, name).await?;
@@ -96,6 +102,26 @@ async fn friends(stage: &Stage, camera: &Camera, name: &str) -> Result<()> {
     camera
         .take(stage, &format!("friends/page-{name}.png"))
         .await
+}
+
+/// What can be done about a friend, and what is asked before it.
+async fn menu(stage: &Stage, camera: &Camera, name: &str) -> Result<()> {
+    stage.press(MENU, 1)?;
+    camera
+        .take(stage, &format!("friends/menu-{name}.png"))
+        .await?;
+    stage.press_keys("down enter")?;
+    camera
+        .take(stage, &format!("friends/remove-{name}.png"))
+        .await?;
+    stage.close_dialogs().await?;
+    stage.press(MENU, 1)?;
+    stage.timer(SETTLE).await;
+    stage.press_keys("down down enter")?;
+    camera
+        .take(stage, &format!("friends/block-{name}.png"))
+        .await?;
+    stage.close_dialogs().await
 }
 
 /// In the notifications and the dialog that invites to a modpack.
