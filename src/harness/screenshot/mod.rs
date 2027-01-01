@@ -16,6 +16,7 @@ mod actions;
 mod camera;
 #[cfg(feature = "launcher")]
 mod entry_tabs;
+mod favorites;
 mod files;
 #[cfg(feature = "launcher")]
 mod game_settings;
@@ -38,6 +39,7 @@ mod modpacks;
 mod mods;
 mod mods_tab;
 mod motion;
+mod notes;
 mod pack_content;
 #[cfg(feature = "launcher")]
 mod play;
@@ -102,6 +104,10 @@ enum Scene {
     Reach,
     /// The "Install to" picker for resource packs.
     InstallTo,
+    /// The favorites in Search, and several of them for a modpack.
+    Favorites,
+    /// Notes and tags wherever they are shown, and the dialog for them.
+    Notes,
     Settings,
     /// The settings that change the whole window.
     Prefs,
@@ -182,6 +188,8 @@ impl Scene {
         Scene::Details,
         Scene::Reach,
         Scene::InstallTo,
+        Scene::Favorites,
+        Scene::Notes,
         Scene::Settings,
         Scene::Prefs,
         Scene::Themes,
@@ -237,6 +245,8 @@ impl Scene {
             Scene::Details => "details",
             Scene::Reach => "reach",
             Scene::InstallTo => "install-to",
+            Scene::Favorites => "favorites",
+            Scene::Notes => "notes",
             Scene::Settings => "settings",
             Scene::Prefs => "prefs",
             Scene::Themes => "themes",
@@ -331,6 +341,8 @@ impl Scene {
             Scene::Details => modpacks::details(stage, camera).await,
             Scene::Reach => modpacks::reach(stage, camera).await,
             Scene::InstallTo => mods::install_to(stage, camera).await,
+            Scene::Favorites => favorites::pages(stage, camera).await,
+            Scene::Notes => notes::pages(stage, camera).await,
             Scene::Settings => settings::page(stage, camera).await,
             Scene::Prefs => settings::prefs(stage, camera).await,
             Scene::Themes => settings::themes(stage, camera).await,

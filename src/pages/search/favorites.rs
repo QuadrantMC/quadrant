@@ -245,6 +245,22 @@ impl FavoritesView {
     }
 }
 
+#[cfg(feature = "screenshot")]
+impl FavoritesView {
+    /// Ticks every favorite that is shown.
+    pub fn choose_all(&mut self, cx: &mut Context<Self>) {
+        let shown = self.shown(cx).into_iter();
+        self.selection = Some(shown.map(|ix| self.cards[ix].project.clone()).collect());
+        cx.notify();
+    }
+
+    /// Asks where the ticked ones go.
+    pub fn add_chosen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen = self.selection.clone().unwrap_or_default();
+        add::open(chosen, self.target.clone(), window, cx);
+    }
+}
+
 impl FavoritesView {
     fn bar(&self, cx: &mut Context<Self>) -> Div {
         let bar = h_flex().flex_none().px_6().pt_5().pb_4().gap_2p5();

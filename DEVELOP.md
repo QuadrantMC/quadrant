@@ -391,6 +391,14 @@ Minecraft Launcher's and Prism Launcher's games only get the files. In Quadrant'
 
 In the app `pages/content_words.rs` has the words for the three types: what they are called, how they are counted and which comes first. The Mods tab, and the page of a shared modpack, list the mods first, then the resource packs, then the shaders. The headings, the counts and the words that say "files" only come up where a modpack has more than mods. The install page offers every modpack beside the games to a resource pack or shader, and starts on the one that Search is for, or else on the first game. The scene `pack-content` takes the pictures of all this.
 
+### Notes and tags
+
+A note and tags about a modpack or a mod in it (`models/notes.rs` and `modpacks/notes.rs` in quadrant-core, `src/pages/notes.rs` in the app) are in `.quadrantNotes.json` in the modpack's folder. They have a file of their own beside `.quadrantPack.json`, because an older Quadrant that writes that one drops what it doesn't know. In the folder they follow the modpack when it is renamed, copied, deleted or restored, and a mod's note goes on to its new file and to the other provider's. They never leave this computer: the manifest doesn't have them, so a share or Quadrant Sync doesn't either, and no export takes hidden files. What doesn't keep to the limits in that file is ignored. Tags are only words to search by. The groups of the list are something else (`entries/groups.rs`): an entry is in one of them at most.
+
+### Favorites
+
+The mods and packs whose heart was pressed are the setting `favorites`, at most 500, which stays on this computer. Settings sync would lose some: it has one copy of all settings, the newest wins whole, and an older Quadrant drops the keys it doesn't know. One project is one favorite, whichever provider it was found on. `install::several` says which of several a modpack can have and what those bring along, before the app or `quadrantmc mod favorites install` installs anything. A provider that doesn't answer fails that, so that nobody is told a mod has no version when that isn't known.
+
 ### Files from this computer
 
 Files can be dropped anywhere on the window or picked with `Ctrl+O` (`Cmd+O` on a Mac). They go to the modpack or instance whose page is open, and where none is, the user picks one. `src/pages/add_files.rs` asks and `local_files` in quadrant-core adds.

@@ -306,6 +306,11 @@ impl SearchPage {
         shown
     }
 
+    #[cfg(feature = "screenshot")]
+    pub fn favorites(&self) -> Entity<FavoritesView> {
+        self.favorites.clone()
+    }
+
     fn favorites_button(&self, cx: &mut Context<Self>) -> Button {
         let size = Round::Toolbar;
         widgets::round_button("favorites", Tone::Control, MdIcon::Favorite, size, cx)

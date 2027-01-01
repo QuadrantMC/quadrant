@@ -36,7 +36,11 @@ mod pictures {
     use super::super::{
         ModpacksPage, Op, Shown, details::Origin, duplicate, groups, install, look, review::Review,
     };
-    use crate::{mod_catalog::ModCatalog, ops::InFlight, pages::entry_tabs::mods::ModsTab};
+    use crate::{
+        mod_catalog::ModCatalog,
+        ops::InFlight,
+        pages::{entry_tabs::mods::ModsTab, notes},
+    };
 
     #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
     #[derive(Clone, Copy)]
@@ -52,6 +56,16 @@ mod pictures {
         pub fn preview_synced(&mut self, records: Vec<SyncedModpack>, cx: &mut Context<Self>) {
             let cloud = self.list.read(cx).cloud.clone();
             cloud.update(cx, |cloud, cx| cloud.preview(records, cx));
+        }
+
+        pub fn write_note(
+            &mut self,
+            modpack: &str,
+            of_mod: Option<notes::OfMod>,
+            window: &mut Window,
+            cx: &mut Context<Self>,
+        ) {
+            notes::open(modpack, of_mod, window, cx);
         }
 
         /// The mods of the open modpack.
