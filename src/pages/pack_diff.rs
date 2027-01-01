@@ -59,6 +59,8 @@ pub struct PackDiffView {
     button: Option<Button>,
     /// What the dialog has around the list, with the edges of the window.
     around: Rems,
+    /// What else there is to say about the two.
+    note: Option<SharedString>,
     rows: Vec<Row>,
     scroll: UniformListScrollHandle,
 }
@@ -81,6 +83,7 @@ impl PackDiffView {
             titles,
             button: None,
             around: rems(19.),
+            note: None,
             scroll: UniformListScrollHandle::new(),
         }
     }
@@ -95,6 +98,10 @@ impl PackDiffView {
     /// For a dialog that has more around it than a few lines.
     pub fn with_around(self, around: Rems) -> Self {
         Self { around, ..self }
+    }
+
+    pub fn with_note(self, note: Option<SharedString>) -> Self {
+        Self { note, ..self }
     }
 
     fn render_row(&self, row: Row, cx: &App) -> AnyElement {
@@ -226,7 +233,8 @@ impl Render for PackDiffView {
                 .text_center()
                 .text_color(p.text_muted)
                 .debug_selector(|| "diff-nothing".into())
-                .child(t("diffNothing"));
+                .child(t("diffNothing"))
+                .children(self.note.clone().map(muted));
         }
         let rem = window.rem_size();
         let room = window.viewport_size().height - self.around * rem;
@@ -251,12 +259,14 @@ impl Render for PackDiffView {
             .about_packs()
             .map(|line| div().text_sm().font_weight(FontWeight::BOLD).child(line));
         let same = self.diff.same;
+        let same = (same > 0).then(|| t_count("diffSame", same, &[]));
+        let below: Vec<_> = same.into_iter().chain(self.note.clone()).collect();
         v_flex()
             .gap_2()
             .debug_selector(|| "pack-diff".into())
             .children(about)
             .child(list)
-            .children((same > 0).then(|| muted(t_count("diffSame", same, &[]))))
+            .children((!below.is_empty()).then(|| muted(below.join(" · "))))
     }
 }
 

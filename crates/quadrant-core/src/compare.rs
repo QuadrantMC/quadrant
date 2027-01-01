@@ -6,7 +6,7 @@ use serde::Serialize;
 
 use crate::{
     Result,
-    error::ErrorCode,
+    error::{ErrorCode, is_not_found},
     install::{FileChoice, ProjectRef, plan::Wish},
     models::{
         InstalledMod, InstalledModpack, LocalModpack, ModLoader, UnreadableManifest, stated_version,
@@ -16,7 +16,7 @@ use crate::{
         items::PackItem,
     },
     pack_file::{PackFile, contents::resolve},
-    providers::Provider,
+    providers::{FileTarget, Provider},
 };
 
 /// More than any modpack has. Nobody vouches for a shared one.
@@ -119,7 +119,10 @@ fn bounded(mut mods: Vec<InstalledMod>) -> Result<Vec<InstalledMod>> {
         return Err(ErrorCode::BadResponse.into());
     }
     for entry in &mut mods {
-        entry.name = shortened(&entry.name);
+        for text in [&mut entry.name, &mut entry.id, &mut entry.slug] {
+            *text = shortened(text);
+        }
+        entry.download_url.retain(|it| !it.is_control());
     }
     Ok(mods)
 }
@@ -170,15 +173,8 @@ impl Comparison {
         let (from, to) = (&self.from, &self.to);
         let is_for_both = from.version == to.version && from.mod_loader == to.mod_loader;
         let same_file = provider.file_id_in(&entry.download_url);
-        let file = match same_file.filter(|_| is_for_both) {
-            Some(file_id) => FileChoice::Exact(file_id),
-            None => FileChoice::Newest {
-                minecraft: from.version.clone(),
-                loader: from.mod_loader,
-                // The entry may be a stranger's, so the provider says what it is.
-                record: None,
-            },
-        };
+        let same_file = same_file.filter(|_| is_for_both).map(FileChoice::Exact);
+        let file = same_file.unwrap_or_else(|| self.newest());
         Some(Wish {
             project: ProjectRef {
                 provider,
@@ -187,6 +183,38 @@ impl Comparison {
             file,
         })
     }
+
+    /// `wish`, which is for `entry`, or the newest file if the one that the other
+    /// modpack names isn't for what the first one is for. Nobody vouches for the
+    /// other one.
+    pub async fn checked(&self, wish: Wish, entry: &InstalledMod) -> Result<Wish> {
+        let FileChoice::Exact(file_id) = &wish.file else {
+            return Ok(wish);
+        };
+        let ProjectRef { provider, id } = &wish.project;
+        let target = FileTarget {
+            minecraft: Some(self.from.version.clone()).filter(|it| !it.is_empty()),
+            loader: self.from.mod_loader,
+            mod_type: entry.content_type(),
+            prereleases: true,
+        };
+        let fits = match provider.release(id, file_id).await {
+            Ok(release) => release.fits(&target) && !release.file.is_barred(),
+            Err(error) if is_not_found(&error) => false,
+            Err(error) => return Err(error),
+        };
+        let file = if fits { wish.file } else { self.newest() };
+        Ok(Wish { file, ..wish })
+    }
+
+    fn newest(&self) -> FileChoice {
+        FileChoice::Newest {
+            minecraft: self.from.version.clone(),
+            loader: self.from.mod_loader,
+            // The entry may be a stranger's, so the provider says what it is.
+            record: None,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -194,8 +222,9 @@ mod tests {
     use super::*;
     use crate::{
         models::{ModSource, ModState},
-        test_support::{incoming, online_mod},
+        test_support::{ProviderServer, incoming, online_mod},
     };
+    use serde_json::json;
 
     fn entry(id: &str, file: u32) -> InstalledMod {
         InstalledMod {
@@ -263,15 +292,69 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn a_file_that_is_for_something_else_is_not_taken_over() {
+        let server = ProviderServer::start().await;
+        for (id, minecraft) in [("iris", "1.20.1"), ("odd", "1.16.5")] {
+            server.mock(|when, then| {
+                when.path(format!("/v2/version/v7-{id}"));
+                then.status(200).json_body(json!({
+                    "id": format!("v7-{id}"), "project_id": id, "version_type": "beta",
+                    "date_published": "2026-01-01T00:00:00Z", "dependencies": [],
+                    "game_versions": [minecraft], "loaders": ["fabric"],
+                    "files": [{
+                        "hashes": { "sha1": "", "sha512": "" }, "primary": true, "size": 1,
+                        "url": format!("https://cdn.modrinth.com/{id}.jar"),
+                        "filename": "it.jar",
+                    }],
+                }));
+            });
+        }
+        server.mock(|when, then| {
+            when.path("/v2/version/v7-gone");
+            then.status(404);
+        });
+        server.mock(|when, then| {
+            when.path("/v2/version/v7-down");
+            then.status(503);
+        });
+        let theirs = ["iris", "odd", "gone", "down"].map(|id| InstalledMod {
+            download_url: format!("https://cdn.modrinth.com/data/{id}/versions/v7-{id}/it.jar"),
+            ..entry(id, 7)
+        });
+        let mine = Comparable::local(&local(Vec::new(), "")).unwrap();
+        let theirs = Comparable::manifest(incoming(theirs.to_vec())).unwrap();
+        let compared = compare(&mine, &theirs);
+        let checked = async |id: &str| {
+            let mut added = compared.diff.added.iter();
+            let entry = added.find(|it| it.id == id).unwrap();
+            let wish = compared.wish_for(entry).unwrap();
+            compared.checked(wish, entry).await.map(|it| it.file)
+        };
+        assert_eq!(
+            checked("iris").await.unwrap(),
+            FileChoice::Exact("v7-iris".into())
+        );
+        for id in ["odd", "gone"] {
+            assert_eq!(checked(id).await.unwrap(), compared.newest());
+        }
+        assert!(checked("down").await.is_err());
+    }
+
     #[test]
     fn a_strangers_pack_is_bounded() {
         let long = InstalledMod {
             name: format!("a\n{}", "b".repeat(5000)),
+            id: "\u{1b}[31mlong".into(),
+            download_url: "https://example.com/\u{1b}[2Ja.jar".into(),
             ..entry("long", 1)
         };
         let pack = Comparable::manifest(incoming(vec![long])).unwrap();
         assert_eq!(pack.mods[0].name.len(), MAX_NAME);
-        assert!(!pack.mods[0].name.contains('\n'));
+        let it = &pack.mods[0];
+        for text in [&it.name, &it.id, &it.download_url] {
+            assert!(!text.contains(char::is_control), "{text:?}");
+        }
         let many = vec![entry("one", 1); MAX_MODS + 1];
         assert!(Comparable::manifest(incoming(many)).is_err());
         let broken = LocalModpack {
