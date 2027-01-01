@@ -1816,5 +1816,7 @@
   "severalWhilePlaying": "Oyun çalıştığı için şunlar açılamaz: {{names}}. Önce oyunu durdurun.",
   "notePlaceholderMod": "Ne işe yarıyor?",
   "kindMod": "Mod",
-  "errorBackupNames": "Bu yedekte, bu sistemin izin vermediği adlara sahip dosyalar var. Geri kalanını almak için zip dosyasını dünya olarak içe aktarın."
+  "errorBackupNames": "Bu yedekte, bu sistemin izin vermediği adlara sahip dosyalar var. Geri kalanını almak için zip dosyasını dünya olarak içe aktarın.",
+  "exportServerHint": "Dosyaya sahip olan herkes adresi görür. Sunucu evinizde çalışıyorsa bu, internet bağlantınızın adresidir.",
+  "exportGameOptionsHint": "Oyunun sunucu listesindeki adreslerle birlikte"
 }

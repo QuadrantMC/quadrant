@@ -3,15 +3,26 @@
 
 use std::path::Path;
 
+use serde::{Deserialize, Serialize};
+
 use super::Instances;
 use crate::{Result, launcher::servers, models::PackServer, pack_dir::PackDir};
+
+/// The server of a modpack that an instance had last.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Given {
+    address: String,
+    /// Whether Quadrant put it into the list. Otherwise the player had it there,
+    /// and it isn't changed when the modpack's moves.
+    was_added: bool,
+}
 
 /// A server that an instance hasn't got from its modpack yet.
 struct ToGive {
     modpack: String,
     server: PackServer,
-    /// Where it was before, if the instance got it with another address.
-    before: Option<String>,
+    before: Option<Given>,
 }
 
 impl Instances {
@@ -27,10 +38,13 @@ impl Instances {
             return Ok(());
         };
         let (game_dir, server) = (self.game_dir(id)?, new.server);
-        servers::give(game_dir.root(), &server, new.before.as_deref())?;
+        let before = new.before.as_ref().filter(|before| before.was_added);
+        let before = before.map(|before| &*before.address);
+        let was_added = servers::give(game_dir.root(), &server, before)?;
         self.edit(id, |instance| {
             let address = server.address().to_string();
-            instance.given_servers.insert(new.modpack, address);
+            let given = Given { address, was_added };
+            instance.given_servers.insert(new.modpack, given);
         })?;
         Ok(())
     }
@@ -44,7 +58,7 @@ impl Instances {
             return Ok(None);
         };
         let before = self.get(id)?.given_servers.remove(&modpack);
-        let is_new = before.as_deref() != Some(server.address());
+        let is_new = before.as_ref().map(|before| &*before.address) != Some(server.address());
         Ok(is_new.then_some(ToGive {
             modpack,
             server,
@@ -63,7 +77,10 @@ mod tests {
             servers::{ServerRow, add, list, remove},
         },
         models::ModLoader,
-        modpacks::{edit::create_modpack, set_server},
+        modpacks::{
+            edit::{PackChange, create_modpack, update_modpack},
+            set_server,
+        },
     };
 
     #[test]
@@ -82,10 +99,11 @@ mod tests {
         let id = instances.create(new).unwrap().id().to_string();
         let game = instances.game_dir(&id).unwrap().root().to_path_buf();
         add(&game, "Mine", "mine.example").unwrap();
-        let set = |name: &str, address: &str| {
+        let set_of = |pack: &str, name: &str, address: &str| {
             let server = PackServer::new(name, address).unwrap();
-            set_server(&mc_folder, "alpha", Some(server)).unwrap();
+            set_server(&mc_folder, pack, Some(server)).unwrap();
         };
+        let set = |name: &str, address: &str| set_of("alpha", name, address);
         let servers = || {
             instances.give_server(&id, &mc_folder).unwrap();
             assert!(!instances.has_server_to_give(&id, &mc_folder).unwrap());
@@ -109,7 +127,21 @@ mod tests {
         };
         remove(&game, &ours).unwrap();
         assert_eq!(servers(), [mine.clone()], "it was deleted");
-        set("Theirs", "MINE.example");
-        assert_eq!(servers(), [mine], "it is there");
+        let change = PackChange {
+            name: Some("beta".into()),
+            ..PackChange::default()
+        };
+        update_modpack(&mc_folder, None, "alpha", change).unwrap();
+        instances.apply_modpack(&id, &mc_folder, "beta").unwrap();
+        instances.follow_name("alpha", Some("beta")).unwrap();
+        assert_eq!(servers(), [mine.clone()], "it only has another name");
+        instances.follow_name("beta", None).unwrap();
+        assert!(instances.get(&id).unwrap().given_servers.is_empty());
+
+        set_of("beta", "Theirs", "MINE.example");
+        assert_eq!(servers(), [mine.clone()], "it is there");
+        set_of("beta", "Theirs", "new.example");
+        let theirs = row("Theirs", "new.example");
+        assert_eq!(servers(), [mine, theirs], "the player's stays");
     }
 }

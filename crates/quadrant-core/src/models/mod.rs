@@ -9,7 +9,7 @@ mod launcher;
 mod modpacks;
 mod mods;
 mod notes;
-mod server;
+pub(crate) mod server;
 mod side;
 
 pub use account::{CloudLink, Notification, QuadrantShareSubmissionResponse};

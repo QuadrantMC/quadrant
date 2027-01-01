@@ -1816,5 +1816,7 @@
   "severalWhilePlaying": "The game is running, so {{names}} can't be turned on. Stop the game first.",
   "notePlaceholderMod": "What is it for?",
   "kindMod": "Mod",
-  "errorBackupNames": "This backup has files with names that this system can't have. Import its zip as a world to get the rest."
+  "errorBackupNames": "This backup has files with names that this system can't have. Import its zip as a world to get the rest.",
+  "exportServerHint": "Anyone with the file sees the address. If the server runs at your home, that is the address of your connection.",
+  "exportGameOptionsHint": "With the addresses in the game's list of servers"
 }

@@ -27,6 +27,7 @@ use quadrant_core::{
         manifest::{RECENT, VersionList},
         options::{InstanceOptions, StartOptions},
         shared::Shared,
+        version::Version,
     },
     models::{
         InstallProgress,
@@ -185,6 +186,37 @@ async fn older_loaders_install() {
 /// title screen should be there, and leaves its output and a picture in
 /// `QUADRANT_TEST_OUTPUT`. Does nothing without them, so that no game appears on
 /// the desktop of somebody who runs all of these tests.
+/// Sets up the newest server of each kind of installer that Forge had, and one
+/// of each other loader. Nothing starts them.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "downloads the servers"]
+async fn servers_are_set_up() {
+    let shared = Shared::new(&data_dir());
+    for (minecraft, kind) in [
+        ("1.5.2", Forge),
+        ("1.6.4", Forge),
+        ("1.7.10", Forge),
+        ("1.12.2", Forge),
+        ("1.20.1", Forge),
+        ("1.21.1", NeoForge),
+        ("1.21.1", Fabric),
+        ("1.21.1", Quilt),
+    ] {
+        let wanted = InstanceLoader {
+            kind,
+            version: LoaderVersion::Latest,
+        };
+        let pinned = loaders::pin(&shared, minecraft, &wanted).await.unwrap();
+        let game = Version::load(&shared, minecraft).await.unwrap();
+        let folder = data_dir().join(format!("servers/{minecraft}-{kind}"));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let start = loaders::put_server(&shared, &game, &pinned, &folder, &|_| {}).await;
+        println!("{minecraft} {pinned:?}: {start:?}");
+        start.unwrap();
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "starts the game"]
 async fn games_start() {

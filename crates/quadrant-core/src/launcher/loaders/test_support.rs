@@ -28,6 +28,18 @@ pub(in crate::launcher) fn jar(entries: &[(&str, &[u8])]) -> Vec<u8> {
     archive.finish().unwrap().into_inner()
 }
 
+/// An installer of Forge for Minecraft 1.12.2 or older with these libraries.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub(in crate::launcher) fn old_installer(libraries: serde_json::Value) -> Vec<u8> {
+    let profile = json!({
+        "install": {
+            "path": "net.minecraftforge:forge:1", "filePath": "forge.jar", "minecraft": "1.12.2",
+        },
+        "versionInfo": {"libraries": libraries},
+    });
+    jar(&[("install_profile.json", profile.to_string().as_bytes())])
+}
+
 /// Everybody a loader is installed from, with two Minecraft versions.
 pub(in crate::launcher) struct Servers {
     pub server: MockServer,

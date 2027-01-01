@@ -256,6 +256,7 @@ mod tests {
             &sources.semeru,
             &format!("{}/metadata/v1/x", sources.azul),
             &sources.assets,
+            &format!("{}/x/log.xml", sources.objects),
             &sources.libraries,
             &format!("{}/x.jar", sources.maven_central),
             &sources.fabric,

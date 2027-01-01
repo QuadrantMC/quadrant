@@ -24,6 +24,8 @@ const COMMANDS: [&str; 6] = [
 
 /// Those of `quadrantmc modpack`.
 const OF_A_MODPACK: [&str; 2] = ["server", "export-server"];
+/// The commands of a modpack with an option about its server.
+const WITH_A_SERVER: [&str; 2] = ["export", "share"];
 
 /// Whatever is asked of one of these begins here.
 pub async fn require(host: &QuadrantHost) -> Result<()> {
@@ -105,7 +107,15 @@ fn with_the_commands() -> clap::Command {
     let show =
         |cli: clap::Command, name: &&str| cli.mut_subcommand(*name, |command| command.hide(false));
     let cli = COMMANDS.iter().fold(Cli::command(), show);
-    cli.mut_subcommand("modpack", |modpack| OF_A_MODPACK.iter().fold(modpack, show))
+    let show_option = |modpack: clap::Command, name: &&str| {
+        modpack.mut_subcommand(*name, |command| {
+            command.mut_arg("without_server", |option| option.hide(false))
+        })
+    };
+    cli.mut_subcommand("modpack", |modpack| {
+        let modpack = OF_A_MODPACK.iter().fold(modpack, show);
+        WITH_A_SERVER.iter().fold(modpack, show_option)
+    })
 }
 
 #[cfg(test)]
@@ -205,6 +215,10 @@ mod tests {
         assert!(names_them(&help), "{help}");
         let help = answer(dir.path(), "modpack --help").unwrap();
         assert!(help.contains("\n  server "), "{help}");
+        for words in ["modpack export --help", "modpack share --help"] {
+            let help = answer(dir.path(), words).unwrap();
+            assert!(help.contains("--without-server"), "{help}");
+        }
         for words in ["instance --help", "help instance", "instance bogus"] {
             let text = answer(dir.path(), words).unwrap();
             assert!(text.contains("quadrantmc instance"), "{words}: {text}");

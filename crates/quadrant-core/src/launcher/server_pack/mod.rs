@@ -170,6 +170,7 @@ pub async fn plan(
         .map(|it| Known {
             name: it.name.clone(),
             jar: it.side,
+            seems_client: it.seems_client,
             site: sides.found.get(&it.jar.sha1).copied(),
             needs: it.needs.clone(),
         })
@@ -212,6 +213,7 @@ struct Found {
     path: PathBuf,
     jar: UnknownJar,
     side: Option<Side>,
+    seems_client: bool,
     needs: Vec<Vec<usize>>,
     lacks: Vec<String>,
 }
@@ -243,6 +245,7 @@ fn read_mods(needs: &PackNeeds, give_up: &GiveUp) -> Result<Vec<Found>> {
             path: it.path.to_path_buf(),
             jar: UnknownJar::read(it.path, file_name.into_owned())?,
             side: it.side,
+            seems_client: it.seems_client,
             lacks: it.lacks.clone(),
             needs: it.needs.iter().map(moved).collect(),
         })
