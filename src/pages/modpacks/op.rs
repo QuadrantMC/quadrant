@@ -21,7 +21,7 @@ use crate::{
     installs::ModOp,
     local_packs::LocalPacks,
     ops::{self, InFlight},
-    pages::{content_words, mod_uploads::FileOp, recently_deleted},
+    pages::{content_words, mod_uploads::FileOp, pack_history, recently_deleted},
     snackbar::{self, SnackbarKind},
     taskbar::{self, Job},
 };
@@ -123,6 +123,7 @@ impl ops::Op for Op {
         InFlight::<ModOp>::is_any(cx, |op| op.modpack() == Some(name))
             || InFlight::<FileOp>::is_any(cx, |op| op.modpack == *name)
             || is_repaired(name, cx)
+            || pack_history::is_going_back(name, cx)
     }
 
     fn same(&self, running: &Self) -> bool {
@@ -242,9 +243,22 @@ impl ops::Op for Op {
     }
 }
 
-/// Whether a modpack is being downloaded as `name`, which replaces the one
-/// there and what is put into it meanwhile.
+/// Whether the modpack `name` is becoming another one, by a download or by
+/// going back, which replaces what is put into it meanwhile.
 pub fn is_installing(name: &str, cx: &App) -> bool {
+    is_downloading(name, cx) || pack_history::is_going_back(name, cx)
+}
+
+/// Whether the modpack `name` is about to be gone or to have another name, or
+/// its mods are changed after a crash.
+pub fn is_moving(name: &str, cx: &App) -> bool {
+    InFlight::is_any(
+        cx,
+        |op| matches!(op, Op::Delete(from) | Op::Update { from, .. } if from == name),
+    ) || is_repaired(name, cx)
+}
+
+pub(super) fn is_downloading(name: &str, cx: &App) -> bool {
     InFlight::is_any(
         cx,
         |op| matches!(op, Op::Install { modpack, .. } if modpack.name == name),

@@ -58,6 +58,11 @@ pub fn account() -> AccountInfo {
     }
 }
 
+/// The op that deletes the modpack `name`.
+pub fn delete(name: &str) -> Op {
+    Op::Delete(name.into())
+}
+
 fn local(name: &str, id: Option<&str>) -> Arc<LocalModpack> {
     Arc::new(LocalModpack {
         name: name.into(),
@@ -595,6 +600,12 @@ fn the_menu_edits_and_exports_a_modpack(cx: &mut gpui::TestAppContext) {
     let (_, mut cx) = open_list(None, dir.path(), cx);
     pick("more-0", "menu-edit", &mut cx);
     assert!(asks(&mut cx));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    pick("more-0", "menu-history", &mut cx);
+    crate::test_app::wait_for(&mut cx, "the history", |cx| {
+        cx.debug_bounds("no-history").is_some()
+    });
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     pick("more-0", "menu-export", &mut cx);

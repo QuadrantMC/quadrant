@@ -3,7 +3,9 @@
 use chrono::{DateTime, Datelike as _, Local, NaiveDate, Utc};
 use gpui::SharedString;
 
-use crate::i18n::{t, t_count, t_with};
+#[cfg(feature = "launcher")]
+use crate::i18n::t_count;
+use crate::i18n::{t, t_with};
 
 const MONTHS: [&str; 12] = [
     "dayInJanuary",
@@ -56,6 +58,7 @@ pub fn time(at: DateTime<Utc>) -> String {
 }
 
 /// When something was played, in days, since the hour hardly matters.
+#[cfg(feature = "launcher")]
 pub fn played(at: DateTime<Utc>) -> SharedString {
     let day = day_of(at);
     match (today() - day).num_days() {
@@ -88,6 +91,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "launcher")]
     #[test]
     fn a_game_was_played_so_many_days_ago() {
         in_locale(Locale::English, || {
