@@ -19,8 +19,10 @@ mod modpacks;
 mod mods;
 mod network;
 mod notifications;
+mod pack_compare;
 mod pack_files;
 mod pack_mods;
+mod pack_moves;
 mod pack_pushes;
 #[cfg(feature = "launcher")]
 pub mod pack_repairs;
@@ -64,6 +66,7 @@ use uuid::Uuid;
 pub use content::AbsentIn;
 pub use entries::PackCopy;
 pub use keyring::KeyringSecretStore;
+pub use pack_compare::PackRef;
 pub use pack_files::MadePack;
 pub use pack_mods::{CheckedMod, UpdateOffer};
 pub use places::OtherLaunchers;
