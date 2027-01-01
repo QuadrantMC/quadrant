@@ -326,7 +326,8 @@ mod together {
                 let by = JoinBy::Code(people::open_session().code);
                 stage.update(|window, cx| guest::join(by, window, cx))?;
                 stage.timer(Duration::from_millis(500)).await;
-                stage.press_keys("tab enter")?;
+                // One of the two is there in every language.
+                stage.press(point(window.width / 2., window.height / 2.), 1)?;
                 take("guest-picked").await?;
                 stage.close_dialogs().await?;
 
