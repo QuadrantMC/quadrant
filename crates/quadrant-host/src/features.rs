@@ -1,7 +1,7 @@
 //! Which features the account has, as the server last said it. What is hidden
 //! without one asks here.
 
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use chrono::Utc;
 use quadrant_core::{
@@ -90,6 +90,8 @@ pub(crate) struct Features {
     always: Vec<String>,
     /// What [`Self::decide`] last decided.
     shown: Mutex<Shown>,
+    /// Called after that changed.
+    follower: OnceLock<Box<dyn Fn() + Send + Sync>>,
 }
 
 impl Features {
@@ -99,9 +101,15 @@ impl Features {
             events,
             always: always.to_vec(),
             shown: Mutex::default(),
+            follower: OnceLock::new(),
         };
         features.decide(false);
         features
+    }
+
+    /// Has `follower` called whenever something came to be shown or hidden.
+    pub(crate) fn follow(&self, follower: impl Fn() + Send + Sync + 'static) {
+        let _ = self.follower.set(Box::new(follower));
     }
 
     /// Whether `feature` is there whatever the server says.
@@ -155,6 +163,12 @@ impl Features {
         if last.play_together != now.play_together {
             let event = HostEvent::PlayTogetherShown(now.play_together);
             self.events.publish(event);
+        }
+        drop(shown);
+        if last != now
+            && let Some(follower) = self.follower.get()
+        {
+            follower();
         }
     }
 

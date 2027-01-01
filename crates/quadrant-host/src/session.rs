@@ -69,6 +69,12 @@ impl Session {
         #[cfg(feature = "launcher")] minecraft: Arc<Minecraft>,
         #[cfg(feature = "launcher")] launcher: Launcher,
     ) -> Self {
+        let list = Arc::downgrade(&notifications);
+        features.follow(move || {
+            if let Some(list) = list.upgrade() {
+                list.show_again();
+            }
+        });
         Self {
             account,
             config,
@@ -133,20 +139,10 @@ impl Session {
     }
 
     fn decide_what_is_shown(&self) {
-        let shown = || {
-            (
-                self.features.shows_social(),
-                self.features.shows_play_together(),
-            )
-        };
-        let before = shown();
         #[cfg(feature = "launcher")]
         self.launcher.decide();
         #[cfg(not(feature = "launcher"))]
         self.features.decide(false);
-        if shown() != before {
-            self.notifications.show_again();
-        }
     }
 
     /// Asks the server for the account, and keeps which features it has.
