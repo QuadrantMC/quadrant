@@ -82,6 +82,7 @@ fn a_loader_without_servers_is_said_plainly(cx: &mut TestAppContext) {
     assert_eq!(told, t("errorServerLoaderUnsupported"));
     let ready = app.form.read_with(&app.cx, |form, cx| form.ready(cx));
     assert_eq!(ready, Ready::No);
+    assert!(!app.shows("export-again"));
 }
 
 #[gpui::test]

@@ -442,6 +442,10 @@ impl Render for ServerForm {
         }
         let form = match &self.plan {
             Loadable::Idle | Loadable::Loading => waiting(is_low(window)),
+            // Asking again changes nothing about the loader.
+            Loadable::Failed(error) if *error == t("errorServerLoaderUnsupported") => {
+                widgets::note(error.clone())
+            }
             Loadable::Failed(error) => {
                 failed(error, cx.listener(|this, _, _, cx| this.look(cx)), cx)
             }

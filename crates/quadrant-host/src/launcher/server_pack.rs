@@ -60,7 +60,8 @@ mod tests {
         let give_up = GiveUp::default();
         give_up.now();
         let to = Destination::Folder(folders.path().join("server"));
-        let made = launcher.write_server_pack(&plan, &plan.usual(), &to, give_up);
+        let options = plan.usual();
+        let made = launcher.write_server_pack(&plan, &options, &to, give_up);
         assert!(made.await.is_err());
         assert!(!to.path().exists() && !launcher.is_copying());
     }
