@@ -60,17 +60,23 @@ fn probes() -> Result<Vec<Probe>> {
     Ok(probes)
 }
 
-pub fn check(stage: &Stage) -> Result<()> {
-    stage.draw()?;
-    let (hwnd, scale) = stage.update(|window, _| {
+/// The window, for messages to it.
+pub fn hwnd(stage: &Stage) -> Result<HWND> {
+    stage.update(|window, _| {
         let handle = window
             .window_handle()
             .map_err(|error| anyhow::anyhow!("no window handle: {error:?}"))?;
         let RawWindowHandle::Win32(handle) = handle.as_raw() else {
             bail!("not a Win32 window");
         };
-        anyhow::Ok((HWND(handle.hwnd.get() as *mut _), window.scale_factor()))
-    })??;
+        Ok(HWND(handle.hwnd.get() as *mut _))
+    })?
+}
+
+pub fn check(stage: &Stage) -> Result<()> {
+    stage.draw()?;
+    let hwnd = hwnd(stage)?;
+    let scale = stage.update(|window, _| window.scale_factor())?;
     let mut wrong = Vec::new();
     for probe in probes()? {
         // gpui answers from the element under its last known pointer.
