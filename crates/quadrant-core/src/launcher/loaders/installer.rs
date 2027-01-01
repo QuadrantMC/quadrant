@@ -18,7 +18,7 @@ use crate::{
     error::ErrorCode,
     launcher::{
         files::{self, Check, Expected, FileJob, OnTransfer},
-        library::{self, LibraryFile, MavenName},
+        library::{self, Library, LibraryFile, MavenName},
         paths::{self, untrusted},
         shared::Shared,
         version::{Version, VersionFile},
@@ -46,7 +46,7 @@ pub(super) struct Job<'a> {
 
 #[derive(Deserialize)]
 #[serde(untagged)]
-enum AnyProfile {
+pub(super) enum AnyProfile {
     Old(Box<OldProfile>),
     Current(Box<Profile>),
 }
@@ -54,9 +54,32 @@ enum AnyProfile {
 /// Up to 1.12.2.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct OldProfile {
+pub(super) struct OldProfile {
     install: OldInstall,
     version_info: Value,
+}
+
+impl OldProfile {
+    /// What the server needs besides the loader's jar, which the installer has.
+    pub(super) fn server_libraries(&self) -> Result<Vec<Library>> {
+        let libraries = self.version_info["libraries"].as_array();
+        let needed = libraries
+            .into_iter()
+            .flatten()
+            .filter(|library| library["serverreq"] == true)
+            .map(|library| {
+                let mut library = library.clone();
+                // The first is that of the jar, a second one that of the jar
+                // unpacked and packed again.
+                if let Some(sha1) = library["checksums"].get(0).cloned() {
+                    library["sha1"] = sha1;
+                }
+                serde_json::from_value(library)
+            });
+        needed
+            .collect::<std::result::Result<_, _>>()
+            .context(ErrorCode::BadResponse)
+    }
 }
 
 #[derive(Deserialize)]
