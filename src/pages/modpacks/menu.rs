@@ -221,7 +221,7 @@ impl Cards {
                             moving::open(as_it_is_now(&moved, cx), None, window, cx);
                         },
                     )
-                    .disabled(broken || modpack.mods.is_empty()),
+                    .disabled(!copies || modpack.mods.is_empty()),
                 )
                 .item(
                     entry("menu-compare", "compareMenu", MdIcon::ViewList, {

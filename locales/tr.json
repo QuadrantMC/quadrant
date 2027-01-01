@@ -1600,5 +1600,21 @@
   "compareAdded": "Eklendi",
   "compareAddNamed": "{{name}} ekle",
   "compareAddTitle": "{{name}}, {{modpack}} modpackine eklensin mi?",
-  "compareComesAlong": "Gerekli olduğu için birlikte gelir: {{names}}"
+  "compareComesAlong": "Gerekli olduğu için birlikte gelir: {{names}}",
+  "errorModpackChanged": "Modpack bu arada değişti. Onun için neler olduğuna yeniden bakın.",
+  "moveCopyName": "Kopyanın adı",
+  "moveNoCurseForge": "Bu sürüm CurseForge'a soramıyor",
+  "moveNameless": "Sitesi onu artık tanımıyor",
+  "moveAbsent": "Dosya eksik",
+  "moveElsewhereAs": "{{site}}, {{name}} · {{version}}",
+  "moveNeededOff_one": "{{names}} için {{name}} gerekli ama kapalı.",
+  "moveNeededOff_other": "{{names}} için {{name}} gerekli ama kapalı.",
+  "moveMissingWhy": "{{name}} da gerekli ama eklenmeyecek: {{reason}}",
+  "moveBeyond_one": "{{count}} tane daha gerekli ama eklenmeyecek.",
+  "moveBeyond_other": "{{count}} tane daha gerekli ama eklenmeyecek.",
+  "moveNotThere_one": "Bu modpackte hâlâ {{count}} dosya eksik. Kopya onu istemeyecek.",
+  "moveNotThere_other": "Bu modpackte hâlâ {{count}} dosya eksik. Kopya onları istemeyecek.",
+  "moveFileFailed": "{{name}} indirilemedi. {{reason}}",
+  "compareChange": "Değiştir",
+  "compareTurnsOn": "Gerekli olduğu için açılacak: {{names}}"
 }

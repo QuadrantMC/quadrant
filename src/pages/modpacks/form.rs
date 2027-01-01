@@ -229,7 +229,7 @@ fn open_form(editing: Option<Arc<LocalModpack>>, window: &mut Window, cx: &mut A
                     let name = pill(Input::new(&form.name).appearance(false));
                     this.child(field(t("name"), name))
                 })
-                .child(version_and_loader(&form.version, &form.loader))
+                .child(version_and_loader(&form.version, &form.loader, false))
                 .children(
                     editing
                         .as_ref()
@@ -283,14 +283,20 @@ fn open_form(editing: Option<Arc<LocalModpack>>, window: &mut Window, cx: &mut A
 pub(super) fn version_and_loader(
     version: &VersionField,
     loader: &Entity<SelectState<Vec<Choice<ModLoader>>>>,
+    is_fixed: bool,
 ) -> Div {
     let version = match version {
         VersionField::Pick(select) => {
-            pill(Select::new(select).appearance(false)).into_any_element()
+            let select = Select::new(select).appearance(false).disabled(is_fixed);
+            pill(select).into_any_element()
         }
-        VersionField::Type(input) => pill(Input::new(input).appearance(false)).into_any_element(),
+        VersionField::Type(input) => {
+            let input = Input::new(input).appearance(false).disabled(is_fixed);
+            pill(input).into_any_element()
+        }
     };
-    let loader = pill(Select::new(loader).placeholder("-").appearance(false));
+    let loader = Select::new(loader).placeholder("-").appearance(false);
+    let loader = pill(loader.disabled(is_fixed));
     div()
         .grid()
         .grid_cols(2)

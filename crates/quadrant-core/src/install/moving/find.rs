@@ -7,6 +7,7 @@ use crate::{
     Result,
     error::is_not_found,
     install::choose::Chosen,
+    install::patience::Patience,
     models::{InstalledMod, ModLoader, ModSource, ModType},
     providers::{FileTarget, Project, Provider, Release, pick},
     rules::RulesFile,
@@ -32,6 +33,7 @@ pub(super) struct Search<'a> {
     /// Whether the settings let betas and alphas count like releases.
     prereleases: bool,
     enabled: Vec<Provider>,
+    patience: Patience,
     /// The ids of the projects that say themselves that they have nothing.
     without: HashSet<String>,
 }
@@ -40,19 +42,19 @@ impl<'a> Search<'a> {
     /// Asks first, for all at once, which of `mods` need no look.
     pub async fn start(
         target: &'a MoveTarget,
-        mods: &[InstalledMod],
+        mods: impl Iterator<Item = &InstalledMod>,
         rules: RulesFile,
         prereleases: bool,
         enabled: Vec<Provider>,
+        patience: Patience,
     ) -> Self {
         let ids: Vec<_> = mods
-            .iter()
             .filter(|entry| entry.source == ModSource::Modrinth)
             .map(|entry| entry.id.clone())
             .collect();
         let loaders = target.loaders();
-        let without = Provider::Modrinth.without_files_for(&ids, &target.minecraft, &loaders);
-        let without = without.await.unwrap_or_else(|error| {
+        let ask = || Provider::Modrinth.without_files_for(&ids, &target.minecraft, &loaders);
+        let without = patience.ask(ask).await.unwrap_or_else(|error| {
             log::info!("Each mod has to be asked for: {error:#}");
             HashSet::new()
         });
@@ -61,6 +63,7 @@ impl<'a> Search<'a> {
             rules,
             prereleases,
             enabled,
+            patience,
             without,
         }
     }
@@ -71,7 +74,7 @@ impl<'a> Search<'a> {
             (ModSource::Online, _) => return unknown(Why::Link),
             (ModSource::Quadrant, _) => return unknown(Why::Upload),
             (_, Ok(own)) => own,
-            (_, Err(_)) => return unknown(Why::Failed),
+            (_, Err(_)) => return unknown(Why::NoCurseForge),
         };
         let failed = |error: anyhow::Error| {
             log::warn!("Can't tell what there is of {}: {error:#}", entry.id);
@@ -81,7 +84,7 @@ impl<'a> Search<'a> {
             provider: own,
             id: entry.id.clone(),
         };
-        let details = Project::from(entry);
+        let mut details = Project::from(entry);
         let here = match self.look(&project, entry, Some(entry)).await {
             Ok(here) => here,
             Err(error) => return failed(error),
@@ -104,24 +107,33 @@ impl<'a> Search<'a> {
             _ => (Fate::NotYet, None),
         };
         let other = self.enabled.iter().find(|it| **it != own);
-        // An entry that was never looked up has nothing to go by there.
-        let Some(other) = other.filter(|_| !entry.name.is_empty()) else {
+        let Some(other) = other.copied() else {
             return nothing;
         };
-        match self.look_elsewhere(*other, &details, entry).await {
-            Ok(Some((twin, release))) => {
+        // One that was never looked up has nothing to go by there.
+        if entry.name.is_empty() {
+            details = match self.patience.ask(|| own.project(&entry.id)).await {
+                Ok(details) => details,
+                Err(error) if is_not_found(&error) => return unknown(Why::Nameless),
+                Err(error) => return failed(error),
+            };
+        }
+        match self.look_elsewhere(other, &details, entry).await {
+            Ok(Some((twin, Has::File { release, .. }))) => {
                 let fate = Fate::Elsewhere {
-                    provider: *other,
+                    provider: other,
+                    name: twin.name.clone(),
                     version: release.listed.version.clone(),
                     release_type: release.listed.release_type,
                 };
                 let project = ProjectRef {
-                    provider: *other,
+                    provider: other,
                     id: twin.id.clone(),
                 };
-                (fate, Some((twin, Chosen::new(project, release))))
+                (fate, Some((twin, Chosen::new(project, *release))))
             }
-            Ok(None) => nothing,
+            Ok(Some((_, Has::Barred))) => unknown(Why::Barred),
+            Ok(_) => nothing,
             Err(error) => failed(error),
         }
     }
@@ -131,18 +143,17 @@ impl<'a> Search<'a> {
         provider: Provider,
         details: &Project,
         entry: &InstalledMod,
-    ) -> Result<Option<(Project, Release)>> {
-        let Some(twin) = provider.twin_of(details).await? else {
+    ) -> Result<Option<(Project, Has)>> {
+        let twin = self.patience.ask(|| provider.twin_of(details)).await?;
+        let Some(twin) = twin else {
             return Ok(None);
         };
         let project = ProjectRef {
             provider,
             id: twin.id.clone(),
         };
-        Ok(match self.look(&project, entry, None).await? {
-            Has::File { release, .. } => Some((twin, *release)),
-            Has::Barred | Has::Nothing => None,
-        })
+        let has = self.look(&project, entry, None).await?;
+        Ok(Some((twin, has)))
     }
 
     /// The file of `project` for the target. `entry` is what the pack has of it,
@@ -167,11 +178,8 @@ impl<'a> Search<'a> {
                 mod_type,
                 prereleases: false,
             };
-            let releases = match project
-                .provider
-                .releases_for(&project.id, &for_releases)
-                .await
-            {
+            let ask = || project.provider.releases_for(&project.id, &for_releases);
+            let releases = match self.patience.ask(ask).await {
                 Ok(releases) => releases,
                 Err(error) if is_not_found(&error) => return Ok(Has::Nothing),
                 Err(error) => return Err(error),

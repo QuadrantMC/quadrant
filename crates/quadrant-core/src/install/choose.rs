@@ -3,7 +3,7 @@
 use super::{FileChoice, ProjectRef};
 use crate::{
     Result,
-    error::ErrorCode,
+    error::{ErrorCode, is_temporary},
     models::{InstalledMod, ModSource, ModType, UniversalModFile},
     pack_dir::PackDir,
     ports::SettingsStore,
@@ -117,7 +117,8 @@ pub(super) async fn newest_of(project: &ProjectRef, target: &FileTarget) -> Resu
 
 /// The newest file of `project`, whose record is `record`, or of the same mod
 /// on the other provider: from the first of `enabled`, or the other when that
-/// has none. When neither has one, the error is `project`'s.
+/// has none. When neither has one, the error is `project`'s, unless the other
+/// provider only couldn't say: then it may have one, and the error is its own.
 pub(super) async fn newest_of_either(
     project: &ProjectRef,
     record: &Project,
@@ -127,38 +128,48 @@ pub(super) async fn newest_of_either(
     let Some(other) = enabled.iter().find(|it| **it != project.provider) else {
         return Ok((project.clone(), newest_of(project, target).await?));
     };
-    let prefers_other = enabled.first() == Some(other);
-    if prefers_other && let Some(found) = newest_of_twin(*other, record, target).await {
+    let asked_first = match enabled.first() == Some(other) {
+        true => Some(newest_of_twin(*other, record, target).await),
+        false => None,
+    };
+    if let Some(Ok(Some(found))) = asked_first {
         return Ok(found);
     }
-    match newest_of(project, target).await {
-        Ok(release) => Ok((project.clone(), release)),
-        Err(error) if prefers_other => Err(error),
-        Err(error) => {
+    let error = match newest_of(project, target).await {
+        Ok(release) => return Ok((project.clone(), release)),
+        Err(error) => error,
+    };
+    let twin = match asked_first {
+        Some(answer) => answer,
+        None => {
             log::info!("Nothing to install from {project:?}: {error:#}");
-            newest_of_twin(*other, record, target).await.ok_or(error)
+            newest_of_twin(*other, record, target).await
+        }
+    };
+    match twin {
+        Ok(Some(found)) => Ok(found),
+        Ok(None) => Err(error),
+        Err(unsure) if is_temporary(&unsure) => Err(unsure),
+        Err(other) => {
+            log::info!("Nothing to install from the other provider: {other:#}");
+            Err(error)
         }
     }
 }
 
+/// `None` if `provider` doesn't have the mod.
 async fn newest_of_twin(
     provider: Provider,
     record: &Project,
     target: &FileTarget,
-) -> Option<(ProjectRef, Release)> {
-    let found = async {
-        let Some(twin) = provider.twin_of(record).await? else {
-            return Ok(None);
-        };
-        let twin = ProjectRef {
-            provider,
-            id: twin.id,
-        };
-        let release = newest_of(&twin, target).await?;
-        Ok(Some((twin, release)))
+) -> Result<Option<(ProjectRef, Release)>> {
+    let Some(twin) = provider.twin_of(record).await? else {
+        return Ok(None);
     };
-    found.await.unwrap_or_else(|error: anyhow::Error| {
-        log::info!("Nothing to install from {provider:?}: {error:#}");
-        None
-    })
+    let twin = ProjectRef {
+        provider,
+        id: twin.id,
+    };
+    let release = newest_of(&twin, target).await?;
+    Ok(Some((twin, release)))
 }

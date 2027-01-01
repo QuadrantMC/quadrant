@@ -3,11 +3,13 @@
 
 use super::{
     Clash, PlannedFile, Unavailable,
-    planner::{Held, Planner},
+    planner::{Answers, Held, Planner},
 };
 use crate::{
     Result,
+    install::patience::Patience,
     models::{InstalledMod, ModLoader, ModSource},
+    modpacks::needs::RelatedMod,
     pack_dir::PackDir,
     ports::SettingsStore,
     providers::{FileTarget, Project},
@@ -17,52 +19,62 @@ use crate::{
 #[derive(Default)]
 pub(in crate::install) struct Around {
     pub needed: Vec<PlannedFile>,
+    /// How many more there are.
+    pub beyond: usize,
     pub missing: Vec<Unavailable>,
+    /// What is among them, and off.
+    pub off: Vec<RelatedMod>,
     pub clashes: Vec<Clash>,
-    /// The names of the files whose needs couldn't be asked for.
+    /// The names of the files whose needs couldn't all be asked for.
     pub unchecked: Vec<String>,
+    /// For the next time.
+    pub answers: Answers,
 }
 
 /// Finds out what `files` need, all for `target` or, where there is nothing for
 /// its loader, for `also`. What a provider doesn't answer for holds nothing else
-/// back.
+/// back. Nobody is asked for what is in `answers`.
 pub(in crate::install) async fn plan_around(
-    files: &[PlannedFile],
+    files: Vec<PlannedFile>,
     pack: &PackDir,
-    target: &FileTarget,
+    target: FileTarget,
     also: Option<ModLoader>,
     settings: &impl SettingsStore,
+    patience: &Patience,
+    answers: Answers,
 ) -> Result<Around> {
+    let mods = files.iter().map(|file| entry_of(&file.details)).collect();
+    let mut planner = Planner::new(pack, mods, target, files, settings)?;
+    planner.also = also;
+    planner.patience = patience.clone();
+    planner.goes_on = true;
+    planner.answers = answers;
+    if let Err(Held { error, .. }) = planner.follow_all(settings).await {
+        return Err(error);
+    }
     let mut unchecked: Vec<String> = Vec::new();
-    let mods: Vec<_> = files.iter().map(|file| entry_of(&file.details)).collect();
-    loop {
-        let mut asked = files.to_vec();
-        for file in &mut asked {
-            if unchecked.contains(&file.details.name) {
-                file.chosen.dependencies.clear();
+    for Held { mods, error } in std::mem::take(&mut planner.held) {
+        let roots = roots_of(mods, planner.files());
+        log::warn!("Can't tell what {roots:?} need: {error:#}");
+        for name in roots {
+            if !unchecked.contains(&name) {
+                unchecked.push(name);
             }
         }
-        let mut planner = Planner::new(pack, mods.clone(), target.clone(), asked, settings)?;
-        planner.also = also;
-        let Err(held) = planner.follow_all(settings).await else {
-            let plan = planner.finish();
-            let needed = plan.files.into_iter();
-            return Ok(Around {
-                needed: needed.filter(|file| !file.needed_by.is_empty()).collect(),
-                missing: plan.missing,
-                clashes: plan.clashes,
-                unchecked,
-            });
-        };
-        let Held { mods, error } = held;
-        let mut roots = roots_of(mods, planner.files());
-        roots.retain(|name| !unchecked.contains(name));
-        if roots.is_empty() {
-            return Err(error);
-        }
-        log::warn!("Can't tell what {roots:?} need: {error:#}");
-        unchecked.extend(roots);
     }
+    let beyond = planner.beyond;
+    let answers = planner.answers.clone();
+    let plan = planner.finish();
+    let needed = plan.files.into_iter();
+    Ok(Around {
+        needed: needed.filter(|file| !file.needed_by.is_empty()).collect(),
+        beyond,
+        missing: plan.missing,
+        off: plan.turned_on,
+        clashes: plan.clashes,
+        unchecked,
+        answers,
+    })
 }
 
 /// The files that were asked for because of which those called `names` are

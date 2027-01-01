@@ -674,11 +674,15 @@ fn mod_state(modpack: &LocalModpack, entry: &InstalledMod) -> String {
     says.into_iter().flatten().collect::<Vec<_>>().join(", ")
 }
 
+/// The address can be a stranger's, and a line break in it would look like
+/// another row.
 pub fn file_name(download_url: &str) -> String {
     let encoded = download_url.rsplit('/').next().unwrap_or(download_url);
-    urlencoding::decode(encoded)
+    let mut name = urlencoding::decode(encoded)
         .map(|name| name.into_owned())
-        .unwrap_or_else(|_| encoded.to_string())
+        .unwrap_or_else(|_| encoded.to_string());
+    name.retain(|it| !it.is_control());
+    name
 }
 
 fn modpack_flags(modpack: &LocalModpack) -> String {
