@@ -245,7 +245,7 @@ fn pin(
     };
     let change = instances::Op::Edit {
         id: id.to_string(),
-        change: Change::Account(account),
+        change: Change::Player(account),
     };
     let off = InFlight::<instances::Op>::is_any(cx, |running| change.waits_for(running));
     let menus = menus.clone();

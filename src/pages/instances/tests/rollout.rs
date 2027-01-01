@@ -93,7 +93,7 @@ fn the_launcher_comes_and_goes_as_the_server_says(cx: &mut TestAppContext) {
     ] {
         app.host().set_config_value(setting, value).unwrap();
     }
-    go(&mut app, Route::Account);
+    go(&mut app, Route::QuadrantId);
 
     let mut account = sign_in(&mut app, token, &["launcher"]);
     wait_until(true, &mut app);
@@ -102,7 +102,7 @@ fn the_launcher_comes_and_goes_as_the_server_says(cx: &mut TestAppContext) {
     app.wait_shown("launcher-defaults");
     assert!(app.shows("games-import") && app.shows("rail-apply"));
     assert_eq!(first_page(&mut app), "Play");
-    go(&mut app, Route::Account);
+    go(&mut app, Route::QuadrantId);
     go(&mut app, Route::Modpacks);
     app.wait_shown("play-pack-0");
     app.click("play-pack-1");
@@ -117,7 +117,7 @@ fn the_launcher_comes_and_goes_as_the_server_says(cx: &mut TestAppContext) {
     assert!(app.shows("apply-0") && !app.shows("entry-1"));
     go(&mut app, Route::Settings);
     assert!(!app.shows("launcher-defaults") && !app.shows("games-import"));
-    go(&mut app, Route::Account);
+    go(&mut app, Route::QuadrantId);
     assert!(!app.shows("minecraft-section"));
 
     // The instance was left alone.

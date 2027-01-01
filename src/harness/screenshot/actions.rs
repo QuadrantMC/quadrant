@@ -49,7 +49,7 @@ macro_rules! pages {
 #[cfg(feature = "launcher")]
 impl Stage {
     pages! {
-        account: Account(AccountPage),
+        account: QuadrantId(AccountPage),
     }
 }
 

@@ -155,7 +155,7 @@ pub fn no_player(
         .of_launcher()
         .open(
             body,
-            |window, cx| app::go_to(Route::Account, window, cx),
+            |window, cx| app::go_to(Route::QuadrantId, window, cx),
             window,
             cx,
         );
@@ -173,7 +173,7 @@ fn play_as_default(id: String, how: PlayOptions, window: &mut Window, cx: &mut A
     let handle = window.window_handle();
     let change = Op::Edit {
         id: id.clone(),
-        change: Change::Account(None),
+        change: Change::Player(None),
     };
     let then = move |result: &Result<Outcome, SharedString>, cx: &mut App| {
         if result.is_ok() {

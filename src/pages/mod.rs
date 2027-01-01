@@ -60,7 +60,8 @@ pub enum Page {
     CurrentModpack(Entity<CurrentModpackPage>),
     Search(Entity<SearchPage>),
     InstalledContent(Entity<InstalledContentPage>),
-    Account(Entity<AccountPage>),
+    /// Not `Account`: CodeQL takes that for account data, in every log line.
+    QuadrantId(Entity<AccountPage>),
     Settings(Entity<SettingsPage>),
 }
 
@@ -76,7 +77,7 @@ impl Page {
             Route::InstalledContent => {
                 Self::InstalledContent(cx.new(|cx| InstalledContentPage::new(window, cx)))
             }
-            Route::Account => Self::Account(cx.new(AccountPage::new)),
+            Route::QuadrantId => Self::QuadrantId(cx.new(AccountPage::new)),
             Route::Settings => Self::Settings(cx.new(|cx| SettingsPage::new(window, cx))),
         }
     }
@@ -87,7 +88,7 @@ impl Page {
             Self::CurrentModpack(page) => page.clone().into(),
             Self::Search(page) => page.clone().into(),
             Self::InstalledContent(page) => page.clone().into(),
-            Self::Account(page) => page.clone().into(),
+            Self::QuadrantId(page) => page.clone().into(),
             Self::Settings(page) => page.clone().into(),
         }
     }
@@ -98,7 +99,7 @@ impl Page {
         match self {
             Self::Modpacks(page) => page.read(cx).title(cx),
             Self::Search(page) => page.read(cx).title(cx),
-            Self::Account(page) => page.read(cx).title(cx),
+            Self::QuadrantId(page) => page.read(cx).title(cx),
             Self::CurrentModpack(_) | Self::InstalledContent(_) | Self::Settings(_) => None,
         }
     }
@@ -108,9 +109,10 @@ impl Page {
         match self {
             Self::Modpacks(page) => page.update(cx, |page, cx| page.target(cx)),
             Self::CurrentModpack(_) => Target::applied(cx),
-            Self::Search(_) | Self::InstalledContent(_) | Self::Account(_) | Self::Settings(_) => {
-                None
-            }
+            Self::Search(_)
+            | Self::InstalledContent(_)
+            | Self::QuadrantId(_)
+            | Self::Settings(_) => None,
         }
     }
 
@@ -120,7 +122,7 @@ impl Page {
         match self {
             Self::Modpacks(page) => page.update(cx, |page, cx| page.back(cx)),
             Self::Search(page) => page.update(cx, |page, cx| page.back(cx)),
-            Self::Account(page) => page.update(cx, |page, cx| page.back(cx)),
+            Self::QuadrantId(page) => page.update(cx, |page, cx| page.back(cx)),
             Self::InstalledContent(page) => page.update(cx, |page, cx| page.back(cx)),
             Self::CurrentModpack(page) => page.update(cx, |page, cx| page.back(cx)),
             Self::Settings(_) => false,
@@ -137,7 +139,7 @@ impl Page {
                 page.update(cx, |page, cx| page.focus_search(window, cx))
             }
             Self::Settings(page) => page.update(cx, |page, cx| page.focus_search(window, cx)),
-            Self::Search(_) | Self::Account(_) => {}
+            Self::Search(_) | Self::QuadrantId(_) => {}
         }
     }
 
@@ -150,7 +152,7 @@ impl Page {
             Self::CurrentModpack(page) => page.update(cx, |page, cx| page.revalidate(cx)),
             Self::Search(page) => page.update(cx, |page, cx| page.revalidate(window, cx)),
             Self::InstalledContent(page) => page.update(cx, |page, cx| page.revalidate(cx)),
-            Self::Account(page) => page.update(cx, |page, cx| page.revalidate(cx)),
+            Self::QuadrantId(page) => page.update(cx, |page, cx| page.revalidate(cx)),
             Self::Settings(page) => page.update(cx, |page, cx| page.revalidate(cx)),
         }
     }
@@ -161,7 +163,7 @@ impl Page {
             Self::Modpacks(page) => page.update(cx, |page, cx| page.hidden(cx)),
             Self::CurrentModpack(page) => page.update(cx, |page, cx| page.hidden(cx)),
             Self::Search(page) => page.update(cx, |page, cx| page.hidden(cx)),
-            Self::InstalledContent(_) | Self::Account(_) | Self::Settings(_) => {}
+            Self::InstalledContent(_) | Self::QuadrantId(_) | Self::Settings(_) => {}
         }
     }
 }

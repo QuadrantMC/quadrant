@@ -42,7 +42,7 @@ pub enum Reason {
     /// To renew a connection, which may have had a password.
     Again { whose: Whose, had_password: bool },
     /// Turning a password on takes a fresh sign-in.
-    AddPassword(Whose),
+    Protect(Whose),
 }
 
 impl Reason {
@@ -57,7 +57,7 @@ impl Reason {
     fn connection(&self) -> Option<ConnectionId> {
         match self {
             Self::Another => None,
-            Self::Again { whose, .. } | Self::AddPassword(whose) => Some(whose.id),
+            Self::Again { whose, .. } | Self::Protect(whose) => Some(whose.id),
         }
     }
 
@@ -229,14 +229,14 @@ pub fn connect(
     window: &mut Window,
     cx: &mut Context<MinecraftSection>,
 ) {
-    let adds_password = matches!(reason, Reason::AddPassword(_));
+    let adds_password = matches!(reason, Reason::Protect(_));
     let protect = cx.new(|_| adds_password || reason.had_password());
     let ask_every_time = cx.new(|_| asks_every_time);
     let password = NewPassword::new(window, cx);
     let title = match reason {
         Reason::Another => "minecraftConnectTitle",
         Reason::Again { .. } => "minecraftConnectAgainTitle",
-        Reason::AddPassword(_) => "minecraftAddPassword",
+        Reason::Protect(_) => "minecraftAddPassword",
     };
     let body = {
         let (protect, ask_every_time) = (protect.clone(), ask_every_time.clone());
@@ -246,7 +246,7 @@ pub fn connect(
             let text = match &reason {
                 Reason::Another => t("minecraftConnectText"),
                 Reason::Again { whose, .. } => whose.text("minecraftReplaceText"),
-                Reason::AddPassword(_) => t("minecraftAddPasswordText"),
+                Reason::Protect(_) => t("minecraftAddPasswordText"),
             };
             v_flex()
                 .gap_4()
@@ -328,7 +328,7 @@ pub fn remove_password(whose: &Whose, window: &mut Window, cx: &mut App) {
     )
     .of_launcher();
     let id = whose.id;
-    let op = move |current, _: &App| Some(Op::RemovePassword(id, current));
+    let op = move |current, _: &App| Some(Op::Unprotect(id, current));
     let text = whose.text("minecraftRemovePasswordText");
     with_password(ask, text, None, op, |_, _| {}, window, cx);
 }

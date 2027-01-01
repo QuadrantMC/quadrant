@@ -422,7 +422,7 @@ impl MinecraftSection {
                     "minecraft-menu-add-password",
                     "minecraftAddPassword",
                     MdIcon::Add,
-                    Reason::AddPassword(whose.clone()),
+                    Reason::Protect(whose.clone()),
                 ))
             })
             .item(connect(

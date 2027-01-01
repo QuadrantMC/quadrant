@@ -19,7 +19,7 @@ use crate::{
 const GAMMA_PACK: &str = "Gamma Pack";
 
 pub async fn page(stage: &Stage, camera: &Camera) -> Result<()> {
-    stage.show(Route::Account)?;
+    stage.show(Route::QuadrantId)?;
     camera.take(stage, "account-signed-out.png").await?;
     // Default builds have no Quadrant ID client, so this fails at once.
     stage.update(|_, cx| SignIn::start(cx))?;

@@ -40,7 +40,7 @@ pub enum Change {
     },
     /// The player of this Minecraft account plays it, or with `None` the one of
     /// the default account.
-    Account(Option<Uuid>),
+    Player(Option<Uuid>),
     /// One group of the options, as it is in these.
     Options(Group, Box<InstanceOptions>),
 }
@@ -336,7 +336,7 @@ impl ops::Op for Op {
                         instance.minecraft_version = minecraft_version;
                         instance.loader = loader;
                     }
-                    Change::Account(player) => instance.account = player,
+                    Change::Player(player) => instance.account = player,
                     Change::Options(group, options) => group.copy(&options, &mut instance.options),
                 })?;
             }

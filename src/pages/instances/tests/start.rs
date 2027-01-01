@@ -223,7 +223,7 @@ fn a_removed_name_makes_way_for_the_default_account(cx: &mut TestAppContext) {
     let gone = OfflineName::new("Herobrine").unwrap().uuid();
     let change = Op::Edit {
         id: id.clone(),
-        change: Change::Account(Some(gone)),
+        change: Change::Player(Some(gone)),
     };
     app.cx.update(|_, cx| Instances::change(change, cx));
     app.wait("the player", |app| {

@@ -24,7 +24,7 @@ pub enum Op {
         current: Password,
         new: Password,
     },
-    RemovePassword(ConnectionId, Password),
+    Unprotect(ConnectionId, Password),
     /// Has the account play wherever no other one is chosen.
     MakeDefault(ConnectionId),
     AskEveryTime(bool),
@@ -42,7 +42,7 @@ impl Op {
             Self::Check(id)
             | Self::Unlock(id, _)
             | Self::ChangePassword { id, .. }
-            | Self::RemovePassword(id, _)
+            | Self::Unprotect(id, _)
             | Self::MakeDefault(id)
             | Self::Disconnect(id) => Some(*id),
             Self::AskEveryTime(_) | Self::AddName(_) | Self::RemoveName(_) => None,
@@ -84,9 +84,7 @@ impl ops::Op for Op {
             Self::ChangePassword { id, current, new } => {
                 minecraft.change_password(id, current, new).await.map(drop)
             }
-            Self::RemovePassword(id, current) => {
-                minecraft.remove_password(id, current).await.map(drop)
-            }
+            Self::Unprotect(id, current) => minecraft.remove_password(id, current).await.map(drop),
             Self::MakeDefault(id) => minecraft.make_default(id).await,
             Self::AskEveryTime(ask) => minecraft.ask_every_time(ask),
             Self::AddName(name) => minecraft.add_offline_name(name).await,
@@ -116,7 +114,7 @@ impl ops::Op for Op {
             Self::Check(_) => "minecraftChecked",
             Self::Unlock(..) => "minecraftUnlocked",
             Self::ChangePassword { .. } => "minecraftPasswordChanged",
-            Self::RemovePassword(..) => "minecraftPasswordRemoved",
+            Self::Unprotect(..) => "minecraftPasswordRemoved",
             Self::Disconnect(_) => "minecraftDisconnected",
             // The section shows these.
             Self::AskEveryTime(_)

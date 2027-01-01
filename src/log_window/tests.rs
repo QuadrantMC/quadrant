@@ -262,8 +262,8 @@ fn what_needs_a_page_opens_it_in_the_main_window(cx: &mut TestAppContext) {
     type Press = fn(&mut Window, &mut App);
     let presses: [(Press, Route); 3] = [
         (
-            |window, cx| app::go_to(Route::Account, window, cx),
-            Route::Account,
+            |window, cx| app::go_to(Route::QuadrantId, window, cx),
+            Route::QuadrantId,
         ),
         (
             |window, cx| app::go_to_instance(ID.into(), EntryTab::Log, window, cx),

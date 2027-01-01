@@ -785,7 +785,7 @@ mod tests {
                 false,
             ),
             (
-                |app, window, cx| app.navigate(Route::Account, window, cx),
+                |app, window, cx| app.navigate(Route::QuadrantId, window, cx),
                 true,
             ),
             // Back to a page further down.

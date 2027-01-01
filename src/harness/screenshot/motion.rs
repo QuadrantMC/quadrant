@@ -175,7 +175,7 @@ pub async fn pages(stage: &Stage, camera: &Camera) -> Result<()> {
         let whole = [500, 1200, 5000];
         // Not Settings, which applies the theme again as it opens.
         camera
-            .timeline(stage, &name("down"), open(Route::Account), &whole)
+            .timeline(stage, &name("down"), open(Route::QuadrantId), &whole)
             .await?;
         let up = open(Route::InstalledContent);
         camera.timeline(stage, &name("up"), up, &whole).await?;

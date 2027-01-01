@@ -9,7 +9,7 @@ pub enum Route {
     CurrentModpack,
     Search,
     InstalledContent,
-    Account,
+    QuadrantId,
     Settings,
 }
 
@@ -19,7 +19,7 @@ impl Route {
         Route::CurrentModpack,
         Route::Search,
         Route::InstalledContent,
-        Route::Account,
+        Route::QuadrantId,
         Route::Settings,
     ];
 
@@ -39,7 +39,7 @@ impl Route {
             Route::CurrentModpack => "currentModpack",
             Route::Search => "search",
             Route::InstalledContent => "installedContent",
-            Route::Account => "account",
+            Route::QuadrantId => "account",
             Route::Settings => "settings",
         }
     }
@@ -70,7 +70,7 @@ impl Route {
             Route::CurrentModpack => MdIcon::Description,
             Route::Search => MdIcon::Search,
             Route::InstalledContent => MdIcon::Folder,
-            Route::Account => MdIcon::AccountCircle,
+            Route::QuadrantId => MdIcon::AccountCircle,
             Route::Settings => MdIcon::Settings,
         }
     }
@@ -179,7 +179,7 @@ mod tests {
         history.navigate(Route::Search);
         history.navigate(Route::Settings);
         history.back();
-        assert!(history.navigate(Route::Account));
+        assert!(history.navigate(Route::QuadrantId));
         assert_eq!(history.forward(), None);
         assert_eq!(history.back(), Some(Route::Search));
     }

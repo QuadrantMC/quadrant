@@ -129,7 +129,7 @@ fn accent(route: Route) -> Rgba {
         Route::CurrentModpack => p.rail_current_modpack,
         Route::Search => p.rail_search,
         Route::InstalledContent => p.rail_installed_content,
-        Route::Account => p.rail_account,
+        Route::QuadrantId => p.rail_account,
         Route::Settings => p.rail_settings,
     }
 }

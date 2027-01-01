@@ -41,7 +41,7 @@ impl PlayerChoice {
         cx.subscribe(&ops, |this, _, ended: &Ended<Op>, cx| {
             if let Op::Edit { id, change } = &ended.op
                 && *id == this.id
-                && matches!(change, Change::Account(_))
+                && matches!(change, Change::Player(_))
                 && ended.result.is_err()
             {
                 let instances = Instances::global(cx);
@@ -70,7 +70,7 @@ impl PlayerChoice {
         cx.notify();
         let op = Op::Edit {
             id: self.id.clone(),
-            change: Change::Account(account),
+            change: Change::Player(account),
         };
         // The op tells the stores, one of which may be what is drawn now.
         cx.defer(|cx| Instances::change(op, cx));
