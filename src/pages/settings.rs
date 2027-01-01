@@ -1093,7 +1093,7 @@ mod tests {
 
     fn type_in_search(text: &str, page: &Entity<SettingsPage>, cx: &mut gpui::VisualTestContext) {
         page.update_in(cx, |page, window, cx| page.focus_search(window, cx));
-        cx.simulate_keystrokes("ctrl-a backspace");
+        cx.simulate_keystrokes("secondary-a backspace");
         cx.simulate_input(text);
         crate::test_app::at_rest(cx);
     }
