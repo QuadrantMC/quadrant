@@ -11,12 +11,13 @@
 
 use std::collections::BTreeMap;
 
+use chrono::{DateTime, Utc};
 use quadrant_core::{
     Result,
     error::ErrorCode,
     launcher::{
         broken_mod::{Answer, Crash, Rounds, Suspect, Verdict},
-        instance::{Instance, InstanceList, Instances, ModSearch},
+        instance::{Instance, InstanceList, Instances, ModSearch, SearchSize},
         repair::{Game, Repair},
     },
     on_off::find_file,
@@ -50,15 +51,17 @@ pub enum SuspectNow {
 impl Launcher {
     /// Begins to search the instance `id`, with a copy of `world` to play in.
     /// This copies most of its game folder, which can take a while. Fails with
-    /// `NoModsOn` if there is nothing to search.
+    /// `NoModsOn` if there is nothing to search, and with `DiskFull` before it
+    /// copies anything.
     pub async fn start_search(&self, id: &str, world: Option<String>) -> Result<SearchInfo> {
         self.require_quadrant_id()?;
+        // Before looking, as another Quadrant can begin one too.
+        let slot = self.claim(id).await?;
         if self.search_of(id)?.is_some() {
             return Err(ErrorCode::InvalidRequest.into());
         }
         // There can be one that can't be read.
         self.end_search(id).await?;
-        let slot = self.claim(id).await?;
         let mc_folder = self.inner.config.minecraft_folder()?;
         let instances = self.inner.instances.clone();
         let of = id.to_string();
@@ -67,6 +70,16 @@ impl Launcher {
             instances.start_search(&of, &mc_folder, world.as_deref())
         });
         self.describe_search(&started.await??)
+    }
+
+    /// What [`Self::start_search`] would take. This reads the size of every file.
+    pub async fn search_size(&self, id: &str, world: Option<String>) -> Result<SearchSize> {
+        let mc_folder = self.inner.config.minecraft_folder()?;
+        let (instances, id) = (self.inner.instances.clone(), id.to_string());
+        let size = tokio::task::spawn_blocking(move || {
+            instances.search_size(&id, &mc_folder, world.as_deref())
+        });
+        size.await?
     }
 
     /// The search among the mods of the instance `id`, if there is one.
@@ -192,9 +205,9 @@ impl Launcher {
         tokio::task::spawn_blocking(move || instances.prepare_round(&id)).await?
     }
 
-    /// Notes that the game of `id` is over, if that is the one of a search. Only
-    /// for whoever has the instance.
-    pub(super) fn round_ended(&self, id: &str, has_crashed: bool) {
+    /// Notes that the game of `id` that began at `started` is over, if that is the
+    /// one of a search. Only for whoever has the instance.
+    pub(super) fn round_ended(&self, id: &str, started: DateTime<Utc>, has_crashed: bool) {
         let instances = &self.inner.instances;
         let is_search = instances
             .get(id)
@@ -209,11 +222,7 @@ impl Launcher {
                 error: why.ok().and_then(|why| why.exception),
             }
         });
-        let noted = instances.go_on_searching(id, |rounds| {
-            rounds.ended(crash);
-            Ok(())
-        });
-        if let Err(error) = noted {
+        if let Err(error) = instances.end_round(id, started, crash) {
             log::warn!("Couldn't note the end of a round in {id:?}: {error:#}");
         }
     }
@@ -225,13 +234,19 @@ fn is_lost(stand_in: &Instance, list: &InstanceList) -> bool {
     !list.ids().any(|id| Some(id) == of)
 }
 
-/// Erases the temporary instances that nobody can go on with, because what they
-/// are for was deleted while they couldn't be.
+/// Erases the temporary instances that nobody can go on with: what they are for
+/// was deleted while they couldn't be, or how far they are can't be read.
 pub(super) fn erase_lost(instances: &Instances) {
     let Ok(list) = instances.list() else {
         return;
     };
-    for stand_in in list.stand_ins.iter().filter(|it| is_lost(it, &list)) {
+    let is_unreadable = |stand_in: &Instance| {
+        let search = instances.search_in(stand_in.id());
+        search
+            .is_err_and(|error| ErrorCode::classify(&error) == Some(ErrorCode::InstanceUnreadable))
+    };
+    let lost = list.stand_ins.iter();
+    for stand_in in lost.filter(|it| is_lost(it, &list) || is_unreadable(it)) {
         let id = stand_in.id();
         let free = instances
             .run_folder(id)

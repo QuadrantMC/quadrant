@@ -288,6 +288,7 @@ fn a_chosen_world_is_copied(cx: &mut TestAppContext) {
     };
     let world = make_world(&game, "home", &level).unwrap();
     app.open_search();
+    app.wait_for("search-size");
     click(&mut app.cx, "search-world-1");
     app.begin();
     app.wait_for("play-round");

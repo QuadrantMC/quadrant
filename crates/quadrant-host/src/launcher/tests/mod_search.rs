@@ -8,7 +8,7 @@ use quadrant_core::{
 
 use super::*;
 use crate::{
-    launcher::{process::Process, record::Record},
+    launcher::{mod_search::erase_lost, process::Process, record::Record},
     testing::jar_about,
 };
 
@@ -173,12 +173,18 @@ async fn the_next_quadrant_notes_the_crash_of_a_game_that_nobody_saw_the_end_of(
     let path = folder.with_file_name("search.json");
     let text = fs::read_to_string(&path).unwrap();
     fs::write(&path, text.replace("forAnAnswer", "forTheGame")).unwrap();
-    let record = Record {
+    let mut record = Record {
         process: Process::default(),
         game,
     };
     record.write(&folder).unwrap();
+    // The end was noted already, and only the record stayed.
+    let next = games.other();
+    let search = next.launcher.search_of("a").unwrap().unwrap().search;
+    assert_eq!(search.rounds.search().told().len(), 0);
 
+    record.game.started -= chrono::Duration::milliseconds(1);
+    record.write(&folder).unwrap();
     let next = games.other();
     let search = next.launcher.search_of("a").unwrap().unwrap().search;
     let told = search.rounds.search().told();
@@ -200,6 +206,18 @@ async fn a_search_goes_with_its_instance_and_its_game() {
     assert!(!folder.join("mod-search").exists());
     let deleted = RecentlyDeleted::of(&folder).list();
     assert_eq!(deleted.len(), 1, "a temporary one isn't kept");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_search_that_cant_be_read_is_erased_by_the_next_quadrant() {
+    let games = Games::with_mods("quick");
+    games.launcher.start_search("a", None).await.unwrap();
+    let folder = games.folders.path().join("data/instances/mod-search");
+    erase_lost(&games.launcher.inner.instances);
+    assert!(folder.exists());
+    fs::write(folder.join("search.json"), "{}").unwrap();
+    erase_lost(&games.launcher.inner.instances);
+    assert!(!folder.exists());
 }
 
 #[tokio::test(flavor = "multi_thread")]

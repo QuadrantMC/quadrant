@@ -34,7 +34,7 @@ const PARTIAL: &str = ".partial";
 /// else read it.
 const HELD: [&str; 2] = [RUN, "lock"];
 /// Stays free on the drive, for what else is written meanwhile.
-const SPARE: u64 = 256 << 20;
+pub(super) const SPARE: u64 = 256 << 20;
 
 /// What a move would do.
 #[derive(Debug, Clone, PartialEq, Eq)]

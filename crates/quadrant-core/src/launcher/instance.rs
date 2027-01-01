@@ -45,7 +45,7 @@ pub use other_game::{GameId, OtherGame};
 pub use place::Chosen;
 use place::free_id;
 pub use prepared::PreparedInstance;
-pub use stand_in::ModSearch;
+pub use stand_in::{ModSearch, SearchSize};
 
 const FILE: &str = "instance.json";
 const RUN: &str = "run";

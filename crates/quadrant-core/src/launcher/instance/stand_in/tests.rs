@@ -1,4 +1,4 @@
-use std::fs;
+use std::{fs, path::PathBuf};
 
 use super::*;
 use crate::{
@@ -8,6 +8,7 @@ use crate::{
         options::InstanceOptions,
         worlds::tests::make_world,
     },
+    models::ModLoader,
     test_support::zip_of,
 };
 
@@ -247,4 +248,74 @@ fn own_mods_are_turned_off_with_what_needs_them() {
     let off = (player.instances).turn_off_own_mods("a", &player.mc_folder(), &[item]);
     assert_eq!(off.unwrap(), ["Iris", "Looks"]);
     assert_eq!(player.on("a"), ["maps.jar"]);
+}
+
+#[test]
+fn mods_in_subfolders_and_what_quadrant_keeps_stay_out_of_it() {
+    let player = Player::new();
+    player.write("a", "mods/1.21.1/deep.jar", "jar");
+    player.write("a", "mods/1.21.1/deep.json", "{}");
+    player.write("a", "mods/.quadrantHistory/iris.jar", "jar");
+    let stand_in = player.search(None).unwrap();
+    let mods = player.game(stand_in.id()).join("mods");
+    assert!(mods.join("1.21.1/deep.json").is_file());
+    assert!(!mods.join("1.21.1/deep.jar").exists());
+    assert!(!mods.join(".quadrantHistory").exists());
+    let search = player.instances.search_in(stand_in.id()).unwrap();
+    let deep = Path::new("1.21.1").join("deep.jar");
+    assert_eq!(search.left_out, [deep.to_str().unwrap()]);
+}
+
+#[test]
+fn a_world_that_a_round_made_is_gone_in_the_next() {
+    let player = Player::new();
+    let stand_in = player.search(None).unwrap();
+    player.instances.prepare_round(stand_in.id()).unwrap();
+    make_world(&player.game(stand_in.id()), "New", "New", "1.21.1");
+    player.instances.prepare_round(stand_in.id()).unwrap();
+    assert!(!player.game(stand_in.id()).join("saves/New").exists());
+}
+
+#[test]
+fn the_end_of_a_game_counts_once() {
+    let player = Player::new();
+    let stand_in = player.search(None).unwrap();
+    let (instances, id) = (&player.instances, stand_in.id());
+    let crash = Some(Crash {
+        error: Some("a.Problem".into()),
+    });
+    let told = || {
+        let search = instances.search_in(id).unwrap();
+        search.rounds.search().told().len()
+    };
+    let started = Utc::now();
+    for _ in 0..2 {
+        instances.end_round(id, started, crash.clone()).unwrap();
+        assert_eq!(told(), 1);
+    }
+    let later = started + chrono::Duration::seconds(1);
+    instances.end_round(id, later, crash).unwrap();
+    assert_eq!(told(), 2);
+}
+
+#[test]
+fn it_takes_the_mods_the_game_and_the_world_twice() {
+    let player = Player::new();
+    let size = |world| {
+        let size = player
+            .instances
+            .search_size("a", &player.mc_folder(), world);
+        size.unwrap().bytes
+    };
+    let without = size(None);
+    player.write("a", "mods/more.json", "12345");
+    player.write("a", "config/more.json", "12345");
+    player.write("a", "logs/more.log", "12345");
+    assert_eq!(size(None), without + 10);
+    let with_world = size(Some("Home"));
+    player.write("a", "saves/Home/region/r.1.0.mca", "12345");
+    assert_eq!(size(Some("Home")), with_world + 10);
+
+    let fits = |free| SearchSize { bytes: 10, free }.fits();
+    assert!(fits(None) && fits(Some(10 + SPARE)) && !fits(Some(9 + SPARE)));
 }

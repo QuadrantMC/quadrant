@@ -8,7 +8,7 @@ use gpui::{
 use gpui_component::{WindowExt as _, h_flex, v_flex};
 use quadrant_core::{
     launcher::{
-        broken_mod::{Answer, Round, Suspect, Verdict, Waits},
+        broken_mod::{Answer, Round, RoundKind, Suspect, Verdict, Waits},
         repair::{Game, Repair},
     },
     models::ModSource,
@@ -104,6 +104,9 @@ impl SearchView {
     fn render_round(&self, info: &SearchInfo, round: &Round, cx: &mut Context<Self>) -> Div {
         let rounds = &info.search.rounds;
         let search = rounds.search();
+        let left_out = (round.kind == RoundKind::WithAll)
+            .then(|| words::left_out(&info.search))
+            .flatten();
         let head = v_flex()
             .gap_1()
             .debug_selector(|| "search-round".into())
@@ -112,7 +115,8 @@ impl SearchView {
                     .font_weight(FontWeight::BOLD)
                     .child(words::round(search)),
             )
-            .child(words::kind(round, search));
+            .child(words::kind(round, search))
+            .children(left_out.map(widgets::hint));
         let round = v_flex().gap_4();
         if let Some(line) = play::state_line(&info.stand_in, &info.state, cx) {
             return round
@@ -260,6 +264,9 @@ impl SearchView {
             Verdict::Found { mods, .. } | Verdict::OneOf { mods, .. } => mods.as_slice(),
             Verdict::NotHere | Verdict::NotTheMods => &[],
         };
+        let left_out = matches!(verdict, Verdict::NotHere)
+            .then(|| words::left_out(&info.search))
+            .flatten();
         let (heading, hint) = words::verdict(verdict, search, info.search.world.is_some());
         let mods: Vec<_> = mods
             .iter()
@@ -284,6 +291,7 @@ impl SearchView {
                     .child(widgets::hint(hint)),
             )
             .children(list)
+            .children(left_out.map(widgets::hint))
             .child(self.render_buttons(None, info, cx))
     }
 
