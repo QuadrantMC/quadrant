@@ -35,7 +35,7 @@ use crate::{
     local_packs::LocalPacks,
     ops::InFlight,
     pages::{
-        Target, content_words, export,
+        Target, content_words, export, notes,
         pack_ui::{changeable, muted},
     },
     theme::{self, Tone},
@@ -204,6 +204,15 @@ impl Cards {
                     move |window, cx| form::edit(as_it_is_now(&modpack, cx), window, cx),
                 )
                 .disabled(broken)
+            });
+            let menu = menu.item({
+                let name = modpack.name.clone();
+                entry(
+                    "menu-note",
+                    "noteAndTagsMenu",
+                    MdIcon::Label,
+                    move |window, cx| notes::open(&name, None, window, cx),
+                )
             });
             // Its files are copied, with those of its worlds if it has any.
             let copies = !broken && !is_held(&modpack.name, cx);

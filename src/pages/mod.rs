@@ -19,6 +19,7 @@ mod mod_ui;
 mod mod_uploads;
 mod modpack_view;
 mod modpacks;
+mod notes;
 mod pack_ui;
 pub mod recently_deleted;
 pub mod search;

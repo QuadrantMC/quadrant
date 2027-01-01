@@ -11,7 +11,10 @@ use super::{ModsTab, changelog, rows::ModRow, versions};
 use crate::{
     assets::MdIcon,
     i18n::{t, t_with},
-    pages::modpacks::menu::{self, danger_entry, entry},
+    pages::{
+        modpacks::menu::{self, danger_entry, entry},
+        notes,
+    },
     theme::{self, Tone},
     web,
 };
@@ -48,6 +51,8 @@ pub(super) fn button(
     let file = row.file().cloned();
     let state = row.state;
     let listed = row.listed.as_ref();
+    // What isn't in the modpack's list has nowhere to keep one.
+    let has_note = listed.is_some() && changeable;
     let is_on_a_site = listed.is_some_and(|it| it.entry.source.site().is_some());
     let page = listed
         .map(|it| it.card.project.url.clone())
@@ -142,6 +147,19 @@ pub(super) fn button(
         } else {
             menu
         };
+        let menu = menu.when(has_note, |menu| {
+            menu.item(entry(
+                "mod-note",
+                "noteAndTagsMenu",
+                MdIcon::Label,
+                on_tab(|tab, item, window, cx| {
+                    let Some(name) = tab.row(item).map(|row| row.name.clone()) else {
+                        return;
+                    };
+                    notes::open(&tab.name.clone(), Some((item.clone(), name)), window, cx);
+                }),
+            ))
+        });
         let shown = file.clone();
         let menu = menu.item(
             entry("show-file", "showFile", MdIcon::Folder, move |_, cx| {

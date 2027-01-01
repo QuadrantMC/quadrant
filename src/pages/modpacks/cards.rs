@@ -39,6 +39,7 @@ use crate::{
     ops::{InFlight, op_button, start},
     pages::{
         entry_icon::{Own, Size, beside, entry_icon, icon_of},
+        notes,
         pack_ui::{self, Badge, changeable, facts, local_facts, muted, unreadable_notice},
     },
     theme::{self, Colors, Tone},
@@ -237,7 +238,8 @@ impl Cards {
             .then(|| Badge::Applied.element())
             .into_iter()
             .chain(cloud.map(|cloud| sync_badge(modpack, cloud)));
-        let about = pack_ui::about(&modpack.name, parts.facts, badges, parts.lines);
+        let about = pack_ui::about(&modpack.name, parts.facts, badges, parts.lines)
+            .children(self.tags(modpack, cx));
         let key = EntryKey::pack(&modpack.name);
         let icon = entry_icon(&key, &modpack.name, Size::Large, cx);
         let card = large_card()
@@ -312,6 +314,7 @@ impl Cards {
         let badge = cloud.map(|cloud| sync_badge(modpack, cloud));
         let about =
             about(&modpack.name, badge, parts.facts).children(parts.lines.into_iter().map(muted));
+        let about = about.children(self.tags(modpack, cx));
         let about = with_icon(&EntryKey::pack(&modpack.name), &modpack.name, about, cx);
         let open = modpack.clone();
         pack_row(place, id("pack", &modpack.name), about, buttons)
@@ -324,6 +327,16 @@ impl Cards {
             .children(parts.activity)
             .children(row_notes(notices(modpack, cloud)))
             .into_any_element()
+    }
+
+    /// The tags of `modpack`, each of which a press searches for.
+    fn tags(&self, modpack: &LocalModpack, cx: &mut Context<ModpackList>) -> Option<Div> {
+        let list = cx.weak_entity();
+        let find: notes::Find = Rc::new(move |tag, window, cx| {
+            let _ = list.update(cx, |list, cx| list.find(tag.clone(), window, cx));
+        });
+        let tags = notes::tags(&modpack.name, &modpack.notes.pack.tags, Some(&find), cx)?;
+        Some(tags.pt_1())
     }
 
     /// The row of a pack whose first download has only made its folder so far:

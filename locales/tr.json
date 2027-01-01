@@ -1569,5 +1569,15 @@
   "severalAdd": "Ekle",
   "severalAddCount_one": "{{count}} tane ekle",
   "severalAddCount_other": "{{count}} tane ekle",
-  "severalNoModpack": "Önce Minecraft sürümü olan bir modpack oluşturun."
+  "severalNoModpack": "Önce Minecraft sürümü olan bir modpack oluşturun.",
+  "note": "Not",
+  "tags": "Etiketler",
+  "noteAndTags": "Not ve etiketler",
+  "noteAndTagsMenu": "Not ve etiketler…",
+  "noteOf": "{{name}} için not ve etiketler",
+  "notePlaceholder": "Neden böyle?",
+  "notesStayHere": "Bu bilgisayarda kalırlar; paylaşılmaz, eşitlenmez ve dışa aktarılmazlar.",
+  "tagsPlaceholder": "performans, arkadaşlarla",
+  "tagsHint": "Etiketleri virgülle ayırın. Aramada bulunurlar.",
+  "findTag": "“{{tag}}” etiketi olanları göster"
 }

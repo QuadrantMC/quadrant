@@ -149,15 +149,20 @@ impl PackNotes {
 impl LocalModpack {
     /// The tags of its mods, each once, by name.
     pub fn mod_tags(&self) -> Vec<String> {
-        let mut tags: Vec<String> = Vec::new();
-        for tag in self.notes.mods.iter().flat_map(|it| &it.note.tags) {
-            if !tags.iter().any(|known| is_same_tag(known, tag)) {
-                tags.push(tag.clone());
-            }
-        }
-        tags.sort_by_cached_key(|tag| tag.to_lowercase());
-        tags
+        each_tag(self.notes.mods.iter().flat_map(|it| &it.note.tags))
     }
+}
+
+/// Every one of `tags` once, by name.
+pub fn each_tag<'a>(tags: impl IntoIterator<Item = &'a String>) -> Vec<String> {
+    let mut each: Vec<String> = Vec::new();
+    for tag in tags {
+        if !each.iter().any(|known| is_same_tag(known, tag)) {
+            each.push(tag.clone());
+        }
+    }
+    each.sort_by_cached_key(|tag| tag.to_lowercase());
+    each
 }
 
 #[cfg(test)]

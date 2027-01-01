@@ -1732,5 +1732,15 @@
   "severalAdded_few": "Додано до {{modpack}}: {{count}}",
   "severalAdded_many": "Додано до {{modpack}}: {{count}}",
   "severalAddCount_few": "Додати {{count}}",
-  "severalAddCount_many": "Додати {{count}}"
+  "severalAddCount_many": "Додати {{count}}",
+  "note": "Нотатка",
+  "tags": "Теги",
+  "noteAndTags": "Нотатка й теги",
+  "noteAndTagsMenu": "Нотатка й теги…",
+  "noteOf": "Нотатка й теги: {{name}}",
+  "notePlaceholder": "Чому тут усе саме так?",
+  "notesStayHere": "Вони лишаються на цьому комп'ютері: ними не діляться, їх не синхронізують і не експортують.",
+  "tagsPlaceholder": "швидкодія, з друзями",
+  "tagsHint": "Розділяйте теги комами. Їх можна знайти через пошук.",
+  "findTag": "Показати все з тегом «{{tag}}»"
 }

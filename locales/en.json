@@ -1569,5 +1569,15 @@
   "severalAdd": "Add",
   "severalAddCount_one": "Add {{count}}",
   "severalAddCount_other": "Add {{count}}",
-  "severalNoModpack": "Make a modpack with a Minecraft version first."
+  "severalNoModpack": "Make a modpack with a Minecraft version first.",
+  "note": "Note",
+  "tags": "Tags",
+  "noteAndTags": "Note and tags",
+  "noteAndTagsMenu": "Note and tags…",
+  "noteOf": "Note and tags for {{name}}",
+  "notePlaceholder": "Why is it the way it is?",
+  "notesStayHere": "They stay on this computer. They aren't shared, synced or exported.",
+  "tagsPlaceholder": "performance, with friends",
+  "tagsHint": "Put commas between tags. The search finds them.",
+  "findTag": "Show what has the tag “{{tag}}”"
 }
