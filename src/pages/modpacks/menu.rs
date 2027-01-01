@@ -2,12 +2,12 @@
 
 use std::sync::Arc;
 
-use gpui::{
-    App, Context, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _,
-    Window, div, prelude::FluentBuilder as _, rems,
-};
 #[cfg(feature = "launcher")]
-use gpui::{Entity, SharedString};
+use gpui::SharedString;
+use gpui::{
+    App, Context, ElementId, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    Styled as _, Window, div, prelude::FluentBuilder as _, rems,
+};
 use gpui_component::{
     Icon,
     menu::{PopupMenu, PopupMenuItem},
@@ -19,7 +19,7 @@ use quadrant_host::launcher::InstanceInfo;
 
 use super::{
     cards::{At, Cards, OpenMods, id},
-    cloud::CloudPack,
+    cloud::{CloudList, CloudPack},
     compare, duplicate, form, groups,
     list::ModpackList,
     look::{self, Of},
@@ -154,7 +154,8 @@ fn item(
 
 impl Cards {
     /// The ⋯ menu of a modpack on this computer, without what there is a button
-    /// for beside it.
+    /// for beside it. On the modpack's page it has no more than what the Manage
+    /// tab doesn't, and sharing and syncing.
     pub(super) fn local_menu(
         &self,
         at: At,
@@ -166,6 +167,7 @@ impl Cards {
         let is_row = matches!(at, At::Row(_));
         let shares = !matches!(at, At::OnTop(_));
         let is_card = matches!(at, At::Row(_) | At::OnTop(_));
+        let is_page = !is_card;
         let first_sync = is_card && self.offers_first_sync(modpack, cloud, cx);
         let busy = InFlight::<Op>::is_any(cx, |op| match op {
             Op::Update { from: running, .. } | Op::Duplicate { of: running, .. } => running == name,
@@ -188,7 +190,6 @@ impl Cards {
         let syncs = !first_sync && self.cloud.read(cx).account().is_some();
         button.with_menu(move |menu, window, cx| {
             let broken = !changeable(&modpack);
-            let of = Of::Pack(modpack.clone());
             let menu = fits(menu, window).when(is_row, |menu| {
                 let (list, modpack) = (list.clone(), modpack.clone());
                 menu.item(entry("menu-details", "details", MdIcon::Info, {
@@ -198,87 +199,44 @@ impl Cards {
                     }
                 }))
             });
-            let menu = arranging(menu, &of, broken).item({
+            let menu = match is_page {
+                true => menu,
+                false => managing(menu, &modpack, all_synced.clone(), cx),
+            };
+            menu.when(shares, |menu| {
                 let modpack = modpack.clone();
-                entry(
-                    "menu-edit",
-                    "versionAndLoaderMenu",
-                    MdIcon::SportsEsports,
-                    move |window, cx| form::edit(as_it_is_now(&modpack, cx), window, cx),
-                )
-                .disabled(broken)
-            });
-            let menu = menu.item(entry("menu-history", "historyMenu", MdIcon::History, {
+                let share = entry("menu-share", "share", MdIcon::Share, move |window, cx| {
+                    share(&as_it_is_now(&modpack, cx), window, cx);
+                });
+                menu.item(share.disabled(broken))
+            })
+            .when(syncs, |menu| {
+                let modpack = modpack.clone();
+                let sync = entry("menu-sync", "syncNow", MdIcon::Sync, move |_, cx| {
+                    let op = Op::Sync {
+                        modpack: as_it_is_now(&modpack, cx),
+                        overwrite: false,
+                    };
+                    InFlight::start(op, cx);
+                });
+                menu.item(sync.disabled(broken))
+            })
+            .separator()
+            .map(|menu| {
+                #[cfg(feature = "launcher")]
+                if launcher::is_shown(cx) {
+                    return worlds_entries(menu, &modpack, is_page, &list, cx);
+                }
+                menu
+            })
+            .when(!is_page, |menu| {
                 let name = modpack.name.clone();
-                move |window, cx| pack_history::open(name.clone(), window, cx)
-            }));
-            let menu = menu.item({
-                let name = modpack.name.clone();
-                entry(
-                    "menu-note",
-                    "noteAndTagsMenu",
-                    MdIcon::Label,
-                    move |window, cx| notes::open(&name, None, window, cx),
-                )
-            });
-            // Its files are copied, with those of its worlds if it has any.
-            let copies = !broken && !is_held(&modpack.name, cx);
-            let (moved, compared) = (modpack.clone(), modpack.clone());
-            let all_synced = all_synced.clone();
-            copying(menu, of, copies)
-                .item(
-                    entry(
-                        "menu-move",
-                        "moveMenu",
-                        MdIcon::Update,
-                        move |window, cx| {
-                            moving::open(as_it_is_now(&moved, cx), None, window, cx);
-                        },
-                    )
-                    .disabled(!copies || modpack.mods.is_empty()),
-                )
-                .item(
-                    entry("menu-compare", "compareMenu", MdIcon::ViewList, {
-                        move |window, cx| {
-                            let synced = all_synced.read(cx).packs().to_vec();
-                            compare::open(compared.name.clone(), &synced, window, cx);
-                        }
-                    })
-                    .disabled(broken),
-                )
-                .when(shares, |menu| {
-                    let modpack = modpack.clone();
-                    let share = entry("menu-share", "share", MdIcon::Share, move |window, cx| {
-                        share(&as_it_is_now(&modpack, cx), window, cx);
-                    });
-                    menu.item(share.disabled(broken))
-                })
-                .when(syncs, |menu| {
-                    let modpack = modpack.clone();
-                    let sync = entry("menu-sync", "syncNow", MdIcon::Sync, move |_, cx| {
-                        let op = Op::Sync {
-                            modpack: as_it_is_now(&modpack, cx),
-                            overwrite: false,
-                        };
-                        InFlight::start(op, cx);
-                    });
-                    menu.item(sync.disabled(broken))
-                })
-                .separator()
-                .map(|menu| {
-                    #[cfg(feature = "launcher")]
-                    if launcher::is_shown(cx) {
-                        return worlds_entries(menu, &modpack, &list, cx);
-                    }
-                    menu
-                })
-                .item({
-                    let name = modpack.name.clone();
-                    let off = is_playing(&name, cx);
-                    let press =
-                        move |window: &mut Window, cx: &mut App| delete(name.clone(), window, cx);
-                    danger_entry_unless(off, "menu-delete", "deleteFromComputer", press)
-                })
+                let off = is_playing(&name, cx);
+                let press =
+                    move |window: &mut Window, cx: &mut App| delete(name.clone(), window, cx);
+                let label = "deleteFromComputer";
+                menu.item(danger_entry_unless(off, "menu-delete", label, press))
+            })
         })
     }
 
@@ -359,6 +317,64 @@ pub(super) fn new_entry(button: Button) -> impl IntoElement + use<> {
     })
 }
 
+/// What the Manage tab of a modpack has too, but for its server.
+fn managing(
+    menu: PopupMenu,
+    modpack: &Arc<LocalModpack>,
+    all_synced: Entity<CloudList>,
+    cx: &mut App,
+) -> PopupMenu {
+    let of = Of::Pack(modpack.clone());
+    let broken = !changeable(modpack);
+    let menu = arranging(menu, &of, broken).item({
+        let modpack = modpack.clone();
+        entry(
+            "menu-edit",
+            "versionAndLoaderMenu",
+            MdIcon::SportsEsports,
+            move |window, cx| form::edit(as_it_is_now(&modpack, cx), window, cx),
+        )
+        .disabled(broken)
+    });
+    let menu = menu.item(entry("menu-history", "historyMenu", MdIcon::History, {
+        let name = modpack.name.clone();
+        move |window, cx| pack_history::open(name.clone(), window, cx)
+    }));
+    let menu = menu.item({
+        let name = modpack.name.clone();
+        entry(
+            "menu-note",
+            "noteAndTagsMenu",
+            MdIcon::Label,
+            move |window, cx| notes::open(&name, None, window, cx),
+        )
+    });
+    // Its files are copied, with those of its worlds if it has any.
+    let copies = !broken && !is_held(&modpack.name, cx);
+    let (moved, compared) = (modpack.clone(), modpack.clone());
+    copying(menu, of, copies)
+        .item(
+            entry(
+                "menu-move",
+                "moveMenu",
+                MdIcon::Update,
+                move |window, cx| {
+                    moving::open(as_it_is_now(&moved, cx), None, window, cx);
+                },
+            )
+            .disabled(!copies || modpack.mods.is_empty()),
+        )
+        .item(
+            entry("menu-compare", "compareMenu", MdIcon::ViewList, {
+                move |window, cx| {
+                    let synced = all_synced.read(cx).packs().to_vec();
+                    compare::open(compared.name.clone(), &synced, window, cx);
+                }
+            })
+            .disabled(broken),
+        )
+}
+
 /// What an entry is called and where it is in the list.
 fn arranging(menu: PopupMenu, of: &Of, broken: bool) -> PopupMenu {
     let (looks, moves) = (of.clone(), of.key());
@@ -407,7 +423,7 @@ fn copying(menu: PopupMenu, of: Of, copies: bool) -> PopupMenu {
 }
 
 /// Keeps `menu` inside the window, where it scrolls if it is longer.
-fn fits(menu: PopupMenu, window: &Window) -> PopupMenu {
+pub(super) fn fits(menu: PopupMenu, window: &Window) -> PopupMenu {
     let room = window.viewport_size().height - rems(1.).to_pixels(window.rem_size());
     menu.scrollable(true).max_h(room)
 }
@@ -421,7 +437,7 @@ pub fn can_change_worlds(name: &str, cx: &mut App) -> bool {
 }
 
 /// Whether the game of the modpack `name` runs or is installed.
-fn is_playing(name: &str, cx: &mut App) -> bool {
+pub(super) fn is_playing(name: &str, cx: &mut App) -> bool {
     #[cfg(feature = "launcher")]
     {
         let instances = Instances::global(cx);
@@ -452,7 +468,7 @@ pub(super) fn share(modpack: &LocalModpack, window: &mut Window, cx: &mut App) {
 }
 
 /// Whether something is done with the worlds of the modpack `name`.
-fn is_held(name: &str, cx: &mut App) -> bool {
+pub(super) fn is_held(name: &str, cx: &mut App) -> bool {
     #[cfg(feature = "launcher")]
     {
         let instances = Instances::global(cx);
@@ -485,7 +501,7 @@ pub(super) fn delete(name: String, window: &mut Window, cx: &mut App) {
 }
 
 #[cfg(feature = "launcher")]
-fn worlds_stay(name: &str, cx: &mut App) -> Option<SharedString> {
+pub(super) fn worlds_stay(name: &str, cx: &mut App) -> Option<SharedString> {
     let instances = Instances::global(cx);
     let instances = instances.read(cx);
     let info = instances.played_with(name)?;
@@ -499,10 +515,12 @@ fn worlds_stay(name: &str, cx: &mut App) -> Option<SharedString> {
 }
 
 /// The entries for the instance that the modpack is played with, if it has one.
+/// On its page the server is on the Manage tab.
 #[cfg(feature = "launcher")]
 fn worlds_entries(
     menu: PopupMenu,
     modpack: &LocalModpack,
+    is_page: bool,
     list: &Entity<ModpackList>,
     cx: &mut App,
 ) -> PopupMenu {
@@ -538,8 +556,10 @@ fn worlds_entries(
         menu.item(settings_entry(shown, list))
     })
     .when_some(share, PopupMenu::item)
-    .item(server.disabled(!changeable(modpack)))
-    .item(make_server)
+    .when(!is_page, |menu| {
+        menu.item(server.disabled(!changeable(modpack)))
+            .item(make_server)
+    })
     .item(shortcut)
     .when_some(info.as_ref(), |menu, info| {
         instances::menu::entries(menu, info, Some(name), cx)
@@ -615,7 +635,7 @@ pub(super) fn instance_menu(
 }
 
 /// `modpack` as it was read last. A menu keeps the one it was opened with.
-fn as_it_is_now(modpack: &Arc<LocalModpack>, cx: &mut App) -> Arc<LocalModpack> {
+pub(super) fn as_it_is_now(modpack: &Arc<LocalModpack>, cx: &mut App) -> Arc<LocalModpack> {
     let packs = LocalPacks::global(cx);
     packs
         .read(cx)

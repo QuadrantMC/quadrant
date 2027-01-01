@@ -2,7 +2,7 @@
 //! more than one computer.
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::{
     favorites::Favorite,
@@ -32,10 +32,14 @@ pub struct Key {
 impl Key {
     /// `None` of what no provider has.
     pub fn favorite(favorite: &Favorite) -> Option<Self> {
-        let key = project(&favorite.source, &favorite.id)?;
+        Self::of(&favorite.source, &favorite.id)
+    }
+
+    /// That of a favorite, by its provider and id.
+    pub fn of(source: &ModSource, id: &str) -> Option<Self> {
         Some(Self {
             kind: Kind::Favorite,
-            key,
+            key: project(source, id)?,
         })
     }
 
@@ -114,6 +118,27 @@ impl Item {
         }
     }
 
+    /// [`Self::value`] to replace `theirs`, with what a later Quadrant wrote
+    /// there beside the text and the tags. A favorite has that itself.
+    pub fn value_over(&self, theirs: Option<&Value>) -> Value {
+        let value = self.value();
+        let (Self::Note(_), Some(Value::Object(theirs))) = (self, theirs) else {
+            return value;
+        };
+        let mut all = theirs.clone();
+        let mut note = match all.remove("note") {
+            Some(Value::Object(note)) => note,
+            _ => Map::new(),
+        };
+        note.remove("text");
+        note.remove("tags");
+        if let Some(ours) = value["note"].as_object() {
+            note.extend(ours.clone());
+        }
+        all.insert("note".into(), note.into());
+        all.into()
+    }
+
     /// Whether it is within what an account takes, which a merged note may not
     /// be.
     pub fn fits(&self) -> bool {
@@ -123,40 +148,23 @@ impl Item {
         }
     }
 
-    /// Both changes at once. What was written in two places stays twice.
-    fn merged(before: Option<&Self>, ours: &Self, theirs: &Self) -> Self {
+    /// Both changes at once. What was written in two places stays twice. Nothing
+    /// if one took the text out and the other the tags.
+    fn merged(before: Option<&Self>, ours: &Self, theirs: &Self) -> Option<Self> {
         match (ours, theirs) {
             (Self::Note(ours), Self::Note(theirs)) => {
                 let before = match before {
                     Some(Self::Note(before)) => before.clone(),
                     _ => Note::default(),
                 };
-                Self::Note(merged_note(&before, ours, theirs))
+                Self::note(theirs.merged(&before, ours))
             }
             (Self::Favorite(ours), Self::Favorite(theirs)) => {
-                Self::Favorite(Box::new(theirs.with_what_only(ours)))
+                Some(Self::Favorite(Box::new(theirs.with_what_only(ours))))
             }
-            (_, theirs) => theirs.clone(),
+            (_, theirs) => Some(theirs.clone()),
         }
     }
-}
-
-fn merged_note(before: &Note, ours: &Note, theirs: &Note) -> Note {
-    let mut note = theirs.clone();
-    note.redo(before, ours);
-    note.text = if ours.text == before.text || has_lines(&theirs.text, &ours.text) {
-        theirs.text.clone()
-    } else if theirs.text == before.text || has_lines(&ours.text, &theirs.text) {
-        ours.text.clone()
-    } else {
-        format!("{}\n\n{}", theirs.text, ours.text)
-    };
-    note
-}
-
-/// Whether all of `part` is in `text` already, in lines of its own.
-fn has_lines(text: &str, part: &str) -> bool {
-    part.is_empty() || format!("\n{text}\n").contains(&format!("\n{part}\n"))
 }
 
 /// What an item is once everybody knows of every change: `ours` was made here
@@ -172,7 +180,7 @@ pub fn resolve(before: Option<&Item>, ours: Option<&Item>, theirs: Option<&Item>
     }
     match (ours, theirs) {
         (Some(ours), Some(theirs)) if ours == theirs => Some(ours.clone()),
-        (Some(ours), Some(theirs)) => Some(Item::merged(before, ours, theirs)),
+        (Some(ours), Some(theirs)) => Item::merged(before, ours, theirs),
         (ours, theirs) => ours.or(theirs).cloned(),
     }
 }

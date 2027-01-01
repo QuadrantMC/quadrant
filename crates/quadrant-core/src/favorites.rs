@@ -17,7 +17,7 @@ use crate::{
     error::ErrorCode,
     models::{InstalledMod, ModSource, ModType},
     providers::Project,
-    settings::{FAVORITES, Values},
+    settings::{FAVORITES, FAVORITES_SYNCED, Values},
 };
 
 /// A project as it was when it became one, so that it can be shown offline.
@@ -68,12 +68,15 @@ impl Favorite {
         self.id == id || !self.slug.is_empty() && self.slug.eq_ignore_ascii_case(id)
     }
 
-    /// It with what another version of Quadrant says only in `other`.
+    /// It with what another version of Quadrant says only in `other`, added when
+    /// the later one was: who adds it again doesn't want it to go because somebody
+    /// removed the earlier one.
     pub(crate) fn with_what_only(&self, other: &Self) -> Self {
         let mut it = self.clone();
         for (key, value) in &other.other {
             it.other.entry(key).or_insert_with(|| value.clone());
         }
+        it.added = it.added.max(other.added);
         it
     }
 
@@ -105,6 +108,8 @@ pub struct Favorites {
     /// What another version of Quadrant wrote and this one can't read. It is
     /// written again as it was.
     unread: Vec<Value>,
+    /// Whether the setting holds something else than a list.
+    is_damaged: bool,
     /// The places in `all` by id and by slug, since every card on the screen
     /// asks in every frame.
     places: HashMap<String, Vec<usize>>,
@@ -122,8 +127,10 @@ impl Favorites {
                 _ => unread.push(value),
             }
         }
+        let is_list = |value: &Value| value.is_array() || value.is_null();
         let mut favorites = Self {
             unread,
+            is_damaged: !values.get(FAVORITES.key).is_none_or(is_list),
             ..Self::default()
         };
         favorites.replace(all);
@@ -134,6 +141,32 @@ impl Favorites {
         let all = self.each();
         let all = all.filter_map(|it| serde_json::to_value(it).ok());
         FAVORITES.write(values, all.chain(self.unread.iter().cloned()).collect());
+        if self.is_damaged {
+            // Those that were there aren't deleted from the account.
+            values.remove(FAVORITES_SYNCED.key);
+        }
+    }
+
+    /// The favorites that are there and can't be read, by their provider and id.
+    /// `None` if there is no telling what one of them is.
+    pub(crate) fn unread(&self) -> Option<Vec<(ModSource, String)>> {
+        #[derive(Deserialize)]
+        struct Named {
+            source: Value,
+            id: String,
+        }
+        if self.is_damaged {
+            return None;
+        }
+        let mut unread = Vec::new();
+        for value in &self.unread {
+            let Named { source, id } = Named::deserialize(value).ok()?;
+            // Otherwise it is from a provider that only a later Quadrant knows.
+            if let Ok(source) = ModSource::deserialize(source) {
+                unread.push((source, id));
+            }
+        }
+        Some(unread)
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Favorite> {

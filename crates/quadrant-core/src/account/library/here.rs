@@ -28,6 +28,11 @@ pub struct Here {
     /// The modpacks whose notes or mods can't be read. Nothing follows from
     /// what they don't have.
     pub unreadable: BTreeSet<String>,
+    /// The same about single items.
+    doubted: BTreeSet<Key>,
+    are_favorites_unreadable: bool,
+    /// Notes that went with their mod, which nobody deleted.
+    gone: BTreeSet<Key>,
 }
 
 pub struct Pack {
@@ -78,12 +83,24 @@ impl Here {
         let Some(file) = dir.notes_to_sync(lock)? else {
             return Ok(false);
         };
+        let Some(unread) = file.unread_mods() else {
+            return Ok(false);
+        };
+        if file.is_pack_unread() {
+            self.doubted.insert(Key::modpack(id));
+        }
+        let gone = file.gone();
+        self.gone
+            .extend(gone.filter_map(|(source, mod_id)| Key::of_mod(id, &source, &mod_id)));
         let note = Item::note(file.pack());
         self.items.extend(note.map(|note| (Key::modpack(id), note)));
         let mut mods = BTreeMap::new();
         for entry in entries {
             if let Some(key) = Key::of_mod(id, &entry.source, &entry.id) {
                 let note = file.of(&entry).and_then(Item::note);
+                if note.is_none() && unread.contains(&entry.id) {
+                    self.doubted.insert(key.clone());
+                }
                 self.items.extend(note.map(|note| (key.clone(), note)));
                 mods.insert(key, entry);
             }
@@ -98,6 +115,13 @@ impl Here {
         let synced = FAVORITES_SYNCED.read(values);
         self.favorites_synced = (!synced.is_empty()).then_some(synced);
         let favorites = Favorites::read(values);
+        match favorites.unread() {
+            Some(unread) => {
+                let keys = unread.iter().filter_map(|(source, id)| Key::of(source, id));
+                self.doubted.extend(keys);
+            }
+            None => self.are_favorites_unreadable = true,
+        }
         let items = favorites.each().filter_map(|it| {
             let key = Key::favorite(it)?;
             Some((key, Item::Favorite(Box::new(it.clone()))))
@@ -115,6 +139,21 @@ impl Here {
                 .get(id)
                 .is_some_and(|pack| *key == Key::modpack(id) || pack.mods.contains_key(key)),
         }
+    }
+
+    /// Whether there is something about the item that can't be read, so that
+    /// nothing follows from what is in [`Self::items`].
+    pub fn doubts(&self, key: &Key) -> bool {
+        let is_unreadable = match key.modpack_id() {
+            None => self.are_favorites_unreadable,
+            Some(id) => self.unreadable.contains(id),
+        };
+        is_unreadable || self.doubted.contains(key)
+    }
+
+    /// Whether its note went with the mod since the last sync.
+    pub fn is_gone(&self, key: &Key) -> bool {
+        self.gone.contains(key)
     }
 
     /// Takes away what of `known` wasn't remembered of what is here now.
@@ -168,6 +207,9 @@ impl Pack {
         for (key, outcome) in outcomes.iter().filter(|(key, _)| of_it(key)) {
             let now_it = now.items.get(key);
             let item = resolve(outcome.seen.as_ref(), now_it, outcome.item.as_ref());
+            if item.is_none() && now.is_gone(key) {
+                known.remove(key);
+            }
             if item.as_ref() == now_it {
                 continue;
             }
@@ -184,6 +226,7 @@ impl Pack {
             }
             is_changed = true;
         }
+        file.forget_gone();
         file.set_synced(digest(known, Some(id)));
         current.dir.write_notes(lock, file)?;
         Ok(is_changed)
@@ -197,6 +240,9 @@ pub fn settle_favorites(
     known: &BTreeMap<Key, Known>,
 ) -> bool {
     let mut favorites = Favorites::read(values);
+    if favorites.unread().is_none() {
+        return false;
+    }
     let mut each: Vec<(Option<Key>, Favorite)> = favorites
         .each()
         .map(|it| (Key::favorite(it), it.clone()))
@@ -227,4 +273,18 @@ pub fn settle_favorites(
         None => drop(values.remove(FAVORITES_SYNCED.key)),
     }
     is_changed
+}
+
+/// Whether `pack` is the copy whose notes are synced, of those here that are
+/// linked to the modpack `id`.
+pub fn is_synced_copy(mc_folder: &Path, pack: &PackDir, id: &str) -> bool {
+    let packs = PackDir::all(mc_folder).unwrap_or_default();
+    let mut before = packs.iter().filter(|other| other.name() < pack.name());
+    !before.any(|other| {
+        other
+            .sync_info()
+            .and_then(|link| link.modpack_id)
+            .as_deref()
+            == Some(id)
+    })
 }

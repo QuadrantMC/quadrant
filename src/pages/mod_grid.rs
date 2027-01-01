@@ -280,7 +280,6 @@ impl HintedList {
 
     /// How much of the first item is above the screen, while the rest of it is on
     /// it.
-    #[cfg(feature = "launcher")]
     pub fn first_scrolled(&self) -> Pixels {
         match self.state.logical_scroll_top() {
             top if top.item_ix == 0 => top.offset_in_item,
@@ -290,7 +289,6 @@ impl HintedList {
 
     /// Has the next [`Self::show`] begin with that much of the first item above
     /// the screen.
-    #[cfg(feature = "launcher")]
     pub fn start_into_first(&mut self, offset: Pixels) {
         self.start = Some((offset, false));
     }

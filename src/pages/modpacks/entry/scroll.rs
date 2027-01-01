@@ -159,7 +159,7 @@ impl EntryPage {
             Tab::Screenshots => self.screenshots.clone().map_or(px(0.), |screenshots| {
                 screenshots.update(cx, |screenshots, _| screenshots.list().first_scrolled())
             }),
-            Tab::Worlds | Tab::GameSettings => {
+            Tab::Manage | Tab::Worlds | Tab::GameSettings => {
                 let scrolled = -self.scroll.page.offset().y;
                 match scrolled < self.scroll.folding.height.get() {
                     true => scrolled,
@@ -205,7 +205,7 @@ impl EntryPage {
             Tab::Mods => self.mods().cloned().map(IntoElement::into_any_element),
             Tab::Worlds => self.worlds.clone().map(IntoElement::into_any_element),
             Tab::Screenshots => self.screenshots.clone().map(IntoElement::into_any_element),
-            Tab::GameSettings | Tab::Log => None,
+            Tab::Manage | Tab::GameSettings | Tab::Log => None,
         };
         if let Some(list) = list {
             return list;
@@ -214,6 +214,7 @@ impl EntryPage {
             return self.render_folding(log, window, cx);
         }
         let shown = match self.tab {
+            Tab::Manage => self.manage.clone().map(IntoElement::into_any_element),
             Tab::Worlds => self.whose.clone().map(IntoElement::into_any_element),
             Tab::GameSettings => self.settings.clone().map(IntoElement::into_any_element),
             _ => None,

@@ -37,15 +37,17 @@ impl Note {
         self.cleaned_after(&Self::default())
     }
 
-    /// [`Self::cleaned`] of what is different from `before`.
+    /// [`Self::cleaned`] of what is different from `before`. One that two
+    /// computers wrote to can have more than somebody may write, and only has to
+    /// get no longer.
     pub fn cleaned_after(&self, before: &Self) -> Result<Self> {
         let text = match self.text == before.text {
             true => before.text.clone(),
-            false => self.cleaned_text(Self::MAX_TEXT)?,
+            false => self.cleaned_text(Self::MAX_TEXT.max(before.text.chars().count()))?,
         };
         let tags = match self.tags == before.tags {
             true => before.tags.clone(),
-            false => self.cleaned_tags(Self::MAX_TAGS)?,
+            false => self.cleaned_tags(Self::MAX_TAGS.max(before.tags.len()))?,
         };
         Ok(Self { text, tags })
     }
@@ -101,9 +103,9 @@ impl Note {
             .retain(|known| !tags.iter().any(|tag| is_same_tag(known, tag)));
     }
 
-    /// Does to it what made `before` into `after`, so that what it got
-    /// meanwhile stays.
-    pub fn redo(&mut self, before: &Self, after: &Self) {
+    /// Does to it what made `before` into `after`. Of the tags, what it got
+    /// meanwhile stays. The text becomes the one of `after`.
+    fn redo(&mut self, before: &Self, after: &Self) {
         if before.text != after.text {
             self.text.clone_from(&after.text);
         }
@@ -116,7 +118,26 @@ impl Note {
             tags.cloned().collect()
         };
         self.remove_tags(&missing(after, before));
-        self.add_tags(&missing(before, after));
+        let mut added = missing(before, after);
+        added.retain(|tag| !self.has_tag(tag));
+        self.add_tags(&added);
+    }
+
+    /// It after both what made `before` into it and what made `before` into
+    /// `ours`. Two texts stay one below the other, whatever the limit says.
+    pub fn merged(&self, before: &Self, ours: &Self) -> Self {
+        let mut note = self.clone();
+        note.redo(before, ours);
+        note.text = if self.text == before.text {
+            ours.text.clone()
+        } else if ours.text == before.text || has_lines(&self.text, &ours.text) {
+            self.text.clone()
+        } else if has_lines(&ours.text, &self.text) {
+            ours.text.clone()
+        } else {
+            format!("{}\n\n{}", self.text, ours.text)
+        };
+        note
     }
 
     pub fn has_tag(&self, tag: &str) -> bool {
@@ -134,6 +155,11 @@ impl Note {
         let has = |text: &String| text.to_lowercase().contains(&query);
         !query.is_empty() && (has(&self.text) || self.tags.iter().any(has))
     }
+}
+
+/// Whether all of `part` is in `text` already, in lines of its own.
+fn has_lines(text: &str, part: &str) -> bool {
+    part.is_empty() || format!("\n{text}\n").contains(&format!("\n{part}\n"))
 }
 
 /// Whether both are one tag, which doesn't depend on case.
@@ -247,6 +273,46 @@ mod tests {
         );
         let kept = note("Two\nlines[31m", &["for friends", "a", "b"]);
         assert_eq!(typed.cleaned().unwrap(), kept);
+    }
+
+    #[test]
+    fn what_is_too_long_already_can_get_shorter_bit_by_bit() {
+        let tags: Vec<_> = (0..12).map(|tag| tag.to_string()).collect();
+        let before = Note {
+            text: "a".repeat(3000),
+            tags,
+        };
+        let mut after = before.clone();
+        after.text.pop();
+        after.tags.pop();
+        assert_eq!(after.cleaned_after(&before).unwrap(), after);
+        let mut longer = before.clone();
+        longer.text.push('a');
+        assert!(longer.cleaned_after(&before).is_err());
+        let mut more = before.clone();
+        more.tags.push("more".into());
+        assert!(more.cleaned_after(&before).is_err());
+    }
+
+    #[test]
+    fn what_was_taken_out_of_a_text_is_gone() {
+        let before = note("One\nTwo", &[]);
+        for after in ["", "One", "Two"] {
+            let after = note(after, &[]);
+            assert_eq!(before.merged(&before, &after), after);
+            assert_eq!(after.merged(&before, &before), after);
+        }
+        // Not if it was changed on the other side.
+        let other = note("One\nTwo\nThree", &[]);
+        assert_eq!(other.merged(&before, &note("", &[])), other);
+        assert_eq!(note("", &[]).merged(&before, &other), other);
+    }
+
+    #[test]
+    fn a_tag_that_both_added_is_there_once() {
+        let [ours, theirs] = [note("", &["Lan", "new"]), note("", &["old", "lan"])];
+        let merged = theirs.merged(&note("", &[]), &ours);
+        assert_eq!(merged.tags, ["old", "lan", "new"]);
     }
 
     #[test]

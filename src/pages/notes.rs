@@ -16,7 +16,7 @@ use gpui_component::{
     v_flex,
 };
 use quadrant_core::{
-    models::{LocalModpack, Note, each_tag, is_same_tag},
+    models::{Note, each_tag, is_same_tag},
     modpacks::items::PackItem,
 };
 use quadrant_host::NotesPlace;
@@ -33,8 +33,6 @@ use crate::{
     widgets,
 };
 
-/// How many lines of a note a page shows. All of it is in the dialog.
-const LINES: usize = 4;
 /// How many of the tags that are in use the dialog offers.
 const OFFERED: usize = 12;
 
@@ -44,6 +42,17 @@ pub type Find = Rc<dyn Fn(&SharedString, &mut Window, &mut App)>;
 /// The `tags` side by side, if there are any. With `find`, a press on one finds
 /// what else has it. `of` tells them from those of the others on the screen.
 pub fn tags(of: &str, tags: &[String], find: Option<&Find>, cx: &App) -> Option<Div> {
+    chips(of, tags, find, "findTag", cx)
+}
+
+/// [`tags`], for which `does` says in the locales what a press on one does.
+fn chips(
+    of: &str,
+    tags: &[String],
+    find: Option<&Find>,
+    does: &'static str,
+    cx: &App,
+) -> Option<Div> {
     if tags.is_empty() {
         return None;
     }
@@ -56,7 +65,7 @@ pub fn tags(of: &str, tags: &[String], find: Option<&Find>, cx: &App) -> Option<
         let id = ElementId::Name(format!("tag:{of}:{tag}").into());
         let selector = format!("tag-{tag}");
         let (find, tag) = (find.clone(), SharedString::from(tag.clone()));
-        let name = t_with("findTag", &[("tag", &tag)]);
+        let name = t_with(does, &[("tag", &tag)]);
         widgets::colored(id, Colors::new(p.control, p.control_hover, p.text_soft), cx)
             .debug_selector(move || selector)
             .h_6()
@@ -119,51 +128,32 @@ pub fn in_row(of: &str, note: &Note, find: Option<&Find>, cx: &App) -> Option<Di
     )
 }
 
-/// The note of `modpack` on its page, which a press on it changes.
-pub fn on_page(modpack: &LocalModpack, cx: &App) -> Option<Div> {
-    let note = &modpack.notes.pack;
-    if note.is_empty() {
-        return None;
-    }
+/// What the page of a modpack says of its `note`: as a row does, and a press on
+/// a tag has `find` show what else has it.
+pub fn in_header(note: &Note, find: fn(&str, &mut Window, &mut App), cx: &App) -> Option<Div> {
+    let find: Find = Rc::new(move |tag, window, cx| find(tag, window, cx));
+    let shown = in_row("page", note, Some(&find), cx)?;
+    Some(shown.debug_selector(|| "pack-note".into()))
+}
+
+/// Tags to choose from, each of which a press gives to `add`.
+pub fn offered(offered: &[String], add: &Find, cx: &App) -> Option<Div> {
+    chips("offered", offered, Some(add), "addTagNamed", cx)
+}
+
+/// How much of what a note can have `length` characters are.
+pub fn count(length: usize) -> Div {
     let p = theme::palette();
-    let name = modpack.name.clone();
-    let change = widgets::colored(
-        "change-note",
-        Colors::new(p.control, p.control_hover, p.text),
-        cx,
-    )
-    .debug_selector(|| "change-note".into())
-    .flex_none()
-    .size_8()
-    .p_0()
-    .rounded(theme::radius_pill())
-    .child(Icon::new(MdIcon::Edit).size_4())
-    .accessibility_label(t("noteAndTags"))
-    .tooltip(t("noteAndTags"))
-    .on_click(move |_, window, cx| open(&name, None, window, cx));
-    let text = (!note.text.is_empty()).then(|| {
-        div()
-            .debug_selector(|| "page-note".into())
-            .text_sm()
-            .line_clamp(LINES)
-            .text_ellipsis()
-            .child(lines(&note.text).collect::<Vec<_>>().join("\n"))
-    });
-    let written = v_flex()
-        .flex_1()
-        .min_w_0()
-        .gap_2()
-        .children(text)
-        .children(tags("page", &note.tags, None, cx));
-    Some(
-        h_flex()
-            .debug_selector(|| "pack-note".into())
-            .mt_2()
-            .items_start()
-            .gap_2()
-            .child(written)
-            .child(change),
-    )
+    div()
+        .debug_selector(|| "note-length".into())
+        .flex_none()
+        .text_xs()
+        .text_right()
+        .text_color(match length > Note::MAX_TEXT {
+            true => p.text_danger,
+            false => p.text_muted,
+        })
+        .child(format!("{length} / {}", Note::MAX_TEXT))
 }
 
 /// A mod whose note is changed, and what it is called.
@@ -281,8 +271,10 @@ impl NoteForm {
     /// Who else sees the note and where it is. It takes its room at once.
     fn about_place(&self) -> Div {
         let text = match self.place {
+            _ if self.is_too_long_to_sync() => "notesStayHere",
             Some(NotesPlace::OnlyHere) => "notesStayHere",
             Some(NotesPlace::OnlyHereUntilSynced) => "notesStayUntilSynced",
+            Some(NotesPlace::OnlyHereSoFar) => "notesStaySoFar",
             Some(NotesPlace::Synced) | None => "notesSynced",
         };
         muted(t(text))
@@ -290,11 +282,21 @@ impl NoteForm {
             .when(self.place.is_none(), |this| this.invisible())
     }
 
+    /// Whether the note would be synced if it were shorter.
+    fn is_too_long_to_sync(&self) -> bool {
+        let written = self.written.as_ref();
+        let is_synced = matches!(
+            self.place,
+            Some(NotesPlace::Synced | NotesPlace::OnlyHereSoFar)
+        );
+        is_synced && written.is_ok_and(Note::is_too_long_to_sync)
+    }
+
     /// What keeps the note from being saved, or from the user's other computers.
     fn warning(&self) -> Option<Div> {
         let (text, name) = match &self.written {
             Err(why) => (why.clone(), "wrong-note"),
-            Ok(note) if self.place == Some(NotesPlace::Synced) && note.is_too_long_to_sync() => {
+            Ok(_) if self.is_too_long_to_sync() => {
                 (t("noteTooLongToSync"), "note-too-long-to-sync")
             }
             Ok(_) => return None,
@@ -319,7 +321,7 @@ impl NoteForm {
         let (modpack, item) = (self.modpack.clone(), self.item.clone());
         let before = self.before.clone();
         let task = Backend::global(cx).run(cx, move |host| async move {
-            host.change_note(&modpack, item.as_ref(), |note| note.redo(&before, &written))
+            host.save_note(&modpack, item.as_ref(), &before, &written)
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
@@ -349,7 +351,7 @@ impl NoteForm {
             let _ = form.update(cx, |form, cx| form.add(tag, window, cx));
         });
         let offered = &offered[..offered.len().min(OFFERED)];
-        Some(tags("offered", offered, Some(&add), cx)?.debug_selector(|| "offered-tags".into()))
+        Some(self::offered(offered, &add, cx)?.debug_selector(|| "offered-tags".into()))
     }
 
     fn add(&mut self, tag: &SharedString, window: &mut Window, cx: &mut Context<Self>) {
@@ -368,18 +370,8 @@ impl NoteForm {
 
 impl Render for NoteForm {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = theme::palette();
         let length = self.text.read(cx).value().trim().chars().count();
-        let count = div()
-            .debug_selector(|| "note-length".into())
-            .pt_1()
-            .text_xs()
-            .text_right()
-            .text_color(match length > Note::MAX_TEXT {
-                true => p.text_danger,
-                false => p.text_muted,
-            })
-            .child(format!("{length} / {}", Note::MAX_TEXT));
+        let count = count(length).pt_1();
         let text = div().debug_selector(|| "note-text".into()).child(
             theme::field(
                 Textarea::new(&self.text)

@@ -27,6 +27,9 @@ use crate::{
 /// The button back to the list was pressed.
 pub struct Back;
 
+/// What the page is about isn't there any more.
+pub struct Gone;
+
 /// That button, called `label` in the locales.
 pub fn back_button<V: EventEmitter<Back>>(label: &'static str, cx: &mut Context<V>) -> Button {
     let size = widgets::Round::Toolbar;

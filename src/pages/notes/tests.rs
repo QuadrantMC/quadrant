@@ -106,22 +106,18 @@ fn a_page_shows_the_note(features: &[&str], cx: &mut TestAppContext) {
     page.update_in(cx, |page, window, cx| {
         page.open_named("Alpha".into(), window, cx)
     });
-    if features.is_empty() {
-        click(cx, "write-note");
-    } else {
-        click(cx, "more-open");
-        click(cx, "menu-note");
-    }
-    write("Kept on 1.21.1 for the server", "", cx);
-    click(cx, "confirm");
-    wait_for(cx, "the note", |cx| shows("page-note", cx));
-    assert!(!shows("write-note", cx));
+    assert!(!shows("pack-note", cx));
+    click(cx, "tabManage");
+    click(cx, "note-text");
+    cx.simulate_input("Kept on 1.21.1 for the server");
+    click(cx, "tabMods");
+    wait_for(cx, "the note", |cx| shows("pack-note", cx));
 
     // Without anything in it there is none.
-    click(cx, "change-note");
+    click(cx, "tabManage");
     click(cx, "note-text");
     cx.simulate_keystrokes("secondary-a backspace");
-    click(cx, "confirm");
+    click(cx, "tabMods");
     wait_for(cx, "the note to go", |cx| !shows("pack-note", cx));
     assert_eq!(note_of("Alpha", cx), (String::new(), Vec::new()));
 }
@@ -199,6 +195,15 @@ fn the_dialog_says_where_the_note_is(cx: &mut TestAppContext) {
     std::fs::write(folder.join(".quadrantNotes.json"), notes).unwrap();
     cx.update(|_, cx| LocalPacks::changed(cx));
     wait_for(cx, "the note", |cx| note_of("Alpha", cx).0 == long);
-    says("notesSynced", cx);
-    wait_for(cx, "the warning", |cx| shows("note-too-long-to-sync", cx));
+    // A merge can make one that long.
+    says("notesStayHere", cx);
+    assert!(shows("note-too-long-to-sync", cx));
+    click(cx, "cancel");
+    host.change_note("Alpha", None, |note| note.text.truncate(2000))
+        .unwrap();
+    cx.update(|_, cx| LocalPacks::changed(cx));
+    wait_for(cx, "the shorter note", |cx| {
+        note_of("Alpha", cx).0.len() == 2000
+    });
+    says("notesStaySoFar", cx);
 }

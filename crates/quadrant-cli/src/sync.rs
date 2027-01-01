@@ -5,7 +5,7 @@ use quadrant_core::{
     error::is_cloud_sync_conflict,
     links::share_link,
     modpacks::listing_order,
-    settings::SYNC_LIBRARY,
+    settings::{SYNC_LIBRARY, WhyOff},
 };
 use quadrant_host::{ErrorCode, LibraryState};
 use serde::Serialize;
@@ -215,18 +215,20 @@ pub async fn run(command: SyncCommand, ctx: &Ctx) -> Result<Report> {
             ))
         }
         SyncCommand::Library { .. } => {
+            let on = format!("quadrantmc settings set {} true", SYNC_LIBRARY.key);
             if !host.setting(&SYNC_LIBRARY)? {
-                bail!(
-                    "Syncing them is off; turn it on with `quadrantmc settings set {} true`.",
-                    SYNC_LIBRARY.key
-                );
+                bail!(match host.library_state().why_off {
+                    None => format!("Syncing them is off; turn it on with `{on}`."),
+                    Some(why) => why_off(why, &on),
+                });
             }
             host.sync_library().await?;
             let LibraryState {
-                is_unavailable,
+                is_there,
                 unsent,
+                why_off: turned_off,
             } = host.library_state();
-            if is_unavailable {
+            if is_there == Some(false) {
                 return Err(ErrorCode::LibraryUnavailable.into());
             }
             if unsent.is_full {
@@ -239,13 +241,10 @@ pub async fn run(command: SyncCommand, ctx: &Ctx) -> Result<Report> {
                     unsent.too_long
                 ));
             }
-            // Another computer may have deleted them.
-            Ok(Report::message(match host.setting(&SYNC_LIBRARY)? {
-                true => "Synced your favorites, notes and tags.",
-                false => {
-                    "They were deleted from your Quadrant ID, so syncing them is off here now too."
-                }
-            }))
+            match turned_off {
+                Some(why) => bail!(why_off(why, &on)),
+                None => Ok(Report::message("Synced your favorites, notes and tags.")),
+            }
         }
         SyncCommand::Share { modpack_id } => {
             ctx.require_api_key()?;
@@ -270,6 +269,20 @@ async fn synced_modpack(ctx: &Ctx, modpack_id: &str, show_owners: bool) -> Resul
         .ok_or_else(|| {
             anyhow!("no synced modpack {modpack_id}; `quadrantmc sync list` shows yours")
         })
+}
+
+/// `on` is the command that turns it on.
+fn why_off(why: WhyOff, on: &str) -> String {
+    match why {
+        WhyOff::OtherAccount => format!(
+            "Syncing them is off, because another Quadrant ID was synced on this computer. To \
+             give what is here to the one that is signed in now too, use `{on}`."
+        ),
+        WhyOff::Cleared => format!(
+            "Syncing them is off, because they were deleted from your Quadrant ID. To put what \
+             is here there again, use `{on}`."
+        ),
+    }
 }
 
 #[cfg(test)]

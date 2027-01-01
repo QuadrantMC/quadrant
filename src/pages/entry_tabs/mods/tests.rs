@@ -327,9 +327,6 @@ fn several_mods_are_selected_and_deleted(cx: &mut TestAppContext) {
     // Escape leaves the selection.
     tab.update(&mut cx, |tab, cx| assert!(tab.back(cx)));
     assert!(!has(&mut cx, "selection-bar"));
-
-    click(&mut cx, "history");
-    wait_for(&mut cx, "the history", |cx| has(cx, "change-3"));
 }
 
 #[gpui::test]

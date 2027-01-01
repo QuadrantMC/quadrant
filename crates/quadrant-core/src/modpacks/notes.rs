@@ -11,12 +11,32 @@ pub fn change_note(
     item: Option<&PackItem>,
     change: impl FnOnce(&mut Note),
 ) -> Result<Note> {
-    let lock = pack.lock()?;
-    let changed = |before: Note| {
+    write_note(pack, item, |before| {
         let mut note = before.clone();
         change(&mut note);
         note.cleaned_after(&before)
-    };
+    })
+}
+
+/// [`change_note`] by what somebody made of it in a form that took a while: it
+/// was `before` when they began, and is `after` now. What came meanwhile, such
+/// as from a sync, stays.
+pub fn save_note(
+    pack: &PackDir,
+    item: Option<&PackItem>,
+    before: &Note,
+    after: &Note,
+) -> Result<Note> {
+    let after = after.cleaned_after(before)?;
+    write_note(pack, item, |now| Ok(now.merged(before, &after)))
+}
+
+fn write_note(
+    pack: &PackDir,
+    item: Option<&PackItem>,
+    changed: impl FnOnce(Note) -> Result<Note>,
+) -> Result<Note> {
+    let lock = pack.lock()?;
     let note = match item {
         // Also while the manifest can't be read.
         None => {

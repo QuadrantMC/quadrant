@@ -26,7 +26,7 @@ use gpui_component::{h_flex, v_flex};
 use quadrant_core::{
     events::HostEvent,
     providers::Provider,
-    settings::{self, Setting},
+    settings::{self, Setting, WhyOff},
 };
 use quadrant_host::{LibraryState, QuadrantHost};
 
@@ -781,13 +781,20 @@ impl SettingsPage {
     /// from before that.
     fn render_library(&self, settings: &Settings, cx: &mut Context<Self>) -> Vec<Row> {
         let LibraryState {
-            is_unavailable,
+            is_there,
             unsent,
+            why_off,
         } = settings.library;
-        if is_unavailable {
+        if is_there != Some(true) || !settings.is_signed_in {
             return Vec::new();
         }
-        let hint = if unsent.is_full {
+        let why_off = why_off.filter(|_| !settings.get(Toggle::SyncLibrary));
+        let hint = if let Some(why) = why_off {
+            Some(t(match why {
+                WhyOff::OtherAccount => "libraryOffOtherAccount",
+                WhyOff::Cleared => "libraryOffCleared",
+            }))
+        } else if unsent.is_full {
             Some(t("libraryFull"))
         } else {
             let too_long = unsent.too_long;
@@ -795,15 +802,14 @@ impl SettingsPage {
         };
         let toggle = Toggle::SyncLibrary;
         let switch = self.render_switch(toggle, settings, cx);
-        let mut rows = vec![row(toggle.label(), hint, switch)];
-        if settings.is_signed_in {
-            let delete =
-                setting_rows::button("delete-library", Tone::DestructiveControl, t("delete"), cx)
-                    .debug_selector(|| "delete-library".into())
-                    .on_click(cx.listener(|_, _, window, cx| ask_to_delete_library(window, cx)));
-            rows.push(row(t("deleteLibrary"), None, delete));
-        }
-        rows
+        let delete =
+            setting_rows::button("delete-library", Tone::DestructiveControl, t("delete"), cx)
+                .debug_selector(|| "delete-library".into())
+                .on_click(cx.listener(|_, _, window, cx| ask_to_delete_library(window, cx)));
+        vec![
+            row(toggle.label(), hint, switch),
+            row(t("deleteLibrary"), None, delete),
+        ]
     }
 
     /// The folders of the launchers and which of those there are.
@@ -911,6 +917,7 @@ impl SettingsPage {
     #[cfg(feature = "screenshot")]
     pub fn preview_library(&mut self, library: LibraryState, cx: &mut Context<Self>) {
         if let Loadable::Ready(settings) = &mut self.settings {
+            settings.toggles[Toggle::SyncLibrary as usize] = library.why_off.is_none();
             settings.library = library;
             settings.is_signed_in = true;
         }
@@ -1232,8 +1239,11 @@ mod tests {
         let (_, mut cx) = open(dir.path(), cx);
         crate::test_app::at_rest(&mut cx);
         for toggle in Toggle::ALL {
-            // These are only there for those who can play.
-            let is_shown = !matches!(toggle, Toggle::LauncherOnly | Toggle::Discord);
+            // These are only there for those who can play or are signed in.
+            let is_shown = !matches!(
+                toggle,
+                Toggle::LauncherOnly | Toggle::Discord | Toggle::SyncLibrary
+            );
             let key = toggle.setting().key;
             assert_eq!(cx.debug_bounds(key).is_some(), is_shown, "{key}");
         }
@@ -1344,8 +1354,7 @@ mod tests {
         let cx = &mut cx;
         cx.simulate_resize(gpui::size(gpui::px(1082.), gpui::px(3000.)));
         test_app::at_rest(cx);
-        assert!(cx.debug_bounds("syncLibrary").is_some());
-        assert!(cx.debug_bounds("delete-library").is_none(), "signed out");
+        assert!(cx.debug_bounds("syncLibrary").is_none(), "signed out");
 
         let host = cx.update(|_, cx| Backend::global(cx).host());
         quadrant_host::test_support::sign_in(&host, "settings-library").unwrap();

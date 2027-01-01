@@ -22,24 +22,27 @@ mod plan;
 mod tests;
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeSet,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
 };
 
 use cloud::CloudLibrary;
-use here::{Here, settle_favorites};
+use here::{Here, is_synced_copy, settle_favorites};
+use item::{Item, Key};
 use memory::Memory;
 use plan::Plan;
 
 use crate::{
-    Result,
+    Error, Result,
     account::client::AccountClient,
     error::ErrorCode,
     fs::lock_file,
-    pack_dir::lock_packs,
+    models::ModNote,
+    modpacks::items::PackItem,
+    pack_dir::{PackDir, lock_packs},
     ports::{SecretStore, SettingsStore},
-    settings::SYNC_LIBRARY,
+    settings::{LIBRARY_OF, LibraryOf, SYNC_LIBRARY, WhyOff},
 };
 
 /// How often a sync starts again because somebody else changed something.
@@ -49,7 +52,8 @@ const ROUNDS: usize = 5;
 #[derive(Clone)]
 pub struct Library {
     folder: PathBuf,
-    /// The last answer, and who was signed in then.
+    /// The last answer, and the token it was for. An ETag is only good for the
+    /// account that it came from.
     last: Arc<Mutex<Option<(String, CloudLibrary)>>>,
 }
 
@@ -60,18 +64,32 @@ pub struct SyncFor<C, F> {
     pub mc_folder: PathBuf,
     /// Another one for every sign-in.
     pub login: String,
-    /// Whether that is still the one, and a sync still wanted.
+    /// Whether the same account is still signed in, and a sync still wanted.
     pub is_current: F,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// Where a note is besides here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    /// Nowhere, since no other computer could tell what it is about.
+    Never,
+    /// Nowhere while the modpack isn't in the account's Quadrant Sync.
+    NotLinked,
+    /// Nowhere, or another one is there.
+    NotYet,
+    Account,
+}
+
+#[derive(Debug, Default)]
 pub struct Synced {
     /// Whether a favorite or a note here is another now.
     pub is_changed: bool,
-    /// Whether the user deleted everything from the account on another computer,
-    /// so that this one no longer syncs either.
-    pub is_cleared: bool,
+    /// Why this turned syncing off and did nothing else.
+    pub why_off: Option<WhyOff>,
     pub unsent: Unsent,
+    /// Why the account lacks some of what is here. What others changed is here
+    /// all the same.
+    pub failed: Option<Error>,
 }
 
 /// What is only here because the account doesn't take it.
@@ -105,11 +123,41 @@ impl Library {
         Memory::read(&self.file())
     }
 
-    /// Whether the last sync found that the account isn't a member of the
-    /// synced modpack `id`, which keeps its notes here.
-    pub fn is_not_ours(&self, id: &str) -> bool {
-        self.memory()
-            .is_ok_and(|memory| memory.not_ours.contains(id))
+    /// Asks whether the API has a library at all, which fails with
+    /// [`ErrorCode::LibraryUnavailable`] at one from before that.
+    pub async fn look<S: SecretStore>(&self, account: &AccountClient<S>) -> Result<()> {
+        self.cloud(account).await.map(drop)
+    }
+
+    /// Where the note of `pack`, or of the mod `item` in it, is after the last
+    /// sync.
+    pub fn place_of(&self, mc_folder: &Path, pack: &PackDir, item: Option<&PackItem>) -> Place {
+        let Some(id) = pack.sync_info().and_then(|link| link.modpack_id) else {
+            return Place::NotLinked;
+        };
+        let key = match item {
+            None => Some(Key::modpack(&id)),
+            Some(PackItem::Mod { source, id: of }) => Key::of_mod(&id, source, of),
+            Some(PackItem::File(_)) => None,
+        };
+        let Some(key) = key.filter(|_| is_synced_copy(mc_folder, pack, &id)) else {
+            return Place::Never;
+        };
+        let memory = self.memory().unwrap_or_default();
+        if memory.not_ours.contains(&id) {
+            return Place::NotLinked;
+        }
+        let notes = pack.notes();
+        let of_mod = |it: &ModNote| Key::of_mod(&id, &it.source, &it.id).as_ref() == Some(&key);
+        let note = match item {
+            None => Some(notes.pack),
+            Some(_) => notes.mods.into_iter().find(of_mod).map(|it| it.note),
+        };
+        let there = memory.items().remove(&key).map(|known| known.item);
+        match !memory.account.is_empty() && there == note.and_then(Item::note) {
+            true => Place::Account,
+            false => Place::NotYet,
+        }
     }
 
     /// Forgets what the account had. Favorites and notes stay, and the next sync
@@ -178,22 +226,26 @@ impl Library {
         // Before the account is asked: what another process remembers after
         // that isn't in the answer, and would look deleted.
         let memory = self.memory()?;
-        let there = self.cloud(account, &sync_for.login).await?;
-        let is_same = memory.account == there.account_id;
-        if is_same && there.cleared.is_some_and(|at| at > memory.revision) {
-            if !(sync_for.is_current)() {
-                return Err(ErrorCode::SignedOut.into());
-            }
-            sync_for.settings.set(&SYNC_LIBRARY, false)?;
+        let there = self.cloud(account).await?;
+        if !(sync_for.is_current)() {
+            return Err(ErrorCode::SignedOut.into());
+        }
+        let of = sync_for.settings.get(&LIBRARY_OF)?;
+        let why_off = why_off(&of, &memory, &there);
+        if why_off.is_some() && of.asked.as_ref() != Some(&sync_for.login) {
+            sync_for.settings.edit(|values| {
+                SYNC_LIBRARY.write(values, false);
+                LIBRARY_OF.write(values, LibraryOf { why_off, ..of });
+            })?;
             self.forget()?;
             return Ok(Some(Synced {
-                is_cleared: true,
+                why_off,
                 ..Synced::default()
             }));
         }
-        let of_account = match is_same {
-            true => memory.items(),
-            false => BTreeMap::new(),
+        let of_account = match memory.is_of(&there) {
+            true => memory.clone(),
+            false => Memory::default(),
         };
         let mut here = {
             let (settings, mc_folder) = (sync_for.settings.clone(), sync_for.mc_folder.clone());
@@ -204,10 +256,7 @@ impl Library {
             tokio::task::spawn_blocking(read).await??
         };
         let mut plan = Plan::of(&here, &there, &of_account);
-        let mut not_ours = match is_same {
-            true => memory.not_ours.clone(),
-            false => BTreeSet::new(),
-        };
+        let mut not_ours = of_account.not_ours.clone();
         not_ours.retain(|id| here.packs.contains_key(id));
         // After the library: of a modpack that the account leaves in between,
         // the notes would be missing there and not be taken for deleted.
@@ -220,13 +269,21 @@ impl Library {
             plan = Plan::of(&here, &there, &of_account);
         }
 
+        if of.account != there.account_id {
+            // Before the account has any of it.
+            let account = there.account_id.clone();
+            let of = LibraryOf { account, ..of };
+            sync_for.settings.set(&LIBRARY_OF, of)?;
+        }
         let changes = std::mem::take(&mut plan.changes);
-        let Some(revision) = plan.send(account, changes).await? else {
+        let sent = plan.send(account, changes).await;
+        if sent.has_conflicts && sent.failed.is_none() {
             return Ok(None);
-        };
+        }
         let unsent = plan.unsent;
-        let revision = revision.max(there.revision);
-        let after = Memory::of(there.account_id, revision, not_ours);
+        let mut after = Memory::of(&there, not_ours);
+        after.revision = after.revision.max(sent.revision);
+        after.invalid = std::mem::take(&mut plan.invalid);
         let keep = {
             let (library, sync_for) = (self.clone(), sync_for.clone());
             move || library.keep(&sync_for, &memory, after, &here, plan)
@@ -234,27 +291,25 @@ impl Library {
         let is_changed = tokio::task::spawn_blocking(keep).await??;
         Ok(is_changed.map(|is_changed| Synced {
             is_changed,
-            is_cleared: false,
+            why_off: None,
             unsent,
+            failed: sent.failed,
         }))
     }
 
     /// The account's library, which isn't sent again while it is the same.
-    async fn cloud<S: SecretStore>(
-        &self,
-        account: &AccountClient<S>,
-        login: &str,
-    ) -> Result<CloudLibrary> {
+    async fn cloud<S: SecretStore>(&self, account: &AccountClient<S>) -> Result<CloudLibrary> {
+        let token = account.access_token()?;
         let last = {
             let last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
-            let of_login = last.as_ref().filter(|(of, _)| of == login);
-            of_login.map(|(_, library)| library.clone())
+            let of_it = last.as_ref().filter(|(of, _)| *of == token);
+            of_it.map(|(_, library)| library.clone())
         };
         let etag = last.as_ref().and_then(|last| last.etag.as_deref());
         let Some(library) = account.library(etag).await? else {
             return Ok(last.ok_or(ErrorCode::BadResponse)?);
         };
-        let kept = Some((login.to_string(), library.clone()));
+        let kept = Some((token, library.clone()));
         *self.last.lock().unwrap_or_else(PoisonError::into_inner) = kept;
         Ok(library)
     }
@@ -292,6 +347,15 @@ impl Library {
         drop(packs);
         sync_for.settings.edit(|values| {
             is_changed |= settle_favorites(values, &outcomes, &known);
+            let of = LIBRARY_OF.read(values);
+            if of.asked.is_some() || of.why_off.is_some() {
+                let account = of.account;
+                let of = LibraryOf {
+                    account,
+                    ..LibraryOf::default()
+                };
+                LIBRARY_OF.write(values, of);
+            }
         })?;
         after.remember(&known);
         if after != *before {
@@ -299,4 +363,19 @@ impl Library {
         }
         Ok(Some(is_changed))
     }
+}
+
+/// Why nothing of this computer may go to the account by itself. After a backup
+/// of the server was brought back, a deletion that it has is from before what
+/// the user synced since.
+fn why_off(of: &LibraryOf, memory: &Memory, there: &CloudLibrary) -> Option<WhyOff> {
+    if !of.account.is_empty() && of.account != there.account_id {
+        return Some(WhyOff::OtherAccount);
+    }
+    let cleared = there.cleared?;
+    let is_cleared = match memory.account == there.account_id {
+        true => memory.is_of(there) && memory.is_older_than(cleared),
+        false => there.items.is_empty(),
+    };
+    is_cleared.then_some(WhyOff::Cleared)
 }

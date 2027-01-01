@@ -496,6 +496,7 @@ impl ModpackList {
             sync_panel: synced
                 .map(|record| self.sync_panel(&record.modpack_id, Some(name), cx).into()),
             prism: self.cards.prism.read(cx).applied_line(name),
+            cloud: Some(self.cloud.clone()),
         }
     }
 

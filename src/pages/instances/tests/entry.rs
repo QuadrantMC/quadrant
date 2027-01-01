@@ -3,7 +3,8 @@
 use super::{play::folders, *};
 use crate::pages::entry_tabs::samples;
 
-const TABS: [&str; 5] = [
+const TABS: [&str; 6] = [
+    "tabManage",
     "tabMods",
     "tabWorlds",
     "tabScreenshots",
@@ -45,7 +46,7 @@ fn a_press_on_a_modpack_opens_its_page(cx: &mut TestAppContext) {
     app.has_pack("Pack");
     app.go("pack-0");
     assert_eq!(app.title(), Some("Pack".into()));
-    assert_eq!(app.tabs(), ["tabMods", "tabWorlds"], "it wasn't played yet");
+    assert_eq!(app.tabs(), TABS[..3], "it wasn't played yet");
     assert!(app.shows("where-open") && !app.shows("pack-header"));
     app.click("tabWorlds");
     assert!(app.shows("no-worlds") && app.shows("change-worlds"));
@@ -68,7 +69,7 @@ fn the_tabs_are_reached_with_the_keyboard(cx: &mut TestAppContext) {
     app.has_pack("Pack");
     app.go("pack-0");
     // Back, Play, its arrow, the menu, then the tabs.
-    for _ in 0..6 {
+    for _ in 0..7 {
         app.press("tab");
     }
     app.press("enter");
@@ -84,7 +85,7 @@ fn the_menu_of_a_row_opens_the_game_settings(cx: &mut TestAppContext) {
     app.go("menu-game-settings");
     app.wait_shown("game-settings");
     assert_eq!(app.title(), Some("Survival".into()));
-    assert_eq!(app.tabs(), TABS[1..], "it has no mods of Quadrant's");
+    assert_eq!(app.tabs(), TABS[2..], "it has no mods of Quadrant's");
     app.go("back");
     app.click("more-1");
     app.go("menu-details");
@@ -167,7 +168,7 @@ fn a_page_outlives_the_worlds_of_its_modpack(cx: &mut TestAppContext) {
     app.click("more-open");
     app.click("menu-delete-worlds");
     app.click("confirm");
-    app.wait("them to go", |app| app.tabs() == TABS[..2]);
+    app.wait("them to go", |app| app.tabs() == TABS[..3]);
     assert_eq!(app.title(), Some("Pack".into()));
     assert!(!app.shows("log-tab"));
 }
@@ -196,8 +197,8 @@ fn a_page_goes_with_its_modpack(cx: &mut TestAppContext) {
     let mut app = App::open(cx);
     app.has_pack("Pack");
     app.go("pack-0");
-    app.click("more-open");
-    app.click("menu-delete");
+    app.click("tabManage");
+    app.click("manage-delete");
     app.click("confirm");
     app.wait("the list", |app| app.title().is_none());
     app.wait_shown("no-entries");

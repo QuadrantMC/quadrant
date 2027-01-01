@@ -85,8 +85,8 @@ fn a_modpack_gets_a_server_and_loses_it(cx: &mut TestAppContext) {
     at_rest(&mut cx);
     wait_shown("pack-server", &mut cx);
 
-    click(&mut cx, "more-open");
-    click(&mut cx, "menu-server");
+    click(&mut cx, "tabManage");
+    click(&mut cx, "manage-server");
     click(&mut cx, "remove-pack-server");
     wait_for(&mut cx, "no server", |_| saved(dir.path()).is_none());
     wait_for(&mut cx, "the page without it", |cx| {

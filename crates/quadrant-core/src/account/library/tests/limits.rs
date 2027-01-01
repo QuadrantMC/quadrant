@@ -66,3 +66,17 @@ async fn more_favorites_than_an_account_takes_are_all_kept_here() {
     assert_eq!((cloud.favorites().len(), two.favorites().len()), (500, 600));
     assert!(cloud.favorites().contains(&"modrinth:two-299".into()));
 }
+
+#[tokio::test]
+async fn a_full_account_isnt_asked_about_everything() {
+    let cloud = Cloud::start();
+    let computer = Computer::new();
+    cloud.with(|kept| kept.room = 3);
+    for second in 0..200 {
+        computer.like(&format!("f{second}"), second);
+    }
+    assert!(computer.sync().await.unsent.is_full);
+    assert_eq!(cloud.favorites().len(), 3);
+    let posts = cloud.with(|kept| kept.posts);
+    assert!(posts < 20, "{posts}");
+}

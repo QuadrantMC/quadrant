@@ -59,7 +59,7 @@ use quadrant_core::{
     ports::SettingsStore as _,
     prism::{PrismInstance, PrismSyncPlan},
     proxy::ProxyChoice,
-    settings::{self, Setting, SettingValue, Values},
+    settings::{self, LibraryOf, Setting, SettingValue, Values},
     telemetry::{AppInfo, get_telemetry_info, remove_telemetry, send_telemetry},
 };
 use serde_json::Value;
@@ -80,7 +80,7 @@ pub use recently_deleted::PutBack;
 use config_store::ConfigStore;
 use content::{InstalledContent, settle_games};
 use events::Events;
-use keyring::Account;
+use keyring::{Account, LAST_LOGIN};
 use library::LibrarySync;
 use notifications::Notifications;
 use pack_pushes::PackPushes;
@@ -399,6 +399,9 @@ impl QuadrantHost {
     /// newest.
     pub fn change_settings(&self, change: impl FnOnce(&mut Values)) -> Result<()> {
         let (mut is_library, mut is_off) = (false, false);
+        // Turning it on is what lets what is here go to whoever is signed in.
+        let can_ask = !self.setting(&settings::SYNC_LIBRARY)? && self.inner.library.is_signed_in();
+        let login = self.setting(&LAST_LOGIN)?.unwrap_or_default();
         self.inner.config_store.change(|values| {
             let library = |values: &Values| {
                 let on = settings::SYNC_LIBRARY.read(values);
@@ -409,6 +412,15 @@ impl QuadrantHost {
             let after = library(values);
             is_library = before != after;
             is_off = before.0 && !after.0;
+            if can_ask && !before.0 && after.0 {
+                let of = settings::LIBRARY_OF.read(values);
+                let of = LibraryOf {
+                    asked: Some(login),
+                    why_off: None,
+                    ..of
+                };
+                settings::LIBRARY_OF.write(values, of);
+            }
         })?;
         if is_off {
             // What changes until it is on again isn't known to be new or deleted.
