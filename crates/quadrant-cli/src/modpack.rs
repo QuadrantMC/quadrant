@@ -20,8 +20,9 @@ use crate::{
     compare::{self, CompareArgs},
     content::note_absent,
     deleted::way_back,
+    look::{Paint, heading, table},
     notes::{NoteArgs, TagArgs, describe_note},
-    output::{Report, confirm, date, table},
+    output::{Report, confirm, date},
     pack_files::{self, AddFileArgs, ExportArgs, FileOptions, InstallPackArgs, MissingArgs},
     pack_history,
     pack_moves::{self, MoveArgs},
@@ -198,6 +199,9 @@ pub async fn run(command: ModpackCommand, ctx: &Ctx) -> Result<Report> {
                 modpacks.retain(|modpack| modpack.matches(&query));
             }
             Report::new(&modpacks, |modpacks| {
+                if modpacks.is_empty() {
+                    return "No modpacks; `quadrantmc modpack create` makes one.".to_string();
+                }
                 let rows: Vec<[String; 5]> = modpacks
                     .iter()
                     .map(|modpack| {
@@ -210,7 +214,7 @@ pub async fn run(command: ModpackCommand, ctx: &Ctx) -> Result<Report> {
                         ]
                     })
                     .collect();
-                table(&rows)
+                table(["Name", "Minecraft", "Loader", "Contents", "State"], &rows)
             })
         }
         ModpackCommand::Show { name, no_details } => {
@@ -400,12 +404,50 @@ struct Candidate {
 }
 
 pub async fn find_modpack(host: &QuadrantHost, name: &str) -> Result<LocalModpack> {
-    host.get_modpacks(false)
-        .await?
-        .into_iter()
-        .find(|modpack| modpack.name == name)
-        .ok_or_else(|| ErrorCode::ModpackMissing.into())
+    let mut modpacks = host.get_modpacks(false).await?;
+    match modpacks.iter().position(|modpack| modpack.name == name) {
+        Some(place) => Ok(modpacks.swap_remove(place)),
+        None => Err(NoModpack::new(name, modpacks.iter().map(|it| &it.name)).into()),
+    }
 }
+
+/// A name that no modpack has, and the one that was probably meant.
+#[derive(Debug)]
+pub struct NoModpack {
+    name: String,
+    meant: Option<String>,
+}
+
+impl NoModpack {
+    pub const CODE: ErrorCode = ErrorCode::ModpackMissing;
+
+    pub fn new<'a>(name: &str, names: impl IntoIterator<Item = &'a String>) -> Self {
+        let wanted = name.to_lowercase();
+        let likeness = |other: &str| strsim::jaro_winkler(&wanted, &other.to_lowercase());
+        let meant = names
+            .into_iter()
+            .map(|other| (likeness(other), other))
+            .filter(|(likeness, _)| *likeness > 0.8)
+            .max_by(|one, other| one.0.total_cmp(&other.0))
+            .map(|(_, name)| name.clone());
+        Self {
+            name: name.to_string(),
+            meant,
+        }
+    }
+}
+
+impl std::fmt::Display for NoModpack {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "There is no modpack called \"{}\".", self.name)?;
+        match &self.meant {
+            Some(meant) => write!(f, " Did you mean \"{meant}\"?"),
+            None => write!(f, " `quadrantmc modpack list` shows those there are."),
+        }
+    }
+}
+
+impl std::error::Error for NoModpack {}
 
 async fn latest_version() -> Result<String> {
     get_versions()
@@ -653,7 +695,7 @@ fn describe_modpack(modpack: &LocalModpack, projects: &[Project]) -> String {
     let flags = modpack_flags(modpack);
     let mut text = format!(
         "{}  {}  {}{}{flags}\n{}",
-        modpack.name,
+        heading(&modpack.name),
         modpack.version,
         modpack.mod_loader,
         if flags.is_empty() { "" } else { "  " },
@@ -665,10 +707,10 @@ fn describe_modpack(modpack: &LocalModpack, projects: &[Project]) -> String {
     if !modpack.notes.pack.is_empty() {
         text.push_str(&format!("\n\n{}", describe_note(&modpack.notes.pack)));
     }
-    for (mod_type, heading) in [
+    for (mod_type, title) in [
         (ModType::Mod, ""),
-        (ModType::ResourcePack, "Resource packs\n"),
-        (ModType::ShaderPack, "Shaders\n"),
+        (ModType::ResourcePack, "Resource packs"),
+        (ModType::ShaderPack, "Shaders"),
     ] {
         let rows: Vec<_> = projects
             .iter()
@@ -682,7 +724,14 @@ fn describe_modpack(modpack: &LocalModpack, projects: &[Project]) -> String {
             })
             .collect();
         if !rows.is_empty() {
-            text.push_str(&format!("\n\n{heading}{}", table(&rows)));
+            if !title.is_empty() {
+                text.push_str(&format!("\n\n{}", heading(title)));
+            }
+            let gap = if title.is_empty() { "\n\n" } else { "\n" };
+            text.push_str(&format!(
+                "{gap}{}",
+                table(["Name", "ID", "From", "File", "State"], &rows)
+            ));
         }
     }
     text
@@ -772,7 +821,7 @@ pub fn file_name(download_url: &str) -> String {
 fn modpack_flags(modpack: &LocalModpack) -> String {
     let mut flags = Vec::new();
     if modpack.is_applied {
-        flags.push("applied".to_string());
+        flags.push(Paint::Good.on("applied"));
     }
     if let Some(at) = modpack.synced_at() {
         flags.push(format!("synced {}", date(at)));
@@ -823,7 +872,7 @@ mod tests {
         };
         assert_eq!(
             text(run(updates, &ctx).await.unwrap()),
-            "Link  Link.jar  a link\nMine  Mine.jar  an uploaded file"
+            "Link\tLink.jar\ta link\nMine\tMine.jar\tan uploaded file"
         );
         let show = ModpackCommand::Show {
             name: "Pack".to_string(),
@@ -832,7 +881,7 @@ mod tests {
         assert_eq!(
             text(run(show, &ctx).await.unwrap()),
             "Pack  1.21.1  Fabric\n2 mods\n\n\
-             Link  link  online    Link.jar\nMine  mine  quadrant  Mine.jar"
+             Link\tlink\tonline\tLink.jar\t\nMine\tmine\tquadrant\tMine.jar\t"
         );
     }
 
@@ -883,10 +932,19 @@ mod tests {
         assert_eq!(
             shown.rendered(false).unwrap().unwrap(),
             "Pack  1.21.1  Fabric  applied\n1 mod, 1 resource pack, 1 shader\n\n\
-             one.jar  one.jar  online  one.jar\n\n\
-             Resource packs\nLook.zip  Look.zip  online  Look.zip\n\n\
-             Shaders\nGlow.zip  Glow.zip  online  Glow.zip"
+             one.jar\tone.jar\tonline\tone.jar\t\n\n\
+             Resource packs\nLook.zip\tLook.zip\tonline\tLook.zip\t\n\n\
+             Shaders\nGlow.zip\tGlow.zip\tonline\tGlow.zip\t"
         );
+    }
+
+    #[test]
+    fn a_name_that_is_nearly_right_is_suggested() {
+        let packs = ["Survival".to_string(), "Create".to_string()];
+        let said = |name| NoModpack::new(name, &packs).to_string();
+        assert!(said("survival").ends_with("Did you mean \"Survival\"?"));
+        assert!(said("Surival").ends_with("Did you mean \"Survival\"?"));
+        assert!(said("Skyblock").ends_with("shows those there are."));
     }
 
     #[test]

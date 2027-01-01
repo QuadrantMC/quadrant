@@ -2,11 +2,7 @@ use anyhow::{Result, bail};
 use clap::Subcommand;
 use quadrant_host::QuadrantHost;
 
-use crate::{
-    Ctx,
-    content::note_absent,
-    output::{Report, table},
-};
+use crate::{Ctx, content::note_absent, look::table, output::Report};
 
 #[derive(Debug, Subcommand)]
 pub enum PrismCommand {
@@ -70,7 +66,7 @@ pub async fn run(command: PrismCommand, ctx: &Ctx) -> Result<Report> {
                         ]
                     })
                     .collect();
-                table(&rows)
+                table(["ID", "Name", "Minecraft", "Loader", "Modpack"], &rows)
             })
         }
         PrismCommand::Plan { modpack } => {
@@ -91,7 +87,7 @@ pub async fn run(command: PrismCommand, ctx: &Ctx) -> Result<Report> {
                         ]
                     })
                     .collect();
-                table(&rows)
+                table(["ID", "Minecraft", "Loader"], &rows)
             })
         }
         PrismCommand::Apply { modpack, instance } => {

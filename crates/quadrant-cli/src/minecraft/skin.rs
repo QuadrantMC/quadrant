@@ -15,7 +15,8 @@ use serde_json::{Value, json};
 use super::chosen;
 use crate::{
     Ctx, i18n,
-    output::{Report, confirm, table},
+    look::{facts, table},
+    output::{Report, confirm},
 };
 
 #[derive(Debug, Subcommand)]
@@ -289,7 +290,7 @@ fn list(skins: &[Skin]) -> String {
             [skin.name(), skin.model.name(), synced].map(str::to_string)
         })
         .collect();
-    table(&rows)
+    table(["Name", "Model", "State"], &rows)
 }
 
 fn worn(wardrobe: &Wardrobe) -> Result<Report> {
@@ -321,7 +322,7 @@ fn worn(wardrobe: &Wardrobe) -> Result<Report> {
         ["capes", if all.is_empty() { "none" } else { &all }],
     ]
     .map(|row| row.map(str::to_string));
-    Report::new(&value, |_| table(&rows))
+    Report::new(&value, |_| facts(&rows))
 }
 
 #[cfg(test)]
@@ -413,7 +414,7 @@ mod tests {
         assert_eq!(json(&ctx, "list").await[0]["synced"], true);
         let listed = run(typed("list").unwrap(), &ctx).await.unwrap();
         let text = listed.rendered(false).unwrap().unwrap();
-        assert_eq!(text, "Autumn  classic  synced");
+        assert_eq!(text, "Autumn\tclassic\tsynced");
 
         let edited = json(&ctx, "edit Autumn --name Winter").await;
         assert_eq!(
@@ -472,6 +473,7 @@ mod tests {
         let out = crate::output::Output {
             json: false,
             quiet: true,
+            remarks: None,
         };
         let partly = synced(done(Some(anyhow!("one picture is missing"))), None).unwrap();
         assert!(out.print(partly).is_err());

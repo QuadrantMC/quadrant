@@ -12,7 +12,8 @@ use quadrant_core::{
 use crate::{
     Ctx, args,
     content::format_size,
-    output::{Report, confirm, table},
+    look::table,
+    output::{Report, confirm},
 };
 
 #[derive(Debug, Subcommand)]
@@ -81,7 +82,7 @@ pub async fn run(command: UploadsCommand, ctx: &Ctx) -> Result<Report> {
                 if rows.is_empty() {
                     format!("{modpack} tracks every file in it.")
                 } else {
-                    table(&rows)
+                    table(["File", "Size", "State"], &rows)
                 }
             })
         }
@@ -144,7 +145,7 @@ fn describe_uploads(uploads: &ModUploads) -> String {
         .collect();
     if !rows.is_empty() {
         text.push_str("\n\n");
-        text.push_str(&table(&rows));
+        text.push_str(&table(["File", "ID", "Size", "Link"], &rows));
     }
     text
 }
@@ -215,6 +216,7 @@ mod tests {
     const QUIET: Output = Output {
         json: false,
         quiet: true,
+        remarks: None,
     };
 
     fn text(report: &Report) -> String {
@@ -258,7 +260,7 @@ mod tests {
         let listed = unknown().await.unwrap();
         assert_eq!(
             text(&listed),
-            "notes.jar  17 B  can't be uploaded: not a jar file"
+            "notes.jar\t17 B\tcan't be uploaded: not a jar file"
         );
         let json = listed.rendered(true).unwrap().unwrap();
         assert!(json.contains(r#""kind": "notAJar""#), "{json}");
@@ -337,7 +339,7 @@ mod tests {
         assert_eq!(
             describe_uploads(&uploads),
             "1 of 25 files, 2.0 KB of 100.0 MB used, up to 50.0 MB per file\n\n\
-             mine.jar  upload-1  2.0 KB  https://example.com/mine.jar"
+             mine.jar\tupload-1\t2.0 KB\thttps://example.com/mine.jar"
         );
 
         // What was uploaded before can still be deleted, and that takes the id.
@@ -345,7 +347,7 @@ mod tests {
         assert_eq!(
             describe_uploads(&uploads),
             "Your account can't upload mods.\n\n\
-             mine.jar  upload-1  2.0 KB  https://example.com/mine.jar"
+             mine.jar\tupload-1\t2.0 KB\thttps://example.com/mine.jar"
         );
 
         uploads.files.clear();

@@ -33,8 +33,9 @@ use crate::{
     Ctx, args,
     content::note_absent,
     deleted::way_back,
+    look::table,
     minecraft::{find_player, known_offline},
-    output::{Report, confirm, table},
+    output::{Report, confirm},
 };
 use choices::{Choices, LoaderChoice};
 
@@ -475,7 +476,7 @@ async fn versions(launcher: &Launcher, all: bool) -> Result<Report> {
         .iter()
         .map(|[id, kind, released]| json!({"id": id, "kind": kind, "released": released}))
         .collect();
-    Report::new(&json, |_| table(&rows))
+    Report::new(&json, |_| table(["Version", "Kind", "Released"], &rows))
 }
 
 async fn list_loaders(ctx: &Ctx, minecraft: &str, only: Option<ModLoader>) -> Result<Report> {
@@ -542,7 +543,7 @@ async fn list_loaders(ctx: &Ctx, minecraft: &str, only: Option<ModLoader>) -> Re
         if rows.is_empty() {
             format!("No loader has Minecraft {minecraft}.")
         } else {
-            table(&rows)
+            table(["Loader", "Version", "Note"], &rows)
         }
     })
 }
@@ -584,7 +585,9 @@ async fn javas(ctx: &Ctx, check: Option<&str>) -> Result<Report> {
     };
     if let Some(path) = check {
         let java = java::check(Path::new(path)).await?;
-        return Report::new(&json(&java), |_| table(&[row(&java)]));
+        return Report::new(&json(&java), |_| {
+            table(["Java", "Version", "Vendor", "Path"], &[row(&java)])
+        });
     }
     let platform = Platform::current();
     let mut found = java::installed_builds(launcher.shared(), platform);
@@ -616,9 +619,12 @@ async fn javas(ctx: &Ctx, check: Option<&str>) -> Result<Report> {
             })
             .collect();
         let installable = format!("Quadrant can install: {}", installable.join(", "));
-        format!("{}\n\n{installable}", table(&rows))
-            .trim_start()
-            .to_string()
+        format!(
+            "{}\n\n{installable}",
+            table(["Java", "Version", "Vendor", "Path"], &rows)
+        )
+        .trim_start()
+        .to_string()
     })
 }
 

@@ -32,7 +32,7 @@ use super::{
 use crate::{
     Ctx,
     minecraft::find_player,
-    output::{Report, plain},
+    output::{Report, for_stderr},
     pack_server::to_join,
     world::find_world,
 };
@@ -362,7 +362,7 @@ async fn follow(ctx: &Ctx, id: &str, mut events: Receiver<HostEvent>) -> Option<
             Ok(HostEvent::Instance(event)) if event.instance == id => match event.change {
                 InstanceChange::Printed(lines) => {
                     for line in lines.iter().filter(|_| !ctx.out.quiet) {
-                        eprintln!("{}", plain(&indented(line)));
+                        eprintln!("{}", for_stderr(&indented(line)));
                     }
                 }
                 InstanceChange::Ended(ended) => return Some(ended),

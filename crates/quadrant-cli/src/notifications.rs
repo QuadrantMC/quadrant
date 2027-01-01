@@ -19,7 +19,7 @@ use tokio::sync::broadcast::error::RecvError;
 
 use crate::{
     Ctx,
-    output::{Report, date, plain},
+    output::{Report, date, for_stdout},
 };
 
 #[derive(Debug, Subcommand)]
@@ -176,7 +176,7 @@ async fn watch(ctx: &Ctx) -> Result<Report> {
                         if ctx.out.json {
                             println!("{}", serde_json::to_string(&shown)?);
                         } else {
-                            println!("{}\n", plain(&describe(&shown)));
+                            println!("{}\n", for_stdout(&describe(&shown)));
                         }
                     }
                 }
@@ -184,7 +184,7 @@ async fn watch(ctx: &Ctx) -> Result<Report> {
                     if ctx.out.json {
                         println!("{}", sync_warning_json(&warning));
                     } else {
-                        println!("{}\n", plain(&sync_warning_text(&warning)));
+                        println!("{}\n", for_stdout(&sync_warning_text(&warning)));
                     }
                 }
                 // Raised for a refreshed token as well as for a lost sign-in,

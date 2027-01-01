@@ -15,9 +15,10 @@ use crate::{
     Ctx, args,
     content::note_absent,
     i18n,
+    look::table,
     modpack::find_modpack,
     mods::{ModRef, describe_plan, explain_installed},
-    output::{Report, date, table},
+    output::{Report, date},
 };
 
 #[derive(Debug, Subcommand)]
@@ -210,7 +211,7 @@ fn favorite_table(favorites: &[&Favorite]) -> String {
             ]
         })
         .collect();
-    table(&rows)
+    table(["Name", "From", "ID", "Type", "Added"], &rows)
 }
 
 #[cfg(test)]

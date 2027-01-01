@@ -13,7 +13,8 @@ use quadrant_core::{
 use quadrant_host::launcher::{InstanceInfo, InstanceState};
 use serde_json::{Value, json};
 
-use crate::output::{date, table};
+use crate::look::{facts, table};
+use crate::output::date;
 
 /// The instance's file, with what isn't in it.
 pub fn json(info: &InstanceInfo) -> Value {
@@ -50,7 +51,10 @@ pub fn list(infos: &[InstanceInfo]) -> String {
             ]
         })
         .collect();
-    table(&rows)
+    table(
+        ["ID", "Name", "Minecraft", "Loader", "Modpack", "State"],
+        &rows,
+    )
 }
 
 fn loader(instance: &Instance) -> String {
@@ -136,7 +140,7 @@ pub fn one(info: &InstanceInfo, folder: &Path, players: &[Profile]) -> String {
     chosen("graphics card", options.graphics_card.map(graphics_card));
     let on_or_off = |on| if on { "on" } else { "off" }.to_string();
     chosen("world backups", options.back_up_worlds.map(on_or_off));
-    table(&rows)
+    facts(&rows)
 }
 
 fn modpack(info: &InstanceInfo) -> String {

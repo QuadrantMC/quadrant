@@ -9,8 +9,9 @@ use quadrant_host::PackRef;
 
 use crate::{
     Ctx, args,
+    look::table,
     modpack::{file_name, find_modpack},
-    output::{Report, table},
+    output::Report,
     pack_files::until_interrupted,
 };
 
@@ -82,7 +83,7 @@ fn describe(compared: &Comparison) -> String {
             pack.mod_loader.to_string(),
         ]
     });
-    let mut parts = vec![table(&about)];
+    let mut parts = vec![table(["Modpack", "Minecraft", "Loader"], &about)];
     for (name, mods) in [(&to.name, &diff.added), (&from.name, &diff.removed)] {
         if mods.is_empty() {
             continue;
@@ -98,11 +99,19 @@ fn describe(compared: &Comparison) -> String {
                 ]
             })
             .collect();
-        parts.push(format!("Only in {name}: {}\n{}", rows.len(), table(&rows)));
+        parts.push(format!(
+            "Only in {name}: {}\n{}",
+            rows.len(),
+            table(["Name", "ID", "From", "File"], &rows)
+        ));
     }
     if !diff.changed.is_empty() {
         let rows: Vec<_> = diff.changed.iter().map(changed).collect();
-        parts.push(format!("Different: {}\n{}", rows.len(), table(&rows)));
+        parts.push(format!(
+            "Different: {}\n{}",
+            rows.len(),
+            table(["Name", "Files", "State"], &rows)
+        ));
     }
     let same = diff.same;
     parts.push(if diff.is_empty() {
@@ -201,9 +210,9 @@ mod tests {
         let report = compare(&ctx, typed(&["Mine", "Theirs"]).unwrap()).await;
         assert_eq!(
             report.unwrap().rendered(false).unwrap().unwrap(),
-            "Mine    1.20.1  Fabric\nTheirs  1.21.1  Fabric\n\n\
-             Only in Theirs: 1\nNEW  new  online  new-1.jar\n\n\
-             Different: 1\nBOTH  both-1.jar -> both-2.jar\n\nThe same: 0"
+            "Mine\t1.20.1\tFabric\nTheirs\t1.21.1\tFabric\n\n\
+             Only in Theirs: 1\nNEW\tnew\tonline\tnew-1.jar\n\n\
+             Different: 1\nBOTH\tboth-1.jar -> both-2.jar\t\n\nThe same: 0"
         );
         let gone = compare(&ctx, typed(&["Mine", "gone"]).unwrap()).await;
         assert!(gone.is_err());

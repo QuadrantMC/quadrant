@@ -388,8 +388,8 @@ mod tests {
         assert_eq!(
             shown.rendered(false).unwrap().unwrap(),
             "Pack  1.21.1  Fabric  untracked files\n2 mods, 1 off\n\n\
-             one  one  online  one.jar  off, locked\n\
-             two  two  online  two.jar  prereleases always"
+             one\tone\tonline\tone.jar\toff, locked\n\
+             two\ttwo\tonline\ttwo.jar\tprereleases always"
         );
 
         let on = PackModCommand::On {

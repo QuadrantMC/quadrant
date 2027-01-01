@@ -14,12 +14,7 @@ use quadrant_host::{
 use serde_json::{Value, json};
 
 use super::{find, play};
-use crate::{
-    Ctx,
-    content::format_size,
-    output::{Report, table},
-    world::find_world,
-};
+use crate::{Ctx, content::format_size, look::table, output::Report, world::find_world};
 
 #[derive(Debug, Args)]
 pub struct SearchArgs {
@@ -380,7 +375,7 @@ fn mods_table(info: &SearchInfo, places: &[usize]) -> String {
             [it.name.clone(), version, it.file.clone(), now.to_string()]
         })
         .collect();
-    table(&rows)
+    table(["Name", "Version", "File", "State"], &rows)
 }
 
 fn next_steps(search: &Search, command: &str) -> String {

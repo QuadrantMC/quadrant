@@ -21,7 +21,8 @@ use super::{
 };
 use crate::{
     Ctx,
-    output::{Report, confirm, date, table},
+    look::table,
+    output::{Report, confirm, date},
 };
 
 #[derive(Debug, Args)]
@@ -122,7 +123,7 @@ fn list(runs: &[Run]) -> String {
             ]
         })
         .collect();
-    table(&rows)
+    table(["Run", "Kind", "Begun", "Length"], &rows)
 }
 
 /// Says why the game `run`, or without one the last thing there is to read,
@@ -321,7 +322,7 @@ pub fn shared(launcher: &Launcher) -> Result<Report> {
                 [log.url.clone(), date(log.created), name, run]
             })
             .collect();
-        table(&rows)
+        table(["Link", "Shared", "Instance", "Run"], &rows)
     })
 }
 

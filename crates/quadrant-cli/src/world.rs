@@ -15,7 +15,8 @@ use crate::{
     content::format_size,
     deleted::way_back,
     instance::find,
-    output::{Report, confirm, date, table},
+    look::table,
+    output::{Report, confirm, date},
 };
 
 #[derive(Debug, Subcommand)]
@@ -273,7 +274,10 @@ fn list(worlds: &[World]) -> String {
             ]
         })
         .collect();
-    table(&rows)
+    table(
+        ["Folder", "Name", "Minecraft", "Mode", "Size", "Last played"],
+        &rows,
+    )
 }
 
 fn list_backups(backups: &[Backup]) -> String {
@@ -297,7 +301,18 @@ fn list_backups(backups: &[Backup]) -> String {
             ]
         })
         .collect();
-    table(&rows)
+    table(
+        [
+            "Backup",
+            "World",
+            "Name",
+            "Minecraft",
+            "Size",
+            "Made",
+            "Kind",
+        ],
+        &rows,
+    )
 }
 
 fn mode(world: &World) -> String {
