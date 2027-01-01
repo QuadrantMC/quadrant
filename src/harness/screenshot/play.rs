@@ -82,12 +82,7 @@ pub async fn page(stage: &Stage, camera: &Camera) -> Result<()> {
         stage.resize(window)?;
         list(stage, camera, &made, suffix).await?;
         entries(stage, camera, &made, suffix).await?;
-        show_step(stage, &made, Step::Backup)?;
-        stage.modpacks(|page, _, cx| page.back(cx))?;
-        camera
-            .take(stage, &format!("play-backup{suffix}.png"))
-            .await?;
-        show_states(stage, &made)?;
+        backup(stage, camera, &made, suffix).await?;
     }
     stage.resize(WINDOW)?;
     details(stage, camera, &made, "").await?;
@@ -152,6 +147,23 @@ async fn list(stage: &Stage, camera: &Camera, made: &InstanceInfos, suffix: &str
     stage.close_dialogs().await
 }
 
+/// A game that waits for the backups of its worlds, in the list and on a page
+/// of its own.
+async fn backup(stage: &Stage, camera: &Camera, made: &InstanceInfos, suffix: &str) -> Result<()> {
+    show_step(stage, made, Step::Backup)?;
+    stage.modpacks(|page, _, cx| page.back(cx))?;
+    camera
+        .take(stage, &format!("play-backup{suffix}.png"))
+        .await?;
+    let second = made.instances[1].instance.id().to_string();
+    stage.modpacks(|page, window, cx| page.open_instance(second, Tab::Worlds, window, cx))?;
+    camera
+        .take(stage, &format!("play-backup-entry{suffix}.png"))
+        .await?;
+    stage.modpacks(|page, _, cx| page.back(cx))?;
+    show_states(stage, made)
+}
+
 /// Everything the page has, in a light theme, in one with edges of its own and
 /// in Ukrainian, in the smallest window.
 async fn looks(stage: &Stage, camera: &Camera, made: &InstanceInfos) -> Result<()> {
@@ -177,11 +189,7 @@ async fn looks(stage: &Stage, camera: &Camera, made: &InstanceInfos) -> Result<(
         stage.modpacks(|page, _, cx| page.back(cx))?;
         show_states(stage, made)?;
         camera.take(stage, &format!("play-{name}.png")).await?;
-        show_step(stage, made, Step::Backup)?;
-        camera
-            .take(stage, &format!("play-backup-{name}.png"))
-            .await?;
-        show_states(stage, made)?;
+        backup(stage, camera, made, &format!("-{name}")).await?;
         stage.modpacks(|page, window, cx| page.preview_minecraft_dialog(window, cx))?;
         stage.timer(NETWORK_SETTLE).await;
         camera
