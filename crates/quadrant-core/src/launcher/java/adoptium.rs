@@ -418,8 +418,10 @@ mod tests {
         for check in [Check::Quick, Check::Full] {
             assert_eq!(install(Some("21.0.1"), check).await.unwrap(), chosen);
         }
-        // Once nothing wants it, it goes.
+        // Once nothing wants it, it goes, with what a stopped download left.
+        let build = chosen.program.ancestors().nth(4).unwrap();
+        std::fs::write(build.join("rest"), "").unwrap();
         assert_eq!(java::delete_replaced(&shared, &choices[..1], &[]), 1);
-        assert!(!chosen.program.exists() && updated.program.exists());
+        assert!(!build.exists() && updated.program.exists());
     }
 }

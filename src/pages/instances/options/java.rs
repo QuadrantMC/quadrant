@@ -347,6 +347,10 @@ impl OptionsForm {
             JavaChoice::Managed { major, .. } => Version::Major(*major),
             _ => Version::Automatic,
         };
+        // Its path is what one of the user's own begins with.
+        if let Version::Added(program) = &shown {
+            show(&self.java.path, &program.to_string_lossy(), window, cx);
+        }
         let release = match &own {
             JavaChoice::Managed {
                 vendor,

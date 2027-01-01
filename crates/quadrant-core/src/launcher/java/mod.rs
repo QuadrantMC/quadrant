@@ -151,7 +151,11 @@ pub async fn install(
             version,
         } => {
             let found = match version {
-                Some(version) => find_release(shared, *vendor, *major, version, platform).await,
+                // A repair is for the one that is there, by its whole name.
+                Some(version) => {
+                    let version = there.as_ref().map_or(version, |java| &java.version);
+                    find_release(shared, *vendor, *major, version, platform).await
+                }
                 None => find_of(shared, *vendor, *major, platform).await,
             };
             (found, *major)
@@ -297,7 +301,17 @@ pub fn delete_replaced(shared: &Shared, chosen: &[JavaChoice], in_use: &[PathBuf
     for build in folders_in(&shared.runtimes()) {
         let name = build.file_name().unwrap_or_default().to_string_lossy();
         let is_chosen = pins.iter().any(|pin| name.starts_with(pin));
-        let kept = usize::from(!name.starts_with(PINNED) || is_chosen);
+        if name.starts_with(PINNED) && !is_chosen {
+            if in_use.iter().any(|program| program.starts_with(&build)) {
+                continue;
+            }
+            // With what a stopped download left.
+            match std::fs::remove_dir_all(&build) {
+                Ok(()) => deleted += 1,
+                Err(error) => log::warn!("Couldn't delete {}: {error}", build.display()),
+            }
+            continue;
+        }
         let mut versions = folders_in(&build);
         versions.retain(|folder| Record::path(folder).is_file());
         // The one that was completed last is the current one.
@@ -307,7 +321,7 @@ pub fn delete_replaced(shared: &Shared, chosen: &[JavaChoice], in_use: &[PathBuf
                 .and_then(|file| file.modified());
             std::cmp::Reverse(written.ok())
         });
-        for folder in versions.iter().skip(kept) {
+        for folder in versions.iter().skip(1) {
             if in_use.iter().any(|program| program.starts_with(folder)) {
                 continue;
             }
@@ -318,10 +332,6 @@ pub fn delete_replaced(shared: &Shared, chosen: &[JavaChoice], in_use: &[PathBuf
                 Ok(()) => deleted += 1,
                 Err(error) => log::warn!("Couldn't delete {}: {error}", folder.display()),
             }
-        }
-        if kept == 0 {
-            // Stays while anything is in it.
-            let _ = std::fs::remove_dir(&build);
         }
     }
     deleted

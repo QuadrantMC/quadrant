@@ -51,7 +51,7 @@ impl LauncherDefaults {
     /// moved.
     pub fn revalidate(&mut self, cx: &mut Context<Self>) {
         if let Some(form) = &self.form {
-            form.update(cx, |form, cx| form.read_java_folders(cx));
+            form.update(cx, |form, cx| form.revalidate_java(cx));
         }
         self.performance.update(cx, |it, cx| it.read(cx));
     }

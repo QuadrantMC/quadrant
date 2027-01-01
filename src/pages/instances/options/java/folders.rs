@@ -64,9 +64,17 @@ impl Folders {
 }
 
 impl OptionsForm {
+    /// The form is shown again. Meanwhile a folder can have changed, and the
+    /// network can be back.
+    pub fn revalidate_java(&mut self, cx: &mut Context<Self>) {
+        self.java.releases.retry();
+        self.read_java_folders(cx);
+        cx.notify();
+    }
+
     /// Shows the folders there are now and looks into them. What was found
     /// before stays until then.
-    pub fn read_java_folders(&mut self, cx: &mut Context<Self>) {
+    pub(in super::super) fn read_java_folders(&mut self, cx: &mut Context<Self>) {
         let folders = Backend::global(cx).run(cx, |host| async move {
             let mut folders = Vec::new();
             for path in host.setting(&JAVA_FOLDERS)? {

@@ -139,6 +139,8 @@ impl GamePage {
     /// The page is shown again. Meanwhile there can be other worlds, accounts to
     /// play with and recordings.
     pub fn revalidate(&mut self, cx: &mut Context<Self>) {
+        self.options
+            .update(cx, |options, cx| options.revalidate_java(cx));
         self.read_worlds(cx);
         Players::changed(cx);
         self.performance.update(cx, |it, cx| it.read(cx));

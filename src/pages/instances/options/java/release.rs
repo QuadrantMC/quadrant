@@ -31,6 +31,13 @@ impl Releases {
         }
     }
 
+    /// Has them listed again if that failed.
+    pub fn retry(&mut self) {
+        if matches!(self.listed, Loadable::Failed(_)) {
+            self.of = None;
+        }
+    }
+
     pub fn are_listed(&self) -> bool {
         matches!(self.listed, Loadable::Ready(_))
     }

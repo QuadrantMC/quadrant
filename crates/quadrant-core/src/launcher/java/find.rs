@@ -174,7 +174,7 @@ async fn releases_of(
 }
 
 /// The release called `version`, or else the newest that begins with it:
-/// `21.0.5` is enough for `21.0.5+11`.
+/// `21.0.5` is enough for `21.0.5+11`, which comes before `21.0.5.1+1`.
 pub(super) async fn find_release(
     shared: &Shared,
     vendor: JavaVendor,
@@ -183,14 +183,32 @@ pub(super) async fn find_release(
     platform: &Platform,
 ) -> Result<Option<Found>> {
     let mut releases = releases_of(shared, vendor, major, platform).await?;
-    let wanted = numbers(version);
+    let wanted = comparable(version);
     let begins =
-        |found: &Found| !wanted.is_empty() && numbers(found.version()).starts_with(&wanted);
+        |found: &Found| !wanted.is_empty() && comparable(found.version()).starts_with(&wanted);
+    let is_build_of = |found: &Found| {
+        let name = found.version().split(['+', '-', '_']).next();
+        name.is_some_and(|name| comparable(name) == wanted)
+    };
     let position = releases
         .iter()
         .position(|found| found.version() == version)
+        .or_else(|| releases.iter().position(is_build_of))
         .or_else(|| releases.iter().position(begins));
     Ok(position.map(|position| releases.swap_remove(position)))
+}
+
+/// The numbers of a version, the same for every way to write one of Java 8:
+/// `1.8.0_442`, `8.0.442` and `8u442`.
+fn comparable(version: &str) -> Vec<u32> {
+    let mut numbers = numbers(version);
+    if numbers.starts_with(&[1, 8]) {
+        numbers.remove(0);
+    }
+    if numbers.starts_with(&[8, 0]) {
+        numbers.remove(1);
+    }
+    numbers
 }
 
 /// What the releases of `major` that `vendor` offers for `platform` are called,
@@ -211,6 +229,15 @@ pub async fn releases(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn java_8_is_the_same_in_every_spelling() {
+        for version in ["1.8.0_442", "8.0.442", "8u442"] {
+            assert_eq!(comparable(version), [8, 442], "{version}");
+        }
+        assert!(comparable("8u442-b06").starts_with(&[8, 442]));
+        assert_eq!(comparable("21.0.5+11"), [21, 0, 5, 11]);
+    }
 
     #[test]
     fn the_preferred_vendor_is_asked_first_except_for_old_builds() {

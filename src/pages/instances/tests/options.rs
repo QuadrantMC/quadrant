@@ -271,6 +271,17 @@ fn javas_in_the_users_folders_are_versions_to_choose(cx: &mut TestAppContext) {
     });
     assert!(!app.shows("java-path"), "it was chosen by its name");
 
+    // Its path is where one of the user's own begins.
+    app.click("java-choice");
+    app.cx.simulate_keystrokes("down enter");
+    app.wait_shown("java-path");
+    assert!(
+        matches!(defaults(&mut app).java, Some(JavaChoice::Path { path }) if path.contains("17.0.2"))
+    );
+    app.click("java-choice");
+    app.cx.simulate_keystrokes("up enter");
+    app.wait("its name again", |app| !app.shows("java-path"));
+
     // Without the folder it is a path as any other.
     app.click("remove-java-folder-0");
     app.wait_shown("java-path");
