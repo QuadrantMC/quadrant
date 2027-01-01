@@ -4887,7 +4887,7 @@ dependencies = [
 [[package]]
 name = "mjolnir"
 version = "0.6.0"
-source = "git+https://github.com/mrquantumoff/mjolnir?rev=74e2aa3ea32e192b746205c046177f4276cc38c5#74e2aa3ea32e192b746205c046177f4276cc38c5"
+source = "git+https://github.com/mrquantumoff/mjolnir?rev=4f3383efc250e8f89bb0354c261731d7004e41f0#4f3383efc250e8f89bb0354c261731d7004e41f0"
 dependencies = [
  "aes 0.8.4",
  "aes-gcm",
