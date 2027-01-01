@@ -3,13 +3,22 @@
 //! The host's game opens a world to LAN, which [`worlds`] notices. On the
 //! user's word [`hosting`] lets friends in: it opens a session at the API and a
 //! tunnel server on this computer that only the accepted guests' keys get into,
-//! and has the API's relay lead to it. [`joining`] is the other side: it asks to
-//! come in, reaches the host's tunnel server through the relay, gets the
+//! and has Quadrant's relay lead to it. [`joining`] is the other side: it asks
+//! to come in, reaches the host's tunnel server through the relay, gets the
 //! [`pack`] from there and starts the game straight into the world.
 //!
 //! The tunnels are mjolnir's. Host and guest know each other's keys from the
-//! API, so the relay in between sees neither the game nor the modpack, and the
-//! two don't learn each other's address.
+//! API, so the relay in between can read neither the game nor the modpack, and
+//! the two don't learn each other's IP address.
+//!
+//! There is a second way for the game, without the relay in between: [`direct`].
+//! It shows the two each other's IP addresses, so it is only there if both
+//! agreed (`playDirectly`), and no other module may make an endpoint for it or
+//! pass an address on. Each side that agreed sends the API the ID of an
+//! endpoint, made anew for each world and each join, and the API gives the
+//! guest the host's only if it has both. The guest looks for that way in the
+//! background, and the relay's is taken when there is none in time. The modpack
+//! always comes through the relay.
 //!
 //! All of it is hidden unless [`QuadrantHost::shows_play_together`], and fails
 //! with `PlayUnavailable` then. What there is now is in
