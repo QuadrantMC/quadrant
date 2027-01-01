@@ -7,6 +7,7 @@ mod current_modpack;
 mod entry_icon;
 pub mod entry_tabs;
 pub mod export;
+mod heart;
 mod install_location;
 mod installed_content;
 #[cfg(feature = "launcher")]
@@ -18,6 +19,7 @@ mod mod_ui;
 mod mod_uploads;
 mod modpack_view;
 mod modpacks;
+mod notes;
 pub mod pack_diff;
 pub mod pack_history;
 mod pack_server;

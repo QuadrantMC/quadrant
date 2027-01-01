@@ -14,7 +14,7 @@ use crate::{
     },
     game_dir::placed,
     models::ContentKind,
-    pack_dir::{SYNC_INFO, history},
+    pack_dir::SYNC_INFO,
 };
 
 /// Something that an export can go without, in the order it is offered.
@@ -58,10 +58,11 @@ impl ExportPart {
             return None;
         }
         Some(match (&*top, inner) {
-            // A link to this user's cloud, what the modpack was before, and
-            // what an interrupted write or install left.
+            // What only this computer knows of an applied modpack: a link to the
+            // user's cloud, rules, notes, what it was before. And what an
+            // interrupted write or install left.
             ("mods", Some(name))
-                if name == SYNC_INFO || name == history::FOLDER || is_unfinished(&name) =>
+                if name == SYNC_INFO || name.starts_with(".quadrant") || is_unfinished(&name) =>
             {
                 return None;
             }

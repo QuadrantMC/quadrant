@@ -70,6 +70,10 @@ md_icons! {
     Person => "person",
     Update => "update",
     WbSunny => "wb-sunny",
+    // What the user likes, and what they wrote down
+    Favorite => "favorite",
+    FavoriteBorder => "favorite-border",
+    Label => "label",
     // Content, settings and account pages
     ContentCopy => "content-copy",
     OpenInBrowser => "open-in-browser",

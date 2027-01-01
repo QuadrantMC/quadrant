@@ -22,12 +22,13 @@ use crate::{
     loadable::Loadable,
     motion::CardId,
     pages::{
-        mod_grid,
+        heart, mod_grid,
         mod_ui::{
             self, CardPress, CardStatus, ModCard, Offer, OnCardPress, opening_card, source_label,
             type_key,
         },
     },
+    prefs::Prefs,
     remote_images,
     theme::{self, Colors},
     widgets,
@@ -99,8 +100,11 @@ impl ModInstallView {
 
     /// The details panel; without its background while `revealed`, when
     /// the reveal paints it.
-    pub(super) fn render_details(&self, window_width: Pixels, round_icon: bool) -> Div {
+    pub(super) fn render_details(&self, window_width: Pixels, cx: &mut Context<Self>) -> Div {
         let item = &self.item;
+        let round_icon = Prefs::global(cx).clip_icons;
+        let records = std::iter::once(&self.item).chain(&self.twin);
+        let heart = heart::beside_name(records.cloned().collect(), cx);
         let source = source_label(&item.source);
         let type_key = type_key(&item.mod_type);
         let p = theme::palette();
@@ -199,7 +203,8 @@ impl ModInstallView {
                                     }),
                                 ))
                             }),
-                    ),
+                    )
+                    .children(heart),
             )
             .when(!item.thumbnail_urls.is_empty(), |this| {
                 this.child(

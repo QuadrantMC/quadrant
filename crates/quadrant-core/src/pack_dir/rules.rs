@@ -35,7 +35,7 @@ impl PackDir {
     }
 
     /// Gives the pack's mods, which are about to become `new` instead of
-    /// `old`, the rules they have now, also when one comes from the other
+    /// `old`, the rules and the notes they have now, also when one comes from the other
     /// provider from now on. Those of `old` stay in case that fails.
     pub(crate) fn carry_rules(
         &self,
@@ -56,7 +56,8 @@ impl PackDir {
                 rules.set(&entry.source, &entry.id, known);
             }
         }
-        self.write_rules(lock, rules, &[old, new].concat())
+        self.write_rules(lock, rules, &[old, new].concat())?;
+        self.carry_notes(lock, old, new)
     }
 
     pub(crate) fn forget_rules(&self, _lock: &PacksLock) -> Result<()> {

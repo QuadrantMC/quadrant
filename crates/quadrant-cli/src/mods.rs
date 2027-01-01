@@ -21,6 +21,7 @@ use crate::{
     Ctx, args,
     changelog::{self, ChangelogArgs},
     content::{check_location, note_absent},
+    favorites::{self, FavoritesCommand},
     i18n,
     modpack::find_modpack,
     output::{Report, table},
@@ -44,6 +45,9 @@ pub enum ModCommand {
     Install(InstallArgs),
     #[command(flatten)]
     InPack(PackModCommand),
+    /// Keep the mods and packs you like, and add them to a modpack.
+    #[command(subcommand)]
+    Favorites(FavoritesCommand),
     /// Show what a file changes, or everything since the one a modpack has.
     Changelog(ChangelogArgs),
     /// List the categories `mod search --category` accepts.
@@ -60,10 +64,10 @@ pub enum ModCommand {
 #[derive(Debug, Args)]
 pub struct ModRef {
     /// Project id (or Modrinth slug).
-    id: String,
+    pub id: String,
     /// curseforge (cf) or modrinth (mr)
     #[arg(long, value_parser = args::source)]
-    source: ModSource,
+    pub source: ModSource,
 }
 
 #[derive(Debug, Args)]
@@ -210,6 +214,7 @@ pub async fn run(command: ModCommand, ctx: &Ctx) -> Result<Report> {
         }
         ModCommand::Install(asked) => install(ctx, asked).await,
         ModCommand::InPack(command) => pack_mods::run(command, ctx).await,
+        ModCommand::Favorites(command) => favorites::run(command, ctx).await,
         ModCommand::Changelog(asked) => changelog::run(asked, ctx).await,
         ModCommand::Categories { source, mod_type } => {
             let providers = providers(ctx, source.as_slice())?;
@@ -634,7 +639,7 @@ pub fn explain_installed(ctx: &Ctx, plan: &InstallPlan) -> Option<anyhow::Error>
 }
 
 /// What an install brings along, turns on and doesn't work with.
-fn notes(plan: &InstallPlan) -> Vec<String> {
+pub fn notes(plan: &InstallPlan) -> Vec<String> {
     let came = plan.came_along().map(|file| {
         let mark = file
             .listed
@@ -677,7 +682,7 @@ fn failed_text(update: &FailedUpdate) -> String {
     )
 }
 
-fn describe_plan(plan: &InstallPlan) -> String {
+pub fn describe_plan(plan: &InstallPlan) -> String {
     let files = plan
         .files
         .iter()

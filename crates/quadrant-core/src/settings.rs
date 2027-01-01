@@ -372,6 +372,8 @@ settings! {
     /// on this computer, so it may never be synced.
     #[cfg(feature = "launcher")]
     PACK_PLACES: Values = Setting::new("packPlaces", Values::new).left_unset();
+    /// What the user likes, for `favorites`, which says why it isn't synced.
+    FAVORITES: Vec<Value> = Setting::new("favorites", Vec::new).left_unset();
     SEARCH_FILTERS: SavedFilters =
         Setting::new("searchFilters", SavedFilters::default).left_unset();
 }

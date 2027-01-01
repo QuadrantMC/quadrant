@@ -612,3 +612,28 @@ fn nothing_changes_the_files_of_a_game_that_runs(cx: &mut TestAppContext) {
         assert!(is_on(dir.path(), id), "{id}");
     }
 }
+
+#[gpui::test]
+fn the_search_finds_a_mod_by_its_note_and_its_tags(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    write_pack(dir.path());
+    let (_, mut cx) = open(dir.path(), cx);
+    let cx = &mut cx;
+    click(cx, "more-Iris");
+    click(cx, "mod-note");
+    click(cx, "note-text");
+    cx.simulate_input("Only for the trailer");
+    click(cx, "note-tags");
+    cx.simulate_input("looks");
+    click(cx, "confirm");
+    wait_for(cx, "the note", |cx| has(cx, "row-note"));
+    assert!(has(cx, "mod-Sodium"));
+
+    click(cx, "tag-looks");
+    wait_for(cx, "the others to go", |cx| !has(cx, "mod-Sodium"));
+    assert!(has(cx, "mod-Iris"));
+    click(cx, "clear-find");
+    cx.simulate_input("trailer");
+    wait_for(cx, "only that one again", |cx| !has(cx, "mod-Sodium"));
+    assert!(has(cx, "mod-Iris"));
+}

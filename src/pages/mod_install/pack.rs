@@ -25,12 +25,14 @@ use crate::{
     assets::MdIcon,
     backend::Backend,
     events::HostEvents,
+    favorites::FavoriteStore,
     i18n::{compact_count, t, t_with},
     installs::Progress,
     loadable::Loadable,
     local_packs::LocalPacks,
     ops::{Ended, InFlight, opener},
     pages::{
+        heart,
         mod_ui::{self, source_label, type_key},
         pack_ui::{field, find_free_name, memory_picker, name_field},
     },
@@ -72,6 +74,7 @@ impl PackInstallView {
         let name = what.item.name.clone();
         let name = cx.new(|cx| InputState::new(window, cx).default_value(name));
         cx.observe(&name, |_, _, cx| cx.notify()).detach();
+        FavoriteStore::follow(cx);
         let packs = LocalPacks::global(cx);
         cx.observe(&packs, |_, _, cx| cx.notify()).detach();
         let ops = InFlight::<PackOp>::follow(cx);
@@ -297,8 +300,10 @@ impl PackInstallView {
         }
     }
 
-    fn render_about(&self, clips: bool) -> Div {
+    fn render_about(&self, cx: &mut Context<Self>) -> Div {
         let item = &self.item;
+        let clips = Prefs::global(cx).clip_icons;
+        let heart = heart::beside_name(vec![item.clone()], cx);
         let source = source_label(&item.source);
         widgets::panel().p_5().min_w_0().child(
             h_flex()
@@ -349,7 +354,8 @@ impl PackInstallView {
                                     .child(item.description.clone()),
                             )
                         }),
-                ),
+                )
+                .children(heart),
         )
     }
 
@@ -489,7 +495,7 @@ impl Render for PackInstallView {
             .pt_2()
             .pb_5()
             .child(cancel)
-            .child(self.render_about(Prefs::global(cx).clip_icons))
+            .child(self.render_about(cx))
             .child(self.render_form(window, cx));
         self.transition.draw(place.apply(page))
     }

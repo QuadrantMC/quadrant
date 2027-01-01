@@ -446,7 +446,21 @@ Files can be dropped anywhere on the window or picked with `Ctrl+O` (`Cmd+O` on 
 
 There is one export at a time. What was at the place it writes to stays until the new file is whole.
 
-### A modpack's server
+### <<<<<<< /tmp/tmp_j07dmr4
+A modpack's server
+||||||| /tmp/tmpyup9_46z
+Files from this computer
+=======
+Notes and tags
+
+A note and tags about a modpack or a mod in it (`models/notes.rs` and `modpacks/notes.rs` in quadrant-core, `src/pages/notes.rs` in the app) are in `.quadrantNotes.json` in the modpack's folder. They have a file of their own beside `.quadrantPack.json`, because an older Quadrant that writes that one drops what it doesn't know. In the folder they follow the modpack when it is renamed, copied, deleted or restored, and a mod's note goes on to its new file and to the other provider's. They never leave this computer: the manifest doesn't have them, so a share or Quadrant Sync doesn't either, and no export takes hidden files. What doesn't keep to the limits in that file is ignored. Tags are only words to search by. The groups of the list are something else (`entries/groups.rs`): an entry is in one of them at most.
+
+### Favorites
+
+The mods and packs whose heart was pressed are the setting `favorites`, at most 500, which stays on this computer. Settings sync would lose some: it has one copy of all settings, the newest wins whole, and an older Quadrant drops the keys it doesn't know. One project is one favorite, whichever provider it was found on. `install::several` says which of several a modpack can have and what those bring along, before the app or `quadrantmc mod favorites install` installs anything. A provider that doesn't answer fails that, so that nobody is told a mod has no version when that isn't known.
+
+### Files from this computer
+>>>>>>> /tmp/tmptmcgtbme
 
 A modpack can be for one server (`models::server` in quadrant-core), which its manifest has as `server` with a `name` and an `address`. Versions of Quadrant that don't know the field ignore it, and so does the website. It isn't part of what Quadrant Sync compares, and Sync doesn't carry it: a pulled modpack keeps the one this computer has.
 

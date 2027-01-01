@@ -221,6 +221,7 @@ mod tests {
             mod_states: states.collect(),
             mods,
             server: None,
+            notes: Default::default(),
             unknown_mods: false,
             unlisted: Vec::new(),
             is_applied: false,

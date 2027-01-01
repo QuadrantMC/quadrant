@@ -1,7 +1,8 @@
-//! A modpack's folder, and the only code that reads or writes the three files
-//! Quadrant keeps in it: the manifest, the link to its cloud copy and the
-//! [`rules`] for single mods, which stay on this computer. Beside them is its
-//! [`history`], which every change to the modpack passes first.
+//! A modpack's folder, and the only code that reads or writes the four files
+//! Quadrant keeps in it: the manifest, the link to its cloud copy, and the
+//! [`rules`] for single mods and the [`notes`], which stay on this computer.
+//! Beside them is its [`history`], which every change to the modpack passes
+//! first.
 
 use crate::{
     Result,
@@ -26,6 +27,7 @@ use std::{
 pub(crate) mod files;
 pub mod history;
 pub(crate) mod importing;
+pub(crate) mod notes;
 pub(crate) mod rules;
 
 pub(crate) const MANIFEST: &str = "modConfigV2.json";

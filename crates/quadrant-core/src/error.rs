@@ -178,6 +178,10 @@ error_codes! {
     HistoryUnfinished => "errorHistoryUnfinished",
     /// The change to undo isn't the modpack's last one any more.
     ModpackChangedSince => "errorModpackChangedSince",
+    NoteTooLong => "errorNoteTooLong",
+    TagTooLong => "errorTagTooLong",
+    TooManyTags => "errorTooManyTags",
+    TooManyFavorites => "errorTooManyFavorites",
 }
 
 impl ErrorCode {

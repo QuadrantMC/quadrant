@@ -575,7 +575,7 @@ impl ModsTab {
             .cursor_pointer()
             .on_click(on_card)
             .child(tick.on_click(on_tick))
-            .child(self.render_about(row, true, badges, Some(line.into()), cx))
+            .child(self.render_about(row, true, badges, Some(line.into()), row.written(cx), cx))
             .child(open);
         let news = news.filter(|news| news.is_open);
         v_flex()
@@ -673,7 +673,7 @@ impl ModsTab {
         });
         let line = t("updateOnlyOnSite");
         let card = row_card(row, false)
-            .child(self.render_about(row, true, Vec::new(), Some(line), cx))
+            .child(self.render_about(row, true, Vec::new(), Some(line), row.written(cx), cx))
             .children(open);
         div().child(card)
     }
@@ -708,7 +708,7 @@ impl ModsTab {
         });
         let badges = is_locked.then(locked_badge).into_iter().collect();
         let card = row_card(row, false)
-            .child(self.render_about(row, false, badges, line, cx))
+            .child(self.render_about(row, false, badges, line, row.written(cx), cx))
             .children(allow);
         div().child(card)
     }

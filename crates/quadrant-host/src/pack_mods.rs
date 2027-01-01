@@ -8,14 +8,16 @@ use quadrant_core::{
     install::{
         FileChoice, ProjectRef,
         plan::{self, InstallPlan, Undo, Wish, plan_install},
+        several::{SeveralPlan, plan_several},
     },
-    models::{InstalledMod, LocalModpack},
+    models::{InstalledMod, LocalModpack, Note},
     modpacks::{
         items::{PackItem, RulesChange, delete_mods, entry_of_file, set_rules, switch_mods},
         needs::PackNeeds,
+        notes::change_note,
     },
     pack_dir::{PackDir, history::Reason},
-    providers::{Changelog, FileTarget, Release, changelogs_since, newer_release},
+    providers::{Changelog, FileTarget, Project, Release, changelogs_since, newer_release},
     settings,
 };
 use tokio::task::spawn_blocking;
@@ -124,6 +126,17 @@ impl QuadrantHost {
         set_rules(&self.pack_dir(modpack)?, items, change)
     }
 
+    /// Changes the note and the tags of the pack or, with `item`, of a mod in
+    /// it, on this computer, and returns what they are now.
+    pub fn change_note(
+        &self,
+        modpack: &str,
+        item: Option<&PackItem>,
+        change: impl FnOnce(&mut Note),
+    ) -> Result<Note> {
+        change_note(&self.pack_dir(modpack)?, item, change)
+    }
+
     /// The mod of the pack whose jar is called `file`, unless it is one the
     /// pack doesn't list.
     pub fn mod_in_file(&self, modpack: &str, file: &str) -> Result<Option<InstalledMod>> {
@@ -139,6 +152,12 @@ impl QuadrantHost {
     /// What installing `wishes` into the pack takes. Changes nothing.
     pub async fn plan_install(&self, modpack: &str, wishes: &[Wish]) -> Result<InstallPlan> {
         plan_install(wishes, &self.pack_dir(modpack)?, &self.inner.config_store).await
+    }
+
+    /// Which of `projects` the pack can have, and what those bring along.
+    /// Changes nothing. [`Self::install_with_needed`] takes its wishes.
+    pub async fn plan_several(&self, modpack: &str, projects: Vec<Project>) -> Result<SeveralPlan> {
+        plan_several(projects, &self.pack_dir(modpack)?, &self.inner.config_store).await
     }
 
     /// Installs `wishes`, new mods and updates, into the pack with everything
@@ -321,6 +340,30 @@ mod tests {
 
     fn items(ids: &[&str]) -> Vec<PackItem> {
         ids.iter().map(|id| PackItem::of(&named_mod(id))).collect()
+    }
+
+    #[tokio::test]
+    async fn a_note_is_nobody_elses_business_and_goes_where_the_modpack_goes() {
+        let fixture = Fixture::new();
+        let pushes = fixture.accept_pushes();
+        let (host, folders) = (&fixture.host, &fixture.folders);
+        folders.write_pack(&["a", "b"].map(named_mod));
+        let item = &items(&["a"])[0];
+        let write = |note: &mut Note| note.text = "For the boss".into();
+        host.change_note(PACK, Some(item), write).unwrap();
+        let tag = |note: &mut Note| note.add_tags(&["friends".into()]);
+        assert_eq!(host.change_note(PACK, None, tag).unwrap().tags, ["friends"]);
+        assert_eq!(pushes.count(), 0);
+
+        let renamed = host.update_modpack(PACK.into(), Some("new".into()), None, None);
+        renamed.await.unwrap();
+        let deleted = host.move_modpack_to_deleted("new").unwrap();
+        host.restore_deleted(&deleted.id).await.unwrap();
+        let packs = host.get_modpacks(true).await.unwrap();
+        let pack = packs.iter().find(|pack| pack.name == "new").unwrap();
+        assert!(pack.matches("friends"));
+        let note = pack.notes.of(&named_mod("a")).unwrap();
+        assert_eq!(note.text, "For the boss");
     }
 
     #[tokio::test]

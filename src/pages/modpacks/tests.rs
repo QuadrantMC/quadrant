@@ -79,6 +79,7 @@ fn local(name: &str, id: Option<&str>) -> Arc<LocalModpack> {
         manifest_error: None,
         mod_states: Vec::new(),
         server: None,
+        notes: Default::default(),
     })
 }
 

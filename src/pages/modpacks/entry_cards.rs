@@ -40,7 +40,7 @@ use crate::{
     mod_search,
     pages::{
         entry_icon::{Size, beside, entry_icon},
-        last_played,
+        last_played, notes,
         pack_ui::{self, local_facts, muted, sync_dates},
         time_played,
     },
@@ -261,7 +261,8 @@ impl Cards {
         let badge = cloud.map(|cloud| sync_badge(modpack, cloud));
         let dates = sync_dates(modpack, cloud.map(|cloud| cloud.record.synced_at()));
         let lines = dates.into_iter().chain(parts.lines);
-        let about = pack_ui::about(&modpack.name, parts.facts, badge, lines);
+        let about = pack_ui::about(&modpack.name, parts.facts, badge, lines)
+            .children(notes::on_page(modpack, cx));
         let key = EntryKey::pack(&modpack.name);
         let icon = entry_icon(&key, &modpack.name, Size::Large, cx);
         Head {

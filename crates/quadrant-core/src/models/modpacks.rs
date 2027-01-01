@@ -9,7 +9,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize, de::Error as DeError};
 use serde_json::{Value, json};
 
-use super::{InstalledMod, ModLoader, ModSource, ModType, PackServer};
+use super::{InstalledMod, ModLoader, ModSource, ModType, PackNotes, PackServer};
 use crate::fs::sha512_hex;
 
 static QUADRANT_VERSION: OnceLock<String> = OnceLock::new();
@@ -115,6 +115,8 @@ pub struct LocalModpack {
     /// aren't just on and updated like all others. [`Self::state_of`] reads it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mod_states: Vec<ModState>,
+    #[serde(default, skip_serializing_if = "PackNotes::is_empty")]
+    pub notes: PackNotes,
 }
 
 /// A jar, resource pack or shader in a modpack's folder that its manifest
@@ -216,6 +218,7 @@ impl LocalModpack {
     /// Whether a search of the list for `query` finds the pack.
     pub fn matches(&self, query: &str) -> bool {
         pack_matches(query, &self.name, &self.version, self.mod_loader)
+            || self.notes.pack.matches(query)
     }
 
     /// Refuses a change to a pack whose manifest could not be read, which
@@ -466,6 +469,7 @@ mod tests {
             manifest_error: None,
             mod_states: Vec::new(),
             server: None,
+            notes: Default::default(),
         };
         let installed = InstalledModpack::from(local);
         assert_eq!(installed.mod_config_version, "2");

@@ -286,7 +286,7 @@ fn what_a_crash_cut_short_is_finished_later() {
             changed_much(&pack);
             let changed = whole(&pack);
             crash_at(&pack, 1, at);
-            assert!(names_in(&pack).iter().any(is_passing));
+            assert!(names_in(&pack).iter().any(|name| is_passing(name)));
             tidy_histories(&mc_folder, |_| false).unwrap();
             assert_eq!(whole(&pack), before, "after {at} steps");
             assert_eq!(names_in(&pack), names);

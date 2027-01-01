@@ -21,6 +21,7 @@ use quadrant_core::models::{ContentKind, ModSource};
 
 use crate::{
     assets::MdIcon,
+    favorites::FavoriteStore,
     i18n::{t, t_with},
     mod_catalog::{ModCatalog, Tally},
     motion::Entrance,
@@ -138,6 +139,7 @@ impl ModCards {
             });
         })
         .detach();
+        FavoriteStore::follow(cx);
         let mut entrance = Entrance::default();
         entrance.play(0);
         let catalog = ModCatalog::global(cx);

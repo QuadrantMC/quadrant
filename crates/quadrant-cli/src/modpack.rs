@@ -20,6 +20,7 @@ use crate::{
     compare::{self, CompareArgs},
     content::note_absent,
     deleted::way_back,
+    notes::{NoteArgs, TagArgs, describe_note},
     output::{Report, confirm, date, table},
     pack_files::{self, AddFileArgs, ExportArgs, FileOptions, InstallPackArgs, MissingArgs},
     pack_history,
@@ -36,7 +37,8 @@ const WINDOWS_APPLY_HELP: &str =
 pub enum ModpackCommand {
     /// List modpacks, the applied one first, then the most recently synced.
     List {
-        /// Only modpacks whose name, version or loader contains this text.
+        /// Only modpacks with this text in their name, version, loader, note or
+        /// tags.
         #[arg(long)]
         query: Option<String>,
         /// Include the empty "free" modpack that `modpack clear` applies.
@@ -163,6 +165,18 @@ pub enum ModpackCommand {
     AddFile(AddFileArgs),
     /// List the files an imported modpack misses, and add the ones you got.
     Missing(MissingArgs),
+    /// Show or write the note about a modpack.
+    Note {
+        name: String,
+        #[command(flatten)]
+        note: NoteArgs,
+    },
+    /// Show, add or remove the tags of a modpack.
+    Tag {
+        name: String,
+        #[command(flatten)]
+        tags: TagArgs,
+    },
     /// Print the modpacks folder.
     Folder {
         /// Open it in the file manager.
@@ -337,6 +351,12 @@ pub async fn run(command: ModpackCommand, ctx: &Ctx) -> Result<Report> {
         ModpackCommand::Install(request) => pack_files::install(ctx, request).await,
         ModpackCommand::AddFile(request) => pack_files::add_file(ctx, request).await,
         ModpackCommand::Missing(request) => pack_files::missing(ctx, request).await,
+        ModpackCommand::Note { name, note } => {
+            note.run(ctx, &find_modpack(host, &name).await?, None)
+        }
+        ModpackCommand::Tag { name, tags } => {
+            tags.run(ctx, &find_modpack(host, &name).await?, None)
+        }
         ModpackCommand::Folder { open } => {
             let folder = host.get_modpacks_folder()?;
             if open {
@@ -642,6 +662,9 @@ fn describe_modpack(modpack: &LocalModpack, projects: &[Project]) -> String {
     if let Some(server) = &modpack.server {
         text.push_str(&format!("\nFor {}", in_words(server)));
     }
+    if !modpack.notes.pack.is_empty() {
+        text.push_str(&format!("\n\n{}", describe_note(&modpack.notes.pack)));
+    }
     for (mod_type, heading) in [
         (ModType::Mod, ""),
         (ModType::ResourcePack, "Resource packs\n"),
@@ -717,12 +740,22 @@ fn mod_state(modpack: &LocalModpack, entry: &InstalledMod) -> String {
         PrereleaseChoice::Always => Some("prereleases always"),
         PrereleaseChoice::Never => Some("prereleases never"),
     };
+    let note = modpack.notes.of(entry);
+    let has_text = note.is_some_and(|note| !note.text.is_empty());
     let says = [
         state.is_off.then_some("off"),
         state.locked.then_some("locked"),
         prereleases,
+        has_text.then_some("has a note"),
     ];
-    says.into_iter().flatten().collect::<Vec<_>>().join(", ")
+    let tags = note.into_iter().flat_map(|note| &note.tags);
+    let says: Vec<_> = says
+        .into_iter()
+        .flatten()
+        .map(str::to_string)
+        .chain(tags.map(|tag| format!("#{tag}")))
+        .collect();
+    says.join(", ")
 }
 
 pub fn file_name(download_url: &str) -> String {

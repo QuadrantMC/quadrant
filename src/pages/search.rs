@@ -4,6 +4,7 @@
 //! open over both (`install_stack.rs`).
 
 pub mod controls;
+mod favorites;
 mod filters;
 pub(super) mod found;
 mod install_stack;
@@ -11,7 +12,7 @@ pub mod logic;
 mod results;
 
 use gpui::{
-    App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    App, AppContext as _, Context, Div, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div,
     prelude::FluentBuilder as _,
 };
@@ -23,13 +24,16 @@ use quadrant_core::{
 };
 
 use self::{
+    favorites::{FavoritesView, Left},
     filters::FiltersPanel,
     install_stack::InstallStack,
     logic::ContentType,
     results::{CardOpened, SearchResults},
 };
 use crate::{
+    assets::MdIcon,
     backend::Backend,
+    favorites::FavoriteStore,
     i18n::{describe, t},
     local_packs::{LocalPacks, Watch},
     motion::{self, FADE, Ramp},
@@ -38,40 +42,63 @@ use crate::{
         mod_ui::{ModCard, Offer},
     },
     snackbar::{self, SnackbarKind},
+    theme::Tone,
+    widgets::{self, Button, Round},
 };
 
 pub struct SearchPage {
     filters: Entity<FiltersPanel>,
     results: Entity<SearchResults>,
+    favorites: Entity<FavoritesView>,
+    shows_favorites: bool,
     install_pages: Entity<InstallStack>,
     /// How much of the results shows, which fade out under an install page.
     uncovered: Ramp,
     /// Held while the page is shown.
     watch: Option<Watch>,
-    _card_opened: Subscription,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl SearchPage {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let filters = cx.new(|cx| FiltersPanel::new(window, cx));
         let results = cx.new(|cx| SearchResults::new(filters.clone(), window, cx));
-        let card_opened = cx.subscribe_in(&results, window, |this, _, card, window, cx| {
-            let CardOpened { card, id } = card;
-            this.open_details(card.clone(), OpenedFrom::Card(id.clone()), window, cx);
-        });
+        let favorites = cx.new(|cx| FavoritesView::new(window, cx));
+        let subscriptions = vec![
+            cx.subscribe_in(
+                &results,
+                window,
+                |this, _, card: &CardOpened, window, cx| {
+                    this.open_card(card, window, cx);
+                },
+            ),
+            cx.subscribe_in(
+                &favorites,
+                window,
+                |this, _, card: &CardOpened, window, cx| {
+                    this.open_card(card, window, cx);
+                },
+            ),
+            cx.subscribe(&favorites, |this, _, _: &Left, cx| {
+                this.show_favorites(false, cx);
+            }),
+        ];
         Self {
             filters,
             results,
+            favorites,
+            shows_favorites: false,
             install_pages: cx.new(|_| InstallStack::default()),
             uncovered: Ramp::resting(true),
             watch: Some(LocalPacks::watch(cx)),
-            _card_opened: card_opened,
+            _subscriptions: subscriptions,
         }
     }
 
     /// Re-reads what may have changed while the page was hidden.
     pub fn revalidate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.watch = Some(LocalPacks::watch(cx));
+        FavoriteStore::refresh(cx);
         if !self.filters.read(cx).booted() {
             return;
         }
@@ -87,6 +114,34 @@ impl SearchPage {
             .update(cx, |filters, cx| filters.revalidate(window, cx));
     }
 
+    /// Shows the favorites in place of the search and its results, or those
+    /// again.
+    pub fn show_favorites(&mut self, shown: bool, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.shows_favorites, shown) == shown {
+            return;
+        }
+        match shown {
+            true => FavoriteStore::refresh(cx),
+            false => self
+                .results
+                .update(cx, |results, _| results.replay_entrance()),
+        }
+        cx.notify();
+    }
+
+    /// Shows the favorites, to choose some for `modpack`.
+    pub fn favorites_into(&mut self, modpack: String, cx: &mut Context<Self>) {
+        self.close_install_pages(cx);
+        self.show_favorites(true, cx);
+        self.favorites
+            .update(cx, |favorites, cx| favorites.choose_for(modpack, cx));
+    }
+
+    fn open_card(&mut self, opened: &CardOpened, window: &mut Window, cx: &mut Context<Self>) {
+        let CardOpened { card, id } = opened;
+        self.open_details(card.clone(), OpenedFrom::Card(id.clone()), window, cx);
+    }
+
     /// Shows the results, for content of this kind from now on.
     pub fn select_content(
         &mut self,
@@ -95,6 +150,7 @@ impl SearchPage {
         cx: &mut Context<Self>,
     ) {
         self.close_install_pages(cx);
+        self.show_favorites(false, cx);
         self.filters.update(cx, |filters, cx| {
             filters.select_content(content, window, cx)
         });
@@ -118,6 +174,7 @@ impl SearchPage {
         cx: &mut Context<Self>,
     ) {
         self.close_install_pages(cx);
+        self.show_favorites(false, cx);
         self.filters.update(cx, |filters, cx| {
             filters.search_into(target, content, window, cx)
         });
@@ -185,6 +242,7 @@ impl SearchPage {
         cx: &mut Context<Self>,
     ) {
         self.close_install_pages(cx);
+        self.show_favorites(false, cx);
         self.filters
             .update(cx, |filters, cx| filters.aim_at(pack, window, cx));
         self.results
@@ -224,9 +282,10 @@ impl SearchPage {
         }
     }
 
-    /// The open install page's mod, which the title bar names.
+    /// The open install page's mod or the favorites, which the title bar names.
     pub fn title(&self, cx: &App) -> Option<SharedString> {
-        self.install_pages.read(cx).title(cx)
+        let page = self.install_pages.read(cx).title(cx);
+        page.or_else(|| self.shows_favorites.then(|| t("favorites")))
     }
 
     fn close_install_pages(&mut self, cx: &mut Context<Self>) {
@@ -234,9 +293,54 @@ impl SearchPage {
             .update(cx, |pages, cx| pages.close_all(cx));
     }
 
-    /// See [`InstallStack::back`].
+    /// See [`InstallStack::back`]. Under the install pages it leaves the
+    /// favorites.
     pub fn back(&mut self, cx: &mut Context<Self>) -> bool {
-        self.install_pages.update(cx, |pages, cx| pages.back(cx))
+        if self.install_pages.update(cx, |pages, cx| pages.back(cx)) {
+            return true;
+        }
+        let shown = self.shows_favorites;
+        if shown && !self.favorites.update(cx, |view, cx| view.back(cx)) {
+            self.show_favorites(false, cx);
+        }
+        shown
+    }
+
+    #[cfg(feature = "screenshot")]
+    pub fn favorites(&self) -> Entity<FavoritesView> {
+        self.favorites.clone()
+    }
+
+    fn favorites_button(&self, cx: &mut Context<Self>) -> Button {
+        let size = Round::Toolbar;
+        widgets::round_button("favorites", Tone::Control, MdIcon::Favorite, size, cx)
+            .debug_selector(|| "open-favorites".into())
+            .accessibility_label(t("favorites"))
+            .tooltip(t("favorites"))
+            .on_click(cx.listener(|this, _, _, cx| this.show_favorites(true, cx)))
+    }
+
+    /// The query over the filters and the results.
+    fn render_search(&self, cx: &mut Context<Self>) -> Div {
+        let search_bar = self
+            .results
+            .update(cx, |results, cx| results.search_bar(cx));
+        // The sidebar comes first because the results ask it whether it
+        // still folds in this frame.
+        v_flex()
+            .size_full()
+            .min_h_0()
+            .child(search_bar.child(self.favorites_button(cx)))
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .items_start()
+                    .px_6()
+                    .pb_6()
+                    .child(self.filters.clone())
+                    .child(self.results.clone()),
+            )
     }
 }
 
@@ -248,21 +352,10 @@ impl Render for SearchPage {
         let (uncovered, grows) = (pages.uncovers(cx), pages.grows(cx));
         let share = self.uncovered.toward(uncovered, FADE, window, cx);
         let page = (share > 0. || grows).then(|| {
-            let search_bar = self
-                .results
-                .update(cx, |results, cx| results.search_bar(cx));
-            // The sidebar comes first because the results ask it whether it
-            // still folds in this frame.
-            let page = v_flex().size_full().min_h_0().child(search_bar).child(
-                h_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .items_start()
-                    .px_6()
-                    .pb_6()
-                    .child(self.filters.clone())
-                    .child(self.results.clone()),
-            );
+            let page = match self.shows_favorites {
+                true => div().size_full().child(self.favorites.clone()),
+                false => self.render_search(cx),
+            };
             let page = match uncovered {
                 true => page,
                 false => motion::without_keys(page),

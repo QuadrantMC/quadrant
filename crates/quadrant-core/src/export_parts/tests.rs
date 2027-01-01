@@ -165,12 +165,20 @@ fn what_lets_others_sign_in_as_the_user_never_is_in_it() {
 #[test]
 fn the_files_behind_links_are_in_it() {
     use std::os::unix::fs::symlink;
-    let (game, pack) = (game(&["options.txt"]), game(&["mod.jar"]));
+    let pack = game(&[
+        "mod.jar",
+        ".index/mod.pw.toml",
+        ".quadrantNotes.json",
+        ".quadrantNotes-damaged.json",
+        ".quadrantPack.json",
+    ]);
+    let game = game(&["options.txt"]);
     symlink(pack.path(), game.path().join("mods")).unwrap();
     symlink(game.path(), game.path().join("around")).unwrap();
     symlink("nowhere", game.path().join("dead")).unwrap();
     let names = names(game.path(), all(game.path()));
-    assert_eq!(names, ["mods/mod.jar", "options.txt"]);
+    let expected = ["mods/.index/mod.pw.toml", "mods/mod.jar", "options.txt"];
+    assert_eq!(names, expected);
 }
 
 #[cfg(target_os = "linux")]
