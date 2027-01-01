@@ -8,16 +8,13 @@ use gpui::{
 use gpui_component::{WindowExt as _, h_flex, v_flex};
 use quadrant_core::{
     launcher::{
-        broken_mod::{Answer, Round, Suspect, Verdict, Waits},
+        broken_mod::{Answer, Round, RoundKind, Suspect, Verdict, Waits},
         repair::{Game, Repair},
     },
     models::ModSource,
     modpacks::items::PackItem,
 };
-use quadrant_host::{
-    launcher::{InstanceState, PlayOptions, SearchInfo},
-    pack_repairs::Repaired,
-};
+use quadrant_host::launcher::{InstanceState, PlayOptions, SearchInfo, SuspectNow};
 
 use super::{
     op::{Done, Op},
@@ -107,6 +104,9 @@ impl SearchView {
     fn render_round(&self, info: &SearchInfo, round: &Round, cx: &mut Context<Self>) -> Div {
         let rounds = &info.search.rounds;
         let search = rounds.search();
+        let left_out = (round.kind == RoundKind::WithAll)
+            .then(|| words::left_out(&info.search))
+            .flatten();
         let head = v_flex()
             .gap_1()
             .debug_selector(|| "search-round".into())
@@ -115,7 +115,8 @@ impl SearchView {
                     .font_weight(FontWeight::BOLD)
                     .child(words::round(search)),
             )
-            .child(words::kind(round, search));
+            .child(words::kind(round, search))
+            .children(left_out.map(widgets::hint));
         let round = v_flex().gap_4();
         if let Some(line) = play::state_line(&info.stand_in, &info.state, cx) {
             return round
@@ -263,6 +264,9 @@ impl SearchView {
             Verdict::Found { mods, .. } | Verdict::OneOf { mods, .. } => mods.as_slice(),
             Verdict::NotHere | Verdict::NotTheMods => &[],
         };
+        let left_out = matches!(verdict, Verdict::NotHere)
+            .then(|| words::left_out(&info.search))
+            .flatten();
         let (heading, hint) = words::verdict(verdict, search, info.search.world.is_some());
         let mods: Vec<_> = mods
             .iter()
@@ -287,6 +291,7 @@ impl SearchView {
                     .child(widgets::hint(hint)),
             )
             .children(list)
+            .children(left_out.map(widgets::hint))
             .child(self.render_buttons(None, info, cx))
     }
 
@@ -307,9 +312,16 @@ impl SearchView {
             pack: pack.clone(),
         };
         let name = format!("turn-off-{place}");
-        let turn_off = self.button(name, Tone::Control, t("turnOff"), turn_off, cx);
+        let changed = info.changed.get(&place);
+        let turn_off = (changed.is_none())
+            .then(|| self.button(name, Tone::Control, t("turnOff"), turn_off, cx));
+        let hint = match changed {
+            Some(SuspectNow::Off) => Some(t("brokenModIsOff")),
+            Some(SuspectNow::Gone) => Some(t("brokenModIsGone")),
+            None => words::needing(info.search.rounds.search(), place),
+        };
         let repair = pack
-            .filter(|_| is_from_provider(&suspect.item))
+            .filter(|_| changed.is_none() && is_from_provider(&suspect.item))
             .and_then(|pack| repair_of(pack, suspect, &id, cx));
         let other = repair.map(|repair| {
             let repair = Box::new(repair);
@@ -351,12 +363,12 @@ impl SearchView {
                     )
                     .children(version),
             )
-            .children(words::needing(info.search.rounds.search(), place).map(widgets::hint))
+            .children(hint.map(widgets::hint))
             .child(
                 h_flex()
                     .flex_wrap()
                     .gap_2()
-                    .child(turn_off)
+                    .children(turn_off)
                     .children(other)
                     .children(page),
             )
@@ -388,8 +400,8 @@ fn start(op: Op, window: &mut Window, cx: &mut Context<SearchView>) {
     let (handle, this) = (window.window_handle(), cx.weak_entity());
     let then = move |result: &Result<Done, SharedString>, cx: &mut App| {
         let is_over = match result {
-            Ok(Done::Ended | Done::TurnedOff(_)) => true,
-            Ok(Done::Changed(done)) => !matches!(done, Repaired::Lacks(_)),
+            Ok(Done::Ended) => true,
+            Ok(Done::TurnedOff(_, goes_on) | Done::Changed(_, goes_on)) => goes_on.is_none(),
             Ok(Done::Searching(_)) | Err(_) => false,
         };
         let is_open = this.update(cx, |this, _| {

@@ -9,7 +9,7 @@ pub mod entry_tabs;
 pub mod export;
 mod heart;
 mod install_location;
-mod installed_content;
+pub mod installed_content;
 #[cfg(feature = "launcher")]
 mod instances;
 mod mod_cards;

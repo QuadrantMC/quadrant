@@ -333,7 +333,7 @@ impl Launcher {
         let child = spawn(&command)?;
         self.note_setup(id, backed_up, since);
         let game = RunningGame {
-            started: Utc::now(),
+            started: since,
             player: match &player {
                 Some(Player::Online(session)) => PlayingAs::Player {
                     name: session.profile.name.clone(),

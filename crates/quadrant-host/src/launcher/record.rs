@@ -87,7 +87,7 @@ impl Launcher {
             self.edit(id, |instance| instance.played(started, seconds))?;
             let has_crashed = !record.was_stopped(&run_folder)
                 && crash_report(&game_folder, started.into()).is_some();
-            self.round_ended(id, has_crashed);
+            self.round_ended(id, started, has_crashed);
             Record::delete(&run_folder);
             Result::<()>::Ok(())
         })();

@@ -62,7 +62,19 @@ impl Folder {
     }
 }
 
-impl Tree<'_> {
+impl<'a> Tree<'a> {
+    /// All of `root` but what `skip` names, with what links lead to and not the
+    /// links.
+    pub fn followed(root: &'a Path, skip: &'a dyn Fn(&Path) -> bool) -> Self {
+        Self {
+            root,
+            skip,
+            never: &[],
+            links: Links::Followed,
+            is_lenient: false,
+        }
+    }
+
     /// How many bytes its files have. `counted` hears of each, and ends it by
     /// failing.
     pub fn size(&self, counted: &mut dyn FnMut(u64) -> Result<()>) -> Result<u64> {

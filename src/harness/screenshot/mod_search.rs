@@ -3,11 +3,12 @@
 
 use std::time::Duration;
 
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, Result, bail};
 use gpui::{px, size};
 use quadrant_core::{
-    launcher::broken_mod::Answer,
+    launcher::broken_mod::{Answer, Verdict},
     models::{InstallProgress, Step, Transfer},
+    on_off::switch_file,
 };
 use quadrant_host::{
     QuadrantHost,
@@ -73,7 +74,10 @@ pub async fn dialog(stage: &Stage, camera: &Camera) -> Result<()> {
 
 async fn make(host: QuadrantHost) -> Result<String> {
     let game = host.get_minecraft_folder()?;
-    samples::make_pack(&game.join("modpacks").join(PACK), &MODS)?;
+    let pack = game.join("modpacks").join(PACK);
+    samples::make_pack(&pack, &MODS)?;
+    std::fs::create_dir_all(pack.join("1.21.1"))?;
+    std::fs::write(pack.join("1.21.1/old-library.jar"), "jar")?;
     let launcher = host.launcher();
     let id = launcher.new_for_modpack(PACK)?.id().to_string();
     launcher.bind_modpack(PACK, Some(&id))?;
@@ -188,6 +192,9 @@ async fn states(stage: &Stage, camera: &Camera, id: &str, suffix: &str) -> Resul
     }
     open(stage, id)?;
     camera.take(stage, &picture("one-of")).await?;
+    switch_first(stage, id, false).await?;
+    camera.take(stage, &picture("one-off")).await?;
+    switch_first(stage, id, true).await?;
     stage.close_dialogs().await?;
     end(stage, id).await
 }
@@ -199,6 +206,25 @@ fn plays_culprit(info: &SearchInfo) -> Option<bool> {
     let file = format!("{CULPRIT}.jar");
     let on = round.on.iter().map(|place| &search.suspects()[*place]);
     Some(on.into_iter().any(|it| it.file == file))
+}
+
+/// Turns the first of the mods that it can be on or off, as the page of the
+/// modpack does.
+async fn switch_first(stage: &Stage, id: &str, on: bool) -> Result<()> {
+    let info = search(stage, id).await?;
+    let search = info.search.rounds.search();
+    let Some(Verdict::OneOf { mods, .. }) = search.verdict() else {
+        bail!("it is clear which mod it is");
+    };
+    let file = search.suspects()[mods[0]].file.clone();
+    let id = id.to_string();
+    on_host(stage, move |host| async move {
+        let mods = host.launcher().game_folder(&id)?.join("mods");
+        switch_file(&mods, &file, on)?;
+        Ok(())
+    })
+    .await?;
+    changed(stage).await
 }
 
 fn open(stage: &Stage, id: &str) -> Result<()> {

@@ -9,7 +9,7 @@ use crate::{
     fs::{
         folders::{copy_folder, free_path, numbered, partial_beside, remove_any, remove_partial},
         is_portable_file_name, is_refused_in_names,
-        tree::{Links, Tree},
+        tree::Tree,
     },
     recently_deleted::{DeletedFrom, DeletedItem, DeletedKind},
 };
@@ -60,15 +60,14 @@ pub fn copy(
 /// happens to it, nothing else changes.
 pub fn copy_without_links(game_folder: &Path, folder: &str, to_game: &Path) -> Result<String> {
     copy_with(game_folder, folder, to_game, None, |from, to, skip| {
-        let tree = Tree {
-            root: from,
-            skip,
-            never: &[],
-            links: Links::Followed,
-            is_lenient: false,
-        };
-        tree.copy(to, &mut |_| Ok(()))
+        Tree::followed(from, skip).copy(to, &mut |_| Ok(()))
     })
+}
+
+/// How many bytes [`copy_without_links`] copies.
+pub fn size_without_links(game_folder: &Path, folder: &str) -> Result<u64> {
+    let world = world_path(game_folder, folder)?;
+    Tree::followed(&world, &|_| false).size(&mut |_| Ok(()))
 }
 
 fn copy_with<E: Into<anyhow::Error>>(

@@ -130,7 +130,8 @@ impl Launcher {
         };
         let (launcher, has_crashed) = (self.clone(), end.is_crash());
         // Whoever hears of the end finds the round answered, if it can be.
-        let noted = tokio::task::spawn_blocking(move || launcher.round_ended(&id, has_crashed));
+        let noted =
+            tokio::task::spawn_blocking(move || launcher.round_ended(&id, begun, has_crashed));
         let _ = noted.await;
         slot.farewell = Some(InstanceChange::Ended(end));
         drop(slot);
