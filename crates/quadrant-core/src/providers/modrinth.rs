@@ -7,7 +7,7 @@ use crate::{
     Result,
     error::{ErrorCode, is_not_found},
     http::{Api, List},
-    models::{InstalledMod, ModSource, ModType},
+    models::{InstalledMod, ModLoader, ModSource, ModType},
 };
 
 use super::{
@@ -261,6 +261,51 @@ pub(super) async fn projects(ids: &[String]) -> Result<Vec<Project>> {
         found.extend(installable);
     }
     Ok(found)
+}
+
+/// Those of `ids` whose projects list no file for `minecraft` and, if they are
+/// mods, one of `loaders`. One that Modrinth doesn't answer for isn't among
+/// them.
+pub(super) async fn without_files_for(
+    ids: &[String],
+    minecraft: &str,
+    loaders: &[ModLoader],
+) -> Result<HashSet<String>> {
+    #[derive(Deserialize)]
+    struct BuiltFor {
+        id: String,
+        slug: Option<String>,
+        project_type: String,
+        game_versions: Option<List<String>>,
+        loaders: Option<List<String>>,
+    }
+
+    let slugs: Option<Vec<_>> = loaders.iter().map(ModLoader::modrinth_slug).collect();
+    let mut without = HashSet::new();
+    for ids in ids.chunks(PROJECTS_PER_REQUEST) {
+        let query = [("ids", serde_json::to_string(ids)?)];
+        let projects: List<BuiltFor> = API.get("/v2/projects", &query).await?;
+        for project in projects {
+            let listed = |list: Option<List<String>>| -> Vec<String> {
+                list.into_iter().flatten().collect()
+            };
+            // One without any says nothing.
+            let versions = listed(project.game_versions);
+            let lacks_version = !versions.is_empty() && !versions.iter().any(|it| it == minecraft);
+            let built_with = listed(project.loaders);
+            let lacks_loader = project.project_type == "mod"
+                && !built_with.is_empty()
+                && slugs
+                    .as_ref()
+                    .is_some_and(|slugs| !built_with.iter().any(|it| slugs.contains(&it.as_str())));
+            if lacks_version || lacks_loader {
+                without.insert(project.id);
+                // An entry can be recorded under the slug.
+                without.extend(project.slug);
+            }
+        }
+    }
+    Ok(without)
 }
 
 /// Which of `project_ids` anyone can still open. The others were never

@@ -81,6 +81,7 @@ impl PackMod {
 }
 
 /// The mods of a pack with what each needs and brings.
+#[derive(Default)]
 pub struct PackNeeds {
     mods: Vec<PackMod>,
     /// Where its resource packs and shaders are, which need nothing.

@@ -8,8 +8,8 @@ use super::{
     planner::{Held, Planner},
 };
 use crate::{
-    Error, Result, error::user_facing, models::InstalledModpack, pack_dir::PackDir,
-    ports::SettingsStore,
+    Error, Result, error::user_facing, models::InstalledModpack, modpacks::needs::PackNeeds,
+    pack_dir::PackDir, ports::SettingsStore,
 };
 
 pub(super) struct Rest<'a> {
@@ -37,7 +37,8 @@ impl<'a> Rest<'a> {
             let asked = self.ask_all(settings).await?;
             let target = needed_target(&self.wishes, &self.manifest, &asked);
             let mods = self.manifest.mods.clone();
-            let mut planner = Planner::new(self.pack, mods, target, asked, settings).await?;
+            let mut planner = Planner::new(self.pack, mods, target, asked, settings)?;
+            planner.needs = PackNeeds::read(self.pack).await?;
             match planner.follow_all(settings).await {
                 Ok(()) => {
                     let mut plan = planner.finish();

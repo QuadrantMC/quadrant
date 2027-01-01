@@ -193,10 +193,10 @@ async fn install(
 
 /// Says that no more progress comes of an install that doesn't finish, also
 /// when its future is dropped: signing out ends an automatic update that way.
-struct AnnouncedInstall<'a, E: EventSink> {
-    modpack: String,
-    event_sink: &'a E,
-    finished: bool,
+pub(super) struct AnnouncedInstall<'a, E: EventSink> {
+    pub modpack: String,
+    pub event_sink: &'a E,
+    pub finished: bool,
 }
 
 impl<E: EventSink> Drop for AnnouncedInstall<'_, E> {
@@ -335,7 +335,7 @@ async fn install_files(
 
 /// How many files a pack install downloads at once. More only gets Quadrant
 /// rate limited or reset by the CDNs.
-const DOWNLOAD_CONCURRENCY: usize = 6;
+pub(super) const DOWNLOAD_CONCURRENCY: usize = 6;
 
 /// Fills `staging` with every entry's file that the pack folder does not
 /// already hold, and records each entry's `sha512` in `mod_config`. An entry

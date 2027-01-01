@@ -19,6 +19,7 @@ use std::path::PathBuf;
 
 mod choose;
 pub mod modpack;
+pub mod moving;
 mod place;
 pub mod plan;
 

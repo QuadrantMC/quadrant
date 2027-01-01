@@ -19,7 +19,7 @@ use crate::{
         needs::{Fit, PackNeeds, Wanted},
     },
     pack_dir::PackDir,
-    providers::{DependencyKind, FileTarget, Provider, Release, candidates},
+    providers::{DependencyKind, FileTarget, Release, candidates},
 };
 
 /// How many files of a project are looked into.
@@ -215,7 +215,7 @@ impl Search<'_> {
         }
         releases.retain(|release| {
             !self.tried.contains(&release.listed.id)
-                && !now.is_some_and(|now| is_file_of(provider, now, release))
+                && !now.is_some_and(|now| release.is_file_of(provider, now))
         });
         let may_help =
             |release: &Release| release.file.is_barred() && wanted.may_fit(&release.listed.version);
@@ -263,11 +263,6 @@ fn remedy(project: ProjectRef, release: Release, replaces: Option<String>) -> Re
         version: release.listed.version,
         replaces,
     }
-}
-
-fn is_file_of(provider: Provider, entry: &InstalledMod, release: &Release) -> bool {
-    release.file.download_url == entry.download_url
-        || provider.file_id_in(&entry.download_url).as_ref() == Some(&release.listed.id)
 }
 
 /// A slug and an id in jars differ in these.

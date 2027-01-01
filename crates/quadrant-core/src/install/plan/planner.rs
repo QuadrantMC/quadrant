@@ -14,7 +14,7 @@ use super::{
 use crate::{
     Error, Result,
     error::{ErrorCode, is_temporary, user_facing},
-    models::InstalledMod,
+    models::{InstalledMod, ModLoader},
     modpacks::{
         items::PackItem,
         needs::{PackNeeds, RelatedMod},
@@ -32,8 +32,11 @@ const MAX_FILES: usize = 100;
 pub(super) struct Planner<'a> {
     pack: &'a PackDir,
     target: FileTarget,
+    /// The loader of files that run too, where there is none for the target's.
+    pub also: Option<ModLoader>,
     mods: Vec<InstalledMod>,
-    needs: PackNeeds,
+    /// What the jars of the pack bring, nothing unless it is read.
+    pub needs: PackNeeds,
     enabled: Vec<Provider>,
     /// The projects the files name.
     known: HashMap<(Provider, String), Project>,
@@ -54,7 +57,7 @@ struct Wanted {
 }
 
 impl<'a> Planner<'a> {
-    pub async fn new(
+    pub fn new(
         pack: &'a PackDir,
         mods: Vec<InstalledMod>,
         target: FileTarget,
@@ -64,8 +67,9 @@ impl<'a> Planner<'a> {
         Ok(Self {
             pack,
             target,
+            also: None,
             mods,
-            needs: PackNeeds::read(pack).await?,
+            needs: PackNeeds::default(),
             enabled: enabled_providers(&settings.entries()?),
             known: HashMap::new(),
             plan: InstallPlan {
@@ -151,7 +155,7 @@ impl<'a> Planner<'a> {
             .await;
         for (wanted, chosen) in wanted.into_iter().zip(chosen) {
             match chosen {
-                Ok(_) if self.plan.files.len() >= MAX_FILES => {
+                Ok(_) if self.plan.came_along().count() >= MAX_FILES => {
                     log::warn!("Left {} out of an endless install", wanted.details.name);
                 }
                 Ok((details, chosen)) => self.plan.files.push(PlannedFile {
@@ -335,7 +339,14 @@ impl<'a> Planner<'a> {
         };
         let others = self.enabled.iter().filter(|it| **it != provider);
         let order: Vec<_> = [provider].into_iter().chain(others.copied()).collect();
-        let (found, release) = newest_of_either(&project, details, &target, &order).await?;
+        let newest = newest_of_either(&project, details, &target, &order).await;
+        let (found, release) = match (newest, self.also) {
+            (Err(error), Some(loader)) if is_no_version(&error) => {
+                let target = FileTarget { loader, ..target };
+                newest_of_either(&project, details, &target, &order).await?
+            }
+            (newest, _) => newest?,
+        };
         let details = if found == project {
             details.clone()
         } else {
@@ -409,6 +420,10 @@ impl PlannedFile {
             &self.chosen.dependencies
         }
     }
+}
+
+fn is_no_version(error: &Error) -> bool {
+    ErrorCode::classify(error) == Some(ErrorCode::NoVersion)
 }
 
 fn is_same(one: &Project, other: &Project) -> bool {

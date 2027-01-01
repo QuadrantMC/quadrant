@@ -6,7 +6,11 @@ use crate::{
     Result,
     error::ErrorCode,
     fs::{folders::copy_folder, write_file_atomically},
-    pack_dir::{COPYING, LEGACY_MANIFEST, MANIFEST, PackDir, SYNC_INFO, validate_new_modpack_name},
+    models::InstalledModpack,
+    pack_dir::{
+        COPYING, LEGACY_MANIFEST, MANIFEST, PackDir, PacksLock, SYNC_INFO,
+        validate_new_modpack_name,
+    },
 };
 
 /// Makes the modpack `name` with the mods of `of`, those that are off and what
@@ -19,25 +23,39 @@ pub fn duplicate_modpack(mc_folder: &Path, of: &str, name: &str) -> Result<()> {
     log::info!("Duplicating modpack \"{of}\" as \"{name}\"");
     let lock = pack.lock()?;
     let manifest = pack.manifest()?.ok_or(ErrorCode::ModpackMissing)?;
+    make_copy(&lock, &pack, &copy, &|_| false, |_| Ok(manifest))
+}
+
+/// Copies the files of `pack`, except for those at the paths in it that `skip`
+/// names, and gives them the name of `copy` once `finish` has changed them as it
+/// likes and said what their manifest is. Nothing is left of it on a failure.
+pub(crate) fn make_copy(
+    _lock: &PacksLock,
+    pack: &PackDir,
+    copy: &PackDir,
+    skip: &dyn Fn(&Path) -> bool,
+    finish: impl FnOnce(&PackDir) -> Result<InstalledModpack>,
+) -> Result<()> {
     if copy.is_taken()? {
         return Err(ErrorCode::ModpackExists.into());
     }
     // There is only ever one, as the lock is held until it has its name.
-    let partial = PackDir::at(mc_folder, COPYING).path();
-    remove(&partial)?;
-    let copied = copy_folder(&pack.path(), &partial, &|path| {
+    let partial = PackDir::at(pack.mc_folder(), COPYING);
+    remove(&partial.path())?;
+    let copied = copy_folder(&pack.path(), &partial.path(), &|path| {
         let own = [MANIFEST, LEGACY_MANIFEST, SYNC_INFO];
-        own.iter().any(|name| path == Path::new(name))
+        own.iter().any(|name| path == Path::new(name)) || skip(path)
     })
     .map_err(crate::Error::from)
     .and_then(|()| {
-        write_file_atomically(partial.join(MANIFEST), copy.manifest_text(manifest)?)?;
-        Ok(std::fs::rename(&partial, copy.path())?)
+        let manifest = finish(&partial)?;
+        let text = copy.manifest_text(manifest)?;
+        write_file_atomically(partial.path().join(MANIFEST), text)?;
+        Ok(std::fs::rename(partial.path(), copy.path())?)
     });
     if copied.is_err() {
-        let _ = remove(&partial);
+        let _ = remove(&partial.path());
     }
-    drop(lock);
     copied
 }
 
