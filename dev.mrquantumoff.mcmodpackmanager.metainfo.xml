@@ -49,6 +49,19 @@
 
   <releases>
 
+    <release date="2027-01-01" version="27.1.1~preview.13" type="development">
+      <description>
+        <p>Moving a modpack to another version takes Forge mods for NeoForge 1.20.1, names the needed mods that are turned off, and waits when Modrinth or CurseForge is busy instead of saying that a mod has no version</p>
+        <p>A resource pack or shader folder that is a link to another folder stays as it is when you move its modpack to another version</p>
+        <p>Favorites say why a modpack doesn't fit, a search for #tag finds exactly that tag, and a damaged file with notes is set aside instead of lost</p>
+        <p>Share codes no longer get into Quadrant's own log</p>
+        <p>For accounts with the launcher: worlds last played outside Quadrant are backed up too, and restoring a backup brings every file back</p>
+        <p>Exports leave out the address of a modpack's server and the backups of worlds, unless you tick them</p>
+        <p>Changing a modpack's server leaves the servers you already had in your list alone</p>
+        <p>The search for the mod that breaks a game shows how much space it needs, and goes on when several mods are suspects</p>
+      </description>
+    </release>
+
     <release date="2027-01-01" version="27.1.1~preview.12" type="development">
       <description>
         <p>Move a modpack to another Minecraft version or mod loader: you get a copy, and see first which of its mods have a version for it</p>
