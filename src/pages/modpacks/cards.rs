@@ -18,7 +18,7 @@ use gpui_component::{Icon, h_flex, v_flex};
 use quadrant_core::{
     account::quadrant_sync::Modpack,
     entries::{EntryKey, icons::EntryIcon},
-    models::{CloudLink, InstalledModpack, LocalModpack, NO_VERSION},
+    models::{CloudLink, InstalledModpack, LocalModpack, NO_VERSION, search_for},
 };
 
 use super::{
@@ -340,7 +340,7 @@ impl Cards {
     fn tags(&self, modpack: &LocalModpack, cx: &mut Context<ModpackList>) -> Option<Div> {
         let list = cx.weak_entity();
         let find: notes::Find = Rc::new(move |tag, window, cx| {
-            let _ = list.update(cx, |list, cx| list.find(tag.clone(), window, cx));
+            let _ = list.update(cx, |list, cx| list.find(search_for(tag).into(), window, cx));
         });
         let tags = notes::tags(&modpack.name, &modpack.notes.pack.tags, Some(&find), cx)?;
         Some(tags.pt_1())

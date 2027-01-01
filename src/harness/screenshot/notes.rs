@@ -108,5 +108,9 @@ async fn shoot(stage: &Stage, camera: &Camera, suffix: &str) -> Result<()> {
         take(name).await?;
         stage.close_dialogs().await?;
     }
+    let too_long = "Too long. ".repeat(201);
+    stage.update(|window, cx| crate::pages::notes::open_typed(ALPHA_PACK, too_long, window, cx))?;
+    take("dialog-too-long").await?;
+    stage.close_dialogs().await?;
     in_page(stage, ALPHA_PACK, async |_| take("page").await).await
 }

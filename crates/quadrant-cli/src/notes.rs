@@ -1,6 +1,8 @@
 //! The notes and tags of modpacks and of the mods in them, which stay on this
 //! computer.
 
+use std::cell::{Cell, RefCell};
+
 use anyhow::Result;
 use clap::Args;
 use quadrant_core::{
@@ -80,20 +82,34 @@ fn change(
     items: Option<&[PackItem]>,
     change: impl Fn(&mut Note),
 ) -> Result<Report> {
-    let mut note = Note::default();
-    match items {
-        None => note = ctx.host.change_note(&modpack.name, None, &change)?,
+    let has_changed = Cell::new(false);
+    let apply = |item: Option<&PackItem>| -> Result<Note> {
+        let before = RefCell::new(Note::default());
+        let note = ctx.host.change_note(&modpack.name, item, |note| {
+            before.replace(note.clone());
+            change(note);
+        })?;
+        has_changed.set(has_changed.get() || note != before.into_inner());
+        Ok(note)
+    };
+    let note = match items {
+        None => apply(None)?,
         Some(items) => {
+            let mut note = Note::default();
             for item in items {
-                note = ctx.host.change_note(&modpack.name, Some(item), &change)?;
+                note = apply(Some(item))?;
             }
+            note
         }
-    }
+    };
     let of = match items {
         None => modpack.name.clone(),
         Some(items) => format!("{} in {}", names(modpack, items), modpack.name),
     };
-    ctx.out.note(format!("Saved for {of}."));
+    ctx.out.note(match has_changed.get() {
+        true => format!("Saved for {of}."),
+        false => format!("Nothing changed for {of}."),
+    });
     report(&note)
 }
 
@@ -140,7 +156,12 @@ mod tests {
         let run = async |words: &[&str]| {
             let words = ["quadrantmc"].iter().chain(words);
             let command = Cli::try_parse_from(words)?.command;
-            anyhow::Ok(dispatch(command, &ctx).await?.rendered(false)?.unwrap())
+            anyhow::Ok(
+                dispatch(command, &ctx)
+                    .await?
+                    .rendered(false)?
+                    .unwrap_or_default(),
+            )
         };
 
         let empty = run(&["modpack", "note", "Pack"]).await.unwrap();
@@ -152,6 +173,15 @@ mod tests {
         assert_eq!(tagged.unwrap(), "For Friday\nevenings\n#friends, #slow pc");
         let less = run(&["modpack", "tag", "Pack", "--remove", "Friends"]).await;
         assert_eq!(less.unwrap(), "For Friday\nevenings\n#slow pc");
+        run(&["modpack", "tag", "Pack", "a", "b", "c"])
+            .await
+            .unwrap();
+        let split = run(&["modpack", "tag", "Pack", "--remove", "a, B", "c"]).await;
+        assert_eq!(split.unwrap(), "For Friday\nevenings\n#slow pc");
+        for (query, is_found) in [("#Slow PC", true), ("#slow", false), ("#friday", false)] {
+            let found = run(&["modpack", "list", "--query", query]).await;
+            assert_eq!(found.unwrap().contains("Pack"), is_found, "{query}");
+        }
         let found = run(&["modpack", "list", "--query", "friday"])
             .await
             .unwrap();

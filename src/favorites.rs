@@ -11,6 +11,7 @@ use quadrant_core::{
     favorites::{Favorite, Favorites},
     providers::Project,
 };
+use tokio::sync::oneshot;
 
 use crate::{
     backend::Backend,
@@ -126,18 +127,23 @@ impl FavoriteStore {
             this.show(favorites, cx);
             this.changes += 1;
             this.unsaved += 1;
+            let (refuse, refused) = oneshot::channel();
             let task = Backend::global(cx).change_settings(cx, move |values| {
                 let mut favorites = Favorites::read(values);
                 match change(&mut favorites) {
                     Ok(()) => favorites.write(values),
-                    Err(error) => log::warn!("Couldn't change the favorites: {error:#}"),
+                    Err(error) => drop(refuse.send(error)),
                 }
             });
             cx.spawn(async move |this, cx| {
-                let saved = task.await;
+                let failed = match task.await {
+                    // There can be more of them than were known here.
+                    Ok(()) => refused.await.ok(),
+                    Err(error) => Some(error),
+                };
                 let _ = this.update(cx, |this, cx| {
                     this.unsaved -= 1;
-                    if let Err(error) = saved {
+                    if let Some(error) = failed {
                         snackbar::show(cx, SnackbarKind::Error, describe(error));
                     }
                     if this.unsaved == 0 && this.reading.ask() {

@@ -19,7 +19,7 @@ mod mod_ui;
 mod mod_uploads;
 mod modpack_view;
 mod modpacks;
-mod notes;
+pub mod notes;
 pub mod pack_diff;
 pub mod pack_history;
 mod pack_server;

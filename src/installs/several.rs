@@ -1,7 +1,12 @@
 //! Adding several mods, resource packs and shaders to a modpack at once.
 
+use std::sync::Arc;
+
 use gpui::{App, SharedString};
-use quadrant_core::install::plan::{InstallPlan, Wish};
+use quadrant_core::{
+    install::plan::{InstallPlan, Wish},
+    providers::Project,
+};
 use quadrant_host::QuadrantHost;
 
 use super::{installed, offer_undo};
@@ -13,11 +18,20 @@ use crate::{
     snackbar::{self, SnackbarKind},
 };
 
+/// What was ticked when they were sent.
+#[derive(Clone)]
+pub struct Chosen {
+    /// Which time of choosing it was, for the page to tell it from a later one.
+    pub round: usize,
+    pub projects: Vec<Arc<Project>>,
+}
+
 /// Adds `wishes`, which the modpack can have and doesn't.
 #[derive(Clone)]
 pub struct AddSeveral {
     pub modpack: String,
     pub wishes: Vec<Wish>,
+    pub chosen: Chosen,
 }
 
 impl Op for AddSeveral {
