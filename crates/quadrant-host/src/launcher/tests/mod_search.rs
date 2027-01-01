@@ -2,6 +2,7 @@
 
 use quadrant_core::{
     launcher::broken_mod::{Answer, Crash, RoundKind, Verdict, Waits},
+    on_off::find_file,
     recently_deleted::RecentlyDeleted,
 };
 
@@ -236,4 +237,54 @@ async fn what_was_found_is_turned_off_with_what_needs_it() {
     launcher.detach_modpack(&of_pack).await.unwrap();
     assert!(host.turn_off_found(&of_pack, 0).await.is_err());
     assert!(folders.pack_file("good.jar").is_file());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_search_without_a_clear_end_stays_for_the_other_mods() {
+    let fixture = Fixture::new();
+    let (host, launcher) = (&fixture.host, fixture.host.launcher());
+    let new = NewInstance {
+        name: "own".into(),
+        minecraft_version: "1.21.1".into(),
+        loader: None,
+        options: InstanceOptions::default(),
+    };
+    let own = launcher.create(new).unwrap().id().to_string();
+    let folder = launcher.game_folder(&own).unwrap().join("mods");
+    put_mods(&folder);
+    let search = launcher.start_search(&own, None).await.unwrap();
+    let mut answers = vec![Answer::Gone, Answer::StillThere];
+    let instances = &launcher.inner.instances;
+    while search_of(launcher, &own)
+        .search
+        .rounds
+        .search()
+        .verdict()
+        .is_none()
+    {
+        let answer = answers.pop().unwrap_or(Answer::Unclear);
+        let went = instances.go_on_searching(&search.stand_in, |rounds| {
+            rounds.ended(None);
+            rounds.answer(answer)
+        });
+        went.unwrap();
+    }
+    let search = search_of(launcher, &own);
+    let suspects = search.search.rounds.search().suspects();
+    let Some(Verdict::OneOf { mods, .. }) = search.search.rounds.search().verdict() else {
+        panic!("{search:?}");
+    };
+    assert!(search.changed.is_empty());
+    let (first, last) = (mods[0], *mods.last().unwrap());
+    assert_ne!(first, last);
+
+    host.turn_off_found(&own, first).await.unwrap();
+    assert_eq!(search_of(launcher, &own).changed[&first], SuspectNow::Off);
+    let file = find_file(&folder, &suspects[last].file).unwrap();
+    fs::remove_file(file.path).unwrap();
+    assert_eq!(search_of(launcher, &own).changed[&last], SuspectNow::Gone);
+}
+
+fn search_of(launcher: &Launcher, id: &str) -> SearchInfo {
+    launcher.search_of(id).unwrap().unwrap()
 }

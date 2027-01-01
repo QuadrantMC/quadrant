@@ -49,7 +49,13 @@ pub fn open(id: String, window: &mut Window, cx: &mut App) {
     }
     let instances = Instances::global(cx);
     match instances.read(cx).search_of(&id) {
-        Some(_) => show(id, window, cx),
+        Some(search) => {
+            // What it found can have been changed elsewhere.
+            if search.search.rounds.search().verdict().is_some() {
+                Instances::changed(cx);
+            }
+            show(id, window, cx)
+        }
         None => {
             let title = title(&id, cx);
             start::ask(id, title, window, cx)

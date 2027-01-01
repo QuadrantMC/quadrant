@@ -5,7 +5,7 @@ use anyhow::{Result, anyhow, bail};
 use clap::{Args, Subcommand, ValueEnum};
 use quadrant_core::launcher::broken_mod::{Answer, Crash, RoundKind, Search, Verdict, Waits};
 use quadrant_host::{
-    launcher::{InstanceState, PlayOptions, SearchInfo},
+    launcher::{InstanceState, PlayOptions, SearchInfo, SuspectNow},
     pack_repairs::Repaired,
 };
 use serde_json::{Value, json};
@@ -42,15 +42,15 @@ pub enum Step {
     Answer { answer: Said },
     /// Take the last answer back.
     Undo,
-    /// Turn off the mod that was found, with those that need it, and end the
-    /// search.
+    /// Turn off the mod that was found, with those that need it. That ends the
+    /// search, unless it can be another mod too.
     TurnOff {
         /// Which one, by its name or file, if there are several.
         #[arg(name = "MOD")]
         named: Option<String>,
     },
-    /// Install another version of the mod that was found, and end the search. Only
-    /// for a mod of a modpack.
+    /// Install another version of the mod that was found, which ends the search
+    /// like `turn-off`. Only for a mod of a modpack.
     OtherVersion {
         /// Which one, by its name or file, if there are several.
         #[arg(name = "MOD")]
@@ -135,8 +135,15 @@ pub async fn run(args: SearchArgs, ctx: &Ctx) -> Result<Report> {
         Step::TurnOff { named } => {
             let place = chosen(search()?.search.rounds.search(), named.as_deref())?;
             let off = ctx.host.turn_off_found(&id, place).await?;
-            Report::new(&json!({ "turnedOff": off }), |_| {
-                format!("Turned off {}.", off.join(", "))
+            let goes_on = launcher.search_of(&id)?.is_some();
+            Report::new(&json!({ "turnedOff": off, "goesOn": goes_on }), |_| {
+                let off = format!("Turned off {}.", off.join(", "));
+                match goes_on {
+                    true => format!(
+                        "{off} Play {id} to see whether that helps. If it doesn't, `quadrantmc instance find-broken-mod {id}` lists the others."
+                    ),
+                    false => off,
+                }
             })
         }
         Step::OtherVersion { named } => {
@@ -211,6 +218,13 @@ fn status(info: &SearchInfo) -> Result<Report> {
         mods.map(|it| json!({ "name": it.name, "version": it.version, "file": it.file }))
             .collect()
     };
+    let in_question = |places: &[usize]| {
+        let mut mods = listed(places);
+        for (it, place) in mods.iter_mut().zip(places) {
+            it["now"] = json!(now(info, *place));
+        }
+        mods
+    };
     let verdict = search.verdict().map(|verdict| match verdict {
         Verdict::NotHere => json!({ "kind": "notHere" }),
         Verdict::NotTheMods => json!({ "kind": "notTheMods" }),
@@ -222,7 +236,7 @@ fn status(info: &SearchInfo) -> Result<Report> {
             "kind": "found", "mods": listed(mods), "needs": listed(with), "isSure": is_sure,
         }),
         Verdict::OneOf { mods, with } => json!({
-            "kind": "oneOf", "mods": listed(mods), "togetherWith": listed(with),
+            "kind": "oneOf", "mods": in_question(mods), "togetherWith": listed(with),
         }),
     });
     let crash = match rounds.waits() {
@@ -253,7 +267,7 @@ fn in_words(info: &SearchInfo, state: &str, crash: Option<&Crash>) -> String {
     let Some(round) = search.round() else {
         return format!(
             "{}\n\n{}",
-            found_in_words(search),
+            found_in_words(info),
             next_steps(search, &command)
         );
     };
@@ -281,7 +295,17 @@ fn in_words(info: &SearchInfo, state: &str, crash: Option<&Crash>) -> String {
     format!("Round {number}, with {with}. About {left} left with this one.\n{next}")
 }
 
-fn found_in_words(search: &Search) -> String {
+/// How the instance has a mod that was searched.
+fn now(info: &SearchInfo, place: usize) -> &'static str {
+    match info.changed.get(&place) {
+        None => "on",
+        Some(SuspectNow::Off) => "off",
+        Some(SuspectNow::Gone) => "changed",
+    }
+}
+
+fn found_in_words(info: &SearchInfo) -> String {
+    let search = info.search.rounds.search();
     match search.verdict() {
         None => String::new(),
         Some(Verdict::NotHere) => {
@@ -297,20 +321,29 @@ fn found_in_words(search: &Search) -> String {
                 (1, false) => "This mod most likely causes the problem:",
                 (_, _) => "These mods cause the problem together:",
             };
-            format!("{heading}\n{}", mods_table(search, mods))
+            format!("{heading}\n{}", mods_table(info, mods))
         }
         Some(Verdict::OneOf { mods, .. }) => {
-            format!("One of these mods causes the problem:\n{}", mods_table(search, mods))
+            format!(
+                "It is most likely one of these mods, and another one can have a part in it:\n{}",
+                mods_table(info, mods)
+            )
         }
     }
 }
 
-fn mods_table(search: &Search, places: &[usize]) -> String {
-    let mods = places.iter().map(|place| &search.suspects()[*place]);
-    let rows: Vec<_> = mods
-        .map(|it| {
+fn mods_table(info: &SearchInfo, places: &[usize]) -> String {
+    let suspects = info.search.rounds.search().suspects();
+    let rows: Vec<_> = places
+        .iter()
+        .map(|place| {
+            let it = &suspects[*place];
             let version = it.version.clone().unwrap_or_default();
-            [it.name.clone(), version, it.file.clone()]
+            let now = match now(info, *place) {
+                "on" => "",
+                now => now,
+            };
+            [it.name.clone(), version, it.file.clone(), now.to_string()]
         })
         .collect();
     table(&rows)

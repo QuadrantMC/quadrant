@@ -9,14 +9,17 @@
 //! unless the game crashed as it did at first and said why. What was found can be looked at,
 //! and the last answer taken back, until the search is ended.
 
+use std::collections::BTreeMap;
+
 use quadrant_core::{
     Result,
     error::ErrorCode,
     launcher::{
-        broken_mod::{Answer, Crash, Rounds, Suspect},
+        broken_mod::{Answer, Crash, Rounds, Suspect, Verdict},
         instance::{Instance, InstanceList, Instances, ModSearch},
         repair::{Game, Repair},
     },
+    on_off::find_file,
 };
 
 use super::{InstanceState, Launcher, Stop, slot::try_lock};
@@ -31,6 +34,17 @@ pub struct SearchInfo {
     pub stand_in: String,
     pub search: ModSearch,
     pub state: InstanceState,
+    /// Those of [`Verdict::OneOf`] that the instance doesn't have any more as
+    /// they were searched, by their places.
+    pub changed: BTreeMap<usize, SuspectNow>,
+}
+
+/// What became of a mod since the search began.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SuspectNow {
+    Off,
+    /// It has another version, or is deleted.
+    Gone,
 }
 
 impl Launcher {
@@ -74,13 +88,34 @@ impl Launcher {
 
     fn describe_search(&self, stand_in: &Instance) -> Result<SearchInfo> {
         let id = stand_in.id().to_string();
+        let of = stand_in.stands_in_for().unwrap_or_default().to_string();
+        // First, since it can note the end of a game.
+        let state = self.state(&id)?;
+        let search = self.inner.instances.search_in(&id)?;
         Ok(SearchInfo {
-            of: stand_in.stands_in_for().unwrap_or_default().to_string(),
-            // First, since it can note the end of a game.
-            state: self.state(&id)?,
-            search: self.inner.instances.search_in(&id)?,
+            changed: self.changed_since(&of, &search)?,
+            of,
+            search,
+            state,
             stand_in: id,
         })
+    }
+
+    fn changed_since(&self, of: &str, search: &ModSearch) -> Result<BTreeMap<usize, SuspectNow>> {
+        let search = search.rounds.search();
+        let Some(Verdict::OneOf { mods, .. }) = search.verdict() else {
+            return Ok(BTreeMap::new());
+        };
+        let folder = self.game_folder(of)?.join("mods");
+        let changed = mods.iter().filter_map(|place| {
+            let file = &search.suspects().get(*place)?.file;
+            match find_file(&folder, file) {
+                Some(file) if file.is_on => None,
+                Some(_) => Some((*place, SuspectNow::Off)),
+                None => Some((*place, SuspectNow::Gone)),
+            }
+        });
+        Ok(changed.collect())
     }
 
     fn needed_search(&self, id: &str) -> Result<SearchInfo> {
@@ -108,6 +143,7 @@ impl Launcher {
         let _slot = self.claim(&info.stand_in).await?;
         let instances = &self.inner.instances;
         info.search = instances.go_on_searching(&info.stand_in, change)?;
+        info.changed = self.changed_since(&info.of, &info.search)?;
         Ok(info)
     }
 
@@ -125,6 +161,19 @@ impl Launcher {
             }
         }
         Ok(())
+    }
+
+    /// Ends the search among the mods of `id` after something was done about what
+    /// it found, unless there are others that it can be.
+    async fn end_search_if_sure(&self, id: &str) {
+        let search = self.search_of(id).ok().flatten();
+        let goes_on = search.is_some_and(|it| {
+            let verdict = it.search.rounds.search().verdict();
+            matches!(verdict, Some(Verdict::OneOf { .. }))
+        });
+        if !goes_on {
+            self.try_to_end_search(id).await;
+        }
     }
 
     /// [`Self::end_search`] after something that is done either way.
@@ -197,8 +246,8 @@ pub(super) fn erase_lost(instances: &Instances) {
 
 impl QuadrantHost {
     /// Turns off the mod at `place` among the suspects of the search of `id`,
-    /// with those that need it, and ends the search. Returns the names of all
-    /// that it turned off.
+    /// with those that need it, and ends the search unless it can be another one
+    /// too. Returns the names of all that it turned off.
     pub async fn turn_off_found(&self, id: &str, place: usize) -> Result<Vec<String>> {
         let launcher = self.launcher();
         let (found, modpack) = self.found(id, place)?;
@@ -228,12 +277,12 @@ impl QuadrantHost {
                 turned_off.await??
             }
         };
-        launcher.try_to_end_search(id).await;
+        launcher.end_search_if_sure(id).await;
         Ok(names)
     }
 
-    /// Looks for another version of the mod at `place`, and ends the search if
-    /// there is one. Only a modpack's mods can have one.
+    /// Looks for another version of the mod at `place`, and ends the search like
+    /// [`Self::turn_off_found`] if there is one. Only a modpack's mods can have one.
     pub async fn replace_found(&self, id: &str, place: usize) -> Result<Repaired> {
         let launcher = self.launcher();
         let (found, modpack) = self.found(id, place)?;
@@ -246,7 +295,7 @@ impl QuadrantHost {
         let repair = Repair::Change { file: found.file };
         let repaired = self.repair_mod(&modpack, &repair, &game, &[]).await?;
         if !matches!(repaired, Repaired::Lacks(_)) {
-            launcher.try_to_end_search(id).await;
+            launcher.end_search_if_sure(id).await;
         }
         Ok(repaired)
     }

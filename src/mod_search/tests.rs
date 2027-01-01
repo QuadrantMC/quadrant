@@ -4,6 +4,7 @@ use std::path::Path;
 
 use gpui::{Context, Empty, IntoElement, Render, TestAppContext, VisualTestContext, Window};
 use gpui_component::WindowExt as _;
+use quadrant_core::launcher::broken_mod::Verdict;
 use quadrant_host::QuadrantHost;
 use tempfile::TempDir;
 
@@ -199,6 +200,34 @@ fn the_broken_mod_is_found_and_turned_off(cx: &mut TestAppContext) {
     assert!(!app.is_on("looks.jar") && app.is_on("iris.jar"));
     assert!(!app.has_dialog() && app.search().is_none());
     assert_eq!(app.stand_ins(), 0);
+}
+
+#[gpui::test]
+fn one_of_several_is_turned_off_and_the_others_stay(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.start();
+    let mut answers = vec!["gone", "still-there"];
+    while !app.is_over() {
+        let (answer, before) = (answers.pop().unwrap_or("unclear"), app.told());
+        app.play(None);
+        app.wait_for(answer);
+        click(&mut app.cx, answer);
+        app.wait_told(before + 1);
+    }
+    app.wait_for("search-verdict");
+    let info = app.search().unwrap();
+    let search = info.search.rounds.search();
+    let Some(Verdict::OneOf { mods, .. }) = search.verdict() else {
+        panic!("{search:?}");
+    };
+    // The first in the list, which can be longer than the dialog.
+    let first = ["turn-off-0", "turn-off-1", "turn-off-2", "turn-off-3"][mods[0]];
+    click(&mut app.cx, first);
+    wait_for(&mut app.cx, "the mod to be off", |cx| {
+        cx.debug_bounds(first).is_none()
+    });
+    assert!(!app.is_on(&search.suspects()[mods[0]].file));
+    assert!(app.has_dialog() && app.search().is_some());
 }
 
 #[gpui::test]

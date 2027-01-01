@@ -29,7 +29,7 @@ pub enum Op {
     },
     Undo(String),
     End(String),
-    /// The other two end it too. The mods are those of the modpack `pack`, or of
+    /// The other two end it too, unless it can be another mod. The mods are those of the modpack `pack`, or of
     /// the instance itself.
     TurnOff {
         id: String,
@@ -47,9 +47,9 @@ pub enum Done {
     /// It goes on from here.
     Searching(Box<SearchInfo>),
     Ended,
-    /// The mods with these names are off now.
-    TurnedOff(Vec<String>),
-    Changed(Repaired),
+    /// The mods with these names are off now. The search goes on if there is one.
+    TurnedOff(Vec<String>, Option<Box<SearchInfo>>),
+    Changed(Repaired, Option<Box<SearchInfo>>),
 }
 
 impl Op {
@@ -88,6 +88,7 @@ impl ops::Op for Op {
 
     async fn perform(self, host: QuadrantHost) -> anyhow::Result<Done> {
         let launcher = host.launcher();
+        let goes_on = |id: &str| Ok::<_, anyhow::Error>(launcher.search_of(id)?.map(Box::new));
         let search = match self {
             Self::Start { id, world } => launcher.start_search(&id, world).await?,
             Self::Answer { id, answer } => launcher.answer_round(&id, answer).await?,
@@ -97,10 +98,12 @@ impl ops::Op for Op {
                 return Ok(Done::Ended);
             }
             Self::TurnOff { id, place, .. } => {
-                return Ok(Done::TurnedOff(host.turn_off_found(&id, place).await?));
+                let names = host.turn_off_found(&id, place).await?;
+                return Ok(Done::TurnedOff(names, goes_on(&id)?));
             }
             Self::OtherVersion { id, place, .. } => {
-                return Ok(Done::Changed(host.replace_found(&id, place).await?));
+                let repaired = host.replace_found(&id, place).await?;
+                return Ok(Done::Changed(repaired, goes_on(&id)?));
             }
         };
         Ok(Done::Searching(Box::new(search)))
@@ -112,12 +115,12 @@ impl ops::Op for Op {
         }
         let now = match result {
             Ok(Done::Searching(search)) => Some((**search).clone()),
-            Ok(Done::Ended | Done::TurnedOff(_)) => None,
-            // With none that fits, the search goes on.
-            Ok(Done::Changed(_)) | Err(_) => {
+            Ok(Done::TurnedOff(_, search)) => search.as_deref().cloned(),
+            Ok(Done::Ended) => None,
+            Ok(Done::Changed(..)) | Err(_) => {
                 Instances::changed(cx);
                 let (kind, text) = match (self, result) {
-                    (Self::OtherVersion { repair, .. }, Ok(Done::Changed(done))) => {
+                    (Self::OtherVersion { repair, .. }, Ok(Done::Changed(done, _))) => {
                         game_crash::how_repaired(repair, done)
                     }
                     (_, Err(error)) => (SnackbarKind::Error, error.clone()),
@@ -127,7 +130,7 @@ impl ops::Op for Op {
             }
         };
         Instances::global(cx).update(cx, |it, cx| it.searched(self.id(), now, cx));
-        if let Ok(Done::TurnedOff(names)) = result {
+        if let Ok(Done::TurnedOff(names, _)) = result {
             let text = match names.as_slice() {
                 [name] => t_with("crashTurnedOff", &[("name", name)]),
                 names => t_count("modsTurnedOff", names.len(), &[]),

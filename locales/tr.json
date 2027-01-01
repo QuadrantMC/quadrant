@@ -1582,10 +1582,12 @@
   "brokenModFoundHint": "O olmadan sorun ortadan kalkıyor.",
   "brokenModFoundSeveralHint": "Biri olmadan sorun ortadan kalkıyor.",
   "brokenModFoundWith": "Şunlar olmadan çalışmıyor, bu yüzden onların da payı olabilir: {{names}}.",
-  "brokenModOneOf": "Soruna bu modlardan biri yol açıyor",
-  "brokenModOneOfHint": "Hangisi olduğu belli değil. Sırayla kapatıp oynayın.",
+  "brokenModOneOf": "Büyük olasılıkla bu modlardan biri",
+  "brokenModOneOfHint": "Hangisi olduğu belli değil, başka bir modun da payı olabilir. Sırayla kapatıp oynayın.",
   "brokenModOneOfWith": "Hangisi olduğu belli değil. Sorun yalnızca şunlarla birlikte çıkıyor olabilir: {{names}}.",
   "brokenModTurnsOffToo": "Ona ihtiyaç duydukları için birlikte kapatılacaklar: {{names}}",
+  "brokenModIsOff": "Şu an kapalı. İşe yaradı mı diye oynayıp bakın.",
+  "brokenModIsGone": "O zamandan beri değiştirildi veya silindi.",
   "brokenModOtherVersion": "Sürümünü değiştir",
   "brokenModReport": "Sayfasında bildir"
 }

@@ -14,10 +14,7 @@ use quadrant_core::{
     models::ModSource,
     modpacks::items::PackItem,
 };
-use quadrant_host::{
-    launcher::{InstanceState, PlayOptions, SearchInfo},
-    pack_repairs::Repaired,
-};
+use quadrant_host::launcher::{InstanceState, PlayOptions, SearchInfo, SuspectNow};
 
 use super::{
     op::{Done, Op},
@@ -307,9 +304,16 @@ impl SearchView {
             pack: pack.clone(),
         };
         let name = format!("turn-off-{place}");
-        let turn_off = self.button(name, Tone::Control, t("turnOff"), turn_off, cx);
+        let changed = info.changed.get(&place);
+        let turn_off = (changed.is_none())
+            .then(|| self.button(name, Tone::Control, t("turnOff"), turn_off, cx));
+        let hint = match changed {
+            Some(SuspectNow::Off) => Some(t("brokenModIsOff")),
+            Some(SuspectNow::Gone) => Some(t("brokenModIsGone")),
+            None => words::needing(info.search.rounds.search(), place),
+        };
         let repair = pack
-            .filter(|_| is_from_provider(&suspect.item))
+            .filter(|_| changed.is_none() && is_from_provider(&suspect.item))
             .and_then(|pack| repair_of(pack, suspect, &id, cx));
         let other = repair.map(|repair| {
             let repair = Box::new(repair);
@@ -351,12 +355,12 @@ impl SearchView {
                     )
                     .children(version),
             )
-            .children(words::needing(info.search.rounds.search(), place).map(widgets::hint))
+            .children(hint.map(widgets::hint))
             .child(
                 h_flex()
                     .flex_wrap()
                     .gap_2()
-                    .child(turn_off)
+                    .children(turn_off)
                     .children(other)
                     .children(page),
             )
@@ -388,8 +392,8 @@ fn start(op: Op, window: &mut Window, cx: &mut Context<SearchView>) {
     let (handle, this) = (window.window_handle(), cx.weak_entity());
     let then = move |result: &Result<Done, SharedString>, cx: &mut App| {
         let is_over = match result {
-            Ok(Done::Ended | Done::TurnedOff(_)) => true,
-            Ok(Done::Changed(done)) => !matches!(done, Repaired::Lacks(_)),
+            Ok(Done::Ended) => true,
+            Ok(Done::TurnedOff(_, goes_on) | Done::Changed(_, goes_on)) => goes_on.is_none(),
             Ok(Done::Searching(_)) | Err(_) => false,
         };
         let is_open = this.update(cx, |this, _| {
