@@ -13,6 +13,7 @@ mod crash;
 mod deep_link;
 mod dialog;
 mod events;
+mod favorites;
 mod fonts;
 #[cfg(feature = "launcher")]
 mod game_crash;

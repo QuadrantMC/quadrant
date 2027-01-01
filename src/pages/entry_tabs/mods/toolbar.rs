@@ -94,7 +94,14 @@ impl ModsTab {
                         app::add_to(name.clone(), content, window, cx);
                     }))
                 });
+                let liked = name.clone();
                 menu.item(entry(
+                    "add-favorites",
+                    "addModsFavorites",
+                    MdIcon::Favorite,
+                    move |window, cx| app::add_favorites_to(liked.clone(), window, cx),
+                ))
+                .item(entry(
                     "add-disk",
                     "addModsFromDisk",
                     MdIcon::Computer,

@@ -28,6 +28,7 @@ use crate::{
     motion,
     pages::{
         content_words::{self, kind_of, place_of},
+        heart,
         mod_cards::Query,
         mod_ui::{ModCard, Offer, mod_icon, source_label},
         pack_ui,
@@ -391,6 +392,8 @@ impl ModsTab {
         let line = self
             .proposed_name(row)
             .map(|name| t_with("jarIs", &[("name", &name)]));
+        let liked = row.listed.as_ref().map(|it| it.card.project.clone());
+        let heart = liked.and_then(|it| heart::in_row(id("heart", row), vec![it], cx));
         let card = row_card(row, is_selected)
             .when(selecting.is_some(), |this| {
                 let item = row.item.clone();
@@ -400,6 +403,7 @@ impl ModsTab {
             .children(tick)
             .child(self.render_about(row, self.is_on(row), self.badges(row, cx), line, cx))
             .children(self.render_proposals(row, cx))
+            .children(heart)
             .child(self.render_switch(row, cx))
             .child(menu::button(self, row, cx));
         div().child(card)

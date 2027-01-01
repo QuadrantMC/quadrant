@@ -5,6 +5,8 @@
 //! Draw [`Installs::running`] or [`Installs::download`] for the modpack picked,
 //! because a mod can go into two modpacks side by side.
 
+mod several;
+
 use std::collections::HashMap;
 
 use gpui::{App, AppContext as _, Context, Entity, Global, SharedString};
@@ -28,6 +30,14 @@ use crate::{
     pages::{is_installing, is_pack},
     snackbar::{self, Action, SnackbarKind},
 };
+
+pub use several::AddSeveral;
+
+/// Whether something is put into the modpack `name` now.
+pub fn is_added_to(name: &str, cx: &App) -> bool {
+    InFlight::<ModOp>::is_any(cx, |op| op.modpack() == Some(name))
+        || InFlight::<AddSeveral>::is_any(cx, |op| op.modpack == name)
+}
 
 /// An install or an update of a mod or a pack.
 #[derive(Clone, Debug, PartialEq)]
@@ -247,21 +257,33 @@ impl Op for ModOp {
         let Some((modpack, plan, see)) = quick else {
             return snackbar::show(cx, kind, text);
         };
-        let name = modpack.clone();
-        let mut actions = vec![Action::new(see, move |window, cx| {
-            app::go_to_modpack(name.clone(), window, cx)
-        })];
-        if let Some(install) = plan.undo() {
-            let undo = UndoInstall {
-                modpack: modpack.clone(),
-                install,
-            };
-            actions.push(Action::new("undo", move |_, cx| {
-                InFlight::start(undo.clone(), cx);
-            }));
-        }
-        snackbar::offer(cx, kind, text, actions);
+        offer_undo(modpack, plan, (kind, text), see, cx);
     }
+}
+
+/// Says what `plan` did to `modpack`, with a button that leads there, which the
+/// locales call `see`, and one that takes it back.
+fn offer_undo(
+    modpack: &str,
+    plan: &InstallPlan,
+    (kind, text): (SnackbarKind, SharedString),
+    see: &'static str,
+    cx: &mut App,
+) {
+    let name = modpack.to_string();
+    let mut actions = vec![Action::new(see, move |window, cx| {
+        app::go_to_modpack(name.clone(), window, cx)
+    })];
+    if let Some(install) = plan.undo() {
+        let undo = UndoInstall {
+            modpack: modpack.to_string(),
+            install,
+        };
+        actions.push(Action::new("undo", move |_, cx| {
+            InFlight::start(undo.clone(), cx);
+        }));
+    }
+    snackbar::offer(cx, kind, text, actions);
 }
 
 /// Takes back what an install did.
@@ -279,8 +301,7 @@ impl Op for UndoInstall {
     }
 
     fn blocked(&self, cx: &App) -> bool {
-        is_installing(&self.modpack, cx)
-            || InFlight::<ModOp>::is_any(cx, |op| op.modpack() == Some(&self.modpack))
+        is_installing(&self.modpack, cx) || is_added_to(&self.modpack, cx)
     }
 
     async fn perform(self, host: QuadrantHost) -> anyhow::Result<()> {

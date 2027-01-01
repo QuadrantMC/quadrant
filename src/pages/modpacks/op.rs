@@ -18,7 +18,7 @@ use super::form::NewModpack;
 use crate::{
     dialog::{self, Ask},
     i18n::{t, t_with},
-    installs::ModOp,
+    installs::is_added_to,
     local_packs::LocalPacks,
     ops::{self, InFlight},
     pages::{content_words, mod_uploads::FileOp, recently_deleted},
@@ -120,7 +120,7 @@ impl ops::Op for Op {
             Op::Install { modpack, .. } => &modpack.name,
             _ => return false,
         };
-        InFlight::<ModOp>::is_any(cx, |op| op.modpack() == Some(name))
+        is_added_to(name, cx)
             || InFlight::<FileOp>::is_any(cx, |op| op.modpack == *name)
             || is_repaired(name, cx)
     }
@@ -344,6 +344,7 @@ enum Lane<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::installs::ModOp;
     use crate::ops::Op as _;
     use quadrant_core::models::{ModLoader, ModSource, ModType};
     use quadrant_host::QuadrantHostOptions;

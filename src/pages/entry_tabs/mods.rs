@@ -35,6 +35,7 @@ use quadrant_host::AbsentIn;
 use crate::{
     backend::Backend,
     events::HostEvents,
+    favorites::FavoriteStore,
     i18n::{describe, t},
     installs::{Installs, ModOp},
     loadable::Reload,
@@ -184,6 +185,7 @@ impl ModsTab {
             this.name_search(window, cx);
         })
         .detach();
+        FavoriteStore::follow(cx);
         let packs = LocalPacks::global(cx);
         cx.observe_in(&packs, window, |this, _, window, cx| {
             this.take_pack(window, cx);

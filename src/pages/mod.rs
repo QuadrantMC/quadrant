@@ -7,6 +7,7 @@ mod current_modpack;
 mod entry_icon;
 pub mod entry_tabs;
 pub mod export;
+mod heart;
 mod install_location;
 mod installed_content;
 #[cfg(feature = "launcher")]
