@@ -363,7 +363,7 @@ async fn guest(case: &str) {
                 false => assert!(waited < Duration::from_secs(3), "{waited:?}"),
             }
             // A tunnel that iroh's relay carries isn't a direct one.
-            assert_eq!(met, case == "symmetric");
+            assert_eq!(met, agreed);
             is_relayed(&game).await;
             if !agreed {
                 let seen = Seen::now();

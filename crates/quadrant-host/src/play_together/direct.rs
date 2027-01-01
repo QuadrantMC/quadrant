@@ -77,6 +77,8 @@ impl Meeting {
 }
 
 /// An endpoint that tells whoever connects to it this computer's addresses.
+/// It asks the router for a port too, and iroh doesn't give that back: it can
+/// stay open for up to two hours after the endpoint is closed.
 pub(super) async fn bind(key: SecretKey, at: &Meeting) -> Result<Endpoint> {
     let mut relay = RelayConfig::from(at.url.clone());
     // Else it asks another port for its address, and without an answer hardly

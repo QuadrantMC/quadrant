@@ -88,7 +88,8 @@ case ${1:-} in
       in_net "$2" ip route add default via 192.168.1.1
       local masquerade=masquerade rule=
       [ "$name" != symmetric ] || masquerade='masquerade random,fully-random'
-      [ "$name" != no-udp ] || rule='meta l4proto udp drop'
+      # Names go on to be answered, as in a home whose network blocks UDP.
+      [ "$name" != no-udp ] || rule='udp dport != 53 udp sport != 53 drop'
       in_net "$1" nft -f - <<NFT
 table ip home {
   counter homes { }
