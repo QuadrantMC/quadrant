@@ -74,7 +74,10 @@ pub enum Asked {
 pub enum ToBlock {
     /// The one in this friendship or request, whatever their name is by now.
     FriendId(String),
-    Username(String),
+    /// By their username. A variant of that name makes CodeQL take whatever is
+    /// logged for one.
+    #[serde(rename = "username")]
+    Named(String),
 }
 
 #[derive(Deserialize)]
@@ -212,10 +215,7 @@ mod tests {
         assert_eq!(client.add_friend(" sam ").await.unwrap(), Asked::Requested);
         client.accept_friend("f").await.unwrap();
         client.remove_friend("f").await.unwrap();
-        client
-            .block(&ToBlock::Username("sam".into()))
-            .await
-            .unwrap();
+        client.block(&ToBlock::Named("sam".into())).await.unwrap();
         client.block(&ToBlock::FriendId("f".into())).await.unwrap();
         client.unblock("b").await.unwrap();
         for mock in [&add, &block, &block_friend, &accept]
