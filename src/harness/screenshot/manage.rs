@@ -81,6 +81,7 @@ async fn shoot(stage: &Stage, camera: &Camera, suffix: &str) -> Result<()> {
         take(stage, camera, &format!("{name}{suffix}")).await?;
     }
     stage.resize(TALL[0].1)?;
+    stage.settle_frames().await?;
     stage.wheel(-3000.)?;
     take(stage, camera, &format!("one-column-end{suffix}")).await?;
     stage.wheel(3000.)?;
