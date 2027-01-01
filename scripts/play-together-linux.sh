@@ -142,10 +142,12 @@ docker exec "$pg" psql -U postgres -qc 'CREATE SCHEMA qntdb'
 # A relay alone makes its key and certificate on its first start, and the API has to know them.
 if [ -z "${RELAY_IN_API:-}" ]; then
   "$self" do up relay
+  has_certificate() { grep -q 'PLAY_RELAY_CERT of the API: ' "$work/relay.log"; }
   for _ in $(seq 100); do
-    grep -q 'PLAY_RELAY_CERT of the API: ' "$work/relay.log" && break
+    has_certificate && break
     sleep 0.1
   done
+  has_certificate || { cat "$work/relay.log" >&2; echo "the relay has no direct connections" >&2; exit 1; }
 fi
 "$self" do up api
 secret_hash=$(printf secret | sha256sum | cut -d' ' -f1)

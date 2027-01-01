@@ -183,8 +183,12 @@ http.server.ThreadingHTTPServer(("127.0.0.1", 6000), Api).serve_forever()' "$fil
     until in_net wan ss -Hltn sport = :6000 | grep -q .; do sleep 0.05; done
 
     start_relay
-    # It says this right after it listens.
-    until [ -n "$(said CERT)" ]; do sleep 0.05; done
+    # It says this right after it listens, and never if it goes on without direct connections.
+    for _ in $(seq 200); do
+      [ -z "$(said CERT)" ] || break
+      sleep 0.05
+    done
+    [ -n "$(said CERT)" ] || { cat "$files/relay.log" >&2; echo "the relay has no direct connections" >&2; exit 1; }
     export QUADRANT_TEST_DIRECT_DO=$self QUADRANT_TEST_DIRECT_CASE=$name
     export QUADRANT_TEST_DIRECT_RELAY=relay.test:7780
     QUADRANT_TEST_DIRECT_RELAY_KEY=$(said PUBLIC_KEY) QUADRANT_TEST_DIRECT_CERTIFICATE=$(said CERT)
