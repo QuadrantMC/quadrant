@@ -22,12 +22,23 @@ pub enum InstanceChange {
     /// The install is over and no game follows: that was all, it was cancelled,
     /// or it failed. Whoever asked for it knows which.
     NotInstalling,
+    /// The game starts all the same.
+    NotBackedUp(NotBackedUp),
     Started(RunningGame),
     /// What the game printed since the last such event, without the player's
     /// access token.
     Printed(Arc<[LogLine]>),
     /// The instance can be started again.
     Ended(GameEnd),
+}
+
+/// The worlds whose automatic backup failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotBackedUp {
+    /// What they are called.
+    pub worlds: Vec<String>,
+    /// Whether that is because the drive is too full.
+    pub no_room: bool,
 }
 
 /// How far a copy of Prism Launcher's instances has come.

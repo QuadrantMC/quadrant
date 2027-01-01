@@ -198,7 +198,7 @@ pub enum QuickPlay {
     },
 }
 
-/// What an install is getting.
+/// What is done before a game starts, which is mostly getting something.
 #[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum Step {
@@ -212,6 +212,8 @@ pub enum Step {
     Java,
     /// Mesa, for who wants Zink on Windows.
     Graphics,
+    /// The automatic backups of its worlds, which can be skipped.
+    Backup,
 }
 
 /// How much of a set of files is there.

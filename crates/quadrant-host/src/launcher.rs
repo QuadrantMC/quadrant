@@ -16,6 +16,7 @@
 //! nothing imported, shared or synced may ever get into one, and a copy of
 //! another launcher's instance goes without.
 
+mod backups;
 mod copying;
 mod data_packs;
 mod duplicate;

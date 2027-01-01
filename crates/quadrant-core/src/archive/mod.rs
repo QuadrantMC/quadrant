@@ -138,6 +138,12 @@ impl<R: Read + Seek> Archive<R> {
         })
     }
 
+    /// What the archive says of itself.
+    #[cfg(feature = "launcher")]
+    pub fn comment(&self) -> &[u8] {
+        self.zip.comment()
+    }
+
     pub fn entries(&self) -> &[Entry] {
         &self.entries
     }

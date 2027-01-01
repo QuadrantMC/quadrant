@@ -1,5 +1,6 @@
 //! Whole games, with a script for Java and a stand-in for Mojang.
 
+mod backups;
 mod files;
 mod logs;
 
@@ -193,6 +194,7 @@ impl Games {
                     InstanceChange::Started(_) => "started",
                     InstanceChange::Printed(_) => "printed",
                     InstanceChange::Ended(_) => "ended",
+                    InstanceChange::NotBackedUp(_) => "not backed up",
                 }),
                 _ => None,
             })

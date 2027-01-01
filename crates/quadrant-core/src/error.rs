@@ -129,6 +129,7 @@ error_codes! {
     WorldUnreadable => "errorWorldUnreadable",
     WorldInUse => "errorWorldInUse",
     InvalidWorldName => "errorInvalidWorldName",
+    BackupMissing => "errorBackupMissing",
     NoWorldFound => "errorNoWorldFound",
     NotADataPack => "errorNotADataPack",
     ServersUnreadable => "errorServersUnreadable",
