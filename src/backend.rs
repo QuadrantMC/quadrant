@@ -170,6 +170,12 @@ impl Backend {
         self.host.launcher().give_up_copies();
     }
 
+    /// Whether Discord can show what is played.
+    #[cfg(feature = "launcher")]
+    pub fn knows_discord(&self) -> bool {
+        self.host.launcher().knows_discord()
+    }
+
     /// Has the game of `id` start without waiting for its backups.
     #[cfg(feature = "launcher")]
     pub fn skip_backups(&self, id: &str) {

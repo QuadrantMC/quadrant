@@ -82,6 +82,12 @@ pub async fn page(stage: &Stage, camera: &Camera) -> Result<()> {
         stage.resize(window)?;
         list(stage, camera, &made, suffix).await?;
         entries(stage, camera, &made, suffix).await?;
+        show_step(stage, &made, Step::Backup)?;
+        stage.modpacks(|page, _, cx| page.back(cx))?;
+        camera
+            .take(stage, &format!("play-backup{suffix}.png"))
+            .await?;
+        show_states(stage, &made)?;
     }
     stage.resize(WINDOW)?;
     details(stage, camera, &made, "").await?;
@@ -171,6 +177,11 @@ async fn looks(stage: &Stage, camera: &Camera, made: &InstanceInfos) -> Result<(
         stage.modpacks(|page, _, cx| page.back(cx))?;
         show_states(stage, made)?;
         camera.take(stage, &format!("play-{name}.png")).await?;
+        show_step(stage, made, Step::Backup)?;
+        camera
+            .take(stage, &format!("play-backup-{name}.png"))
+            .await?;
+        show_states(stage, made)?;
         stage.modpacks(|page, window, cx| page.preview_minecraft_dialog(window, cx))?;
         stage.timer(NETWORK_SETTLE).await;
         camera
@@ -401,11 +412,16 @@ pub async fn make(host: &QuadrantHost) -> Result<InstanceInfos> {
 
 /// The instances with something to show on every card.
 pub fn show_states(stage: &Stage, made: &InstanceInfos) -> Result<()> {
+    show_step(stage, made, Step::Assets)
+}
+
+/// [`show_states`] with the second one at this step of its start.
+fn show_step(stage: &Stage, made: &InstanceInfos, step: Step) -> Result<()> {
     let states = [
         InstanceState::Idle,
         InstanceState::Installing {
             progress: Some(InstallProgress {
-                step: Step::Assets,
+                step,
                 transfer: Transfer {
                     files_done: 1800,
                     files: 4100,

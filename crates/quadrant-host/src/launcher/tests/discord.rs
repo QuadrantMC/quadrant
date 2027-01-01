@@ -15,9 +15,10 @@ struct Fake {
 }
 
 impl Fake {
-    /// In the folder of its Flatpak, and not at the first socket.
+    /// In the folder of a package, and not at the first socket. A socket's path
+    /// can't be long on macOS.
     fn starts(folders: &Folders) -> Self {
-        let socket = runtime(folders).join("app/com.discordapp.Discord/discord-ipc-1");
+        let socket = runtime(folders).join("package/discord-ipc-1");
         fs::create_dir_all(socket.parent().unwrap()).unwrap();
         let _ = fs::remove_file(&socket);
         let listener = UnixListener::bind(socket).unwrap();
@@ -79,7 +80,7 @@ impl Games {
 
     fn another_with_discord(&self, application: Option<&str>) -> Launcher {
         let runtime = runtime(&self.folders);
-        let flatpak = runtime.join("app/com.discordapp.Discord");
+        let package = runtime.join("package");
         Launcher::new(
             self.launcher.inner.instances.clone(),
             self.launcher.shared().clone(),
@@ -87,7 +88,7 @@ impl Games {
             self.launcher.inner.events.clone(),
             self.minecraft.clone(),
             &["launcher".to_string()],
-            Discord::in_folders(application.map(str::to_string), vec![runtime, flatpak]),
+            Discord::in_folders(application.map(str::to_string), vec![runtime, package]),
         )
     }
 

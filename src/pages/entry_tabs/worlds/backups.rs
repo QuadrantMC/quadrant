@@ -226,6 +226,21 @@ impl Backups {
         .accessibility_label(t("backToWorlds"))
         .tooltip(t("backToWorlds"))
         .on_click(cx.listener(|_, _, _, cx| cx.emit(Back)));
+        let has_any = matches!(&self.found, Loadable::Ready(found) if !found.backups.is_empty());
+        let id = self.of.clone();
+        let folder = widgets::round_button(
+            "backups-folder",
+            Tone::Control,
+            MdIcon::Folder,
+            Round::Toolbar,
+            cx,
+        )
+        .debug_selector(|| "backups-folder".into())
+        .accessibility_label(t("openGameFolder"))
+        .tooltip(t("openGameFolder"))
+        .on_click(move |_, _, cx| {
+            ui::open_folder(id.clone(), |game| Ok(game.join("backups")), cx);
+        });
         let (name, whose) = match &self.world {
             Some(world) => (world.name.clone().into(), t("backupsOfWorld")),
             None => (t("backups"), t("backupsOfAll")),
@@ -240,6 +255,7 @@ impl Backups {
             .gap_3()
             .child(back)
             .child(div().flex_1().min_w_0().child(name).child(muted(whose)))
+            .children(has_any.then_some(folder))
     }
 
     /// `is_there` is whether the world still is.

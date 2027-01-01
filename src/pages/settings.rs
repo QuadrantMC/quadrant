@@ -694,10 +694,7 @@ impl SettingsPage {
             Toggle::LauncherOnly => launcher::can_play(cx),
             Toggle::PrismLauncher => !launcher::is_only(cx),
             #[cfg(feature = "launcher")]
-            Toggle::Discord => {
-                let host = Backend::global(cx).host();
-                launcher::is_shown(cx) && host.launcher().knows_discord()
-            }
+            Toggle::Discord => launcher::is_shown(cx) && Backend::global(cx).knows_discord(),
             #[cfg(not(feature = "launcher"))]
             Toggle::Discord => false,
             _ => true,
