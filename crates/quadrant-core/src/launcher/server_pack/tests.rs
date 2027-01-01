@@ -83,7 +83,7 @@ fn bench() -> Bench {
         ),
         (
             "extra.jar",
-            r#"{"id":"extra","name":"Extra","depends":{"sodium":"*"}}"#,
+            r#"{"id":"extra","name":"Extra","depends":{"sodium":"*","absent":"*"}}"#,
         ),
         (
             "chat.jar",
@@ -176,11 +176,14 @@ async fn the_plan_says_which_mods_a_server_has_and_why() {
 
     options.mods.remove("lithium.jar");
     options.mods.insert("extra.jar".into());
-    let unmet = |name: &str, needs: &str| Unmet {
+    let unmet = |name: &str, needs: &[&str]| Unmet {
         name: name.into(),
-        needs: vec![needs.into()],
+        needs: needs.iter().map(|it| it.to_string()).collect(),
     };
-    let expected = [unmet("Chat", "Lithium"), unmet("Extra", "Sodium")];
+    let expected = [
+        unmet("Chat", &["Lithium"]),
+        unmet("Extra", &["Sodium", "absent"]),
+    ];
     assert_eq!(plan.unmet(&options), expected);
 }
 

@@ -56,6 +56,8 @@ pub struct ServerMod {
     pub size: u64,
     #[serde(flatten)]
     pub verdict: Verdict,
+    /// What it needs and no mod that is on brings, by the ids in jars.
+    pub lacks: Vec<String>,
     #[serde(skip)]
     from: PathBuf,
     #[serde(skip)]
@@ -100,7 +102,8 @@ pub struct ServerOptions {
     pub memory: u64,
 }
 
-/// A mod that wouldn't start, since what it needs is left out.
+/// A mod that wouldn't start, since what it needs is left out or isn't in the
+/// modpack.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Unmet {
@@ -179,6 +182,7 @@ pub async fn plan(
         name: it.name,
         file_name: it.jar.file_name,
         size: it.jar.size,
+        lacks: it.lacks,
         from: it.path,
         sha512: it.jar.sha512,
         needs: it.needs,
@@ -212,6 +216,7 @@ struct Found {
     jar: UnknownJar,
     side: Option<Side>,
     needs: Vec<Vec<usize>>,
+    lacks: Vec<String>,
 }
 
 impl Found {
@@ -241,6 +246,7 @@ fn read_mods(needs: &PackNeeds, give_up: &GiveUp) -> Result<Vec<Found>> {
             path: it.path.to_path_buf(),
             jar: UnknownJar::read(it.path, file_name.into_owned())?,
             side: it.side,
+            lacks: it.lacks.clone(),
             needs: it.needs.iter().map(moved).collect(),
         })
     });
@@ -296,11 +302,12 @@ impl ServerPlan {
         }
     }
 
-    /// The mods in `options` that need one that is left out.
+    /// The mods in `options` that need what the server wouldn't have.
     pub fn unmet(&self, options: &ServerOptions) -> Vec<Unmet> {
         let is_in = |it: &ServerMod| options.mods.contains(&it.file_name);
         let mods = self.mods.iter().filter(|it| is_in(it));
         let unmet = mods.map(|it| {
+            let lacks = it.lacks.iter().cloned();
             let missed = it.needs.iter().filter_map(|brought| {
                 let mut brought = brought.iter().map(|place| &self.mods[*place]);
                 let first = brought.clone().next()?;
@@ -308,7 +315,11 @@ impl ServerPlan {
             });
             Unmet {
                 name: it.name.clone(),
-                needs: missed.collect::<BTreeSet<_>>().into_iter().collect(),
+                needs: missed
+                    .chain(lacks)
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .collect(),
             }
         });
         unmet.filter(|it| !it.needs.is_empty()).collect()

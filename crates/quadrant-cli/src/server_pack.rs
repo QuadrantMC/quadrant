@@ -221,7 +221,7 @@ fn describe(plan: &ServerPlan, options: &ServerOptions) -> String {
     for unmet in plan.unmet(options) {
         let needs = unmet.needs.join(", ");
         text.push_str(&format!(
-            "\n\n{} needs {needs}, which stays out.",
+            "\n\n{} needs {needs}, which the server wouldn't have.",
             unmet.name
         ));
     }
