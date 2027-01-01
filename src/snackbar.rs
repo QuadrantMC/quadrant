@@ -470,6 +470,7 @@ pub fn present(cx: &mut App, snack: Snack) {
 }
 
 /// A snackbar that was put up, for who may have to take it back.
+#[cfg_attr(not(feature = "launcher"), expect(dead_code))]
 pub struct PutUp {
     snackbar: Entity<Snackbar>,
     generation: u64,

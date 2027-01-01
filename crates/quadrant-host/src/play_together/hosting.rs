@@ -507,7 +507,7 @@ impl QuadrantHost {
     }
 
     /// As if the server had said nothing for that long.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(super) fn hears_nothing_for(&self, time: Duration) {
         let (_, live) = self.live_session().unwrap();
         *lock(&live.heard) -= time;

@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-#[cfg(feature = "launcher")]
+#[cfg(all(feature = "launcher", unix))]
 use quadrant_core::launcher::shared::Shared;
 use quadrant_core::{
     account::{client::AppCredentials, quadrant_sync::SyncedModpack},
@@ -35,7 +35,7 @@ use crate::{
 };
 
 mod cloud;
-#[cfg(feature = "launcher")]
+#[cfg(all(feature = "launcher", unix))]
 mod games;
 #[cfg(feature = "launcher")]
 mod minecraft;
@@ -43,7 +43,7 @@ mod minecraft;
 mod skins;
 
 pub(crate) use cloud::{ApiBase, Fixture};
-#[cfg(feature = "launcher")]
+#[cfg(all(feature = "launcher", unix))]
 pub(crate) use games::serve_version;
 #[cfg(feature = "launcher")]
 pub(crate) use minecraft::{FakeMinecraft, JEB, Looks, NOTCH, skin, uuid};
@@ -125,7 +125,7 @@ impl Folders {
     }
 
     /// One whose games come from `server`.
-    #[cfg(feature = "launcher")]
+    #[cfg(all(feature = "launcher", unix))]
     pub(crate) fn host_from(&self, server: &str, features: &[&str]) -> QuadrantHost {
         let options = self.options(features);
         let sources = quadrant_core::launcher::sources::Sources::at(server);
