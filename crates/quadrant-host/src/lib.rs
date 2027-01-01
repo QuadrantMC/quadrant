@@ -104,9 +104,9 @@ use {
 
 static LOGGER_INIT: Once = Once::new();
 
-/// What these say can name the IP addresses of the user and of who they play
-/// with, so they say nothing, whatever `RUST_LOG` is. Each stands for all that
-/// begins with it.
+/// What these say names the IP addresses of the user and of who they play with,
+/// iroh's in every line and without `RUST_LOG` too. So they say nothing, whatever
+/// that is. Each stands for all that begins with it.
 const NAME_ADDRESSES: [&str; 8] = [
     "hyper_util",
     "iroh",
