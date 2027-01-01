@@ -2,7 +2,7 @@
 
 # Privacy Policy
 
-**Effective date:** 1 January 2027
+**Effective date:** 2 January 2027
 
 Earlier versions of this policy are available in the [commit history](https://github.com/QuadrantMC/quadrant/commits/next/PRIVACY_POLICY.md).
 
