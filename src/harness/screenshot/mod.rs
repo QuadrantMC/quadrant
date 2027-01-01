@@ -34,6 +34,7 @@ mod log_tab;
 mod log_text;
 #[cfg(feature = "launcher")]
 mod log_window;
+mod manage;
 #[cfg(feature = "launcher")]
 mod minecraft;
 #[cfg(feature = "launcher")]
@@ -115,6 +116,8 @@ enum Scene {
     InstallTo,
     /// The favorites in Search, and several of them for a modpack.
     Favorites,
+    /// The Manage tab of a modpack, with the launcher or without.
+    Manage,
     /// Notes and tags wherever they are shown, and the dialog for them.
     Notes,
     Settings,
@@ -210,6 +213,7 @@ impl Scene {
         Scene::Reach,
         Scene::InstallTo,
         Scene::Favorites,
+        Scene::Manage,
         Scene::Notes,
         Scene::Settings,
         Scene::Prefs,
@@ -274,6 +278,7 @@ impl Scene {
             Scene::Reach => "reach",
             Scene::InstallTo => "install-to",
             Scene::Favorites => "favorites",
+            Scene::Manage => "manage",
             Scene::Notes => "notes",
             Scene::Settings => "settings",
             Scene::Prefs => "prefs",
@@ -379,6 +384,7 @@ impl Scene {
             Scene::Reach => modpacks::reach(stage, camera).await,
             Scene::InstallTo => mods::install_to(stage, camera).await,
             Scene::Favorites => favorites::pages(stage, camera).await,
+            Scene::Manage => manage::pages(stage, camera).await,
             Scene::Notes => notes::pages(stage, camera).await,
             Scene::Settings => settings::page(stage, camera).await,
             Scene::Prefs => settings::prefs(stage, camera).await,

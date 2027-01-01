@@ -220,6 +220,8 @@ error_codes! {
     TagTooLong => "errorTagTooLong",
     TooManyTags => "errorTooManyTags",
     TooManyFavorites => "errorTooManyFavorites",
+    /// The API is from before synced favorites and notes.
+    LibraryUnavailable => "errorLibraryUnavailable",
 }
 
 impl ErrorCode {

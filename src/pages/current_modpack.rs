@@ -58,7 +58,7 @@ impl CurrentModpackPage {
     /// pack's upload panel closes.
     pub fn hidden(&mut self, cx: &mut Context<Self>) {
         self.watch = None;
-        self.mods_hidden(cx);
+        self.view_hidden(cx);
     }
 
     /// Leaves the updates, the uploads or the selection of the mods.
@@ -66,14 +66,12 @@ impl CurrentModpackPage {
         let Some(view) = &self.view else {
             return false;
         };
-        let mods = view.read(cx).mods().clone();
-        mods.update(cx, |mods, cx| mods.back(cx))
+        view.update(cx, |view, cx| view.back(cx))
     }
 
-    fn mods_hidden(&self, cx: &mut Context<Self>) {
+    fn view_hidden(&self, cx: &mut Context<Self>) {
         if let Some(view) = &self.view {
-            let mods = view.read(cx).mods().clone();
-            mods.update(cx, |mods, cx| mods.hidden(cx));
+            view.update(cx, |view, cx| view.hidden(cx));
         }
     }
 
@@ -84,14 +82,14 @@ impl CurrentModpackPage {
         let applied = self.packs.read(cx).applied();
         let applied = applied.filter(|pack| pack.name != FREE_MODPACK).cloned();
         if let Some(shown) = &self.view {
-            let name = &shown.read(cx).modpack().name;
-            if applied
+            // One that is renamed stays as it is.
+            let is_shown = applied
                 .as_ref()
-                .is_some_and(|modpack| modpack.name == *name)
-            {
+                .is_some_and(|modpack| shown.update(cx, |view, cx| view.is_of(&modpack.name, cx)));
+            if is_shown {
                 return;
             }
-            self.mods_hidden(cx);
+            self.view_hidden(cx);
         }
         self.view = applied.map(|modpack| cx.new(|cx| ModpackView::new(modpack, None, window, cx)));
         cx.notify();

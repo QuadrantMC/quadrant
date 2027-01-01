@@ -176,11 +176,7 @@ impl PackHistory {
 
     fn render_change(&self, change: &PastChange, cx: &mut Context<Self>) -> AnyElement {
         let point = change.point;
-        let when = format!(
-            "{}, {}",
-            dates::day(dates::day_of(change.made)),
-            dates::time(change.made)
-        );
+        let when = when(change);
         let reason = t(words(change.reason));
         let about = v_flex()
             .flex_1()
@@ -268,6 +264,17 @@ pub fn preview_question(modpack: &str, change: &PastChange, window: &mut Window,
 }
 
 /// What the locales call it.
+/// "Yesterday, 11:21"
+fn when(change: &PastChange) -> String {
+    let day = dates::day(dates::day_of(change.made));
+    format!("{day}, {}", dates::time(change.made))
+}
+
+/// "Updated · Yesterday, 11:21"
+pub fn in_words(change: &PastChange) -> String {
+    format!("{} · {}", t(words(change.reason)), when(change))
+}
+
 fn words(reason: Reason) -> &'static str {
     match reason {
         Reason::Installed => "historyInstalled",

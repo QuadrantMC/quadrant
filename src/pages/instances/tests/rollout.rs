@@ -206,6 +206,25 @@ fn a_question_of_the_launcher_goes_with_it(cx: &mut TestAppContext) {
     assert!(!ask(&mut app), "it could be asked for just before");
 }
 
+#[gpui::test]
+fn a_tag_on_a_modpacks_page_finds_what_has_it(cx: &mut TestAppContext) {
+    let mut app = release(cx);
+    app.has_pack("Zeta");
+    let host = app.host();
+    host.change_note("Pack", None, |note| note.tags.push("lan".into()))
+        .unwrap();
+    app.cx.update(|_, cx| LocalPacks::changed(cx));
+    go(&mut app, Route::Modpacks);
+    app.wait_shown("tag-lan");
+    app.go("pack-0");
+    app.wait_shown("pack-header");
+    app.go("tag-lan");
+    app.wait_shown("clear-list-search");
+    assert!(!app.shows("pack-header"));
+    app.wait("the other one to go", |app| !app.shows("pack-1"));
+    assert!(app.shows("pack-0"));
+}
+
 /// What is open stays, unless it is of the launcher.
 #[gpui::test]
 fn an_open_page_follows_the_launcher(cx: &mut TestAppContext) {
@@ -239,14 +258,14 @@ fn an_open_page_follows_the_launcher(cx: &mut TestAppContext) {
     let mut account = sign_in(&mut app, token, &["launcher"]);
     wait_until(true, &mut app);
     assert_eq!(title(&mut app), Some("Pack".into()));
-    assert!(app.shows("tabMods") && !app.shows("pack-header"));
+    assert!(app.shows("tabWorlds") && !app.shows("pack-header"));
     assert!(app.shows("no-matching-mods"), "what is typed stays");
     app.click("tabWorlds");
     account.delete();
     account = sign_in(&mut app, token, &[]);
     wait_until(false, &mut app);
     assert_eq!(title(&mut app), Some("Pack".into()));
-    assert!(app.shows("pack-header") && !app.shows("tabMods"));
+    assert!(app.shows("pack-header") && !app.shows("tabWorlds"));
     assert!(app.shows("no-matching-mods"));
     account.delete();
     account = sign_in(&mut app, token, &["launcher"]);

@@ -1,15 +1,14 @@
 //! The page of an entry while the launcher is shown: what it is and does, the
-//! buttons that its row has, and on tabs a modpack's mods, the worlds, how the
-//! game starts and what it prints. What each tab has is a view of its own, which
+//! buttons that its row has, and on tabs what can be done with a modpack, its
+//! mods, the worlds, how the game starts and what it prints. What each tab has is a view of its own, which
 //! `scroll.rs` puts on the page.
 
 use std::sync::Arc;
 
 use gpui::{
     AnyView, App, AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, accesskit::Role, div,
-    prelude::FluentBuilder as _,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
+    Window, div, prelude::FluentBuilder as _,
 };
 use gpui_component::{h_flex, v_flex};
 use quadrant_core::models::LocalModpack;
@@ -20,6 +19,7 @@ use super::{
     ModpacksPage, View,
     entry_cards::Head,
     list::{ModpackList, Shown},
+    manage::{self, Manage},
     op::Op,
 };
 use crate::{
@@ -28,14 +28,14 @@ use crate::{
     launcher,
     loadable::Loadable,
     local_packs::LocalPacks,
-    motion::{self, Ramp},
+    motion,
     ops::{Ended, InFlight},
     pages::{
         entry_tabs::{LogTab, Screenshots, Worlds, mods::ModsTab},
         instances::{GamePage, Searched, Whose},
         modpack_view::ModpackView,
-        pack_ui::{Back, back_button, header_bar, header_notes, unreadable_notice},
-        search::controls::option_tab,
+        pack_ui::{Back, Gone, back_button, header_bar, header_notes, unreadable_notice},
+        search::controls::tab_row,
     },
     play_together::{Together, host},
     social,
@@ -47,6 +47,7 @@ mod scroll;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tab {
+    Manage,
     Mods,
     Worlds,
     Screenshots,
@@ -58,6 +59,7 @@ impl Tab {
     /// What the tests call it, and what the locales do.
     fn names(self) -> (&'static str, &'static str) {
         match self {
+            Self::Manage => ("tabManage", "manage"),
             Self::Mods => ("tabMods", "mods"),
             Self::Worlds => ("tabWorlds", "worlds"),
             Self::Screenshots => ("tabScreenshots", "tabScreenshots"),
@@ -66,9 +68,6 @@ impl Tab {
         }
     }
 }
-
-/// The entry isn't in the list any more.
-pub struct Gone;
 
 enum Of {
     /// The modpack as it was read last, and its mods.
@@ -92,11 +91,12 @@ pub struct EntryPage {
     top: AnyView,
     /// The tabs' own, by [`Tab`]. Each tab draws them in a view of its own, which
     /// would forget who had the focus.
-    tab_focus: [FocusHandle; 5],
+    tab_focus: [FocusHandle; 6],
     scroll: Scroll,
     list: Entity<ModpackList>,
     /// The instance that the following are about.
     plays: Option<String>,
+    manage: Option<Entity<Manage>>,
     whose: Option<Entity<Whose>>,
     worlds: Option<Entity<Worlds>>,
     screenshots: Option<Entity<Screenshots>>,
@@ -163,6 +163,7 @@ impl EntryPage {
             scroll: Scroll::default(),
             list,
             plays: None,
+            manage: None,
             whose: None,
             worlds: None,
             screenshots: None,
@@ -193,6 +194,21 @@ impl EntryPage {
             Of::Pack(_, mods) => Some(mods),
             Of::Own(..) => None,
         }
+    }
+
+    /// What is open isn't seen any more.
+    pub fn hidden(&self, cx: &mut Context<Self>) {
+        match (self.tab, self.mods(), &self.manage) {
+            (Tab::Mods, Some(mods), _) => mods.update(cx, |mods, cx| mods.hidden(cx)),
+            (Tab::Manage, _, Some(manage)) => manage.update(cx, |manage, cx| manage.hidden(cx)),
+            _ => {}
+        }
+    }
+
+    /// The view of what the Manage tab shows, once it was opened.
+    #[cfg(any(test, feature = "screenshot"))]
+    pub fn manage(&self) -> Option<Entity<Manage>> {
+        self.manage.clone()
     }
 
     fn modpack(&self) -> Option<&Arc<LocalModpack>> {
@@ -250,7 +266,7 @@ impl EntryPage {
                     settings.update(cx, |settings, cx| settings.revalidate(cx));
                 }
             }
-            Tab::Mods | Tab::Log => {}
+            Tab::Manage | Tab::Mods | Tab::Log => {}
         }
     }
 
@@ -258,8 +274,9 @@ impl EntryPage {
     /// to set up or to hear of.
     fn tabs(&self) -> &'static [Tab] {
         match (&self.of, &self.plays) {
-            (Of::Pack(..), None) => &[Tab::Mods, Tab::Worlds],
+            (Of::Pack(..), None) => &[Tab::Manage, Tab::Mods, Tab::Worlds],
             (Of::Pack(..), Some(_)) => &[
+                Tab::Manage,
                 Tab::Mods,
                 Tab::Worlds,
                 Tab::Screenshots,
@@ -274,10 +291,10 @@ impl EntryPage {
         let is_other = self.tab != tab;
         let scrolled = self.top_scrolled(cx);
         self.changed_tab |= is_other;
-        self.tab = tab;
-        if let Some(mods) = self.mods().filter(|_| tab != Tab::Mods) {
-            mods.update(cx, |mods, cx| mods.hidden(cx));
+        if is_other {
+            self.hidden(cx);
         }
+        self.tab = tab;
         self.revalidate(cx);
         self.fill_tab(window, cx);
         if is_other {
@@ -291,10 +308,19 @@ impl EntryPage {
     fn fill_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.tabs().contains(&self.tab) {
             self.changed_tab = true;
-            self.tab = self.tabs()[0];
+            self.tab = match self.of {
+                Of::Pack(..) => Tab::Mods,
+                Of::Own(..) => self.tabs()[0],
+            };
         }
         let id = self.plays.clone();
         match (self.tab, id) {
+            (Tab::Manage, _) if self.manage.is_none() => {
+                let name = self.modpack().map(|modpack| modpack.name.clone());
+                let cloud = self.list.read(cx).cards.cloud.clone();
+                self.manage =
+                    name.map(|name| cx.new(|cx| Manage::new(name, Some(cloud), window, cx)));
+            }
             (Tab::Worlds, id) if self.whose.is_none() => {
                 let pack = self.modpack().map(|modpack| modpack.name.clone());
                 let whose = cx.new(|cx| Whose::new(pack.clone(), id.clone(), cx));
@@ -358,6 +384,7 @@ impl EntryPage {
             self.seen = true;
             if self.renamed.take().is_some() {
                 self.of = with_mods(modpack, &self.list, window, cx);
+                self.manage = None;
                 self.whose = None;
                 self.settings = None;
             } else {
@@ -441,6 +468,7 @@ impl EntryPage {
             && *from != to.name
             && self.shown() == Shown::Local(from.clone())
         {
+            manage::renamed(from, &to.name, cx);
             self.renamed = Some(to.name.clone());
             self.follow(window, cx);
         }
@@ -525,21 +553,9 @@ impl EntryPage {
     }
 
     fn render_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let tabs = self.tabs().iter().map(|&tab| {
-            let (name, label) = tab.names();
-            option_tab(name, t(label), tab == self.tab, cx)
-                .keep_focus(&self.tab_focus[tab as usize])
-                .debug_selector(move || name.into())
-                .on_click(cx.listener(move |this, _, window, cx| this.show_tab(tab, window, cx)))
-        });
-        h_flex()
-            .id("tabs")
-            .role(Role::TabList)
-            .ml_2()
-            .mr_4()
-            .flex_wrap()
-            .gap_2()
-            .children(tabs)
+        let tabs = self.tabs().iter();
+        let tabs = tabs.map(|&tab| (tab, tab.names(), &self.tab_focus[tab as usize]));
+        tab_row(tabs, self.tab, Self::show_tab, cx)
     }
 
     /// The header and the tabs, once the entry is known.
@@ -722,15 +738,23 @@ impl ModpacksPage {
             View::Details { view, .. } if is_shown => {
                 let view = view.read(cx);
                 let of = Of::Pack(view.modpack().clone(), view.mods().clone());
-                self.view = self.entry_view(of, Tab::Mods, window, cx);
+                let tab = match view.manages() {
+                    true => Tab::Manage,
+                    false => Tab::Mods,
+                };
+                self.view = self.entry_view(of, tab, window, cx);
                 self.follow_details(cx);
             }
             View::Entry { view, .. } if !is_shown => match &view.read(cx).of {
                 Of::Pack(modpack, mods) => {
                     let (modpack, mods) = (modpack.clone(), mods.clone());
-                    let view = cx.new(|cx| ModpackView::with_mods(modpack, mods, None, cx));
-                    self.view = Self::details_view(view, cx);
+                    let manages = view.read(cx).tab == Tab::Manage;
+                    let view = cx.new(|cx| ModpackView::with_mods(modpack, mods, None, window, cx));
+                    self.view = Self::details_view(view.clone(), cx);
                     self.follow_details(cx);
+                    if manages {
+                        view.update(cx, |view, cx| view.show_manage(window, cx));
+                    }
                 }
                 Of::Own(..) => self.drop_view(cx),
             },
@@ -740,16 +764,6 @@ impl ModpacksPage {
             self.leaving = None;
             self.flight = None;
         }
-        cx.notify();
-    }
-
-    /// Is at the list at once, since there is nothing left that could go back
-    /// into it.
-    fn drop_view(&mut self, cx: &mut Context<Self>) {
-        self.view = View::List;
-        self.leaving = None;
-        self.flight = None;
-        self.over = Ramp::default();
         cx.notify();
     }
 }

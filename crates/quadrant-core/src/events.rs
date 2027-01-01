@@ -135,6 +135,9 @@ pub enum HostEvent {
     /// Something of playing together is different. The host has what it is now.
     #[cfg(feature = "launcher")]
     PlayTogether(PlayTogetherChange),
+    /// Syncing with the Quadrant ID changed favorites or notes here, or there is
+    /// something new to say about it.
+    LibraryChanged,
     /// Something about one of Quadrant's own instances.
     #[cfg(feature = "launcher")]
     Instance(InstanceEvent),

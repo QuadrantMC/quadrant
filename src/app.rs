@@ -100,7 +100,6 @@ pub fn add_favorites_to(modpack: String, window: &mut Window, cx: &mut App) {
 }
 
 /// Opens `route`, once what is under way with the window is done.
-#[cfg(feature = "launcher")]
 pub fn go_to(route: Route, window: &mut Window, cx: &mut App) {
     in_app(window, cx, move |app, window, cx| {
         app.navigate(route, window, cx)
@@ -850,6 +849,47 @@ mod tests {
             });
             assert_eq!(app.read_with(&cx, |app, _| app.route()), route);
         }
+    }
+
+    #[gpui::test]
+    fn a_note_outlives_the_page_that_starts_over(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let pack = dir.path().join("mc/modpacks/Alpha");
+        std::fs::create_dir_all(&pack).unwrap();
+        let manifest = serde_json::json!({
+            "name": "Alpha", "version": "1.21.1", "modLoader": "Fabric",
+            "modConfigVersion": "2", "mods": [],
+        });
+        std::fs::write(pack.join("modConfigV2.json"), manifest.to_string()).unwrap();
+        let (_, mut cx) = test_app::open(dir.path(), cx, |window, cx| {
+            QuadrantApp::new(Route::Modpacks, window, cx)
+        });
+        let cx = &mut cx;
+        cx.simulate_resize(size(px(1150.), px(1900.)));
+        cx.update(|window, _| window.activate_window());
+        let too_long = "a".repeat(2001);
+        for (typed, is_kept) in [("No shaders", true), (&too_long, false)] {
+            test_app::click(cx, "pack-0");
+            test_app::click(cx, "tabManage");
+            test_app::click(cx, "note-text");
+            cx.simulate_keystrokes("secondary-a backspace");
+            cx.simulate_input(typed);
+            double_click("rail-apply", cx);
+            test_app::wait_for(cx, "the list", |cx| {
+                cx.debug_bounds("manage").is_none() && cx.debug_bounds("pack-0").is_some()
+            });
+            let notes = pack.join(".quadrantNotes.json");
+            test_app::wait_for(cx, "the note", |_| {
+                std::fs::read_to_string(&notes).is_ok_and(|notes| notes.contains("No shaders"))
+            });
+            let told = cx.update(|_, cx| crate::snackbar::text(cx));
+            assert_eq!(told.is_none(), is_kept, "{told:?}");
+        }
+        test_app::click(cx, "pack-0");
+        test_app::click(cx, "tabManage");
+        test_app::wait_for(cx, "what is typed", |cx| {
+            cx.debug_bounds("note-unsaved").is_some()
+        });
     }
 
     #[gpui::test]

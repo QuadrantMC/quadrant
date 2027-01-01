@@ -1,10 +1,10 @@
 //! The mods, resource packs and other projects the user likes, to find them
 //! again and to add several to a modpack at once.
 //!
-//! They are in a setting that stays on this computer. Settings sync keeps the
-//! newest copy of all settings as a whole, so it would take away what was added
-//! on another computer meanwhile, and a Quadrant that doesn't know the setting
-//! drops it from the cloud.
+//! They are in a setting that settings sync leaves out. It keeps the newest copy
+//! of all settings as a whole, so it would take away what was added on another
+//! computer meanwhile, and a Quadrant that doesn't know the setting drops it
+//! from the cloud. [`crate::account::library`] syncs each favorite by itself.
 
 use std::collections::HashMap;
 
@@ -17,7 +17,7 @@ use crate::{
     error::ErrorCode,
     models::{InstalledMod, ModSource, ModType},
     providers::Project,
-    settings::{FAVORITES, Values},
+    settings::{FAVORITES, FAVORITES_SYNCED, Values},
 };
 
 /// A project as it was when it became one, so that it can be shown offline.
@@ -68,6 +68,18 @@ impl Favorite {
         self.id == id || !self.slug.is_empty() && self.slug.eq_ignore_ascii_case(id)
     }
 
+    /// It with what another version of Quadrant says only in `other`, added when
+    /// the later one was: who adds it again doesn't want it to go because somebody
+    /// removed the earlier one.
+    pub(crate) fn with_what_only(&self, other: &Self) -> Self {
+        let mut it = self.clone();
+        for (key, value) in &other.other {
+            it.other.entry(key).or_insert_with(|| value.clone());
+        }
+        it.added = it.added.max(other.added);
+        it
+    }
+
     /// As a modpack would list it.
     fn entry(&self) -> InstalledMod {
         InstalledMod {
@@ -90,9 +102,14 @@ impl From<&Favorite> for Project {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Favorites {
     all: Vec<Favorite>,
+    /// The same projects again, from the other provider, because another
+    /// computer added them there. Each is shown once and goes with the one shown.
+    twins: Vec<Favorite>,
     /// What another version of Quadrant wrote and this one can't read. It is
     /// written again as it was.
     unread: Vec<Value>,
+    /// Whether the setting holds something else than a list.
+    is_damaged: bool,
     /// The places in `all` by id and by slug, since every card on the screen
     /// asks in every frame.
     places: HashMap<String, Vec<usize>>,
@@ -110,24 +127,71 @@ impl Favorites {
                 _ => unread.push(value),
             }
         }
-        all.sort_by_key(|favorite| std::cmp::Reverse(favorite.added));
+        let is_list = |value: &Value| value.is_array() || value.is_null();
         let mut favorites = Self {
-            all,
             unread,
-            places: HashMap::new(),
+            is_damaged: !values.get(FAVORITES.key).is_none_or(is_list),
+            ..Self::default()
         };
-        favorites.find_places();
+        favorites.replace(all);
         favorites
     }
 
     pub fn write(&self, values: &mut Values) {
-        let all = self.all.iter();
+        let all = self.each();
         let all = all.filter_map(|it| serde_json::to_value(it).ok());
         FAVORITES.write(values, all.chain(self.unread.iter().cloned()).collect());
+        if self.is_damaged {
+            // Those that were there aren't deleted from the account.
+            values.remove(FAVORITES_SYNCED.key);
+        }
+    }
+
+    /// The favorites that are there and can't be read, by their provider and id.
+    /// `None` if there is no telling what one of them is.
+    pub(crate) fn unread(&self) -> Option<Vec<(ModSource, String)>> {
+        #[derive(Deserialize)]
+        struct Named {
+            source: Value,
+            id: String,
+        }
+        if self.is_damaged {
+            return None;
+        }
+        let mut unread = Vec::new();
+        for value in &self.unread {
+            let Named { source, id } = Named::deserialize(value).ok()?;
+            // Otherwise it is from a provider that only a later Quadrant knows.
+            if let Ok(source) = ModSource::deserialize(source) {
+                unread.push((source, id));
+            }
+        }
+        Some(unread)
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Favorite> {
         self.all.iter()
+    }
+
+    /// Every one that is kept, also those that are shown as another one.
+    pub(crate) fn each(&self) -> impl Iterator<Item = &Favorite> {
+        self.all.iter().chain(&self.twins)
+    }
+
+    /// Keeps `each` instead, also over the limit: what another computer added
+    /// isn't lost here.
+    pub(crate) fn replace(&mut self, mut each: Vec<Favorite>) {
+        each.sort_by_key(|favorite| std::cmp::Reverse(favorite.added));
+        (self.all, self.twins) = Default::default();
+        self.places.clear();
+        for favorite in each {
+            if self.has(&Project::from(&favorite)) {
+                self.twins.push(favorite);
+            } else {
+                self.all.push(favorite);
+                self.note_place(self.all.len() - 1);
+            }
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -157,15 +221,19 @@ impl Favorites {
     /// Removes what is `project`, from whichever provider.
     pub fn remove(&mut self, project: &Project) {
         self.all.retain(|favorite| !favorite.is(project));
+        self.twins.retain(|favorite| !favorite.is(project));
         self.find_places();
     }
 
     fn find_places(&mut self) {
         self.places.clear();
-        for (place, favorite) in self.all.iter().enumerate() {
-            for name in [&favorite.id, &favorite.slug] {
-                self.places.entry(place_key(name)).or_default().push(place);
-            }
+        (0..self.all.len()).for_each(|place| self.note_place(place));
+    }
+
+    fn note_place(&mut self, place: usize) {
+        let favorite = &self.all[place];
+        for name in [&favorite.id, &favorite.slug] {
+            self.places.entry(place_key(name)).or_default().push(place);
         }
     }
 }
@@ -210,6 +278,29 @@ mod tests {
         assert!(favorites.has(&twin) && !favorites.has(&pack));
         favorites.remove(&twin);
         assert!(favorites.is_empty());
+    }
+
+    #[test]
+    fn one_that_another_computer_added_from_the_other_provider_is_shown_once() {
+        let sodium = project(ModSource::Modrinth, "AANobbMI", "sodium");
+        let twin = project(ModSource::CurseForge, "394468", "Sodium");
+        let other = project(ModSource::CurseForge, "1", "other");
+        let mut favorites = Favorites::default();
+        let each = [
+            favorite(&sodium, 1),
+            favorite(&twin, 2),
+            favorite(&other, 3),
+        ];
+        favorites.replace(each.to_vec());
+        let shown: Vec<_> = favorites.iter().map(|it| it.id.as_str()).collect();
+        assert_eq!(shown, ["1", "394468"]);
+        let mut values = Values::new();
+        favorites.write(&mut values);
+        assert_eq!(values["favorites"].as_array().unwrap().len(), 3);
+        let mut read = Favorites::read(&values);
+        assert_eq!(read, favorites);
+        read.remove(&sodium);
+        assert_eq!(read.each().count(), 1);
     }
 
     #[test]

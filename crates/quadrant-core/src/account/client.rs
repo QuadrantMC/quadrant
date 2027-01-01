@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{Result, error::ErrorCode, http::backend_base_url, ports::SecretStore};
 
+/// Names the reason of a refusal for an app, beside the sentence for people.
+pub(super) const ERROR_CODE_HEADER: &str = "x-quadrant-error-code";
 const ACCESS_TOKEN: &str = "accountToken";
 const REFRESH_TOKEN: &str = "refreshToken";
 /// Holds the unix time in seconds at which the access token should be
@@ -23,9 +25,6 @@ const TOKEN_REFRESH_MARGIN_DIVISOR: i64 = 4;
 const TOKEN_REFRESH_MIN_MARGIN_SECS: i64 = 60;
 /// Signing out waits this long for the server to end the session.
 const REVOKE_TIMEOUT: Duration = Duration::from_secs(5);
-
-/// Names a refusal, beside the sentence that is the body.
-pub(super) const ERROR_CODE_HEADER: &str = "x-quadrant-error-code";
 
 /// Sends no `User-Agent` of its own: [`AccountClient::request`] adds the host's.
 pub(super) static HTTP_CLIENT: Lazy<Client> = Lazy::new(|| {

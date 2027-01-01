@@ -22,6 +22,7 @@ use super::{
     cards::{outlined, row, sync_badge, with_icon},
     cloud::CloudPack,
     entry::Tab,
+    find_tag,
     list::{ModpackList, Shown},
     main_button::{self, Subject},
     menu::instance_menu,
@@ -262,7 +263,7 @@ impl Cards {
         let dates = sync_dates(modpack, cloud.map(|cloud| cloud.record.synced_at()));
         let lines = dates.into_iter().chain(parts.lines);
         let about = pack_ui::about(&modpack.name, parts.facts, badge, lines)
-            .children(notes::on_page(modpack, cx));
+            .children(notes::in_header(&modpack.notes.pack, find_tag, cx));
         let key = EntryKey::pack(&modpack.name);
         let icon = entry_icon(&key, &modpack.name, Size::Large, cx);
         Head {

@@ -13,6 +13,7 @@ mod features;
 mod keyring;
 #[cfg(feature = "launcher")]
 pub mod launcher;
+mod library;
 mod loopback;
 #[cfg(feature = "launcher")]
 pub mod minecraft;
@@ -63,7 +64,7 @@ use quadrant_core::{
     ports::SettingsStore as _,
     prism::{PrismInstance, PrismSyncPlan},
     proxy::ProxyChoice,
-    settings::{self, Setting, SettingValue, Values},
+    settings::{self, LibraryOf, Setting, SettingValue, Values},
     telemetry::{AppInfo, get_telemetry_info, remove_telemetry, send_telemetry},
 };
 use serde_json::Value;
@@ -73,6 +74,7 @@ use uuid::Uuid;
 pub use content::AbsentIn;
 pub use entries::PackCopy;
 pub use keyring::KeyringSecretStore;
+pub use library::{LibraryState, NotesPlace};
 pub use pack_compare::PackRef;
 pub use pack_files::MadePack;
 pub use pack_mods::{CheckedMod, UpdateOffer};
@@ -84,7 +86,8 @@ use config_store::ConfigStore;
 use content::{InstalledContent, settle_games};
 use events::Events;
 use features::Features;
-use keyring::Account;
+use keyring::{Account, LAST_LOGIN};
+use library::LibrarySync;
 use notifications::Notifications;
 use pack_pushes::PackPushes;
 use pack_updates::PackUpdates;
@@ -177,6 +180,7 @@ struct QuadrantHostInner {
     content: InstalledContent,
     pushes: Arc<PackPushes>,
     notifications: Arc<Notifications>,
+    library: Arc<LibrarySync>,
     account: Arc<Account>,
     events: Events,
     features: Arc<Features>,
@@ -295,6 +299,12 @@ impl QuadrantHost {
             connection_id,
         ));
 
+        let library = Arc::new(LibrarySync::new(
+            account.clone(),
+            config_store.clone(),
+            events.clone(),
+        ));
+
         Ok(Self {
             inner: Arc::new(QuadrantHostInner {
                 content,
@@ -307,6 +317,7 @@ impl QuadrantHost {
                     events.clone(),
                     notifications.clone(),
                     features.clone(),
+                    library.clone(),
                     #[cfg(feature = "launcher")]
                     minecraft.clone(),
                     #[cfg(feature = "launcher")]
@@ -319,6 +330,7 @@ impl QuadrantHost {
                 #[cfg(feature = "launcher")]
                 play_together: PlayTogether::new(&events),
                 notifications,
+                library,
                 account,
                 events,
                 features,
@@ -447,7 +459,36 @@ impl QuadrantHost {
     /// that edits a synced setting, settings sync takes the copy here as the
     /// newest.
     pub fn change_settings(&self, change: impl FnOnce(&mut Values)) -> Result<()> {
-        self.inner.config_store.change(change)?;
+        let (mut is_library, mut is_off) = (false, false);
+        // Turning it on is what lets what is here go to whoever is signed in.
+        let can_ask = !self.setting(&settings::SYNC_LIBRARY)? && self.inner.library.is_signed_in();
+        let login = self.setting(&LAST_LOGIN)?.unwrap_or_default();
+        self.inner.config_store.change(|values| {
+            let library = |values: &Values| {
+                let on = settings::SYNC_LIBRARY.read(values);
+                (on, settings::FAVORITES.read(values))
+            };
+            let before = library(values);
+            change(values);
+            let after = library(values);
+            is_library = before != after;
+            is_off = before.0 && !after.0;
+            if can_ask && !before.0 && after.0 {
+                let of = settings::LIBRARY_OF.read(values);
+                let of = LibraryOf {
+                    asked: Some(login),
+                    why_off: None,
+                    ..of
+                };
+                settings::LIBRARY_OF.write(values, of);
+            }
+        })?;
+        if is_off {
+            // What changes until it is on again isn't known to be new or deleted.
+            self.inner.library.forget()?;
+        } else if is_library {
+            self.inner.library.changed();
+        }
         #[cfg(feature = "launcher")]
         self.inner.launcher.settings_changed()?;
         Ok(())

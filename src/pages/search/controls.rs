@@ -1,13 +1,15 @@
 //! The controls of the filters sidebar and the pager.
 
 use gpui::{
-    App, Div, ElementId, FontWeight, InteractiveElement as _, IntoElement, ParentElement,
-    SharedString, Stateful, Styled, div, prelude::FluentBuilder as _, px, rems, rgb,
+    App, Context, Div, ElementId, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement, SharedString, Stateful, StatefulInteractiveElement as _, Styled, Window,
+    accesskit::Role, div, prelude::FluentBuilder as _, px, rems, rgb,
 };
 use gpui_component::{Icon, h_flex};
 
 use crate::{
     assets::MdIcon,
+    i18n::t,
     motion,
     theme::{self, Colors, Tone, mix},
     widgets::{self, Button, Glow},
@@ -162,7 +164,6 @@ pub fn filter_switch(id: impl Into<ElementId>, on: bool) -> impl IntoElement {
 
 /// One of a few tabs, which is `picked`. It looks as [`option_chip`] does, and
 /// the keyboard reaches it.
-#[cfg(feature = "launcher")]
 pub fn option_tab(
     id: &'static str,
     label: impl Into<SharedString>,
@@ -171,6 +172,30 @@ pub fn option_tab(
 ) -> Button {
     let button = widgets::filled(id, option_colors(picked), cx).tab(picked);
     option(button, label, None)
+}
+
+/// The tabs of a page, of which `open` is the one that is open. Each comes with
+/// what the tests and the locales call it and what keeps its focus.
+pub fn tab_row<'a, V: 'static, T: Copy + PartialEq + 'static>(
+    tabs: impl IntoIterator<Item = (T, (&'static str, &'static str), &'a FocusHandle)>,
+    open: T,
+    show: fn(&mut V, T, &mut Window, &mut Context<V>),
+    cx: &mut Context<V>,
+) -> Stateful<Div> {
+    let tabs = tabs.into_iter().map(|(tab, (name, label), focus)| {
+        option_tab(name, t(label), tab == open, cx)
+            .keep_focus(focus)
+            .debug_selector(move || name.into())
+            .on_click(cx.listener(move |view, _, window, cx| show(view, tab, window, cx)))
+    });
+    h_flex()
+        .id("tabs")
+        .role(Role::TabList)
+        .ml_2()
+        .mr_4()
+        .flex_wrap()
+        .gap_2()
+        .children(tabs)
 }
 
 /// A round pager button for the first and last page.
