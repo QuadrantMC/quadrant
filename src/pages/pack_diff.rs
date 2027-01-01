@@ -10,8 +10,8 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Context, Div, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, UniformListScrollHandle, Window, div,
-    prelude::FluentBuilder as _, rems, uniform_list,
+    ParentElement as _, Rems, Render, SharedString, Styled as _, UniformListScrollHandle, Window,
+    div, prelude::FluentBuilder as _, rems, uniform_list,
 };
 use gpui_component::{h_flex, scroll::ScrollableElement as _, v_flex};
 use quadrant_core::{
@@ -57,6 +57,8 @@ pub struct PackDiffView {
     diff: PackDiff,
     titles: Titles,
     button: Option<Button>,
+    /// What the dialog has around the list, with the edges of the window.
+    around: Rems,
     rows: Vec<Row>,
     scroll: UniformListScrollHandle,
 }
@@ -78,6 +80,7 @@ impl PackDiffView {
             diff,
             titles,
             button: None,
+            around: rems(19.),
             scroll: UniformListScrollHandle::new(),
         }
     }
@@ -87,6 +90,11 @@ impl PackDiffView {
             button: Some(button),
             ..self
         }
+    }
+
+    /// For a dialog that has more around it than a few lines.
+    pub fn with_around(self, around: Rems) -> Self {
+        Self { around, ..self }
     }
 
     fn render_row(&self, row: Row, cx: &App) -> AnyElement {
@@ -129,17 +137,18 @@ impl PackDiffView {
     }
 
     /// What differs in the two packs themselves.
-    fn pack_lines(&self) -> Vec<SharedString> {
+    fn about_packs(&self) -> Option<SharedString> {
         let version = self.diff.version.as_ref().map(|it| {
             let [from, to] = [&it.from, &it.to].map(|version| match version.is_empty() {
                 true => "?",
                 false => version,
             });
-            format!("Minecraft {from} → {to}").into()
+            format!("Minecraft {from} → {to}")
         });
         let loader = self.diff.mod_loader.as_ref();
-        let loader = loader.map(|it| format!("{} → {}", it.from, it.to).into());
-        version.into_iter().chain(loader).collect()
+        let loader = loader.map(|it| format!("{} → {}", it.from, it.to));
+        let parts: Vec<_> = version.into_iter().chain(loader).collect();
+        (!parts.is_empty()).then(|| parts.join(" · ").into())
     }
 }
 
@@ -222,8 +231,7 @@ impl Render for PackDiffView {
                 .child(t("diffNothing"));
         }
         let rem = window.rem_size();
-        // What a dialog has around the list, and the window's edges.
-        let room = window.viewport_size().height - rems(21.) * rem;
+        let room = window.viewport_size().height - self.around * rem;
         let height = (rems(ROW * self.rows.len() as f32) * rem)
             .min(room.max(rems(2. * ROW) * rem))
             .min(rems(26.) * rem);
@@ -241,15 +249,14 @@ impl Render for PackDiffView {
             .h(height)
             .child(list.size_full().track_scroll(&self.scroll))
             .vertical_scrollbar(&self.scroll);
-        let pack_lines = self
-            .pack_lines()
-            .into_iter()
+        let about = self
+            .about_packs()
             .map(|line| div().text_sm().font_weight(FontWeight::BOLD).child(line));
         let same = self.diff.same;
         v_flex()
             .gap_2()
             .debug_selector(|| "pack-diff".into())
-            .children(pack_lines)
+            .children(about)
             .child(list)
             .children((same > 0).then(|| muted(t_count("diffSame", same, &[]))))
     }
@@ -354,8 +361,8 @@ mod tests {
                 Row::Entry(Part::Changed, 1),
             ]
         );
-        let lines = view.pack_lines();
-        assert_eq!(lines, ["Minecraft 1.20.1 → 1.21.1", "Fabric → NeoForge"]);
+        let about = view.about_packs().unwrap();
+        assert_eq!(about, "Minecraft 1.20.1 → 1.21.1 · Fabric → NeoForge");
     }
 
     #[gpui::test]

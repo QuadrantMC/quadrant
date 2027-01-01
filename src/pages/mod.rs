@@ -45,6 +45,8 @@ pub use modpacks::ListDialog;
 #[cfg(feature = "launcher")]
 pub use modpacks::Tab as EntryTab;
 pub use modpacks::{ModpacksPage, is_installing};
+#[cfg(feature = "screenshot")]
+pub use modpacks::{compare, moving};
 #[cfg(feature = "launcher")]
 pub use pack_ui::muted;
 pub use search::SearchPage;
