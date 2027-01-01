@@ -16,7 +16,9 @@
 pub mod cloud;
 mod here;
 mod item;
+mod mark;
 mod memory;
+mod old_notes;
 mod plan;
 #[cfg(test)]
 mod tests;
@@ -27,6 +29,7 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 
+use chrono::{DateTime, Utc};
 use cloud::CloudLibrary;
 use here::{Here, is_synced_copy, settle_favorites};
 use item::{Item, Key};
@@ -66,6 +69,8 @@ pub struct SyncFor<C, F> {
     pub login: String,
     /// Whether the same account is still signed in, and a sync still wanted.
     pub is_current: F,
+    /// By the clock of this computer.
+    pub now: DateTime<Utc>,
 }
 
 /// Where a note is besides here.
@@ -242,9 +247,10 @@ impl Library {
         };
         let mut here = {
             let (settings, mc_folder) = (sync_for.settings.clone(), sync_for.mc_folder.clone());
+            let now = sync_for.now;
             let read = move || {
                 let lock = lock_packs(&mc_folder)?;
-                Here::read(&lock, &mc_folder, &settings.entries()?)
+                Here::read(&lock, &mc_folder, &settings.entries()?, now)
             };
             tokio::task::spawn_blocking(read).await??
         };
@@ -265,6 +271,16 @@ impl Library {
             if !is_asked && { owners }.any(|owner| *owner != there.account_id) {
                 return self.turn_off(sync_for, of, WhyOff::OtherAccount).map(Some);
             }
+        }
+
+        if !plan.telling.is_empty() {
+            let (mc_folder, asked) = (sync_for.mc_folder.clone(), plan.telling);
+            let find = move || -> Result<Here> {
+                here.find_silent(&lock_packs(&mc_folder)?, &asked);
+                Ok(here)
+            };
+            here = tokio::task::spawn_blocking(find).await??;
+            plan = Plan::of(&here, &there, &of_account);
         }
 
         if of.account != there.account_id {
@@ -323,10 +339,7 @@ impl Library {
             let of_it = last.as_ref().filter(|(of, _)| *of == token);
             of_it.map(|(_, library)| library.clone())
         };
-        let etag = last.as_ref().and_then(|last| last.etag.as_deref());
-        let Some(library) = account.library(etag).await? else {
-            return Ok(last.ok_or(ErrorCode::BadResponse)?);
-        };
+        let library = account.library(last).await?;
         let kept = Some((token, library.clone()));
         *self.last.lock().unwrap_or_else(PoisonError::into_inner) = kept;
         Ok(library)
@@ -345,6 +358,7 @@ impl Library {
         let Plan {
             outcomes,
             mut known,
+            told,
             before: mut remembered,
             ..
         } = plan;
@@ -356,11 +370,16 @@ impl Library {
             return Ok(None);
         }
         let packs = lock_packs(&sync_for.mc_folder)?;
-        let now = Here::read(&packs, &sync_for.mc_folder, &sync_for.settings.entries()?)?;
+        let now = Here::read(
+            &packs,
+            &sync_for.mc_folder,
+            &sync_for.settings.entries()?,
+            sync_for.now,
+        )?;
         let mut is_changed = false;
         for (id, pack) in &here.packs {
             let whose = (id.as_str(), after.account.as_str());
-            match pack.settle(&packs, &now, whose, &outcomes, &mut known) {
+            match pack.settle(&packs, &now, whose, (&outcomes, &told), &mut known) {
                 Ok(changed) => is_changed |= changed,
                 Err(error) => {
                     log::warn!("Couldn't keep the synced notes of a modpack: {error:#}");

@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use anyhow::anyhow;
+use chrono::{DateTime, Utc};
 use reqwest::{Method, RequestBuilder, Response, StatusCode, header};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -38,6 +39,9 @@ pub struct CloudLibrary {
     /// Names all of this, to ask whether it is still so.
     #[serde(skip)]
     pub etag: Option<String>,
+    /// What time it was for the API when it last said that this is so.
+    #[serde(skip)]
+    pub now: Option<DateTime<Utc>>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -89,21 +93,28 @@ pub enum Refused {
 /// Each of these fails with [`ErrorCode::LibraryUnavailable`] at an API from
 /// before the library.
 impl<S: SecretStore> AccountClient<S> {
-    /// `None` while it is still the one that `etag` names.
-    pub async fn library(&self, etag: Option<&str>) -> Result<Option<CloudLibrary>> {
+    /// The one that is `known`, as long as it is still the same.
+    pub async fn library(&self, known: Option<CloudLibrary>) -> Result<CloudLibrary> {
+        let etag = known.as_ref().and_then(|known| known.etag.as_deref());
         let build = |request: RequestBuilder| match etag {
             Some(etag) => request.header(header::IF_NONE_MATCH, etag),
             None => request,
         };
         let response = self.send(Method::GET, PATH, build).await?;
+        let now = date_of(&response);
         if etag.is_some() && response.status() == StatusCode::NOT_MODIFIED {
-            return Ok(None);
+            let known = known.ok_or(ErrorCode::BadResponse)?;
+            return Ok(CloudLibrary { now, ..known });
         }
         let response = accepted(response).await?.map_err(unexpected)?;
         let etag = response.headers().get(header::ETAG);
         let etag = etag.and_then(|etag| etag.to_str().ok().map(str::to_string));
         let library = private_json(response).await?;
-        Ok(Some(CloudLibrary { etag, ..library }))
+        Ok(CloudLibrary {
+            etag,
+            now,
+            ..library
+        })
     }
 
     /// Makes the changes, or none of them when it refuses them.
@@ -148,6 +159,11 @@ async fn private_json<T: DeserializeOwned>(response: Response) -> Result<T> {
         let place = format!("{}:{}", error.line(), error.column());
         anyhow!("{PATH} answered with something else, at {place}").context(ErrorCode::BadResponse)
     })
+}
+
+fn date_of(response: &Response) -> Option<DateTime<Utc>> {
+    let date = response.headers().get(header::DATE)?.to_str().ok()?;
+    Some(DateTime::parse_from_rfc2822(date).ok()?.to_utc())
 }
 
 fn unexpected(refused: Refused) -> anyhow::Error {

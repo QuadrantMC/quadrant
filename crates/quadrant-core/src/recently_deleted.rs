@@ -14,6 +14,7 @@ pub(crate) mod empty;
 mod from;
 mod packs;
 
+pub use crate::pack_dir::DAYS_KEPT;
 pub use from::{DeletedFiles, DeletedFrom};
 
 use crate::{
@@ -33,8 +34,6 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 use uuid::Uuid;
-
-pub const DAYS_KEPT: i64 = 30;
 
 const FOLDER: &str = ".quadrant-deleted";
 const LOCK: &str = ".lock";
