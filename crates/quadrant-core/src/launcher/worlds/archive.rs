@@ -128,6 +128,8 @@ fn pack(world: &Path, folder: &str, to: &Path, packing: &Packing<'_>) -> Result<
                     zip.write_all(&buffer[..read])?;
                     (packing.on_bytes)(read as u64);
                 }
+            } else if kind.is_symlink() {
+                log::warn!("The backup of {folder:?} goes without the link {name:?}");
             }
         }
     }

@@ -257,12 +257,10 @@ impl Launcher {
 /// them as they are.
 fn due(instance: &Path, game: &Path, setup: &Setup) -> Vec<Due> {
     let changed = Setups::read(instance).changed(game, setup);
-    let due = changed.into_iter().filter_map(|folder| {
-        let is_due = !backups::is_backed_up(game, &folder).unwrap_or(false);
-        is_due.then(|| Due {
-            size: backups::size(game, &folder).unwrap_or_default(),
-            folder,
-        })
-    });
-    due.collect()
+    let due = backups::not_backed_up(game, changed).into_iter();
+    due.map(|folder| Due {
+        size: backups::size(game, &folder).unwrap_or_default(),
+        folder,
+    })
+    .collect()
 }

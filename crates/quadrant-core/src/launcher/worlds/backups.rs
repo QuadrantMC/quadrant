@@ -8,6 +8,7 @@
 //! its folder stays for good.
 
 use std::{
+    collections::HashSet,
     fs::Metadata,
     path::{Path, PathBuf},
 };
@@ -60,6 +61,11 @@ pub struct Backup {
     pub version: Option<String>,
     /// Of the archive, in bytes.
     pub size: u64,
+}
+
+/// Where the automatic ones are in a game's folder.
+pub(crate) fn automatic_folder() -> PathBuf {
+    Path::new(BACKUPS).join(AUTOMATIC)
 }
 
 /// The backups of the world in `folder`, or of all worlds, those that are gone
@@ -174,13 +180,23 @@ fn path_of(game_folder: &Path, file: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
-/// Whether some backup has the world just as it is: nobody has played it since.
-pub fn is_backed_up(game_folder: &Path, folder: &str) -> Result<bool> {
-    let level = std::fs::read(world_path(game_folder, folder)?.join(LEVEL))?;
-    Ok(files(game_folder)
-        .into_iter()
-        .filter_map(|file| describe(game_folder, file, Some(folder)))
-        .any(|(_, raw)| raw == level))
+/// Those of `worlds` that no backup has just as they are, because somebody has
+/// played them since. This opens every backup once.
+pub fn not_backed_up(game_folder: &Path, mut worlds: Vec<String>) -> Vec<String> {
+    if worlds.is_empty() {
+        return worlds;
+    }
+    let all = files(game_folder).into_iter();
+    let has: HashSet<_> = all
+        .filter_map(|file| describe(game_folder, file, None))
+        .map(|(backup, level)| (backup.world, level))
+        .collect();
+    worlds.retain(|folder| {
+        let level =
+            world_path(game_folder, folder).and_then(|it| Ok(std::fs::read(it.join(LEVEL))?));
+        level.map_or(true, |level| !has.contains(&(folder.clone(), level)))
+    });
+    worlds
 }
 
 /// How many bytes an automatic backup of the world reads.
@@ -205,7 +221,7 @@ pub fn back_up_automatically(
         on_bytes,
         give_up,
     };
-    let automatic = game_folder.join(BACKUPS).join(AUTOMATIC);
+    let automatic = game_folder.join(automatic_folder());
     let made = back_up_into(&automatic, game_folder, folder, &packing)?;
     // Whatever the clock says, the new one stays.
     let older = automatic_ones(game_folder, folder).into_iter();
@@ -287,6 +303,10 @@ mod tests {
         back_up_automatically(game, folder, &|_| {}, &GiveUp::default())
     }
 
+    fn is_backed_up(game: &Path, folder: &str) -> bool {
+        not_backed_up(game, vec![folder.to_string()]).is_empty()
+    }
+
     /// Has an automatic backup of `folder` be from that day.
     fn of_day(game: &Path, folder: &str, day: u32) -> String {
         let made = automatic(game, folder).unwrap();
@@ -361,7 +381,7 @@ mod tests {
         let huge = of_day(game.path(), "Hill", 1);
         make_huge(game.path(), &huge, &level);
         assert!(Archive::open(&game.path().join(BACKUPS).join(&huge)).is_err());
-        assert!(is_backed_up(game.path(), "Hill").unwrap());
+        assert!(is_backed_up(game.path(), "Hill"));
         assert_eq!(files(list(game.path(), None)), [&*huge]);
         let restored = restore_as_new(game.path(), &huge, None).unwrap();
         assert_eq!(restored, "Hill (2)");
@@ -406,18 +426,18 @@ mod tests {
     fn a_world_is_backed_up_until_it_is_played_again() {
         let game = tempdir().unwrap();
         let world = make_world(game.path(), "Hill", "Hill", "1.21.1");
-        assert!(!is_backed_up(game.path(), "Hill").unwrap());
+        assert!(!is_backed_up(game.path(), "Hill"));
         let bytes = Cell::new(0);
         let count = |more| bytes.set(bytes.get() + more);
         back_up_automatically(game.path(), "Hill", &count, &GiveUp::default()).unwrap();
         let lock = world.join("session.lock").metadata().unwrap().len();
         assert_eq!(bytes.get() + lock, size(game.path(), "Hill").unwrap());
-        assert!(is_backed_up(game.path(), "Hill").unwrap());
+        assert!(is_backed_up(game.path(), "Hill"));
 
         let mut data = Compound::default();
         data.set("LastPlayed", Tag::Long(1_796_083_299_000));
         write_level(&world, data);
-        assert!(!is_backed_up(game.path(), "Hill").unwrap());
+        assert!(!is_backed_up(game.path(), "Hill"));
     }
 
     #[test]
