@@ -386,7 +386,8 @@ fn in_private_session() -> bool {
 
 /// Opens the window and renders everything into `dir`. Outside a private
 /// session the window never shows or takes focus, so the user's clicks can't
-/// reach it.
+/// reach it. There `QUADRANT_NATIVE_SCREENSHOT_ONLY=store` takes the published
+/// pictures (`scripts\store-screenshots.ps1`).
 pub fn run(dir: PathBuf, cx: &mut App) {
     #[cfg(feature = "launcher")]
     crate::fonts::find_log_font(cx);
@@ -395,10 +396,12 @@ pub fn run(dir: PathBuf, cx: &mut App) {
     options.focus = options.show;
     Stage::open("screenshot", options, cx, async move |stage| {
         let camera = Camera::new(dir)?;
-        if in_private_session() && std::env::var_os("QUADRANT_NATIVE_SCREENSHOT_ALL").is_none() {
+        let only = std::env::var("QUADRANT_NATIVE_SCREENSHOT_ONLY").ok();
+        let published =
+            in_private_session() && std::env::var_os("QUADRANT_NATIVE_SCREENSHOT_ALL").is_none();
+        if published || only.as_deref() == Some("store") {
             return store::published(stage, &camera).await;
         }
-        let only = std::env::var("QUADRANT_NATIVE_SCREENSHOT_ONLY").ok();
         let mut failed = Vec::new();
         let launcher = stage.update(|_, cx| launcher::is_shown(cx))?;
         for scene in Scene::picked(only.as_deref(), launcher)? {

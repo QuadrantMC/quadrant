@@ -49,6 +49,12 @@
 
   <releases>
 
+    <release date="2027-01-01" version="27.1.1~preview.11" type="development">
+      <description>
+        <p>The sign-in page shows what a Quadrant ID is for, beside the buttons to sign in or create one</p>
+      </description>
+    </release>
+
     <release date="2027-01-01" version="27.1.1~preview.10" type="development">
       <description>
         <p>The settings glide to the section you choose, and so does the highlight in the list of sections</p>
