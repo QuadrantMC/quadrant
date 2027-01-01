@@ -391,6 +391,23 @@ Minecraft Launcher's and Prism Launcher's games only get the files. In Quadrant'
 
 In the app `pages/content_words.rs` has the words for the three types: what they are called, how they are counted and which comes first. The Mods tab, and the page of a shared modpack, list the mods first, then the resource packs, then the shaders. The headings, the counts and the words that say "files" only come up where a modpack has more than mods. The install page offers every modpack beside the games to a resource pack or shader, and starts on the one that Search is for, or else on the first game. The scene `pack-content` takes the pictures of all this.
 
+### Another Minecraft version or loader
+
+"Move to another version" in a modpack's menu makes a copy of it for that version or loader, and `quadrantmc modpack move` does the same. The modpack itself is never changed. `install::moving` in quadrant-core first plans and then carries it out.
+
+- The plan has one answer for each mod, resource pack and shader: there is a file, there is only a beta or alpha, only the other provider has one, there is nothing yet, or it can't be told. The last is for links, uploads and files from this computer, and for a provider that doesn't answer or that Quadrant may not use. So "nothing yet" always means that whoever could have it was asked and answered.
+- The other provider is only asked when the mod's own has nothing. What the new files need comes along, as with any other install.
+- A mod that gets no updates keeps its file where that one is for the new version too. Otherwise it gets a new one like the rest.
+- What has no file for the new version is turned off in the copy or left out, as the user picks. A file that was off stays off, and the rules for updates, the group and the icon are kept.
+- All files are downloaded before anything is made. The copy is put together in a hidden folder and gets its name at the end, so a failure or Cancel leaves nothing of it.
+- The copy isn't in Quadrant Sync, also when the modpack is.
+
+### Comparing two modpacks
+
+"Compare" shows what one modpack has and the other doesn't, what both have in another version, and what is on in only one of them. The other one can be on this computer, in Quadrant Sync, behind a share code or in a file (`compare` in quadrant-core, `quadrantmc modpack compare`). A share code is asked for with `X-Quadrant-Share-Preview: 1`, so looking at it isn't a use of it.
+
+Mods, resource packs and shaders can be taken over one at a time, through the same plan as every install. What a share or a file calls a mod is only what somebody wrote there, so the dialog shows the provider's own name before anything is installed.
+
 ### Files from this computer
 
 Files can be dropped anywhere on the window or picked with `Ctrl+O` (`Cmd+O` on a Mac). They go to the modpack or instance whose page is open, and where none is, the user picks one. `src/pages/add_files.rs` asks and `local_files` in quadrant-core adds.
@@ -465,9 +482,17 @@ The Flatpak's permissions, for Flathub's review (`packaging/flatpak`): the game 
 
 Versions are `YY.MM.REVISION` with the update channel as the pre-release: `27.1.0-stable`, `27.1.0-preview.8`. Only previews are numbered. The stores take one package per `YY.MM.REVISION`, so the next stable release raises `REVISION`. Set the version in `Cargo.toml`, which the bundled `quadrantmc` takes too, add its notes to `dev.mrquantumoff.mcmodpackmanager.metainfo.xml` (a preview as `27.1.0~preview.8`, which AppStream sorts before `27.1.0`), commit, and push the tag `v<version>`.
 
-The repository's `.github/workflows/release.yml` checks the tag against `Cargo.toml` and refuses any other form. It runs `scripts/package.sh` for Linux x64 and arm64 (deb, AppImage, rpm), Windows x64 and arm64 (NSIS) and macOS arm64 (an ad-hoc signed `.app` in a dmg, plus `.app.tar.gz` for the updater), signs every updater artifact with Tauri's signer, uploads it all to the release, and assembles `latest.json`. A `preview` release is a GitHub pre-release. A `stable` one then goes to Flathub (`packaging/flatpak`), the AUR (`packaging/aur`), WinGet (`.github/winget`) and the Microsoft Store (`packaging/msstore`), whose bundle is built separately, without the `updater` feature. Each store has its own workflow, which can be run again by hand: `gh workflow run <flatpak|aur|winget|msstore>.yml -f tag=v27.2.0-stable`. For a tag whose files lie elsewhere, as up to v27.1.0-stable, add `--ref <tag>` to run the workflow it came with. `msstore.yml` also takes an `-msstore` tag, for a build only the Store gets, without a release. Every release then starts the publishing workflow of [qdrnt-linux](https://github.com/mrquantumoff/qdrnt-linux), whose `[qdrnt]` pacman repository carries `quadrant-bin` and `quadrant-preview-bin`. Without `TAURI_SIGNING_PRIVATE_KEY` it skips signing and `latest.json`.
+The repository's `.github/workflows/release.yml` checks the tag against `Cargo.toml` and refuses any other form. It runs `scripts/package.sh` for Linux x64 and arm64 (deb, AppImage, rpm), Windows x64 and arm64 (NSIS) and macOS arm64 (an ad-hoc signed `.app` in a dmg, plus `.app.tar.gz` for the updater), signs every updater artifact with Tauri's signer, uploads it all to the release, and assembles `latest.json`. A `preview` release is a GitHub pre-release. A `stable` one then goes to Flathub (`packaging/flatpak`), the AUR (`packaging/aur`), WinGet (`.github/winget`) and the Microsoft Store (`packaging/msstore`), whose bundle is built separately, without the `updater` feature. Each store has its own workflow, which can be run again by hand: `gh workflow run <flatpak|aur|winget|msstore>.yml -f tag=v27.2.0-stable`. For a tag whose files lie elsewhere, as up to v27.1.0-stable, add `--ref <tag>` to run the workflow it came with. `msstore.yml` also takes an `-msstore` tag, for a build only the Store gets, without a release. Such a build brings no new texts or pictures to the Store page, and `msstore` may drop the captions of the screenshots until the next stable release. Every release then starts the publishing workflow of [qdrnt-linux](https://github.com/mrquantumoff/qdrnt-linux), whose `[qdrnt]` pacman repository carries `quadrant-bin` and `quadrant-preview-bin`. Without `TAURI_SIGNING_PRIVATE_KEY` it skips signing and `latest.json`.
 
 On QuadrantMC/quadrant, or wherever the repository variable `SUBMIT_UPDATES` is `true`, it `PUT`s `latest.json` to `/api/any/quadrant/add_updates/{channel}/{tag}`. The release arrives unpublished, and reaches updaters once RelMan publishes it. Elsewhere, nothing is submitted.
+
+A stable release also brings the Microsoft Store page up to date, through the Store's submission API (`packaging/msstore/listing.py`):
+
+- **What's new** is the version's entry in the metainfo file. It is English in every language unless the entry has a translation of each point, as `<p xml:lang="uk">` or `<p xml:lang="tr">`. The Store takes 1,500 characters, so the last points of a longer entry give way to a link to the release.
+- **The description, the short description and the features** come from `packaging/msstore/listing.toml`, in English, Ukrainian and Turkish.
+- **The screenshots** are those in `Screenshots/`, with the captions from `listing.toml`. Nothing takes them by itself: run `scripts/store-screenshots.sh` before a stable release that changed how the app looks.
+
+The price, logos, keywords, license and age rating stay as they are in Partner Center. What someone changes there in one of the texts above is gone with the next stable release. `python3 packaging/msstore/listing.py check` says whether everything fits the Store's limits. `validate.yml` runs it, and so does a stable release before it builds anything.
 
 Secrets:
 

@@ -3,8 +3,9 @@
 use std::sync::Arc;
 
 use gpui::{
-    App, AppContext as _, Entity, FontWeight, IntoElement, ParentElement as _, SharedString,
-    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _,
+    App, AppContext as _, Div, Entity, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, Styled as _, Subscription, Window, div,
+    prelude::FluentBuilder as _,
 };
 use gpui_component::{
     IndexPath, WindowExt as _,
@@ -13,11 +14,13 @@ use gpui_component::{
     v_flex,
 };
 use quadrant_core::{
+    install::moving::MoveTarget,
     models::{LocalModpack, ModLoader, stated_version},
     pack_dir::{clean_name, strip_refused_characters},
 };
 
 use super::{
+    moving,
     op::{Op, Outcome},
     pill,
 };
@@ -27,8 +30,8 @@ use crate::{
     loadable::Loadable,
     minecraft_versions::MinecraftVersions,
     ops::InFlight,
-    theme,
-    widgets::Choice,
+    theme::{self, Tone},
+    widgets::{self, Choice},
 };
 
 /// What the create dialog submits.
@@ -74,13 +77,13 @@ impl NewModpack {
 /// The version field: a list when the release list loaded, otherwise free
 /// text so a modpack can still be created offline.
 #[derive(Clone)]
-enum VersionField {
+pub(super) enum VersionField {
     Pick(Entity<SelectState<SearchableVec<SharedString>>>),
     Type(Entity<InputState>),
 }
 
 impl VersionField {
-    fn value(&self, cx: &App) -> String {
+    pub(super) fn value(&self, cx: &App) -> String {
         match self {
             VersionField::Pick(select) => select
                 .read(cx)
@@ -100,6 +103,14 @@ struct ModpackForm {
 }
 
 impl ModpackForm {
+    /// What an existing modpack is to be for.
+    fn target(&self, cx: &App) -> Option<MoveTarget> {
+        Some(MoveTarget {
+            minecraft: stated_version(&self.version.value(cx))?.to_string(),
+            loader: *self.loader.read(cx).selected_value()?,
+        })
+    }
+
     fn submit(&self, is_create: bool, cx: &App) -> Result<NewModpack, &'static str> {
         NewModpack::parse(
             &self.name.read(cx).value(),
@@ -139,15 +150,15 @@ pub(super) fn folder_name(
     (input, sanitizes)
 }
 
-/// The version field for a new modpack, or with the version `editing` has.
-fn version_field(
-    editing: Option<&LocalModpack>,
+/// The version field for a new modpack, or with the `version` of one.
+pub(super) fn version_field(
+    version: Option<&str>,
     window: &mut Window,
     cx: &mut App,
 ) -> VersionField {
     match MinecraftVersions::refresh(cx).read(cx).list() {
         Loadable::Ready(versions) => {
-            let current = editing.and_then(|modpack| stated_version(&modpack.version));
+            let current = version.and_then(stated_version);
             // A snapshot isn't among the releases.
             let missing = current.filter(|current| !versions.iter().any(|each| each == current));
             let versions: Vec<_> = missing
@@ -171,11 +182,10 @@ fn version_field(
             }))
         }
         Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => {
-            let typed = editing.map(|modpack| modpack.version.clone());
             VersionField::Type(cx.new(|cx| {
                 InputState::new(window, cx)
                     .placeholder("1.21.1")
-                    .default_value(typed.unwrap_or_default())
+                    .default_value(version.unwrap_or_default().to_string())
             }))
         }
     }
@@ -183,7 +193,7 @@ fn version_field(
 
 /// Creates a modpack, or updates `editing` when there is one.
 fn open_form(editing: Option<Arc<LocalModpack>>, window: &mut Window, cx: &mut App) {
-    let version = version_field(editing.as_deref(), window, cx);
+    let version = version_field(editing.as_ref().map(|it| it.version.as_str()), window, cx);
     let loader = editing
         .as_ref()
         .and_then(|modpack| {
@@ -202,7 +212,7 @@ fn open_form(editing: Option<Arc<LocalModpack>>, window: &mut Window, cx: &mut A
             SelectState::new(loaders.to_vec(), loader, window, cx)
         }),
     };
-    let original = editing.map(|modpack| modpack.name.clone());
+    let original = editing.as_ref().map(|modpack| modpack.name.clone());
     let is_create = original.is_none();
     let (title, confirm) = if is_create {
         (t("newModpack"), t("createInstanceConfirm"))
@@ -213,30 +223,17 @@ fn open_form(editing: Option<Arc<LocalModpack>>, window: &mut Window, cx: &mut A
         let form = form.clone();
         move |_: &mut Window, cx: &mut App| {
             let _ = &sanitizes;
-            let version_field = match &form.version {
-                VersionField::Pick(select) => {
-                    pill(Select::new(select).appearance(false)).into_any_element()
-                }
-                VersionField::Type(input) => {
-                    pill(Input::new(input).appearance(false)).into_any_element()
-                }
-            };
             v_flex()
                 .gap_4()
                 .when(is_create, |this| {
                     let name = pill(Input::new(&form.name).appearance(false));
                     this.child(field(t("name"), name))
                 })
-                .child(
-                    div()
-                        .grid()
-                        .grid_cols(2)
-                        .gap_4()
-                        .child(field(t("minecraftVersion"), version_field))
-                        .child(field(
-                            t("loader"),
-                            pill(Select::new(&form.loader).placeholder("-").appearance(false)),
-                        )),
+                .child(version_and_loader(&form.version, &form.loader))
+                .children(
+                    editing
+                        .as_ref()
+                        .and_then(|modpack| offer_move(modpack, form.target(cx)?, cx)),
                 )
                 .when_some(form.submit(is_create, cx).err(), |this, key| {
                     this.child(
@@ -280,6 +277,47 @@ fn open_form(editing: Option<Arc<LocalModpack>>, window: &mut Window, cx: &mut A
         start(op, saved, cx);
     };
     Ask::new(title, confirm).open_form(body, ready, save, window, cx);
+}
+
+/// The version and the loader beside each other.
+pub(super) fn version_and_loader(
+    version: &VersionField,
+    loader: &Entity<SelectState<Vec<Choice<ModLoader>>>>,
+) -> Div {
+    let version = match version {
+        VersionField::Pick(select) => {
+            pill(Select::new(select).appearance(false)).into_any_element()
+        }
+        VersionField::Type(input) => pill(Input::new(input).appearance(false)).into_any_element(),
+    };
+    let loader = pill(Select::new(loader).placeholder("-").appearance(false));
+    div()
+        .grid()
+        .grid_cols(2)
+        .gap_4()
+        .child(field(t("minecraftVersion"), version))
+        .child(field(t("loader"), loader))
+}
+
+/// Says that the mods of `modpack` stay as they are once it is for `target`, and
+/// leads to where they don't.
+fn offer_move(modpack: &Arc<LocalModpack>, target: MoveTarget, cx: &App) -> Option<Div> {
+    let is_same = target.minecraft == modpack.version && target.loader == modpack.mod_loader;
+    if is_same || modpack.mods.is_empty() {
+        return None;
+    }
+    let pack = modpack.clone();
+    let button =
+        widgets::small_pill_button("edit-move", Tone::Control, t("editMakeCopy"), None, cx)
+            .debug_selector(|| "edit-move".into())
+            .on_click(move |_, window, cx| {
+                window.close_dialog(cx);
+                moving::open(pack.clone(), Some(target.clone()), window, cx);
+            });
+    Some(widgets::note_with(
+        widgets::note(t("editKeepsMods")),
+        Some(button),
+    ))
 }
 
 /// Starts what the form asks for.
@@ -366,7 +404,8 @@ mod tests {
         // The list has 1.21.1 and 1.20.1, and a folder without a manifest has none.
         for (version, picked) in [("1.20.1", "1.20.1"), ("24w14a", "24w14a"), ("-", "1.21.1")] {
             let pack = modpack("Pack", version, ModLoader::Fabric);
-            let shown = cx.update(|window, cx| version_field(Some(&pack), window, cx).value(cx));
+            let shown =
+                cx.update(|window, cx| version_field(Some(&pack.version), window, cx).value(cx));
             assert_eq!(shown, picked);
         }
     }

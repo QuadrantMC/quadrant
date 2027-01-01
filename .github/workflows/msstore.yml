@@ -2,7 +2,8 @@
 
 name: Publish to the Microsoft Store
 
-# Builds the MSIX bundle of the app and submits it to the Store. A pull
+# Builds the MSIX bundle of the app and submits it to the Store, for a stable
+# release with new texts and pictures (packaging/msstore/listing.py). A pull
 # request that touches the packaging only builds the bundle.
 on:
   workflow_call:
@@ -46,7 +47,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag }}
 
@@ -75,7 +76,7 @@ jobs:
           cargo build --release --locked
           cargo build --release --locked -p quadrant-cli
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.arch }}
           path: |
@@ -89,7 +90,7 @@ jobs:
       contents: write
     runs-on: "windows-2025-vs2026"
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag }}
 
@@ -99,7 +100,7 @@ jobs:
           rustup toolchain install --no-self-update
           cargo install --locked msixbundle-cli
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: "{x64,arm64}"
           path: artifacts
@@ -108,7 +109,7 @@ jobs:
         shell: pwsh
         run: packaging/msstore/bundle.ps1 -Binaries artifacts -OutDir AppxBundles
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: quadrant_msstore
           path: "AppxBundles/*"
@@ -125,7 +126,7 @@ jobs:
 
       - name: Configure Microsoft Store CLI
         if: inputs.tag != ''
-        uses: microsoft/microsoft-store-apppublisher@15abd1c50fcc164b19cb240fb04ef3c49bf715a2 # v1.1
+        uses: microsoft/microsoft-store-apppublisher@cc9910a8d59f2eb55cbb83df0a3800cf3b5300e0 # v1.4
 
       - name: Submit package to Microsoft Store
         if: inputs.tag != ''
@@ -136,6 +137,7 @@ jobs:
           AZURE_AD_APPLICATION_CLIENT_ID: ${{ secrets.MSSTORE_CLIENT_ID }}
           AZURE_AD_APPLICATION_SECRET: ${{ secrets.MSSTORE_CLIENT_SECRET }}
           MSSTORE_PRODUCT_ID: ${{ secrets.MSSTORE_APP_ID }}
+          TAG: ${{ inputs.tag }}
         run: |
           if ([string]::IsNullOrWhiteSpace($env:MSSTORE_PRODUCT_ID)) {
             throw "The secret MSSTORE_APP_ID must hold the Microsoft Store product ID."
@@ -167,10 +169,26 @@ jobs:
           }
           Write-Host "Submitting package to Microsoft Store: $package"
 
-          msstore publish $package.FullName -id $env:MSSTORE_PRODUCT_ID
+          # A stable release brings the Store page up to date too. An -msstore
+          # tag only brings its package.
+          if ($env:TAG.EndsWith("-stable")) {
+            msstore publish $package.FullName -id $env:MSSTORE_PRODUCT_ID --noCommit
 
-          if ($LASTEXITCODE -ne 0) {
-            throw "msstore publish failed with exit code $LASTEXITCODE"
+            if ($LASTEXITCODE -ne 0) {
+              throw "msstore publish failed with exit code $LASTEXITCODE"
+            }
+
+            python packaging/msstore/listing.py submit $package.FullName
+
+            if ($LASTEXITCODE -ne 0) {
+              throw "listing.py failed with exit code $LASTEXITCODE"
+            }
+          } else {
+            msstore publish $package.FullName -id $env:MSSTORE_PRODUCT_ID
+
+            if ($LASTEXITCODE -ne 0) {
+              throw "msstore publish failed with exit code $LASTEXITCODE"
+            }
           }
 
           msstore submission poll $env:MSSTORE_PRODUCT_ID

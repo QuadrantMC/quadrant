@@ -20,9 +20,10 @@ use quadrant_host::launcher::InstanceInfo;
 use super::{
     cards::{At, Cards, OpenMods, id},
     cloud::CloudPack,
-    duplicate, form, groups,
+    compare, duplicate, form, groups,
     list::ModpackList,
     look::{self, Of},
+    moving,
     op::Op,
     sync_panel,
 };
@@ -182,6 +183,7 @@ impl Cards {
             .debug_selector(move || format!("more-{at}"));
         let list = cx.entity();
         let modpack = modpack.clone();
+        let all_synced = self.cloud.clone();
         let syncs = !first_sync && self.cloud.read(cx).account().is_some();
         button.with_menu(move |menu, window, cx| {
             let broken = !changeable(&modpack);
@@ -207,7 +209,29 @@ impl Cards {
             });
             // Its files are copied, with those of its worlds if it has any.
             let copies = !broken && !is_held(&modpack.name, cx);
+            let (moved, compared) = (modpack.clone(), modpack.clone());
+            let all_synced = all_synced.clone();
             copying(menu, of, copies)
+                .item(
+                    entry(
+                        "menu-move",
+                        "moveMenu",
+                        MdIcon::Update,
+                        move |window, cx| {
+                            moving::open(as_it_is_now(&moved, cx), None, window, cx);
+                        },
+                    )
+                    .disabled(broken || modpack.mods.is_empty()),
+                )
+                .item(
+                    entry("menu-compare", "compareMenu", MdIcon::ViewList, {
+                        move |window, cx| {
+                            let synced = all_synced.read(cx).packs().to_vec();
+                            compare::open(compared.name.clone(), &synced, window, cx);
+                        }
+                    })
+                    .disabled(broken),
+                )
                 .when(shares, |menu| {
                     let op = Op::Share(modpack.name.clone());
                     let share = entry("menu-share", "share", MdIcon::Share, move |_, cx| {

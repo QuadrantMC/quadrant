@@ -54,7 +54,9 @@
 //! - [`export_parts`]: what of a game's folder can be in an export, and what never is
 //! - [`pack_export`]: a modpack as a file for Modrinth's and CurseForge's launchers
 //! - [`missing_files`]: what an imported modpack needs and only the player can get
-//! - [`install`]: installing a mod, a resource or shader pack, or a whole modpack
+//! - [`install`]: installing a mod, a resource or shader pack, or a whole modpack, and
+//!   moving one to another version
+//! - [`compare`]: what another modpack has that one doesn't, wherever it is
 //! - [`loose`]: whose a pack is that no manifest lists, and its newer files
 //! - [`content`]: installed resource packs and shader packs per game directory
 //! - [`local_files`]: adding files from this computer to a modpack or a game
@@ -131,6 +133,7 @@
 pub mod account;
 pub mod archive;
 pub mod cache;
+pub mod compare;
 pub mod config;
 pub mod content;
 pub mod download;

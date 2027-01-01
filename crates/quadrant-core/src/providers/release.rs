@@ -60,6 +60,12 @@ impl Release {
         self.listed.release_type != ReleaseType::Release
     }
 
+    /// Whether it is the file that `entry`, one of this provider, has.
+    pub(crate) fn is_file_of(&self, provider: Provider, entry: &InstalledMod) -> bool {
+        self.file.download_url == entry.download_url
+            || provider.file_id_in(&entry.download_url).as_ref() == Some(&self.listed.id)
+    }
+
     /// The providers were asked for the version and the loader already. A mod
     /// for another one crashes the game, so what they answer is checked too.
     pub(crate) fn fits(&self, target: &FileTarget) -> bool {

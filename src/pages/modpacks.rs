@@ -3,7 +3,8 @@
 //! menus of `menu` and `prism`), the account's cloud packs (`cloud`) and what
 //! a pack's Details say of its copy there (`sync_panel`), the dialogs that make
 //! and edit a modpack (`form`), installing one (`install`, `review`), and the
-//! changes they all start (`op`).
+//! changes they all start (`op`). A modpack goes to another version in `moving`,
+//! and is compared with another one in `compare`.
 //!
 //! While the launcher is shown it is the Play page: the list is of all that can
 //! be played (`entry_cards`), each with a button that plays it or puts it where
@@ -37,6 +38,7 @@ use crate::{
 
 mod cards;
 mod cloud;
+pub mod compare;
 mod details;
 mod duplicate;
 #[cfg(feature = "launcher")]
@@ -52,6 +54,7 @@ mod look;
 #[cfg(feature = "launcher")]
 mod main_button;
 pub(super) mod menu;
+pub mod moving;
 mod op;
 mod order_menu;
 #[cfg(feature = "launcher")]

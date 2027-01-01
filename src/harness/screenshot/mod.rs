@@ -38,6 +38,7 @@ mod modpacks;
 mod mods;
 mod mods_tab;
 mod motion;
+mod moves;
 mod pack_content;
 #[cfg(feature = "launcher")]
 mod play;
@@ -111,6 +112,8 @@ enum Scene {
     InstalledContent,
     /// Files dropped on the window, what they are, and the export dialog.
     Files,
+    /// A modpack taken to another version, and compared with another one.
+    Moves,
     Account,
     /// The Play page and what it opens, with games made for it.
     #[cfg(feature = "launcher")]
@@ -188,6 +191,7 @@ impl Scene {
         Scene::Fonts,
         Scene::InstalledContent,
         Scene::Files,
+        Scene::Moves,
         Scene::Account,
         #[cfg(feature = "launcher")]
         Scene::Play,
@@ -243,6 +247,7 @@ impl Scene {
             Scene::Fonts => "fonts",
             Scene::InstalledContent => "installed-content",
             Scene::Files => "files",
+            Scene::Moves => "moves",
             Scene::Account => "account",
             #[cfg(feature = "launcher")]
             Scene::Play => "play",
@@ -337,6 +342,7 @@ impl Scene {
             Scene::Fonts => settings::fonts(stage, camera).await,
             Scene::InstalledContent => installed_content::page(stage, camera).await,
             Scene::Files => files::page(stage, camera).await,
+            Scene::Moves => moves::dialogs(stage, camera).await,
             Scene::Account => account::page(stage, camera).await,
             #[cfg(feature = "launcher")]
             Scene::Play => play::page(stage, camera).await,

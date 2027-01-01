@@ -145,7 +145,7 @@ pub struct MissingArgs {
 }
 
 /// `work`, which Ctrl+C gives up and leaves nothing of.
-async fn until_interrupted<T>(work: impl Future<Output = Result<T>>) -> Result<T> {
+pub async fn until_interrupted<T>(work: impl Future<Output = Result<T>>) -> Result<T> {
     tokio::select! {
         done = work => done,
         _ = tokio::signal::ctrl_c() => bail!("Cancelled."),

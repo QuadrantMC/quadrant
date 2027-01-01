@@ -18,6 +18,7 @@ mod mod_ui;
 mod mod_uploads;
 mod modpack_view;
 mod modpacks;
+pub mod pack_diff;
 mod pack_ui;
 pub mod recently_deleted;
 pub mod search;
@@ -44,6 +45,8 @@ pub use modpacks::ListDialog;
 #[cfg(feature = "launcher")]
 pub use modpacks::Tab as EntryTab;
 pub use modpacks::{ModpacksPage, is_installing};
+#[cfg(feature = "screenshot")]
+pub use modpacks::{compare, moving};
 #[cfg(feature = "launcher")]
 pub use pack_ui::muted;
 pub use search::SearchPage;

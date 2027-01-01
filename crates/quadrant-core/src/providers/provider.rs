@@ -1,5 +1,7 @@
 //! The sites mods are looked up on and downloaded from.
 
+use std::collections::HashSet;
+
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -217,6 +219,21 @@ impl Provider {
         found.retain(|project| project.mod_type != ModType::Modpack);
         found.sort_by_key(|project| ids.iter().position(|id| *id == project.id));
         Ok(found)
+    }
+
+    /// Those of `ids` whose projects say themselves that they have no file for
+    /// this version and any of these loaders, so that nobody has to ask for
+    /// each. CurseForge's don't say it.
+    pub(crate) async fn without_files_for(
+        self,
+        ids: &[String],
+        minecraft: &str,
+        loaders: &[ModLoader],
+    ) -> Result<HashSet<String>> {
+        match self {
+            Self::CurseForge => Ok(HashSet::new()),
+            Self::Modrinth => modrinth::without_files_for(ids, minecraft, loaders).await,
+        }
     }
 
     /// The user names of the project's authors.
