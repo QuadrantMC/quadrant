@@ -39,6 +39,7 @@ mod mods;
 mod mods_tab;
 mod motion;
 mod pack_content;
+mod pack_history;
 #[cfg(feature = "launcher")]
 mod play;
 mod samples;
@@ -89,6 +90,8 @@ enum Scene {
     /// The mods of a modpack with everything that is done to them.
     ModsTab,
     PackContent,
+    /// What was changed in a modpack, and the question before it goes back.
+    PackHistory,
     /// Search for modpacks, the page of one, and the files only the player can
     /// download.
     Packs,
@@ -176,6 +179,7 @@ impl Scene {
         Scene::Mods,
         Scene::ModsTab,
         Scene::PackContent,
+        Scene::PackHistory,
         Scene::Packs,
         Scene::Widths,
         Scene::Busy,
@@ -231,6 +235,7 @@ impl Scene {
             Scene::Mods => "mods",
             Scene::ModsTab => "mods-tab",
             Scene::PackContent => "pack-content",
+            Scene::PackHistory => "pack-history",
             Scene::Packs => "packs",
             Scene::Widths => "widths",
             Scene::Busy => "busy",
@@ -325,6 +330,7 @@ impl Scene {
             Scene::Mods => mods::pages(stage, camera).await,
             Scene::ModsTab => mods_tab::tab(stage, camera).await,
             Scene::PackContent => pack_content::pages(stage, camera).await,
+            Scene::PackHistory => pack_history::dialogs(stage, camera).await,
             Scene::Packs => mods::packs(stage, camera).await,
             Scene::Widths => mods::widths(stage, camera).await,
             Scene::Busy => mods::busy(stage, camera).await,

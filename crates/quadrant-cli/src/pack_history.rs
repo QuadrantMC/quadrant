@@ -4,6 +4,7 @@ use anyhow::{Context as _, Result};
 use quadrant_core::{
     models::{InstalledMod, NO_VERSION},
     modpacks::{diff::PackDiff, history::PastChange},
+    on_off::file_of,
     pack_dir::history::Reason,
 };
 use serde::Serialize;
@@ -102,12 +103,18 @@ fn lines(diff: &PackDiff) -> Vec<String> {
     let removed = diff.removed.iter();
     lines.extend(removed.map(|entry| format!("- {}", named(entry))));
     for changed in &diff.changed {
-        let (from, to) = (&changed.from.version, &changed.to.version);
-        let file = match changed.other_file {
-            true if from == to => Some("another file".to_string()),
-            true => Some(format!("{from} -> {to}")),
-            false => None,
-        };
+        let file = changed.other_file.then(|| {
+            let (from, to) = (&changed.from, &changed.to);
+            let file = |entry| file_of(entry).map(|file| file.name);
+            let versions = (from.version.clone(), to.version.clone());
+            let files = file(from).zip(file(to));
+            // Not every entry has a version.
+            let mut names = [Some(versions), files].into_iter().flatten();
+            names.find(|(from, to)| from != to).map_or_else(
+                || "another file".to_string(),
+                |(from, to)| format!("{from} -> {to}"),
+            )
+        });
         let switched = changed.is_off.as_ref().map(|is_off| match is_off.to {
             true => "off".to_string(),
             false => "on".to_string(),

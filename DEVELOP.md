@@ -391,6 +391,22 @@ Minecraft Launcher's and Prism Launcher's games only get the files. In Quadrant'
 
 In the app `pages/content_words.rs` has the words for the three types: what they are called, how they are counted and which comes first. The Mods tab, and the page of a shared modpack, list the mods first, then the resource packs, then the shaders. The headings, the counts and the words that say "files" only come up where a modpack has more than mods. The install page offers every modpack beside the games to a resource pack or shader, and starts on the one that Search is for, or else on the first game. The scene `pack-content` takes the pictures of all this.
 
+### Its history
+
+Every change to a modpack can be undone. Before one, `pack_dir/history` in quadrant-core keeps a point in `.quadrantHistory` in the modpack's folder: its manifest, its rules, and which files it had, where, and whether they were on. In the app it is History in the modpack's menu and on its page, in the CLI `modpack history` and `modpack go-back`.
+
+- `<n>.json` is a point with its time and reason. `files` has the contents, each once, as hard links or else as copies. So a point of a large modpack takes a moment and next to no space, until an update or a deletion would have freed some.
+- `PackDir::change` is the one place that keeps a point, and what writes a manifest needs what it returns, so no change gets by without one. What does several steps for one action of the user wraps them in `PackDir::as_one`, and they are one point.
+- A file is known by its name, size and time. Nothing is hashed, and only files of the same size are compared. What changed nothing leaves no point.
+- There are at most 30 points, or 5 while less than 2 GiB are free, and none older than 30 days. A content that no point needs goes with the last one that did.
+- A point that can't be kept, for example on a full disk, never stops the change. The log says so.
+- Going back is a change with a point of its own, so it can be undone too. What it is about to do is in `goingBack.json` until it is done, and what was cut short is finished with the next use of the modpack. It isn't possible while the modpack is played. Quadrant Sync takes it for an edit.
+- Undo in a snackbar takes back only the newest change, and says so if the modpack has changed since.
+- A program that writes into a mod's file instead of replacing it changes the kept one too, where they are hard links. Going back notices that and refuses.
+- The history goes with a modpack that is renamed, or deleted and restored. A duplicate starts without one, and exports, share codes and Quadrant Sync never have it.
+
+The scene `pack-history` takes the pictures.
+
 ### Files from this computer
 
 Files can be dropped anywhere on the window or picked with `Ctrl+O` (`Cmd+O` on a Mac). They go to the modpack or instance whose page is open, and where none is, the user picks one. `src/pages/add_files.rs` asks and `local_files` in quadrant-core adds.

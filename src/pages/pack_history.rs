@@ -171,22 +171,7 @@ impl PackHistory {
         let Some(change) = changes.iter().find(|change| change.point == op.point) else {
             return;
         };
-        let title = t_with("historyGoBackTitle", &[("name", &self.name)]);
-        let diff = change.going_back.clone();
-        let scroll = ScrollHandle::new();
-        let body = move |window: &mut Window, _: &mut App| {
-            let room = dialog::room(window) * 0.7;
-            let changes = [differences(&diff, usize::MAX)];
-            v_flex()
-                .gap_3()
-                .child(t("historyGoBackText"))
-                .child(dialog::scrolling("going-back", &scroll, room, changes))
-                .child(muted(t("historyGoBackHint")))
-        };
-        let start = move |_: &mut Window, cx: &mut App| {
-            InFlight::start(op, cx);
-        };
-        Ask::new(title, t("historyGoBack")).open(body, start, window, cx);
+        ask(op, change, window, cx);
     }
 
     fn render_change(&self, change: &PastChange, cx: &mut Context<Self>) -> AnyElement {
@@ -249,6 +234,37 @@ impl PackHistory {
             .children(differs)
             .into_any_element()
     }
+}
+
+/// Asks before `op` makes the modpack what it was before `change`.
+fn ask(op: TakeBack, change: &PastChange, window: &mut Window, cx: &mut App) {
+    let title = t_with("historyGoBackTitle", &[("name", &op.modpack)]);
+    let diff = change.going_back.clone();
+    let scroll = ScrollHandle::new();
+    let body = move |window: &mut Window, _: &mut App| {
+        let room = dialog::room(window) * 0.7;
+        let changes = [differences(&diff, usize::MAX)];
+        v_flex()
+            .gap_3()
+            .child(t("historyGoBackText"))
+            .child(dialog::scrolling("going-back", &scroll, room, changes))
+            .child(muted(t("historyGoBackHint")))
+    };
+    let start = move |_: &mut Window, cx: &mut App| {
+        InFlight::start(op, cx);
+    };
+    Ask::new(title, t("historyGoBack")).open(body, start, window, cx);
+}
+
+/// What the button of `change` asks.
+#[cfg(feature = "screenshot")]
+pub fn preview_question(modpack: &str, change: &PastChange, window: &mut Window, cx: &mut App) {
+    let op = TakeBack {
+        modpack: modpack.into(),
+        point: change.point,
+        is_undo: false,
+    };
+    ask(op, change, window, cx);
 }
 
 /// What the locales call it.
