@@ -54,15 +54,19 @@ async fn an_instance_is_changed_copied_and_deleted() {
 
     let line = format!(
         "set {id} --loader fabric --loader-version 0.16.9 --max-memory 4096 --env A=1 \
-         --env B=2=3 --window 1280x720 --server example.org --jvm-args -Dx=y"
+         --env B=2=3 --window 1280x720 --server example.org --jvm-args -Dx=y \
+         --back-up-worlds off"
     );
     let changed = json(&ctx, &line).await;
     assert_eq!(changed["id"], id.as_str());
     assert_eq!(changed["state"]["kind"], "idle");
     assert!(changed["loader"].to_string().contains("0.16.9"));
 
+    assert_eq!(changed["options"]["backUpWorlds"], false);
+    assert!(typed(&format!("set {id} --back-up-worlds maybe")).is_err());
+
     // One change leaves the others alone.
-    let line = format!("set {id} --env A --unset window,jvm-args --name Islands");
+    let line = format!("set {id} --env A --unset window,jvm-args,back-up-worlds --name Islands");
     json(&ctx, &line).await;
     let instance = ctx.host.launcher().get(&id).unwrap().instance;
     let options = &instance.options;
@@ -70,6 +74,7 @@ async fn an_instance_is_changed_copied_and_deleted() {
     assert_eq!((env[0].name.as_str(), env[0].value.as_str()), ("B", "2=3"));
     assert_eq!((env.len(), options.max_memory), (1, Some(4096)));
     assert!(options.window.is_none() && options.jvm_args.is_none());
+    assert_eq!(options.back_up_worlds, None);
     assert!(options.quick_play.is_some());
 
     // By its name too. Another loader doesn't keep the version of the last one.

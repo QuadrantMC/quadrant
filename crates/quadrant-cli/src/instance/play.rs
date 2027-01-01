@@ -9,7 +9,9 @@ use quadrant_core::{
         MinecraftError,
         secret::{Password, PasswordRefusal},
     },
-    events::{GameEnd, HostEvent, InstanceChange, PlayingAs, RunningGame},
+    events::{
+        GameEnd, HostEvent, InstanceChange, InstanceEvent, NotBackedUp, PlayingAs, RunningGame,
+    },
     launcher::java::WrongJava,
     models::QuickPlay,
 };
@@ -17,7 +19,10 @@ use quadrant_host::{
     launcher::{Launcher, PlayError, PlayOptions, Stop},
     minecraft::PlayAs,
 };
-use tokio::sync::broadcast::{Receiver, error::RecvError};
+use tokio::sync::broadcast::{
+    Receiver,
+    error::{RecvError, TryRecvError},
+};
 use uuid::Uuid;
 
 use super::{
@@ -69,6 +74,10 @@ pub struct PlayArgs {
     /// Mission Control.
     #[arg(long)]
     record: bool,
+    /// Don't back up the worlds that were last played with other mods or another
+    /// version first.
+    #[arg(long)]
+    no_backup: bool,
     /// Return when the game has started and leave it running. What it prints
     /// and a command after it are lost then.
     #[arg(long)]
@@ -112,12 +121,14 @@ pub async fn run(args: PlayArgs, ctx: &Ctx) -> Result<Report> {
         straight_into,
         any_java: args.any_java,
         record: args.record,
+        skip_backups: args.no_backup,
         player: PlayAs {
             account,
             offline: args.offline,
         },
     };
     let events = ctx.host.subscribe_events();
+    let of_start = ctx.host.subscribe_events();
     let started = {
         let _progress = ctx.out.track_progress(&ctx.host);
         tokio::select! {
@@ -126,6 +137,7 @@ pub async fn run(args: PlayArgs, ctx: &Ctx) -> Result<Report> {
         }
     };
     let game = started.map_err(|error| in_words(error, &id, args.offline))?;
+    warn_of_backups(ctx, of_start);
     let made_up = ctx.host.minecraft().offline_names().unwrap_or_default();
     let is_made_up = made_up
         .iter()
@@ -232,6 +244,28 @@ pub(super) fn in_words(error: PlayError, id: &str, chose_offline: bool) -> anyho
             "the Minecraft password is needed on this computer; unlock the account in the Quadrant app, or pass the password with --password-stdin"
         ),
         error => error.into(),
+    }
+}
+
+/// Says which backups failed, which the game started without.
+fn warn_of_backups(ctx: &Ctx, mut events: Receiver<HostEvent>) {
+    loop {
+        match events.try_recv() {
+            Ok(HostEvent::Instance(InstanceEvent {
+                change: InstanceChange::NotBackedUp(failed),
+                ..
+            })) => ctx.out.warn(not_backed_up(&failed)),
+            Ok(_) | Err(TryRecvError::Lagged(_)) => {}
+            Err(_) => return,
+        }
+    }
+}
+
+fn not_backed_up(failed: &NotBackedUp) -> String {
+    let worlds = failed.worlds.join(", ");
+    match failed.no_room {
+        true => format!("There is no room on the drive to back up {worlds}."),
+        false => format!("{worlds} couldn't be backed up; the game's log says why."),
     }
 }
 

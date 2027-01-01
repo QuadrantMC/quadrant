@@ -367,6 +367,7 @@ fn host_options(
         option_env!("QUADRANT_OAUTH2_CLIENT_SECRET").unwrap_or_default(),
         option_env!("QUADRANT_API_KEY").unwrap_or_default(),
     );
+    options.discord_application_id = option_env!("QUADRANT_DISCORD_APP_ID").map(str::to_string);
     options.api_base_url = api_url;
     if let Some(keyring_service) = keyring_service {
         options.keyring_service_name = keyring_service;

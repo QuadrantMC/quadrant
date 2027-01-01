@@ -59,10 +59,19 @@ struct Meter<'a> {
 impl Meter<'_> {
     fn add(&mut self, bytes: u64) {
         self.done.bytes_done += bytes;
-        if self.told.is_some_and(|told| told.elapsed() < EVERY) {
-            return;
+        if self.told.is_none_or(|told| told.elapsed() >= EVERY) {
+            self.told = Some(Instant::now());
+            self.tell();
         }
-        self.told = Some(Instant::now());
+    }
+
+    /// A world that Minecraft or a tool changed meanwhile isn't as big as it was.
+    fn finish(&mut self) {
+        self.done.bytes_done = self.done.bytes;
+        self.tell();
+    }
+
+    fn tell(&self) {
         let progress = InstallProgress {
             step: Step::Backup,
             transfer: self.done,
@@ -157,6 +166,9 @@ impl Launcher {
                     failed.worlds.push(worlds::name_of(&game, &folder));
                 }
             }
+        }
+        if meter.borrow().done.files > 0 && !give_up.is_asked() {
+            meter.borrow_mut().finish();
         }
         if !failed.worlds.is_empty() {
             self.tell(id, InstanceChange::NotBackedUp(failed));
