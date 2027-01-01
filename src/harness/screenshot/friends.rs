@@ -303,9 +303,9 @@ mod together {
     pub async fn ways(stage: &Stage, camera: &Camera) -> Result<()> {
         let base = stage.update(|_, cx| Prefs::global(cx).clone())?;
         for (locale, name) in [
-            (Locale::English, "en"),
-            (Locale::Ukrainian, "uk"),
-            (Locale::Turkish, "tr"),
+            (Locale::ENGLISH, "en"),
+            (Locale::named("uk"), "uk"),
+            (Locale::named("tr"), "tr"),
         ] {
             let prefs = Prefs {
                 locale,
