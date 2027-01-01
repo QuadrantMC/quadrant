@@ -2,9 +2,12 @@
 //! dialogs without a press.
 
 use gpui::{Context, Entity, Window};
-use quadrant_core::launcher::{servers::ping::ServerStatus, worlds::World};
+use quadrant_core::launcher::{
+    servers::ping::ServerStatus,
+    worlds::{World, backups::Backup},
+};
 
-use super::{DataPacks, Game, Ping, Worlds, dialogs};
+use super::{DataPacks, Game, Inside, Ping, Worlds, dialogs};
 use crate::loadable::Loadable;
 
 impl Worlds {
@@ -62,6 +65,35 @@ impl Worlds {
     ) -> Option<Entity<DataPacks>> {
         let world = self.world(folder)?;
         self.open_packs(world, window, cx);
-        self.packs.clone()
+        match &self.inside {
+            Some(Inside::Packs(packs)) => Some(packs.clone()),
+            _ => None,
+        }
+    }
+
+    /// Opens the backups of a world, or of all.
+    pub fn preview_backups(
+        &mut self,
+        folder: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let world = folder.and_then(|folder| self.world(folder));
+        self.open_backups(world, window, cx);
+    }
+
+    /// Asks how to restore `backup`.
+    pub fn preview_restore(
+        &self,
+        backup: &Backup,
+        in_place: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let of = self.id.clone();
+        match in_place {
+            true => dialogs::restore_in_place(of, backup, window, cx),
+            false => dialogs::restore_as_new(of, backup, window, cx),
+        }
     }
 }

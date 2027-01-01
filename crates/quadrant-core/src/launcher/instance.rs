@@ -1,6 +1,7 @@
 //! Instances and the folder they are kept in: `<data_dir>/instances/<id>` has
-//! an `instance.json`, the game's own folder `minecraft`, and `run`, where the
-//! host keeps what it knows of the last start.
+//! an `instance.json`, the game's own folder `minecraft`, `setups.json`, which has
+//! what its worlds were played with (see `worlds::played_with`), and `run`, where
+//! the host keeps what it knows of the last start.
 
 mod bindings;
 mod deleted;

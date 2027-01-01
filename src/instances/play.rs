@@ -11,7 +11,7 @@ use gpui_component::{Icon, WindowExt as _, h_flex, v_flex};
 use quadrant_core::{
     account::minecraft::MinecraftError,
     error::is_signed_out,
-    events::{PlayingAs, RunningGame},
+    events::{NotBackedUp, PlayingAs, RunningGame},
     launcher::instance::Instance,
     models::{InstallProgress, Step},
 };
@@ -24,6 +24,7 @@ use super::{Change, Instances, Op, Outcome, mismatch};
 use crate::{
     app,
     assets::MdIcon,
+    backend::Backend,
     dialog::Ask,
     i18n::{t, t_with},
     loadable::Loadable,
@@ -384,11 +385,18 @@ pub fn state_line(id: &str, state: &InstanceState, cx: &App) -> Option<AnyElemen
         InstanceState::Idle => None,
         InstanceState::Installing { progress } => {
             let percent = progress.map_or(0, |progress| progress.transfer.progress().percent());
+            let skip = progress
+                .is_some_and(|progress| progress.step == Step::Backup)
+                .then(|| skip_button(id, cx));
+            let line = h_flex()
+                .gap_2()
+                .child(muted(progress_line(*progress)).flex_1().min_w_0())
+                .children(skip);
             let id = SharedString::from(format!("install:{id}"));
             let bar = v_flex()
                 .w_full()
                 .gap_1p5()
-                .child(muted(progress_line(*progress)))
+                .child(line)
                 .child(widgets::progress_bar(id, i32::from(percent)));
             Some(bar.into_any_element())
         }
@@ -410,6 +418,29 @@ pub fn state_line(id: &str, state: &InstanceState, cx: &App) -> Option<AnyElemen
     }
 }
 
+/// Has the game start without the backups that it waits for.
+fn skip_button(id: &str, cx: &App) -> widgets::Button {
+    let selector = format!("skip-backup-{id}");
+    let id = id.to_string();
+    widgets::filled(SharedString::from(selector.clone()), Tone::Control, cx)
+        .debug_selector(move || selector)
+        .h_7()
+        .px_3()
+        .child(div().text_sm().child(t("skipBackup")))
+        .tooltip(t("skipBackupHint"))
+        .on_click(move |_, _, cx| Backend::global(cx).skip_backups(&id))
+}
+
+/// Says which worlds the game starts without having backed up.
+pub fn tell_not_backed_up(failed: &NotBackedUp, cx: &mut App) {
+    let key = match failed.no_room {
+        true => "notBackedUpNoRoom",
+        false => "notBackedUp",
+    };
+    let text = t_with(key, &[("names", &failed.worlds.join(", "))]);
+    snackbar::present(cx, snackbar::warning(text));
+}
+
 /// What an install does now.
 fn progress_line(progress: Option<InstallProgress>) -> SharedString {
     let Some(InstallProgress { step, .. }) = progress else {
@@ -422,6 +453,7 @@ fn progress_line(progress: Option<InstallProgress>) -> SharedString {
         Step::Assets => "installAssets",
         Step::Java => "installJava",
         Step::Graphics => "installGraphics",
+        Step::Backup => "installBackup",
     })
 }
 

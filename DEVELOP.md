@@ -22,7 +22,7 @@ cargo build --release
 cargo test
 ```
 
-The default build needs `ETERNAL_API_TOKEN`, the CurseForge API token, at compile time. Without one, build with `--no-default-features --features launcher`, which leaves CurseForge out. Quadrant ID, Quadrant Share and telemetry pick up `QUADRANT_OAUTH2_CLIENT_ID`, `QUADRANT_OAUTH2_CLIENT_SECRET` and `QUADRANT_API_KEY` at compile time when they are set, as the Quadrant CLI does.
+The default build needs `ETERNAL_API_TOKEN`, the CurseForge API token, at compile time. Without one, build with `--no-default-features --features launcher`, which leaves CurseForge out. Quadrant ID, Quadrant Share and telemetry pick up `QUADRANT_OAUTH2_CLIENT_ID`, `QUADRANT_OAUTH2_CLIENT_SECRET` and `QUADRANT_API_KEY` at compile time when they are set, as the Quadrant CLI does. Games are shown in Discord under the name of Quadrant's own application there, whose ID is public and in the source (`DISCORD_APPLICATION_ID` in quadrant-host). `QUADRANT_DISCORD_APP_ID` at compile time puts another in its place.
 
 At startup the app refreshes the Minecraft version list in the background and, when data collection is on in Settings, sends the usage report. Only an interactive run on the user's own data folder with `QUADRANT_API_KEY` built in reports usage: a `--data-dir` sandbox, screenshot, perf and `QUADRANT_NATIVE_BACKGROUND` runs never do.
 
@@ -283,6 +283,18 @@ A start can be recorded with Java's Flight Recorder. The events that hold the co
 
 The menu beside Play (`src/pages/modpacks/starts.rs`) starts a game in another way once: with another account, offline, recorded, or straight into one of the two worlds and two servers that `launcher::destinations` names first. The pin beside an account is the only thing there that lasts, since it changes the account of the instance. The menu opens once the worlds and servers are read, so that nothing moves in it. The accounts in it are those of the store `instances::Players`, which falls back to the ones who have played on this computer while the server can't be asked. While the game runs, the menu has the profilers whose path is set, and nothing else that starts something. In streamer mode an account is a number there and wherever else the app says who plays.
 
+### Backups before a start
+
+A world that opens with mods missing or changed can lose what they put into it. So before a start, and after everything is installed, the host backs up the worlds that were last played with something else (`launcher/backups.rs` there), unless the setting or the instance says no. The start waits for it and can skip it, and no failure stops the game.
+
+What a world was played with isn't written into it. `setups.json`, next to `instance.json`, has what the instance was started with and since when (`worlds/played_with.rs` in quadrant-core): Minecraft's version, the kind of loader, and a hash of the names and sizes of the mods that are on. The start before a world's own "last played" is the one it was played with. That holds after a crash, and for a world that was copied or restored. The loader's own version doesn't count, since the newest is looked for at each start. For a world from before there was such a file, the version in its `level.dat` and the time of the mods folder decide.
+
+A world has three automatic backups, in `backups/automatic`. Quadrant deletes only files there that also say in the zip's comment that Quadrant made them, so Minecraft's and the user's own are never touched. A world that hasn't changed since its last backup isn't packed again. Restoring one in place unpacks it whole first, and then moves the world that is there to Recently deleted.
+
+### Discord
+
+While a game runs, `launcher/discord.rs` in quadrant-host tells the Discord on this computer what is played, over the socket that it has for that (a pipe on Windows). It is off until the user turns it on. It sends the name of the modpack or else of the instance, Minecraft's version, the loader and when the game started, and nothing else may be added there. If Discord isn't there, it is looked for once a minute, and only while a game runs. The app also shows games that `quadrantmc` started with `--detach`. Tests make a Discord of their own (`launcher/tests/discord.rs`) and never reach the one on the computer, since the host says nothing without the application ID, which only the app and `quadrantmc` give it.
+
 ### Worlds, servers and screenshots
 
 `launcher/worlds`, `servers` and `screenshots` in quadrant-core read and change what is in an instance's game folder. `launcher/nbt.rs` reads `level.dat` and `servers.dat` with limits on size and depth, and writes back what it doesn't know. A change holds the instance's slot in the host, so the game can't start meanwhile, and none is made while it runs. For a world, Minecraft's own `session.lock` is taken too, which notices a game that another launcher started. A copy or an import is complete before it gets its name.
@@ -446,12 +458,7 @@ Files can be dropped anywhere on the window or picked with `Ctrl+O` (`Cmd+O` on 
 
 There is one export at a time. What was at the place it writes to stays until the new file is whole.
 
-### <<<<<<< /tmp/tmp_j07dmr4
-A modpack's server
-||||||| /tmp/tmpyup9_46z
-Files from this computer
-=======
-Notes and tags
+### Notes and tags
 
 A note and tags about a modpack or a mod in it (`models/notes.rs` and `modpacks/notes.rs` in quadrant-core, `src/pages/notes.rs` in the app) are in `.quadrantNotes.json` in the modpack's folder. They have a file of their own beside `.quadrantPack.json`, because an older Quadrant that writes that one drops what it doesn't know. In the folder they follow the modpack when it is renamed, copied, deleted or restored, and a mod's note goes on to its new file and to the other provider's. They never leave this computer: the manifest doesn't have them, so a share or Quadrant Sync doesn't either, and no export takes hidden files. What doesn't keep to the limits in that file is ignored. Tags are only words to search by. The groups of the list are something else (`entries/groups.rs`): an entry is in one of them at most.
 
@@ -459,8 +466,7 @@ A note and tags about a modpack or a mod in it (`models/notes.rs` and `modpacks/
 
 The mods and packs whose heart was pressed are the setting `favorites`, at most 500, which stays on this computer. Settings sync would lose some: it has one copy of all settings, the newest wins whole, and an older Quadrant drops the keys it doesn't know. One project is one favorite, whichever provider it was found on. `install::several` says which of several a modpack can have and what those bring along, before the app or `quadrantmc mod favorites install` installs anything. A provider that doesn't answer fails that, so that nobody is told a mod has no version when that isn't known.
 
-### Files from this computer
->>>>>>> /tmp/tmptmcgtbme
+### A modpack's server
 
 A modpack can be for one server (`models::server` in quadrant-core), which its manifest has as `server` with a `name` and an `address`. Versions of Quadrant that don't know the field ignore it, and so does the website. It isn't part of what Quadrant Sync compares, and Sync doesn't carry it: a pulled modpack keeps the one this computer has.
 
@@ -486,7 +492,7 @@ To see that a server starts, make one in a sandbox, set `server-ip=127.0.0.1` an
 
 A deleted modpack, resource pack, shader, instance, world, screenshot or data pack is moved into `.quadrant-deleted`, which is in the Minecraft folder, in Prism Launcher's folder of instances, and in `instances` in the data folder. That is always the same drive, so it takes a moment however large it is. `<id>.json` says what it was and where, and the folder `<id>` has it. `crates/quadrant-core/src/recently_deleted.rs` does this, and the host's `recently_deleted.rs` looks through all of them.
 
-When the app starts it deletes for good what was there for 30 days, and with less than 2 GB free on the drive also the oldest of the rest, except for the last hour's. What was in an instance goes with the instance. Mods in a modpack and files replaced by an update aren't kept.
+When the app starts it deletes for good what was there for 30 days, and with less than 2 GB free on the drive also the oldest of the rest, except for the last hour's. What was in an instance goes with the instance. Mods in a modpack and files replaced by an update go to the modpack's history instead.
 
 The app lists all of it in a dialog, which `pages::recently_deleted::open` shows over any page. Whoever moves something there says so with `recently_deleted::offer_undo`, a snackbar with an Undo button. Views that list what can come back follow `InFlight<recently_deleted::Op>`.
 

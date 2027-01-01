@@ -19,11 +19,12 @@ use crate::{
 };
 
 /// In the order that an entry has them in.
-const GROUPS: [Group; 5] = [
+const GROUPS: [Group; 6] = [
     Group::Java,
     Group::Memory,
     Group::Graphics,
     Group::WhilePlaying,
+    Group::Backups,
     Group::Window,
 ];
 

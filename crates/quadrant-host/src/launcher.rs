@@ -16,8 +16,10 @@
 //! nothing imported, shared or synced may ever get into one, and a copy of
 //! another launcher's instance goes without.
 
+mod backups;
 mod copying;
 mod data_packs;
+mod discord;
 mod duplicate;
 mod follow;
 pub(crate) mod gate;
@@ -92,6 +94,7 @@ pub use shortcut::{AppStart, PLAY, Place};
 pub use slot::Stop;
 pub use to_prism::Exported;
 
+pub(crate) use discord::Discord;
 use output::Output;
 use screenshots::THUMBNAILS_AT_ONCE;
 use slot::Job;
@@ -167,6 +170,7 @@ struct Inner {
     config: ConfigStore,
     events: Events,
     minecraft: Arc<Minecraft>,
+    discord: Discord,
     /// What this process does, by the ids of the instances.
     jobs: Mutex<HashMap<String, Arc<Job>>>,
     /// What each instance's last start here printed.
@@ -203,6 +207,7 @@ impl Launcher {
         events: Events,
         minecraft: Arc<Minecraft>,
         development_features: &[String],
+        discord: Discord,
     ) -> Self {
         let launcher = Self {
             inner: Arc::new(Inner {
@@ -211,6 +216,7 @@ impl Launcher {
                 config,
                 events,
                 minecraft,
+                discord,
                 jobs: Mutex::default(),
                 outputs: Mutex::default(),
                 watched: Mutex::default(),
@@ -573,7 +579,18 @@ impl Launcher {
         Ok(printed.map_or_else(|| output::read_kept(&folder), |output| output.lines()))
     }
 
+    /// Follows the settings that were just changed.
+    pub(crate) fn settings_changed(&self) -> Result<()> {
+        self.inner.discord.look_again();
+        self.decide_only().map(drop)
+    }
+
     fn tell(&self, id: &str, change: InstanceChange) {
+        match &change {
+            InstanceChange::Started(game) => self.show_in_discord(id, game),
+            InstanceChange::Ended(_) => self.inner.discord.ended(id),
+            _ => {}
+        }
         let is_over = matches!(
             change,
             InstanceChange::Ended(_) | InstanceChange::NotInstalling

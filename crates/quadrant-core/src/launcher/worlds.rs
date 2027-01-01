@@ -2,16 +2,20 @@
 //!
 //! [`list`] tells what they are, [`last_played`] which ones somebody most likely
 //! wants to go on with, [`changes`] renames, copies and deletes them,
-//! [`archive`] backs them up and brings some in, and [`fit`] says what a world
-//! would lose in another game. [`data_packs`] has the data packs of one.
+//! [`archive`] backs them up and brings some in, [`backups`] has those backups
+//! and puts one back, [`played_with`] knows which worlds the game has changed
+//! for since they were played, and [`fit`] says what a world would lose in
+//! another game. [`data_packs`] has the data packs of one.
 //! Whoever changes one keeps Quadrant from starting the game meanwhile.
 //! [`session`] notices a game that somebody else started.
 
 pub mod archive;
+pub mod backups;
 pub mod changes;
 pub mod data_packs;
 pub mod fit;
 pub(crate) mod level;
+pub mod played_with;
 mod session;
 
 use std::{
@@ -177,6 +181,13 @@ fn describe(path: &Path, folder: String) -> World {
         is_readable: level.is_some(),
         folder,
     }
+}
+
+/// What the world in `folder` is called.
+pub fn name_of(game_folder: &Path, folder: &str) -> String {
+    let level = Level::open(&game_folder.join(SAVES).join(folder)).ok();
+    let name = level.and_then(|level| level.name());
+    name.unwrap_or_else(|| folder.to_string())
 }
 
 /// What the world was made from. `None` if it doesn't say so.

@@ -64,6 +64,8 @@ pub struct PlayOptions {
     pub any_java: bool,
     /// Has Java record what the game does. See [`Launcher::recordings`].
     pub record: bool,
+    /// Starts it without backing up the worlds that other mods were played with.
+    pub skip_backups: bool,
     /// Who plays this once. Without an account in it the instance's own plays,
     /// or else the default one.
     pub player: PlayAs,
@@ -239,7 +241,9 @@ impl Launcher {
             .prepare(slot, &instance, &options, Check::Quick)
             .await?;
         graphics_cards::choose(options.graphics_card, &mut prepared.graphics.env).await;
-        // A download can outlast a session.
+        let wanted = options.back_up_worlds && !play.skip_backups;
+        let mut backed_up = self.back_up_changed(slot, &instance, wanted).await;
+        // A download or a backup can outlast a session.
         if let Some(Player::Online(session)) = &player
             && !session.is_fresh()
         {
@@ -285,6 +289,9 @@ impl Launcher {
         for warning in warnings(&info, &options, &prepared) {
             lines.note(LogLevel::Warning, warning).await;
         }
+        for (level, text) in std::mem::take(&mut backed_up.notes) {
+            lines.note(level, text).await;
+        }
         for file in absent.kept_out {
             let text = format!("The game has another {file} than its modpack, and that one stays");
             lines.note(LogLevel::Warning, text).await;
@@ -308,6 +315,7 @@ impl Launcher {
         }
 
         log::info!("Starting {id:?}: {command:?}");
+        self.note_setup(id, backed_up);
         // Before it runs, or a report it writes at once would be an older game's.
         let started = Instant::now();
         let child = spawn(&command)?;

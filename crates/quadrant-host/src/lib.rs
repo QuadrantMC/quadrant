@@ -107,9 +107,19 @@ pub struct QuadrantHostOptions {
     pub app_version: String,
     pub os_name: String,
     pub user_agent: String,
+    /// What Quadrant is to Discord ([`DISCORD_APPLICATION_ID`]), without which
+    /// games are never shown there.
+    pub discord_application_id: Option<String>,
     /// Features to show whatever the server says, by their names.
     pub features: Vec<String>,
 }
+
+/// Quadrant's application in Discord's developer portal, which is public. Its
+/// name is what Discord says is played.
+pub const DISCORD_APPLICATION_ID: &str = match option_env!("QUADRANT_DISCORD_APP_ID") {
+    Some(id) if !id.is_empty() => id,
+    _ => "1581589058851708991",
+};
 
 impl QuadrantHostOptions {
     pub fn new(
@@ -130,6 +140,7 @@ impl QuadrantHostOptions {
             app_version: env!("CARGO_PKG_VERSION").to_string(),
             os_name: std::env::consts::OS.to_uppercase(),
             user_agent: get_user_agent(),
+            discord_application_id: None,
             features: development_features(),
         }
     }
@@ -224,6 +235,7 @@ impl QuadrantHost {
             events.clone(),
             minecraft.clone(),
             &options.features,
+            launcher::Discord::new(options.discord_application_id.clone()),
         );
         let places = Places::new(
             config_store.clone(),
@@ -375,8 +387,9 @@ impl QuadrantHost {
     /// newest.
     pub fn change_settings(&self, change: impl FnOnce(&mut Values)) -> Result<()> {
         self.inner.config_store.change(change)?;
-        // It tells who follows it.
-        self.inner.places.is_launcher_only().map(drop)
+        #[cfg(feature = "launcher")]
+        self.inner.launcher.settings_changed()?;
+        Ok(())
     }
 
     pub fn get_config_value(&self, key: &str) -> Result<Option<Value>> {

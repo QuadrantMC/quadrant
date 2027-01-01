@@ -134,6 +134,8 @@ pub fn one(info: &InstanceInfo, folder: &Path, players: &[Profile]) -> String {
     chosen("opens", options.quick_play.as_ref().map(quick_play));
     chosen("graphics", options.graphics.map(graphics));
     chosen("graphics card", options.graphics_card.map(graphics_card));
+    let on_or_off = |on| if on { "on" } else { "off" }.to_string();
+    chosen("world backups", options.back_up_worlds.map(on_or_off));
     table(&rows)
 }
 

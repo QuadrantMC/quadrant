@@ -197,7 +197,8 @@ fn start_again(cx: &mut TestAppContext) -> Option<TestAppContext> {
     Some(second)
 }
 
-fn open_with<V: Render>(
+/// [`open`] with a host that `choose` changes.
+pub fn open_with<V: Render>(
     choose: impl FnOnce(&mut QuadrantHostOptions),
     dir: &Path,
     cx: &mut TestAppContext,

@@ -6,7 +6,7 @@
 use std::{
     collections::BTreeSet,
     fs::File,
-    io::Write as _,
+    io::{Read as _, Write as _},
     path::{Path, PathBuf},
 };
 
@@ -32,23 +32,52 @@ use crate::{
 };
 
 /// Where Minecraft keeps its own backups.
-const BACKUPS: &str = "backups";
+pub(super) const BACKUPS: &str = "backups";
+/// What the name of a backup begins with, as Minecraft has it.
+pub(super) const TIME: &str = "%Y-%m-%d_%H-%M-%S";
 /// What has to stay free on the drive.
 const SPARE: u64 = 512 * 1024 * 1024;
 
 /// Packs a world into a zip among the game's backups, the way Minecraft does,
 /// and returns its path. This can take a while.
 pub fn back_up(game_folder: &Path, folder: &str) -> Result<PathBuf> {
+    let packing = Packing {
+        comment: "",
+        level: None,
+        on_bytes: &|_| {},
+        give_up: &GiveUp::default(),
+    };
+    back_up_into(&game_folder.join(BACKUPS), game_folder, folder, &packing)
+}
+
+/// How a world is packed.
+pub(super) struct Packing<'a> {
+    /// What the archive says of itself.
+    pub comment: &'a str,
+    /// How hard it is compressed, where that isn't left to the archive.
+    pub level: Option<i64>,
+    /// Hears how many bytes more of the world are in the archive.
+    pub on_bytes: &'a dyn Fn(u64),
+    pub give_up: &'a GiveUp,
+}
+
+/// [`back_up`] into the folder `backups`, where nobody else may be at work.
+pub(super) fn back_up_into(
+    backups: &Path,
+    game_folder: &Path,
+    folder: &str,
+    packing: &Packing<'_>,
+) -> Result<PathBuf> {
     let world = world_path(game_folder, folder)?;
     let _session = SessionLock::take(&world)?;
-    let backups = game_folder.join(BACKUPS);
-    std::fs::create_dir_all(&backups)?;
-    remove_partial(&backups);
-    let time = chrono::Local::now().format("%Y-%m-%d_%H-%M-%S");
-    let path = free_path(&backups, &format!("{time}_{folder}.zip"), numbered);
+    let _writing = packing.give_up.writing()?;
+    std::fs::create_dir_all(backups)?;
+    remove_partial(backups);
+    let time = chrono::Local::now().format(TIME);
+    let path = free_path(backups, &format!("{time}_{folder}.zip"), numbered);
     let partial = partial_beside(&path)?;
-    let packed =
-        pack(&world, folder, &partial).and_then(|()| Ok(std::fs::rename(&partial, &path)?));
+    let packed = pack(&world, folder, &partial, packing)
+        .and_then(|()| Ok(std::fs::rename(&partial, &path)?));
     if let Err(error) = packed {
         let _ = std::fs::remove_file(&partial);
         return Err(error);
@@ -56,11 +85,23 @@ pub fn back_up(game_folder: &Path, folder: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
-fn pack(world: &Path, folder: &str, to: &Path) -> Result<()> {
+/// Fails as a full drive does if `folder` has no room for `size` bytes.
+pub(super) fn require_room(folder: &Path, size: u64) -> Result<()> {
+    let free = free_space(folder).unwrap_or(u64::MAX);
+    if size.saturating_add(SPARE) > free {
+        return Err(std::io::Error::from(std::io::ErrorKind::StorageFull).into());
+    }
+    Ok(())
+}
+
+fn pack(world: &Path, folder: &str, to: &Path, packing: &Packing<'_>) -> Result<()> {
     let mut zip = ZipWriter::new(File::create(to)?);
+    zip.set_comment(packing.comment)?;
     let options = SimpleFileOptions::default()
         .compression_method(CompressionMethod::Deflated)
+        .compression_level(packing.level)
         .large_file(true);
+    let mut buffer = vec![0; 64 * 1024];
     let mut folders = vec![(world.to_path_buf(), folder.to_string())];
     while let Some((path, name)) = folders.pop() {
         for entry in std::fs::read_dir(&path)? {
@@ -76,7 +117,16 @@ fn pack(world: &Path, folder: &str, to: &Path) -> Result<()> {
                 folders.push((entry.path(), name));
             } else if kind.is_file() && file_name != session::FILE {
                 zip.start_file(name, options)?;
-                std::io::copy(&mut File::open(entry.path())?, &mut zip)?;
+                let mut file = File::open(entry.path())?;
+                loop {
+                    packing.give_up.check()?;
+                    let read = file.read(&mut buffer)?;
+                    if read == 0 {
+                        break;
+                    }
+                    zip.write_all(&buffer[..read])?;
+                    (packing.on_bytes)(read as u64);
+                }
             }
         }
     }
@@ -104,9 +154,7 @@ pub fn import(game_folder: &Path, from: &Path) -> Result<Vec<String>> {
     let worlds = roots
         .iter()
         .map(|root| {
-            let incoming = Incoming::into_saves(&saves)?;
-            source.unpack(root, &incoming.partial)?;
-            Level::open(&incoming.partial)?;
+            let incoming = source.take(root, &saves)?;
             // One at the top is called as what it came in.
             let name = root.last().map_or_else(
                 || from.file_stem().unwrap_or_default().to_string_lossy(),
@@ -119,6 +167,16 @@ pub fn import(game_folder: &Path, from: &Path) -> Result<Vec<String>> {
         .into_iter()
         .map(|(incoming, name)| incoming.finish(&name))
         .collect()
+}
+
+/// Unpacks the world of a backup to where the worlds are, and returns it with
+/// the folder it was in.
+pub(super) fn unpack_backup(saves: &Path, backup: &Path) -> Result<(Incoming, String)> {
+    let mut source = Source::Zip(Archive::open(backup)?);
+    let root = source.worlds()?.into_iter().next();
+    let root = root.ok_or(ErrorCode::NoWorldFound)?;
+    let folder = root.last().cloned().ok_or(ErrorCode::NoWorldFound)?;
+    Ok((source.take(&root, saves)?, folder))
 }
 
 enum Source {
@@ -161,16 +219,16 @@ impl Source {
         Ok(Vec::new())
     }
 
+    fn take(&mut self, root: &Root, saves: &Path) -> Result<Incoming> {
+        let incoming = Incoming::into_saves(saves)?;
+        self.unpack(root, &incoming.partial)?;
+        Level::open(&incoming.partial)?;
+        Ok(incoming)
+    }
+
     /// Writes the world at `root` to `to`, which isn't there yet.
     fn unpack(&mut self, root: &Root, to: &Path) -> Result<()> {
-        let drive = to.parent().unwrap_or(to);
-        let room = |size: u64| {
-            let free = free_space(drive).unwrap_or(u64::MAX);
-            if size.saturating_add(SPARE) > free {
-                return Err(std::io::Error::from(std::io::ErrorKind::StorageFull));
-            }
-            Ok(())
-        };
+        let room = |size| require_room(to.parent().unwrap_or(to), size);
         match self {
             Self::Folder(folder) => {
                 let world = root.iter().fold(folder.clone(), |path, it| path.join(it));

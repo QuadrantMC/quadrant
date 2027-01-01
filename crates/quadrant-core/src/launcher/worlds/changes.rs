@@ -103,6 +103,18 @@ impl Incoming {
         })
     }
 
+    /// Has the world be called `name`.
+    pub fn rename(&self, name: &str) -> Result<()> {
+        let mut level = Level::open(&self.partial)?;
+        level.rename(checked_name(name)?);
+        level.save(&self.partial)
+    }
+
+    /// Makes it the world in the folder `name`, where nothing is.
+    pub fn finish_as(self, name: &str) -> Result<()> {
+        Ok(std::fs::rename(&self.partial, self.saves.join(name))?)
+    }
+
     /// Makes it a world, in a folder called `name` as far as every system allows,
     /// and returns the folder.
     pub fn finish(self, name: &str) -> Result<String> {

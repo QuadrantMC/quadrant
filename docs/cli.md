@@ -223,8 +223,8 @@ quadrantmc instance versions [--all]
 quadrantmc instance loaders MINECRAFT [--loader LOADER]
 quadrantmc instance java [--check PATH]
 quadrantmc instance install ID [--repair]
-quadrantmc instance play ID [--modpack NAME] [--account ACCOUNT] [--offline | --password-stdin | --demo] [--world WORLD | --server ADDRESS | --join] [--any-java] [--record] [--detach]
-quadrantmc instance play --modpack NAME [--new] [--account ACCOUNT] [--offline | --password-stdin | --demo] [--world WORLD | --server ADDRESS | --join] [--any-java] [--record] [--detach]
+quadrantmc instance play ID [--modpack NAME] [--account ACCOUNT] [--offline | --password-stdin | --demo] [--world WORLD | --server ADDRESS | --join] [--any-java] [--record] [--no-backup] [--detach]
+quadrantmc instance play --modpack NAME [--new] [--account ACCOUNT] [--offline | --password-stdin | --demo] [--world WORLD | --server ADDRESS | --join] [--any-java] [--record] [--no-backup] [--detach]
 quadrantmc instance bind MODPACK ID
 quadrantmc instance unbind MODPACK
 quadrantmc instance stop ID [--force]
@@ -248,7 +248,7 @@ quadrantmc instance shortcut ID [--menu]
 quadrantmc instance folder [PATH | --reset] [--yes]
 ```
 
-The options of `create` and `set` say how the game starts: `--java auto|VENDOR-auto|MAJOR|VENDOR-MAJOR|PATH`, `--min-memory MB`, `--max-memory MB`, `--jvm-args ARGS`, `--game-args ARGS`, `--env NAME=VALUE`, `--wrapper COMMAND`, `--pre-launch COMMAND`, `--post-exit COMMAND`, `--window default|fullscreen|WIDTHxHEIGHT`, `--world FOLDER`, `--server ADDRESS`, `--graphics default|zink` and `--graphics-card default|fast`. A vendor is `temurin`, `zulu`, `semeru` or `mojang`, as in `zulu-21`; without one it is `temurin`. `zulu-auto` takes the version that Minecraft asks for, from that vendor where it has one. What an instance doesn't say comes from the settings, and `--unset` goes back to that. The first `--env` of an instance starts from the variables in the settings, since the game gets those of one place only. `--world` and `--server` are unset with `quick-play`.
+The options of `create` and `set` say how the game starts: `--java auto|VENDOR-auto|MAJOR|VENDOR-MAJOR|PATH`, `--min-memory MB`, `--max-memory MB`, `--jvm-args ARGS`, `--game-args ARGS`, `--env NAME=VALUE`, `--wrapper COMMAND`, `--pre-launch COMMAND`, `--post-exit COMMAND`, `--window default|fullscreen|WIDTHxHEIGHT`, `--world FOLDER`, `--server ADDRESS`, `--graphics default|zink`, `--graphics-card default|fast` and `--back-up-worlds on|off`. A vendor is `temurin`, `zulu`, `semeru` or `mojang`, as in `zulu-21`; without one it is `temurin`. `zulu-auto` takes the version that Minecraft asks for, from that vendor where it has one. What an instance doesn't say comes from the settings, and `--unset` goes back to that. The first `--env` of an instance starts from the variables in the settings, since the game gets those of one place only. `--world` and `--server` are unset with `quick-play`.
 
 `show` also says when the instance's modpack is made for another Minecraft version or loader (`modpackMadeFor` in JSON), and when its mods come from a folder that isn't its modpack's or no longer exists (`strayMods`). `--no-modpack` gives it its own mods back. `play` refuses to start an instance with a loader whose modpack was deleted, because worlds lose the blocks of mods that are missing.
 
@@ -263,6 +263,10 @@ The options of `create` and `set` say how the game starts: `--java auto|VENDOR-a
 The arguments and commands can have `$NAME` or `${NAME}` in them for `INST_NAME`, `INST_ID`, `INST_DIR`, `INST_MC_DIR`, `INST_JAVA`, `INST_JAVA_ARGS` and the instance's own variables. The value stays one argument, whatever is in it. The game and the commands also have them as environment variables, and the command after the game has `INST_EXIT_CODE` and, in seconds, `INST_PLAYED`.
 
 `play` refuses, before it downloads anything, a Java that was chosen and can't run the Minecraft version. `--any-java` starts it all the same. `--record` has Java's Flight Recorder write down what the game does with its time and memory; `recordings` lists the files, which JDK Mission Control opens. `profile` opens VisualVM or JProfiler on the game that runs, once `launcherVisualvm` or `launcherJprofiler` in the settings says where it is.
+
+`play` backs up a world first if Minecraft's version, the loader or the mods are others than when it was last played. What can't be backed up is told and doesn't keep the game from starting. `--no-backup` leaves it out once, `set --back-up-worlds off` for the instance, and `settings set launcherBackUpWorlds false` for all.
+
+With `settings set discord true`, Discord shows the modpack or the instance, Minecraft's version, the loader and since when, as long as `play` or the app waits for the game. With `--detach`, only the app does.
 
 `shortcut` puts a shortcut on the desktop, or with `--menu` among the system's programs, which has the app play the instance. `folder` says where the instances are and moves all of them. On another drive it copies and compares them first and keeps the old ones in `instances-old-1`; Ctrl+C before that is done leaves everything as it was. While one of them runs it refuses.
 
@@ -290,6 +294,8 @@ quadrantmc world seed ID WORLD
 quadrantmc world rename ID WORLD NAME
 quadrantmc world copy ID WORLD [--to ID] [--name NAME] [--yes]
 quadrantmc world backup ID WORLD
+quadrantmc world backups ID [WORLD]
+quadrantmc world restore ID BACKUP [--name NAME | --in-place [--yes]]
 quadrantmc world import ID ZIP|FOLDER
 quadrantmc world delete ID WORLD [--yes]
 
@@ -313,7 +319,7 @@ quadrantmc datapack rules ID WORLD FILE [--lock | --unlock] [--prereleases defau
 quadrantmc datapack delete ID WORLD FILE... [--yes]
 ```
 
-`WORLD` is a world's folder or its name. `rename` changes only the name, since the game's settings and mods find a world by its folder. `copy` asks before a world goes to an instance with an older or newer Minecraft, or without mods that the world's own has. `backup` writes a zip into the instance's `backups` folder, as Minecraft does. `import` takes one world or a folder of them, such as another launcher's `saves`, and leaves the original alone. A server's number is its place in `server list`; `server ping` and `--ping` ask the server itself, and only then is it contacted. Worlds, servers and data packs don't change while the game runs, and a world that another program has open doesn't either.
+`WORLD` is a world's folder or its name. `rename` changes only the name, since the game's settings and mods find a world by its folder. `copy` asks before a world goes to an instance with an older or newer Minecraft, or without mods that the world's own has. `backup` writes a zip into the instance's `backups` folder, as Minecraft does. `backups` lists those and the automatic ones, of which a world has the last three; the rest stay until you delete them. `restore` makes a new world of one, or with `--in-place` puts it back where it was, and the world that is there now moves to `deleted list`. `import` takes one world or a folder of them, such as another launcher's `saves`, and leaves the original alone. A server's number is its place in `server list`; `server ping` and `--ping` ask the server itself, and only then is it contacted. Worlds, servers and data packs don't change while the game runs, and a world that another program has open doesn't either.
 
 ### Quadrant ID, Minecraft, notifications and Sync
 
