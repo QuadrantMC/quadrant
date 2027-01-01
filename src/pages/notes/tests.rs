@@ -199,6 +199,15 @@ fn the_dialog_says_where_the_note_is(cx: &mut TestAppContext) {
     std::fs::write(folder.join(".quadrantNotes.json"), notes).unwrap();
     cx.update(|_, cx| LocalPacks::changed(cx));
     wait_for(cx, "the note", |cx| note_of("Alpha", cx).0 == long);
+    // A merge can make one that long.
+    says("notesStayHere", cx);
+    assert!(shows("note-too-long-to-sync", cx));
+    click(cx, "cancel");
+    host.change_note("Alpha", None, |note| note.text.truncate(2000))
+        .unwrap();
+    cx.update(|_, cx| LocalPacks::changed(cx));
+    wait_for(cx, "the shorter note", |cx| {
+        note_of("Alpha", cx).0.len() == 2000
+    });
     says("notesSynced", cx);
-    wait_for(cx, "the warning", |cx| shows("note-too-long-to-sync", cx));
 }

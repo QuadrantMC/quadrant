@@ -281,6 +281,7 @@ impl NoteForm {
     /// Who else sees the note and where it is. It takes its room at once.
     fn about_place(&self) -> Div {
         let text = match self.place {
+            _ if self.is_too_long_to_sync() => "notesStayHere",
             Some(NotesPlace::OnlyHere) => "notesStayHere",
             Some(NotesPlace::OnlyHereUntilSynced) => "notesStayUntilSynced",
             Some(NotesPlace::Synced) | None => "notesSynced",
@@ -290,11 +291,17 @@ impl NoteForm {
             .when(self.place.is_none(), |this| this.invisible())
     }
 
+    /// Whether the note would be synced if it were shorter.
+    fn is_too_long_to_sync(&self) -> bool {
+        let written = self.written.as_ref();
+        self.place == Some(NotesPlace::Synced) && written.is_ok_and(Note::is_too_long_to_sync)
+    }
+
     /// What keeps the note from being saved, or from the user's other computers.
     fn warning(&self) -> Option<Div> {
         let (text, name) = match &self.written {
             Err(why) => (why.clone(), "wrong-note"),
-            Ok(note) if self.place == Some(NotesPlace::Synced) && note.is_too_long_to_sync() => {
+            Ok(_) if self.is_too_long_to_sync() => {
                 (t("noteTooLongToSync"), "note-too-long-to-sync")
             }
             Ok(_) => return None,
