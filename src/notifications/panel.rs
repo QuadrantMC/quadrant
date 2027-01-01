@@ -736,7 +736,9 @@ mod tests {
         {
             crate::test_app::click(&mut cx, "accept-play_invite");
             use gpui_component::WindowExt as _;
-            assert!(cx.update(|window, cx| window.has_active_dialog(cx)));
+            crate::test_app::wait_for(&mut cx, "the dialog", |cx| {
+                cx.update(|window, cx| window.has_active_dialog(cx))
+            });
             assert!(!panel.read_with(&cx, |panel, _| panel.open));
         }
         #[cfg(not(feature = "launcher"))]
