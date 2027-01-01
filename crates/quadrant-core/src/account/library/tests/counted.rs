@@ -274,12 +274,11 @@ async fn an_install_doesnt_hide_that_an_older_quadrant_had_the_mod_back() {
 
 #[tokio::test]
 async fn a_clock_that_is_wrong_every_day_takes_a_week_off_at_most() {
-    let empty = |_| DateTime::UNIX_EPOCH + TimeDelta::minutes(1);
+    let empty: fn(DateTime<Utc>) -> DateTime<Utc> =
+        |_| DateTime::UNIX_EPOCH + TimeDelta::minutes(1);
     let slow = |now| now - TimeDelta::seconds(2);
     let ahead = |now| now + TimeDelta::days(3650);
-    let wrong: [(&dyn Fn(DateTime<Utc>) -> DateTime<Utc>, usize); 3] =
-        [(&empty, 29), (&slow, 29), (&ahead, 21)];
-    for (wrong, days) in wrong {
+    for (wrong, days) in [(empty, 29), (slow, 29), (ahead, 21)] {
         let (cloud, one, _two) = two_with("Secret").await;
         one.have_mods(&["b"]);
         one.tidy(cloud.with(|kept| kept.now));

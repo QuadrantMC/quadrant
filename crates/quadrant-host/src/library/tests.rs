@@ -319,7 +319,7 @@ async fn old_notes_of_deleted_mods_go_while_nobody_is_signed_in() {
     let mut seen: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&notes).unwrap()).unwrap();
     for (at, days) in [(0, 30), (1, 29)] {
-        seen["mods"][at]["gone"]["away"] = (days * 24 * 60 * 60).into();
+        seen["mods"][at]["gone"]["seen"][0]["away"] = (days * 24 * 60 * 60).into();
     }
     std::fs::write(&notes, seen.to_string()).unwrap();
     host.start_background_workers().await.unwrap();
