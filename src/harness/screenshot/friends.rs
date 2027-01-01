@@ -19,7 +19,7 @@ use crate::{
 const SMALLEST: Size<Pixels> = size(px(800.), px(500.));
 
 /// The menu of the second friend, in a window of the usual size.
-const MENU: Point<Pixels> = point(px(942.), px(453.));
+const MENU: Point<Pixels> = point(px(942.), px(546.));
 
 pub async fn page(stage: &Stage, camera: &Camera) -> Result<()> {
     ensure!(
@@ -215,6 +215,15 @@ mod together {
         }
         show(stage, None, None)?;
         take("host-stopped").await?;
+        stage.close_dialogs().await?;
+
+        let playing = people::joining(JoinStep::Playing {
+            instance: INSTANCE.into(),
+        });
+        show(stage, None, Some(playing))?;
+        let code = Some(people::open_session().code);
+        stage.update(|window, cx| guest::follow_link(code, window, cx))?;
+        take("link").await?;
         stage.close_dialogs().await?;
 
         let mut changed = people::plan(PackHere::Changed);
