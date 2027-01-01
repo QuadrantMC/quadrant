@@ -359,3 +359,23 @@ async fn nothing_is_left_of_a_note_that_lost_its_halves_on_two_computers() {
     two.sync().await;
     assert_eq!(two.text(None), "Again");
 }
+
+#[tokio::test]
+async fn turning_it_on_before_a_deletion_is_heard_of_deletes_nothing_here() {
+    let cloud = Cloud::start();
+    let computer = Computer::new();
+    computer.like("x", 1);
+    computer.write(None, "Pack", &[]);
+    computer.sync().await;
+    cloud.with(|kept| {
+        kept.items.clear();
+        kept.revision += 1;
+        kept.cleared = Some(kept.revision);
+    });
+    computer.turn_on();
+    assert!(computer.sync().await.why_off.is_none());
+    assert!(computer.is_on());
+    assert_eq!(computer.favorites(), ["x"]);
+    assert_eq!(computer.text(None), "Pack");
+    assert_eq!(cloud.favorites().len(), 1);
+}

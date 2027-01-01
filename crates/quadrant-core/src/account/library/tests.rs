@@ -342,6 +342,13 @@ async fn another_account_gets_nothing_until_the_user_turns_it_on() {
     assert_eq!(cloud.with(|kept| kept.posts), 0);
     assert_eq!(computer.favorites(), ["x"]);
 
+    // Turning it on for whoever was signed in before says nothing about this one.
+    computer.login = "earlier".into();
+    computer.turn_on();
+    computer.login = "second".into();
+    let synced = computer.sync().await;
+    assert_eq!(synced.why_off, Some(WhyOff::OtherAccount));
+
     computer.turn_on();
     assert!(computer.sync().await.why_off.is_none());
     assert_eq!(computer.favorites(), ["x", "z"]);

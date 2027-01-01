@@ -288,6 +288,13 @@ mod tests {
     }
 
     #[test]
+    fn a_tag_that_both_added_is_there_once() {
+        let [ours, theirs] = [note("", &["Lan", "new"]), note("", &["old", "lan"])];
+        let merged = theirs.merged(&note("", &[]), &ours);
+        assert_eq!(merged.tags, ["old", "lan", "new"]);
+    }
+
+    #[test]
     fn a_note_has_its_limits_in_characters() {
         let code = |note: Note| ErrorCode::classify(&note.cleaned().unwrap_err()).unwrap();
         assert!(note(&"ї".repeat(2000), &[]).cleaned().is_ok());
