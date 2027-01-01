@@ -1850,6 +1850,7 @@
   "errorPlayCodeUnknown": "Bu kod bir dünyaya götürmüyor. Arkadaşınızdan yeni bir bağlantı isteyin.",
   "errorPlayRefused": "Dünyanın sahibi sizi içeri almadı.",
   "errorWorldNotOpen": "Dünya yerel ağa açık değil. Oyunun menüsünden açın.",
+  "errorNotHosting": "Dünyanız artık arkadaşlarınıza açık değil. Devam etmek için onları yeniden davet edin.",
   "errorRelayUnreachable": "Quadrant'ın birlikte oynama sunucusuna ulaşılamadı. İnternet bağlantınızı kontrol edip tekrar deneyin.",
   "errorHostUnreachable": "Arkadaşınızın bilgisayarına ulaşılamadı. Dünyanın hâlâ açık olup olmadığını sorup tekrar deneyin.",
   "errorQuadrantTooOld": "Arkadaşınızda Quadrant'ın daha yeni bir sürümü var. Sizinkini güncelleyip tekrar deneyin.",
@@ -1929,5 +1930,9 @@
   "copyAddress": "Adresi kopyala",
   "addressCopied": "Adres kopyalandı",
   "guestAddress": "Oyununuzda {{address}} adresini sunucu olarak ekleyin. Buradan ayrılana ya da Quadrant'ı kapatana kadar çalışır.",
-  "guestLeft": "Bu dünyadan ayrıldınız."
+  "guestLeft": "Bu dünyadan ayrıldınız.",
+  "playLinkTitle": "Bir dünyaya katılınsın mı?",
+  "playLinkText": "Bu bağlantıyı paylaşan kişi kim olduğunuzu görür ve sizi içeri alıp almayacağına karar verir.",
+  "playLinkLeaves": "Bunun için {{name}} dünyasından ayrılırsınız.",
+  "playCodeField": "Arkadaşınızın kodu veya bağlantısı"
 }

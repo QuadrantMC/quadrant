@@ -198,6 +198,8 @@ error_codes! {
     PlayRefused => "errorPlayRefused",
     /// The world isn't open to LAN, or not any more.
     WorldNotOpen => "errorWorldNotOpen",
+    /// The user shares no world, or not any more.
+    NotHosting => "errorNotHosting",
     /// Quadrant's relay doesn't answer.
     RelayUnreachable => "errorRelayUnreachable",
     /// The relay is there, but the host's Quadrant isn't.

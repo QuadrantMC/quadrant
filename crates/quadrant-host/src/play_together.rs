@@ -31,11 +31,11 @@ pub mod worlds;
 mod tests;
 
 use quadrant_core::{Result, error::ErrorCode, events::PlayTogetherChange};
-use tokio::sync::watch;
+use tokio::sync::{Mutex, watch};
 
 use crate::{QuadrantHost, events::Events};
 use hosting::Host;
-use joining::Guest;
+use joining::{Guest, Place};
 use seat::Seat;
 use worlds::OpenWorld;
 
@@ -43,6 +43,9 @@ pub(crate) struct PlayTogether {
     worlds: watch::Sender<Vec<OpenWorld>>,
     hosting: Seat<Host>,
     joining: Seat<Guest>,
+    /// Locked from before somebody asks for a place until they are done with it,
+    /// so that the server hears of one way after the other.
+    place: Mutex<Option<Place>>,
 }
 
 impl PlayTogether {
@@ -51,6 +54,7 @@ impl PlayTogether {
             worlds: watch::Sender::default(),
             hosting: Seat::new(events.clone(), PlayTogetherChange::Hosting),
             joining: Seat::new(events.clone(), PlayTogetherChange::Joining),
+            place: Mutex::default(),
         }
     }
 }

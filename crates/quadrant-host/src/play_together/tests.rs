@@ -21,7 +21,8 @@ use quadrant_core::{
     events::{HostEvent, PlayTogetherChange},
     fs::sha512_hex,
     launcher::{instance::NewInstance, options::InstanceOptions},
-    models::{InstalledMod, JavaChoice, Notification, modpack_path},
+    models::{InstalledMod, JavaChoice, Notification, PackServer, modpack_path},
+    modpacks,
     settings::LAUNCHER_JAVA,
 };
 use serde_json::{Value, json};
@@ -34,6 +35,8 @@ use tokio::{
 use super::{
     hosting::{HostStep, OpenSession},
     joining::{JoinStep, PackHere, Plan},
+    pack::Offer,
+    worlds::last_port,
 };
 use crate::{
     QuadrantHost,
@@ -66,6 +69,8 @@ struct Session {
     requests: Vec<String>,
     /// Refuses everything with this code.
     refuses: Option<&'static str>,
+    /// Answers nothing for as long.
+    is_slow: bool,
 }
 
 #[derive(Clone)]
@@ -110,8 +115,11 @@ impl FakeApi {
     }
 
     fn answer(&self, token: &str, method: &str, path: &str, body: &Value) -> (u16, Value) {
+        self.now().requests.push(format!("{token} {method} {path}"));
+        while self.now().is_slow {
+            std::thread::sleep(Duration::from_millis(10));
+        }
         let mut now = self.now();
-        now.requests.push(format!("{token} {method} {path}"));
         if let Some(code) = now.refuses {
             return (403, code.into());
         }
@@ -159,12 +167,16 @@ impl FakeApi {
                 (204, Value::Null)
             }
             ("POST", ["joins"]) => {
-                if body["code"] != "01ABCDEFGH" {
+                if body["code"] != "01ABCDEFGH" && body["session_id"] != "s" {
                     return (404, "play_code_unknown".into());
                 }
                 let key = body["guest_key"].as_str().map(str::to_string);
                 let new = (format!("g-{token}"), None, "asking".to_string());
-                now.guests.entry(token.into()).or_insert(new).1 = key;
+                let guest = now.guests.entry(token.into()).or_insert(new);
+                guest.1 = key;
+                if guest.2 == "invited" {
+                    guest.2 = "accepted".into();
+                }
                 (200, self.join(&now, token))
             }
             ("GET", ["joins", _]) => (200, self.join(&now, token)),
@@ -540,6 +552,27 @@ impl Party {
         json!({ "session_id": "s", "guest_id": "g-guest", "person": person("guest") })
     }
 
+    /// As if the host had invited them.
+    fn invite_guest(&self) {
+        let guest = ("g-guest".to_string(), None, "invited".to_string());
+        self.api.now().guests.insert("guest".into(), guest);
+    }
+
+    async fn until_asked(&self, request: &str) {
+        until(request, || {
+            let now = self.api.now();
+            now.requests.iter().any(|it| it == request).then_some(())
+        })
+        .await;
+    }
+
+    /// What the guest's Quadrant changed at the server.
+    fn guests_changes(&self) -> Vec<String> {
+        let mut requests = self.requests();
+        requests.retain(|it| it.starts_with("guest ") && !it.contains(" GET "));
+        requests
+    }
+
     fn requests(&self) -> Vec<String> {
         std::mem::take(&mut self.api.now().requests)
     }
@@ -571,6 +604,8 @@ fn write_hosts_pack(server: &httpmock::MockServer, folders: &Folders) {
         )
     };
     write_vanilla_pack(folders, &[shared]);
+    let server = PackServer::new("Ours", "play.example.com").unwrap();
+    modpacks::set_server(&folders.mc_folder, PACK, Some(server)).unwrap();
     fs::write(folders.pack_file("shared.jar"), b"jar of shared").unwrap();
     fs::write(folders.pack_file("own.jar"), b"only here").unwrap();
 }
@@ -609,6 +644,10 @@ async fn a_friend_gets_the_modpack_and_into_the_world() {
 
     let plan = party.let_guest_in().await;
     let pack = plan.modpack.unwrap();
+    let worlds = host.quadrant.open_worlds();
+    let offer = Offer::of(&host.quadrant, &worlds[0]).await.unwrap();
+    let offered = offer.modpack.unwrap();
+    assert_eq!((offered.server, &pack.contents.server), (None, &None));
     // The guest has one of this name, which has nothing to do with it.
     assert_eq!(
         (pack.contents.name.as_str(), pack.here),
@@ -695,14 +734,26 @@ async fn a_guest_who_is_taken_out_is_out_at_once() {
     let mut player = TcpStream::connect(&address).await.unwrap();
     player.read_exact(&mut [0; 7]).await.unwrap();
 
-    host.quadrant.remove_guest("g-guest").await.unwrap();
-    assert_eq!(host.open().unwrap().guests[0].state, GuestState::Refused);
+    // Something else waits for the server then, which takes its time.
+    party.requests();
+    party.api.now().is_slow = true;
+    host.notify("play_join_request", party.about_guest()).await;
+    party
+        .until_asked("access POST /play/sessions/s/alive")
+        .await;
+    let removes = tokio::spawn({
+        let quadrant = host.quadrant.clone();
+        async move { quadrant.remove_guest("g-guest").await }
+    });
     let mut rest = [0; 1];
     let cut = tokio::time::timeout(Duration::from_secs(5), player.read(&mut rest));
     assert!(
         matches!(cut.await, Ok(Ok(0) | Err(_))),
         "the connection stayed"
     );
+    party.api.now().is_slow = false;
+    removes.await.unwrap().unwrap();
+    assert_eq!(host.open().unwrap().guests[0].state, GuestState::Refused);
     assert_eq!(greeting(&address).await, "nobody");
     guest
         .notify(
@@ -718,6 +769,8 @@ async fn a_guest_who_is_taken_out_is_out_at_once() {
     quadrant.stop_playing_together().await;
     assert_eq!(quadrant.hosting(), None);
     assert_eq!(party.requests(), ["access DELETE /play/sessions/s"]);
+    let refused = quadrant.new_world_code().await.unwrap_err();
+    assert_eq!(ErrorCode::classify(&refused), Some(ErrorCode::NotHosting));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -773,6 +826,22 @@ async fn what_goes_wrong_is_told_by_its_code() {
     until("the end", ended(ErrorCode::PlayUnavailable)).await;
     party.api.now().refuses = None;
 
+    // The server ended it. The host has nobody to ask.
+    let quadrant = &host.quadrant;
+    quadrant
+        .host_world(&party.instance, Visibility::Invited)
+        .unwrap();
+    until("the session", || match quadrant.hosting()?.step {
+        HostStep::Open(_) => Some(()),
+        _ => None,
+    })
+    .await;
+    party.api.now().is_open = false;
+    let refused = quadrant.new_world_code().await.unwrap_err();
+    assert_eq!(ErrorCode::classify(&refused), Some(ErrorCode::NotHosting));
+    host.notify("play_join_request", party.about_guest()).await;
+    until("the end", ended(ErrorCode::NotHosting)).await;
+
     // Nobody answers where the relay should be.
     party.relay_task.abort();
     host.quadrant
@@ -786,6 +855,172 @@ async fn what_goes_wrong_is_told_by_its_code() {
         host.worlds().is_empty().then_some(())
     })
     .await;
+}
+
+/// The server may have thrown somebody out meanwhile.
+#[tokio::test(flavor = "multi_thread")]
+async fn nobody_stays_in_while_the_server_says_nothing_for_long() {
+    let fixture = Fixture::new();
+    let folders = Folders::new();
+    let party = Party::new(&fixture, &folders).await;
+    let (host, guest) = (&party.host, &party.guest);
+    let _world = party.open_to_friends().await;
+    party.let_guest_in().await;
+    let address = guest.quadrant.joined_address().await.unwrap();
+    let asks = async || {
+        party.requests();
+        host.notify("play_join_request", party.about_guest()).await;
+        party
+            .until_asked("access POST /play/sessions/s/alive")
+            .await;
+    };
+
+    party.api.now().refuses = Some("broken");
+    asks().await;
+    assert_eq!(greeting(&address).await, "welcome");
+    host.quadrant
+        .hears_nothing_for(Duration::from_secs(11 * 60));
+    asks().await;
+    let begun = Instant::now();
+    while greeting(&address).await == "welcome" {
+        assert!(begun.elapsed() < Duration::from_secs(30), "still in");
+    }
+    party.api.now().refuses = None;
+    asks().await;
+    let begun = Instant::now();
+    while greeting(&address).await != "welcome" {
+        assert!(begun.elapsed() < Duration::from_secs(60), "not back in");
+    }
+}
+
+/// An invitation works once, so a try that fails must not give it back.
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_tries_again_keeps_their_place() {
+    const JOIN: &str = "guest POST /play/joins";
+    const LEAVE: &str = "guest DELETE /play/joins/g-guest";
+    let fixture = Fixture::new();
+    let folders = Folders::new();
+    let party = Party::new(&fixture, &folders).await;
+    let guest = &party.guest.quadrant;
+    let _world = party.open_to_friends().await;
+    party.invite_guest();
+    party.requests();
+
+    let modpacks = folders.mc_folder.join("modpacks");
+    let allow = |mode| fs::set_permissions(&modpacks, fs::Permissions::from_mode(mode)).unwrap();
+    fs::create_dir_all(&modpacks).unwrap();
+    allow(0o000);
+    let by = || JoinBy::Session("s".to_string());
+    guest.join_world(by()).unwrap();
+    assert_eq!(party.guest.until_out().await, ErrorCode::FileAccess);
+    allow(0o755);
+    guest.join_world(by()).unwrap();
+    party.guest.until_ready().await;
+    assert_eq!(party.guests_changes(), [JOIN, JOIN]);
+
+    // The code of the same world is another way in.
+    let code = party.host.open().unwrap().code;
+    guest.join_world(JoinBy::Code(code)).unwrap();
+    until("the next place", || {
+        (party.api.now().guests.get("guest")?.2 == "asking").then_some(())
+    })
+    .await;
+    assert_eq!(party.guests_changes(), [LEAVE, JOIN]);
+
+    // Somebody who stops before the server answers has no place after it.
+    guest.stop_playing_together().await;
+    assert_eq!(party.guests_changes(), [LEAVE]);
+    party.api.now().is_slow = true;
+    guest.join_world(by()).unwrap();
+    party.until_asked(JOIN).await;
+    guest.leave_world();
+    party.api.now().is_slow = false;
+    party.until_asked(LEAVE).await;
+    assert_eq!(party.guests_changes(), [JOIN, LEAVE]);
+    assert!(party.api.now().guests.is_empty());
+}
+
+/// Playing together goes with the launcher.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_guest_is_out_once_it_is_hidden() {
+    let fixture = Fixture::new();
+    let folders = Folders::new();
+    let party = Party::new(&fixture, &folders).await;
+    let _world = party.open_to_friends().await;
+    party.invite_guest();
+    let mut account = fixture.serve_account("guest", &ALL);
+    let guest = Computer {
+        quadrant: folders.host_from(&fixture.server.base_url(), &[]),
+    };
+    guest.quadrant.get_account_info().await.unwrap();
+    let by = JoinBy::Session("s".to_string());
+    guest.quadrant.join_world(by).unwrap();
+    guest.until_ready().await;
+    let address = guest.quadrant.joined_address().await.unwrap();
+    assert_eq!(greeting(&address).await, "welcome");
+    let request = json!({ "session_id": "s", "person": person("access"), "world_name": "Home" });
+    guest.notify("play_invite", request).await;
+    let mut events = guest.quadrant.subscribe_events();
+
+    account.delete();
+    fixture.serve_account("guest", &["social", "p2p"]);
+    party.requests();
+    guest.quadrant.get_account_info().await.unwrap();
+    assert_eq!(guest.until_out().await, ErrorCode::PlayUnavailable);
+    party.until_asked("guest DELETE /play/joins/g-guest").await;
+    assert_eq!(greeting(&address).await, "nobody");
+    let no_play = |event: &HostEvent| matches!(event, HostEvent::NotificationsChanged(list) if list.is_empty());
+    next_event(&mut events, no_play).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_the_user_made_of_it_since_is_kept() {
+    let fixture = Fixture::new();
+    let folders = Folders::new();
+    let party = Party::new(&fixture, &folders).await;
+    // The host's lists a file twice, which is installed once.
+    let manifest = fixture.folders.pack_file("modConfigV2.json");
+    let mut pack: Value = serde_json::from_str(&fs::read_to_string(&manifest).unwrap()).unwrap();
+    let twice = pack["mods"][0].clone();
+    pack["mods"].as_array_mut().unwrap().push(twice);
+    fs::write(&manifest, pack.to_string()).unwrap();
+
+    let guest = &party.guest.quadrant;
+    let launcher = guest.launcher();
+    let _world = party.open_to_friends().await;
+    party.let_guest_in().await;
+    let play = async || {
+        guest.play_joined_world(demo()).await.unwrap();
+        let JoinStep::Playing { instance } = party.guest.joined() else {
+            panic!("{:?}", party.guest.joined());
+        };
+        launcher.stop(&instance, Stop::Politely).await.unwrap();
+        (instance, party.guest.until_ready().await)
+    };
+    let here = |plan: &Plan| plan.modpack.as_ref().unwrap().here;
+    let (instance, plan) = play().await;
+    assert_eq!(here(&plan), PackHere::Same);
+    assert_eq!(plan.instance, Some(instance.clone()));
+
+    // A mod that is turned off is one the world may need.
+    let jar = modpack_path(&folders.mc_folder, "pack 2").join("shared.jar");
+    let off = jar.with_file_name(quadrant_core::on_off::off_name("shared.jar"));
+    fs::rename(&jar, &off).unwrap();
+    let turn = async || {
+        let by = JoinBy::Session("s".to_string());
+        guest.join_world(by).unwrap();
+        party.guest.until_ready().await
+    };
+    assert_eq!(here(&turn().await), PackHere::Changed);
+    let (again, plan) = play().await;
+    assert_eq!((here(&plan), again), (PackHere::Same, instance.clone()));
+    assert!(jar.exists() && !off.exists());
+
+    // The user plays something else with the instance by now.
+    launcher
+        .edit(&instance, |it| it.minecraft_version = "1.20.1".to_string())
+        .unwrap();
+    assert_eq!(turn().await.instance, None);
 }
 
 /// A firewall can keep what a game says from everybody, also on its own computer.
@@ -831,6 +1066,29 @@ async fn a_world_that_nobody_hears_of_is_found_in_the_log() {
     })
     .await;
     follows.abort();
+
+    // The log of the last run says where its world was, until the game begins
+    // a new one.
+    let log = launcher
+        .game_folder(&instance)
+        .unwrap()
+        .join("logs/latest.log");
+    fs::create_dir_all(log.parent().unwrap()).unwrap();
+    let write = |port: u16| {
+        let line = format!("[12:00:00] [Server thread/INFO]: Started serving on {port}\n");
+        fs::write(&log, line).unwrap();
+    };
+    write(4321);
+    let old = std::time::SystemTime::now() - Duration::from_secs(3600);
+    fs::File::options()
+        .append(true)
+        .open(&log)
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+    assert_eq!(alex.quadrant.in_log(&instance, last_port).await, Some(port));
+    write(4321);
+    assert_eq!(alex.quadrant.in_log(&instance, last_port).await, Some(4321));
     launcher.stop(&instance, Stop::Politely).await.unwrap();
 }
 

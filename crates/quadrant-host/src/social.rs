@@ -9,10 +9,10 @@ use quadrant_core::{
     },
     error::ErrorCode,
     events::HostEvent,
-    ports::EventSink as _,
+    ports::{EventSink as _, SettingsStore as _},
 };
 
-use crate::QuadrantHost;
+use crate::{QuadrantHost, keyring::LAST_LOGIN};
 
 impl QuadrantHost {
     /// The friends, the requests and who is blocked, as they are now.
@@ -97,6 +97,11 @@ impl QuadrantHost {
             self.look_at_features_after(error).await;
         }
         answer
+    }
+
+    /// Names the last sign-in on this computer. Tokens that are refreshed keep it.
+    pub fn last_login(&self) -> Option<String> {
+        self.inner.config_store.get(&LAST_LOGIN).ok().flatten()
     }
 
     /// Finds out what the account has now, if `error` says that it lost

@@ -65,25 +65,9 @@ pub(super) async fn connect(config: &ClientConfig, patience: Duration) -> Result
     let given_up = Instant::now() + patience;
     let mut wait = Duration::from_millis(500);
     loop {
-        let attempt = async {
-            let relay = match config.jumps.first() {
-                Some(relay) => relay.addr.to_string(),
-                None => config.addr.clone(),
-            };
-            let _ = lookup_host(relay)
-                .await
-                .context(ErrorCode::RelayUnreachable)?;
-            TunnelClient::connect(config.clone())
-                .await
-                .map_err(|error| {
-                    let code = blame(config, &error);
-                    error.context(code)
-                })
-        };
-        let failed = match timeout(ATTEMPT, attempt).await {
-            Ok(Ok(client)) => return Ok(client),
-            Ok(Err(error)) => error,
-            Err(late) => anyhow::Error::from(late).context(ErrorCode::HostUnreachable),
+        let failed = match attempt(config, ATTEMPT).await {
+            Ok(client) => return Ok(client),
+            Err(error) => error,
         };
         if Instant::now() + wait > given_up {
             return Err(failed);
@@ -92,6 +76,29 @@ pub(super) async fn connect(config: &ClientConfig, patience: Duration) -> Result
         sleep(wait).await;
         wait = (wait * 2).min(Duration::from_secs(5));
     }
+}
+
+async fn attempt(config: &ClientConfig, at_most: Duration) -> Result<TunnelClient> {
+    let attempt = async {
+        let relay = match config.jumps.first() {
+            Some(relay) => relay.addr.to_string(),
+            None => config.addr.clone(),
+        };
+        let _ = lookup_host(relay)
+            .await
+            .context(ErrorCode::RelayUnreachable)?;
+        TunnelClient::connect(config.clone())
+            .await
+            .map_err(|error| {
+                let code = blame(config, &error);
+                error.context(code)
+            })
+    };
+    timeout(at_most, attempt).await.unwrap_or_else(|late| {
+        let late = anyhow::Error::from(late);
+        let code = blame(config, &late);
+        Err(late.context(code))
+    })
 }
 
 /// Which of the two can't be reached. mjolnir names the relay in what went wrong
@@ -104,5 +111,37 @@ fn blame(config: &ClientConfig, error: &anyhow::Error) -> ErrorCode {
     match at_the_relay {
         true => ErrorCode::RelayUnreachable,
         false => ErrorCode::HostUnreachable,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::net::TcpListener;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn only_the_relay_can_be_late_without_a_host() {
+        let key = || PrivateKey::generate().public_key().to_string();
+        // It never says anything.
+        let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let relay = Relay {
+            address: silent.local_addr().unwrap().to_string(),
+            public_key: key(),
+        };
+        let code = async |config: ClientConfig| {
+            let late = attempt(&config, Duration::ZERO).await.err().unwrap();
+            assert!(late.is::<tokio::time::error::Elapsed>(), "{late:#}");
+            ErrorCode::classify(&late)
+        };
+        let host = to_relay(&relay, 20_001, PrivateKey::generate(), 1).unwrap();
+        assert_eq!(code(host).await, Some(ErrorCode::RelayUnreachable));
+        let way = Way {
+            relay,
+            relay_port: 20_001,
+            host_key: key(),
+        };
+        let guest = to_host(&way, PrivateKey::generate(), &[1]).unwrap();
+        assert_eq!(code(guest).await, Some(ErrorCode::HostUnreachable));
     }
 }

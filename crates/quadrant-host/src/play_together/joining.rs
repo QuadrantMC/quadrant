@@ -1,10 +1,6 @@
 //! The way into the world of a friend.
 
-use std::{
-    convert::Infallible,
-    sync::{Arc, OnceLock},
-    time::Duration,
-};
+use std::{convert::Infallible, sync::Arc, time::Duration};
 
 use mjolnir::{PrivateKey, tunnel::Backoff};
 use quadrant_core::{
@@ -21,14 +17,21 @@ use quadrant_core::{
         options::InstanceOptions,
     },
     models::{InstalledModpack, ModLoader, QuickPlay},
+    on_off::entry_file,
     pack_dir::PackDir,
 };
-use tokio::{task::JoinHandle, time::timeout};
+use tokio::{
+    sync::{broadcast::error::RecvError, oneshot::error::TryRecvError, watch},
+    task::JoinHandle,
+    time::timeout,
+};
 
 use super::{
-    before::Before,
+    PlayTogether,
+    before::{Before, Contents},
     is_over,
     pack::{Offer, fetch},
+    seat::Stopped,
     tunnel,
 };
 use crate::{
@@ -110,6 +113,21 @@ pub enum PackHere {
     Changed,
     /// There is nothing to install.
     Same,
+}
+
+/// What the user has at the server of the world they are on the way to or in.
+pub(super) struct Place {
+    by: JoinBy,
+    /// Of the guest.
+    id: String,
+    session: String,
+}
+
+impl Place {
+    /// Whether joining `by` this leads to the same place.
+    fn is_reached(&self, by: &JoinBy) -> bool {
+        self.by == *by || matches!(by, JoinBy::Session(id) if *id == self.session)
+    }
 }
 
 pub(super) struct Guest {
@@ -200,18 +218,90 @@ impl QuadrantHost {
         let host = self.clone();
         let seat = &self.inner.play_together.joining;
         seat.begin(state, |turn, stopped| async move {
-            let id = OnceLock::new();
-            let why = tokio::select! {
-                biased;
-                _ = stopped => None,
-                ended = host.stay(turn, &by, &id) => {
-                    let Err(error) = ended;
-                    Some(error)
-                }
-            };
-            host.after_joining(turn, id.into_inner(), why).await;
+            host.take_turn(turn, by, stopped).await;
         });
         Ok(())
+    }
+
+    /// All of one way into a world. A place that the host gave stays the user's
+    /// while they can try again, since an invitation works once.
+    async fn take_turn(&self, turn: u64, by: JoinBy, mut stopped: Stopped) {
+        let PlayTogether { joining, place, .. } = &self.inner.play_together;
+        let mut place = place.lock().await;
+        if let Err(TryRecvError::Empty) = stopped.try_recv() {
+            if place.as_ref().is_some_and(|place| !place.is_reached(&by)) {
+                self.give_up(&mut place).await;
+            }
+            let why = self.go_in(turn, by, &mut place, &mut stopped).await;
+            if let Some(error) = why {
+                self.show_why_out(turn, &error).await;
+                match is_out(&error) {
+                    Some(ErrorCode::PlayOver | ErrorCode::PlayRefused) => *place = None,
+                    Some(_) => self.give_up(&mut place).await,
+                    None => {}
+                }
+                if place.is_some() {
+                    let _ = stopped.await;
+                }
+            }
+        }
+        // Whoever goes on has the place now.
+        if joining.look(|_| ()).is_none() {
+            self.give_up(&mut place).await;
+        }
+    }
+
+    /// Asks for a place and stays there. Returns why it is over, unless the user
+    /// wanted it.
+    async fn go_in(
+        &self,
+        turn: u64,
+        by: JoinBy,
+        place: &mut Option<Place>,
+        stopped: &mut Stopped,
+    ) -> Option<anyhow::Error> {
+        let mut news = self.inner.notifications.play_news();
+        let key = PrivateKey::generate();
+        let name = key.public_key().to_string();
+        // Waited for in any case: only its answer says what to give up.
+        let join = match self.account().join_play(&name, &by).await {
+            Ok(join) => join,
+            Err(error) => return Some(error),
+        };
+        *place = Some(Place {
+            by,
+            id: join.id.clone(),
+            session: join.session_id.clone(),
+        });
+        self.settle_play(|about| {
+            matches!(about, PlayNotice::Invite { session_id, .. } if *session_id == join.session_id)
+        });
+        tokio::select! {
+            biased;
+            _ = stopped => None,
+            () = self.until_hidden() => Some(ErrorCode::PlayUnavailable.into()),
+            ended = self.stay(turn, join, key, &mut news) => {
+                let Err(error) = ended;
+                Some(error)
+            }
+        }
+    }
+
+    async fn until_hidden(&self) {
+        let mut events = self.subscribe_events();
+        while self.shows_play_together() {
+            if let Err(RecvError::Closed) = events.recv().await {
+                return std::future::pending().await;
+            }
+        }
+    }
+
+    async fn give_up(&self, place: &mut Option<Place>) {
+        if let Some(Place { id, .. }) = place.take()
+            && let Err(error) = self.account().leave_play_join(&id).await
+        {
+            log::debug!("The server didn't hear that the user left: {error:#}");
+        }
     }
 
     /// Leaves the world or stops asking, and takes away what is left of a way
@@ -274,12 +364,24 @@ impl QuadrantHost {
         }
         let instance = self.instance_for(&plan, &live).await?;
         let pack = plan.modpack.as_ref().map(|pack| &pack.contents);
+        let contents = match pack {
+            Some(pack) => {
+                let folder = PackDir::open(&self.get_minecraft_folder()?, &pack.name)?;
+                contents_of(&folder).map(|here| Contents {
+                    here,
+                    offered: pack.contents(),
+                })
+            }
+            None => None,
+        };
         let before = Before {
             host: live.join.host.username.clone(),
             pack: live.offer.modpack.as_ref().map(|pack| pack.name.clone()),
             modpack: pack.map(|pack| pack.name.clone()),
-            contents: pack.map(InstalledModpack::contents),
+            contents,
             instance: instance.clone(),
+            minecraft_version: plan.minecraft_version.clone(),
+            loader: loader_of(&plan),
         };
         before.keep(&self.inner.config_store)?;
 
@@ -317,29 +419,27 @@ impl QuadrantHost {
         Ok(address)
     }
 
-    /// From the first word until the user is out. Dropping the future does
-    /// nothing at the server.
-    async fn stay(&self, turn: u64, by: &JoinBy, id: &OnceLock<String>) -> Result<Infallible> {
-        let mut news = self.inner.notifications.play_news();
-        let key = PrivateKey::generate();
-        let name = key.public_key().to_string();
-        let mut join = self.account().join_play(&name, by).await?;
-        let _ = id.set(join.id.clone());
-        self.settle_play(|about| {
-            matches!(about, PlayNotice::Invite { session_id, .. } if *session_id == join.session_id)
-        });
+    /// From the server's first answer until the user is out. Dropping the future
+    /// does nothing at the server.
+    async fn stay(
+        &self,
+        turn: u64,
+        mut join: Join,
+        key: PrivateKey,
+        news: &mut watch::Receiver<()>,
+    ) -> Result<Infallible> {
         let way = loop {
             let way = join.way().filter(|_| join.state == GuestState::Accepted);
             self.show_world(turn, &join, way.is_some());
             if let Some(way) = way {
                 break way;
             }
-            join = self.next_word(&join, &mut news, ASK).await?;
+            join = self.next_word(&join, news, ASK).await?;
         };
 
         let offer = tokio::select! {
             offer = fetch(&way, &key, PATIENCE) => offer?,
-            left = self.until_out(&join, &mut news) => return left,
+            left = self.until_out(&join, news) => return left,
         };
         let live = Arc::new(Live {
             join: join.clone(),
@@ -354,7 +454,7 @@ impl QuadrantHost {
             guest.live = Some(live);
             guest.shown.step = JoinStep::Ready(plan);
         });
-        self.until_out(&join, &mut news).await
+        self.until_out(&join, news).await
     }
 
     fn show_world(&self, turn: u64, join: &Join, is_in: bool) {
@@ -428,25 +528,31 @@ impl QuadrantHost {
                     here: PackHere::Missing,
                 });
             };
-            let here = PackDir::open(&mc_folder, name)?.manifest();
-            let here = here.ok().flatten().map(|manifest| manifest.contents());
-            let last = before.as_ref().and_then(|before| before.contents.clone());
+            let last = before.as_ref().and_then(|before| before.contents.as_ref());
+            let here = match contents_of(&PackDir::open(&mc_folder, name)?) {
+                None => PackHere::Changed,
+                Some(here) if here == pack.contents() => PackHere::Same,
+                Some(here) => match last.filter(|last| last.here == here) {
+                    Some(last) if last.offered == pack.contents() => PackHere::Same,
+                    Some(_) => PackHere::Older,
+                    None => PackHere::Changed,
+                },
+            };
             Ok(PlannedPack {
                 contents: renamed(pack, name.clone()),
-                here: match here {
-                    Some(here) if here == pack.contents() => PackHere::Same,
-                    here if here == last => PackHere::Older,
-                    _ => PackHere::Changed,
-                },
+                here,
             })
         };
         let modpack = pack.map(planned).transpose()?;
-        let instance = before.map(|before| before.instance);
+        let instance = before.filter(|before| {
+            let info = self.launcher().get(&before.instance);
+            info.is_ok_and(|info| before.still_has(&info))
+        });
         Ok(Plan {
             minecraft_version: offer.minecraft_version.clone(),
             loader: loader.map(|loader| (loader.kind, loader.version.clone())),
             modpack,
-            instance: instance.filter(|id| self.launcher().get(id).is_ok()),
+            instance: instance.map(|before| before.instance),
             only_on_host: offer.only_on_host.clone(),
         })
     }
@@ -454,10 +560,7 @@ impl QuadrantHost {
     /// The instance to play with, which has the host's game and modpack then.
     async fn instance_for(&self, plan: &Plan, live: &Live) -> Result<String> {
         let launcher = self.launcher();
-        let loader = plan.loader.clone().map(|(kind, version)| InstanceLoader {
-            kind,
-            version: LoaderVersion::Exact { version },
-        });
+        let loader = loader_of(plan);
         let pack = plan
             .modpack
             .as_ref()
@@ -516,29 +619,40 @@ impl QuadrantHost {
         self.show_plan(turn, live);
     }
 
-    async fn after_joining(&self, turn: u64, id: Option<String>, why: Option<anyhow::Error>) {
-        if let Some(error) = &why {
-            log::info!("The way into the world ended: {error:#}");
-            let code = ErrorCode::classify(error).unwrap_or(ErrorCode::Server);
-            let seat = &self.inner.play_together.joining;
-            seat.change(turn, |guest| {
-                guest.live = None;
-                guest.shown.address = None;
-                guest.shown.step = JoinStep::Ended(code);
-            });
-            self.look_at_features_after(error).await;
-        }
-        let is_out = why
-            .as_ref()
-            .and_then(ErrorCode::classify)
-            .is_some_and(|code| matches!(code, ErrorCode::PlayOver | ErrorCode::PlayRefused));
-        if let Some(id) = id
-            && !is_out
-            && let Err(error) = self.account().leave_play_join(&id).await
-        {
-            log::debug!("The server didn't hear that the user left: {error:#}");
-        }
+    async fn show_why_out(&self, turn: u64, error: &anyhow::Error) {
+        log::info!("The way into the world ended: {error:#}");
+        let code = ErrorCode::classify(error).unwrap_or(ErrorCode::Server);
+        let seat = &self.inner.play_together.joining;
+        seat.change(turn, |guest| {
+            guest.live = None;
+            guest.shown.address = None;
+            guest.shown.step = JoinStep::Ended(code);
+        });
+        self.look_at_features_after(error).await;
     }
+}
+
+/// Whether there is no use in keeping the place after `error`.
+fn is_out(error: &anyhow::Error) -> Option<ErrorCode> {
+    let refused = ErrorCode::classify(error).filter(|code| *code == ErrorCode::PlayRefused);
+    refused.or_else(|| is_over(error))
+}
+
+/// The digest of what is in the modpack, unless that can't be read or something
+/// is turned off. Installing it anew turns everything on.
+fn contents_of(pack: &PackDir) -> Option<String> {
+    let manifest = pack.manifest().ok().flatten()?;
+    let folder = pack.path();
+    let is_off = |entry| entry_file(&folder, entry).is_some_and(|file| !file.is_on);
+    (!manifest.mods.iter().any(is_off)).then(|| manifest.contents())
+}
+
+fn loader_of(plan: &Plan) -> Option<InstanceLoader> {
+    let loader = plan.loader.clone();
+    loader.map(|(kind, version)| InstanceLoader {
+        kind,
+        version: LoaderVersion::Exact { version },
+    })
 }
 
 fn renamed(pack: &InstalledModpack, name: String) -> InstalledModpack {

@@ -1850,6 +1850,7 @@
   "errorPlayCodeUnknown": "This code doesn't lead to a world. Ask your friend for a new link.",
   "errorPlayRefused": "The host didn't let you into this world.",
   "errorWorldNotOpen": "The world isn't open to LAN. Open it in the game's menu with “Open to LAN”.",
+  "errorNotHosting": "Your world isn't open to friends any more. Invite them again to go on.",
   "errorRelayUnreachable": "Couldn't reach Quadrant's server for playing together. Check your internet connection and try again.",
   "errorHostUnreachable": "Couldn't reach your friend's computer. Ask whether the world is still open, then try again.",
   "errorQuadrantTooOld": "Your friend has a newer version of Quadrant. Update yours and try again.",
@@ -1929,5 +1930,9 @@
   "copyAddress": "Copy address",
   "addressCopied": "Address copied",
   "guestAddress": "Add {{address}} as a server in your game. It works until you leave here or close Quadrant.",
-  "guestLeft": "You left this world."
+  "guestLeft": "You left this world.",
+  "playLinkTitle": "Join a world?",
+  "playLinkText": "Whoever shared this link sees who you are and decides whether to let you in.",
+  "playLinkLeaves": "You leave {{name}} for it.",
+  "playCodeField": "Code or link from a friend"
 }

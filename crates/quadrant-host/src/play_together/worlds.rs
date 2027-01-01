@@ -184,7 +184,7 @@ impl QuadrantHost {
     }
 
     /// What `find` finds in what `instance` logged.
-    async fn in_log<T: Send + 'static>(
+    pub(super) async fn in_log<T: Send + 'static>(
         &self,
         instance: &str,
         find: impl Fn(&[LogLine]) -> Option<T> + Send + 'static,
@@ -192,12 +192,18 @@ impl QuadrantHost {
         let launcher = self.launcher().clone();
         let instance = instance.to_string();
         let found = tokio::task::spawn_blocking(move || {
+            let InstanceState::Running { game } = launcher.get(&instance).ok()?.state else {
+                return None;
+            };
             let own = launcher
                 .game_folder(&instance)
                 .and_then(|folder| logs::find(&folder, logs::LATEST))
-                .and_then(|run| logs::read(&run.path));
+                .ok()
+                // Until the game begins a new one it is that of the last run.
+                .filter(|run| run.ended >= game.started)
+                .and_then(|run| logs::read(&run.path).ok());
             // The game's settings can keep its log from being a file.
-            let logs = [own, launcher.log(&instance)];
+            let logs = [own, launcher.log(&instance).ok()];
             logs.into_iter().flatten().find_map(|log| find(&log))
         });
         found.await.ok().flatten()
@@ -248,7 +254,7 @@ impl QuadrantHost {
 }
 
 /// The one that the world was opened on last, which may be closed by now.
-fn last_port(log: &[LogLine]) -> Option<u16> {
+pub(super) fn last_port(log: &[LogLine]) -> Option<u16> {
     log.iter().rev().find_map(lan::opened_port)
 }
 
