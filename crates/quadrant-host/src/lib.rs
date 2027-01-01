@@ -107,8 +107,9 @@ static LOGGER_INIT: Once = Once::new();
 /// What these say names the IP addresses of the user and of who they play with,
 /// iroh's in every line and without `RUST_LOG` too. So they say nothing, whatever
 /// that is. Each stands for all that begins with it.
-const NAME_ADDRESSES: [&str; 8] = [
+const NAME_ADDRESSES: [&str; 9] = [
     "hyper_util",
+    "igd_next",
     "iroh",
     "n0_",
     "netlink_",
@@ -119,12 +120,32 @@ const NAME_ADDRESSES: [&str; 8] = [
     "tracing",
 ];
 
-fn start_logging() {
-    let mut logger = colog::default_builder();
-    for name in NAME_ADDRESSES {
-        logger.filter_module(name, log::LevelFilter::Off);
+/// Logs all but that. A filter of the logger's own wouldn't do, since a longer
+/// name in `RUST_LOG`, like `iroh::socket`, wins over it.
+struct WithoutAddresses<L>(L);
+
+impl<L: log::Log> log::Log for WithoutAddresses<L> {
+    fn enabled(&self, about: &log::Metadata) -> bool {
+        let target = about.target();
+        !NAME_ADDRESSES.iter().any(|name| target.starts_with(name)) && self.0.enabled(about)
     }
-    logger.init();
+
+    fn log(&self, record: &log::Record) {
+        if self.enabled(record.metadata()) {
+            self.0.log(record);
+        }
+    }
+
+    fn flush(&self) {
+        self.0.flush();
+    }
+}
+
+fn start_logging() {
+    let logger = colog::default_builder().build();
+    let most = logger.filter();
+    log::set_boxed_logger(Box::new(WithoutAddresses(logger))).expect("nothing else logs");
+    log::set_max_level(most);
 }
 
 #[derive(Debug, Clone)]
@@ -721,6 +742,30 @@ mod tests {
     use httpmock::Method::{GET, POST};
     use serde_json::json;
     use std::time::Duration;
+
+    #[test]
+    fn no_wish_for_logs_gets_those_with_addresses() {
+        let mut logger = colog::basic_builder();
+        logger.parse_filters("debug,iroh=trace,iroh::socket=trace,noq_udp=trace");
+        let logger = WithoutAddresses(logger.build());
+        let says = |target| {
+            let mut about = log::Metadata::builder();
+            about.level(log::Level::Debug).target(target);
+            log::Log::enabled(&logger, &about.build())
+        };
+        for target in [
+            "igd_next::aio::tokio",
+            "iroh",
+            "iroh::socket",
+            "iroh::socket::remote_map",
+            "iroh_relay::client",
+            "noq_udp",
+            "tracing::span",
+        ] {
+            assert!(!says(target), "{target}");
+        }
+        assert!(says("quadrant_host::play_together"));
+    }
 
     #[test]
     fn host_options_default_to_compatible_keyring_name() {
