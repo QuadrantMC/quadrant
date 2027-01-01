@@ -290,7 +290,14 @@ impl Session {
             .log_in(code, redirect_uri, code_verifier)
             .await?;
         let login = Uuid::now_v7().to_string();
-        if let Err(error) = self.config.set(&LAST_LOGIN, Some(login)) {
+        let signed_in = self.config.edit(|values| {
+            LAST_LOGIN.write(values, Some(login));
+            // Whoever signs in now may be somebody else, whom nobody asked yet
+            // whether others may see their IP address.
+            #[cfg(feature = "launcher")]
+            values.remove(settings::PLAY_DIRECTLY.key);
+        });
+        if let Err(error) = signed_in {
             log::warn!("Couldn't tell other Quadrant processes about the sign-in: {error:#}");
         }
         self.library.stopped();
@@ -516,6 +523,32 @@ mod tests {
             account_changed(&mut events).await;
             assert_eq!(next_shown(&mut events).await, ["second account's"]);
             host.stop_background_workers().await.unwrap();
+        }
+    }
+
+    #[cfg(feature = "launcher")]
+    #[tokio::test]
+    async fn nobody_connects_directly_because_the_last_account_agreed() {
+        for signs_out_first in [true, false] {
+            let fixture = Fixture::new();
+            let host = &fixture.host;
+            fixture.accept_sign_in("second-access");
+            fixture.server.mock(|when, then| {
+                when.method(POST).path("/oauth2/revoke");
+                then.status(200);
+            });
+            let agree = |values: &mut _| settings::PLAY_DIRECTLY.write(values, true);
+            host.change_settings(agree).unwrap();
+            if signs_out_first {
+                host.clear_account_token().await.unwrap();
+            }
+            host.oauth2_login("code".into(), "http://127.0.0.1:4000".into(), None)
+                .await
+                .unwrap();
+
+            // Without an answer the app asks.
+            let values = host.config_values().unwrap();
+            assert!(!values.contains_key(settings::PLAY_DIRECTLY.key));
         }
     }
 

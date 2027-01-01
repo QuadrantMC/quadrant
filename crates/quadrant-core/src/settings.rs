@@ -376,8 +376,8 @@ settings! {
     LAUNCHER_ONLY_OFFERED: bool = Setting::new("launcherOnlyOffered", || false).left_unset();
     /// Whether the user agreed to connect directly to those they play with, who
     /// see this computer's IP address then. Unset until they answered, which
-    /// counts as no. It is about this computer's network, so it may never be
-    /// synced.
+    /// counts as no, and again after each sign-in, which can be somebody else's.
+    /// It is about this computer's network, so it may never be synced.
     #[cfg(feature = "launcher")]
     PLAY_DIRECTLY: bool = Setting::new("playDirectly", || false).left_unset();
     /// What the list of modpacks is ordered by, which `entries::order` reads.

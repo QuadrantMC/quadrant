@@ -210,7 +210,7 @@ We turn friends on for one group of accounts after another, so you may not see t
 
 ### Playing together
 
-With this, which we turn on separately, you can let others into a world on your computer, or join theirs, from the app. Before you let others in or join them for the first time, the app asks how you want to connect. Nothing is sent to us about a world before you choose to let others in, and nobody gets in whom you didn't invite or accept.
+With this, which we turn on separately, you can let others into a world on your computer, or join theirs, from the app. Before you let others in or join them for the first time after you signed in, the app asks how you want to connect. Nothing is sent to us about a world before you choose to let others in, and nobody gets in whom you didn't invite or accept.
 
 - **What is stored while your world is open:** the world's name, its Minecraft version and mod loader, the modpack's name and number of mods, who may see it, a one-way hash of its code, who was invited, asks, is in or was refused, and a public key for you and for each guest, made anew each time. For whoever allows direct connections, we also store an ID for that, made anew each time too. It isn't an IP address. We don't store the world or the list of mods.
 - **Who can see it:** the people you invite, those you accept and, if you choose so, all of your friends see what you play and your username and display name. So does whoever joins with the link or the code, before you let them in. You see who asks and who is in.
