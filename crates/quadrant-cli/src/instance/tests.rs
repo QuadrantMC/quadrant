@@ -241,6 +241,7 @@ async fn an_export_has_what_was_asked_for() {
         "saves/A/level.dat",
         "saves/B/level.dat",
         "screenshots/1.png",
+        "backups/automatic/2026-12-31_10-00-00_B.zip",
     ] {
         let path = game.join(path);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -265,6 +266,11 @@ async fn an_export_has_what_was_asked_for() {
     let line = export("--yes --without worlds --with screenshots");
     text(&ctx, &line).await;
     assert_eq!(names(), [".minecraft/screenshots/1.png"]);
+
+    let line = export("--yes --without worlds --with backups");
+    text(&ctx, &line).await;
+    let backup = ".minecraft/backups/automatic/2026-12-31_10-00-00_B.zip";
+    assert_eq!(names(), [backup]);
 
     // What another instance has may be left out of this one.
     text(&ctx, &export("--yes --without mods")).await;

@@ -1562,5 +1562,7 @@
   "worldRestored": "{{name}} restored",
   "backupName": "{{name}} (backup)",
   "discord": "Show your game in Discord",
-  "discordHint": "The name of the modpack or game, Minecraft's version, the loader and since when. Never your own name, a server or a world."
+  "discordHint": "The name of the modpack or game, Minecraft's version, the loader and since when. Never your own name, a server or a world.",
+  "exportWorldBackups": "Backups of worlds",
+  "exportWorldBackupsHint": "They have your worlds too, even those you leave out here."
 }
