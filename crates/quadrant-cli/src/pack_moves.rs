@@ -98,24 +98,33 @@ fn notes(plan: &MovePlan) -> Vec<String> {
     notes
 }
 
+const READY: &str = "Ready";
+const PRERELEASE: &str = "Only a beta or an alpha";
+const ELSEWHERE: &str = "Only on the other website";
+const NOT_YET: &str = "Nothing yet";
+const UNKNOWN: &str = "Can't be told";
+const HEADINGS: [&str; 5] = [READY, PRERELEASE, ELSEWHERE, NOT_YET, UNKNOWN];
+
+fn heading_of(fate: &Fate) -> &'static str {
+    match fate {
+        Fate::Ready { .. } => READY,
+        Fate::Prerelease { .. } => PRERELEASE,
+        Fate::Elsewhere { .. } => ELSEWHERE,
+        Fate::NotYet => NOT_YET,
+        Fate::Unknown { .. } => UNKNOWN,
+    }
+}
+
 fn describe_plan(plan: &MovePlan) -> String {
-    let groups: [(&str, fn(&Fate) -> bool); 5] = [
-        ("Ready", |it| matches!(it, Fate::Ready { .. })),
-        ("Only a beta or an alpha", |it| {
-            matches!(it, Fate::Prerelease { .. })
-        }),
-        ("Only on the other website", |it| {
-            matches!(it, Fate::Elsewhere { .. })
-        }),
-        ("Nothing yet", |it| matches!(it, Fate::NotYet)),
-        ("Can't be told", |it| matches!(it, Fate::Unknown { .. })),
-    ];
     let mut parts = vec![format!(
         "For {} on {}",
         plan.target.minecraft, plan.target.loader
     )];
-    for (heading, is_in) in groups {
-        let of_group = plan.mods.iter().filter(|it| is_in(&it.fate));
+    for heading in HEADINGS {
+        let of_group = plan
+            .mods
+            .iter()
+            .filter(|it| heading_of(&it.fate) == heading);
         let rows: Vec<_> = of_group.map(row).collect();
         if !rows.is_empty() {
             parts.push(format!("{heading}: {}\n{}", rows.len(), table(&rows)));

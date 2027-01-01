@@ -17,7 +17,7 @@ type Found = (Fate, Option<(Project, Chosen)>);
 /// What one provider has of a project.
 enum Has {
     File {
-        release: Release,
+        release: Box<Release>,
         is_first: bool,
     },
     /// Its author bars other apps from it.
@@ -96,7 +96,7 @@ impl<'a> Search<'a> {
             } else {
                 Fate::Ready { version }
             };
-            return (fate, Some((details, Chosen::new(project, release))));
+            return (fate, Some((details, Chosen::new(project, *release))));
         }
 
         let nothing = match here {
@@ -140,7 +140,7 @@ impl<'a> Search<'a> {
             id: twin.id.clone(),
         };
         Ok(match self.look(&project, entry, None).await? {
-            Has::File { release, .. } => Some((twin, release)),
+            Has::File { release, .. } => Some((twin, *release)),
             Has::Barred | Has::Nothing => None,
         })
     }
@@ -193,7 +193,10 @@ impl<'a> Search<'a> {
                 continue;
             }
             let is_first = release.is_prerelease() && !has_release;
-            return Ok(Has::File { release, is_first });
+            return Ok(Has::File {
+                release: Box::new(release),
+                is_first,
+            });
         }
         Ok(match is_barred {
             true => Has::Barred,
