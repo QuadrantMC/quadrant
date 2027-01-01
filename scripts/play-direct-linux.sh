@@ -1,22 +1,20 @@
 #!/usr/bin/env bash
 # Two homes behind routers of their own, which reach each other directly or don't: the same code as in
-# the app with the real iroh relay server, in a network that is only in this computer and has no way
-# out. Runs the ignored test in quadrant-host's play_together/tests/direct.rs once for each case, as
-# Quadrant's relay, a host and a guest. Nothing needs root, and no container runs.
+# the app with Quadrant's real relay, in a network that is only in this computer and has no way out.
+# Runs the ignored test in quadrant-host's play_together/tests/direct.rs once for each case, as a host
+# and as a guest. Nothing needs root, and no container runs.
 #
 #   host  192.168.1.2 - router 203.0.113.1 \
-#                                           203.0.113.10: Quadrant's relay and iroh's
+#                                           203.0.113.10: the relay, and who answers it for the API
 #   guest 192.168.1.2 - router 203.0.113.2 /
 #
 # Both homes have the same addresses on purpose. The routers drop what nobody asked for, or an early
 # packet would take the port that the answer needs.
-# Needs docker, unshare, nsenter, ip, ss, nft, openssl, jq and python3. The iroh relay's configuration
-# is play-relay/iroh-relay.toml of quadrant_api, which is looked for beside this checkout unless
-# IROH_RELAY_CONFIG says where it is.
+# Needs unshare, nsenter, ip, ss, nft, jq and python3, and a checkout of quadrant_api, whose relay is
+# built. It is looked for beside this one unless API_CHECKOUT says where it is.
 # Usage: scripts/play-direct-linux.sh <new folder> [case]
 set -euo pipefail
 
-image=n0computer/iroh-relay:v1.7.0@sha256:078355bb51c14833cdf023563767df6e76d72d08f19c47e983c27608b4f229c0
 cases=(plain symmetric no-udp dies relay-gone all-gone no-consent quit-guest quit-host)
 cd "$(dirname "$0")/.."
 self=$PWD/scripts/play-direct-linux.sh
@@ -26,12 +24,29 @@ in_net() { # of whom, command...
   pid=$(cat "$QUADRANT_TEST_DIRECT_FILES/$1.net")
   nsenter -t "$pid" -n "${@:2}"
 }
+listens() { in_net wan ss -Hltn sport = :7780 | grep -q .; }
+start_relay() {
+  # By name, because the program's own level counts for the rest.
+  local all=qntapi,play_relay,mjolnir,iroh_relay,noq,noq_proto,noq_udp,rustls,hyper,hyper_util,reqwest
+  in_net wan env -i NO_COLOR=1 RUST_LOG="${all//,/=trace,}=trace" PLAY_RELAY_ADDRESS=relay.test:7780 \
+    PLAY_RELAY_KEY_FILE="$QUADRANT_TEST_DIRECT_FILES/relay.secret" PLAY_RELAY_API=http://127.0.0.1:6000 \
+    PLAY_RELAY_SECRET="$secret" "$work/qntapi" play-relay >>"$QUADRANT_TEST_DIRECT_FILES/relay.log" 2>&1 &
+  echo $! >"$QUADRANT_TEST_DIRECT_FILES/relay.pid"
+  disown # or bash tells when a case kills it
+  until listens; do
+    kill -0 "$(cat "$QUADRANT_TEST_DIRECT_FILES/relay.pid")" || { cat "$QUADRANT_TEST_DIRECT_FILES/relay.log" >&2; exit 1; }
+    sleep 0.05
+  done
+}
+said() { # name: what the relay logs for the API
+  sed -n "s/.*PLAY_RELAY_$1 of the API: //p" "$QUADRANT_TEST_DIRECT_FILES/relay.log" | head -n 1
+}
 
 case ${1:-} in
   # The test calls this script again to do something to the network.
   do)
     case $2 in
-      seen) # packets between the homes, bytes at Quadrant's relay and at iroh's, by both routers together
+      seen) # packets between the homes, bytes of tunnels at the relay and of iroh, by both routers together
         for router in router-a router-b; do in_net $router nft -j list counters; done |
           jq -rs '[.[].nftables[].counter // empty] | group_by(.name) | map({(.[0].name): .}) | add
             | "\(.homes | map(.packets) | add) \(.play | map(.bytes) | add) \(.iroh | map(.bytes) | add)"' ;;
@@ -39,19 +54,21 @@ case ${1:-} in
         in_net router-a nft 'add rule ip home cut ip saddr 203.0.113.2 drop; add rule ip home cut ip daddr 203.0.113.2 drop'
         in_net router-b nft 'add rule ip home cut ip saddr 203.0.113.1 drop; add rule ip home cut ip daddr 203.0.113.1 drop' ;;
       mend) for router in router-a router-b; do in_net $router nft flush chain ip home cut; done ;;
-      kill-iroh)
-        kill -KILL "$(cat "$QUADRANT_TEST_DIRECT_FILES/iroh.pid")"
+      kill-relay)
+        kill -KILL "$(cat "$QUADRANT_TEST_DIRECT_FILES/relay.pid")"
         for _ in $(seq 100); do
-          [ -n "$(in_net wan ss -Hltn sport = :7781)" ] || exit 0
+          listens || exit 0
           sleep 0.05
         done
-        echo "iroh's relay still listens" >&2
+        echo "the relay still listens" >&2
         exit 1 ;;
+      start-relay) start_relay ;;
     esac
     exit ;;
   # One case, in namespaces of its own. All that it starts ends with it, as this is their first process.
   case)
-    name=$2 work=$3 test=$4
+    name=$2 test=$4
+    export work=$3 secret='only for these tests, 32 characters'
     files=$work/$name
     mkdir "$files"
     export QUADRANT_TEST_DIRECT_FILES=$files
@@ -96,16 +113,18 @@ table ip home {
   counter play { }
   counter iroh { }
   chain comes {
-    type filter hook prerouting priority raw; policy accept;
+    type filter hook prerouting priority mangle; policy accept;
     ip saddr $4 counter name homes
-    ip saddr 203.0.113.10 tcp sport 7780 counter name play
-    ip saddr 203.0.113.10 meta l4proto { tcp, udp } th sport 7781 counter name iroh
+    ip saddr 203.0.113.10 th sport 7780 ct mark 1 counter name play
+    ip saddr 203.0.113.10 th sport 7780 ct mark != 1 counter name iroh
   }
   chain goes {
     type filter hook forward priority filter - 1; policy accept;
     ip daddr $4 counter name homes
-    ip daddr 203.0.113.10 tcp dport 7780 counter name play
-    ip daddr 203.0.113.10 meta l4proto { tcp, udp } th dport 7781 counter name iroh
+    # Both are on one port. A tunnel begins with MJLN, and all before that counts as iroh's.
+    ip daddr 203.0.113.10 tcp dport 7780 @ih,0,32 0x4d4a4c4e ct mark set 1
+    ip daddr 203.0.113.10 th dport 7780 ct mark 1 counter name play
+    ip daddr 203.0.113.10 th dport 7780 ct mark != 1 counter name iroh
     iifname "out" ct state new drop
   }
   chain cut {
@@ -136,32 +155,51 @@ while True:
     end = q.index(0, 12) + 5
     s.sendto(q[:2] + b"\x81\x80\0\1\0\0\0\0\0\0" + q[12:end], who)' &
 
-    # As in production, without RUST_LOG.
-    in_net wan env -i "$work/iroh-relay" --config-path "$work/iroh-relay.toml" >"$files/iroh.log" 2>&1 &
-    echo $! >"$files/iroh.pid"
-    disown # or bash tells when a case kills it
-    until in_net wan ss -Hltn sport = :7781 | grep -q .; do
-      kill -0 "$(cat "$files/iroh.pid")" || { cat "$files/iroh.log" >&2; exit 1; }
-      sleep 0.05
-    done
+    # Answers the relay's two questions as the API would, from what host and guest wrote down.
+    in_net wan python3 -c '
+import http.server, pathlib, sys, urllib.parse
+files, secret = pathlib.Path(sys.argv[1]), sys.argv[2]
+def wrote(name):
+    file = files / name
+    return file.read_text() if file.exists() else None
+class Api(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *_): pass
+    def answer(self, path, text):
+        known = self.headers["Authorization"] == f"Bearer {secret}"
+        status = 401 if not known else 200 if urllib.parse.urlsplit(self.path).path == path else 404
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(text)))
+        self.end_headers()
+        self.wfile.write(text.encode())
+    def do_GET(self):
+        key = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)["key"][0]
+        ports = lambda name: "[20001]" if key == wrote(name) else "[]"
+        keys = "{\"listen\": %s, \"open\": %s}" % (ports("host.key"), ports("guest.key"))
+        self.answer("/api/v3/play/relay/keys", keys)
+    def do_POST(self):
+        known = self.headers["X-Iroh-Endpoint-Id"] in (wrote("host.id"), wrote("guest.id"))
+        self.answer("/api/v3/play/relay/endpoints", "true" if known else "false")
+http.server.ThreadingHTTPServer(("127.0.0.1", 6000), Api).serve_forever()' "$files" "$secret" &
+    until in_net wan ss -Hltn sport = :6000 | grep -q .; do sleep 0.05; done
 
+    start_relay
+    # It says this right after it listens.
+    until [ -n "$(said CERT)" ]; do sleep 0.05; done
     export QUADRANT_TEST_DIRECT_DO=$self QUADRANT_TEST_DIRECT_CASE=$name
-    export QUADRANT_TEST_DIRECT_RELAY=relay.test:7780 QUADRANT_TEST_DIRECT_IROH=https://relay.test:7781
-    QUADRANT_TEST_DIRECT_CERTIFICATE=$(openssl x509 -in "$work/relay.crt" -outform DER | base64 -w0)
-    export QUADRANT_TEST_DIRECT_CERTIFICATE
-    role() { # role net: with all that the app can be made to log
-      in_net "$2" env RUST_LOG=trace,iroh::socket=trace QUADRANT_TEST_DIRECT_ROLE="$1" \
+    export QUADRANT_TEST_DIRECT_RELAY=relay.test:7780
+    QUADRANT_TEST_DIRECT_RELAY_KEY=$(said PUBLIC_KEY) QUADRANT_TEST_DIRECT_CERTIFICATE=$(said CERT)
+    export QUADRANT_TEST_DIRECT_RELAY_KEY QUADRANT_TEST_DIRECT_CERTIFICATE
+    role() { # with all that the app can be made to log
+      in_net "$1" env RUST_LOG=trace,iroh::socket=trace QUADRANT_TEST_DIRECT_ROLE="$1" \
         "$test" --exact play_together::tests::direct::two_homes --ignored --nocapture
     }
-    for who in relay:wan host:host; do
-      role ${who%:*} ${who#*:} >"$files/${who%:*}.log" 2>&1 &
-    done
+    role host >"$files/host.log" 2>&1 &
     passed=0
-    role guest guest >"$files/guest.log" 2>&1 || passed=1
+    role guest >"$files/guest.log" 2>&1 || passed=1
     grep '^== ' "$files/guest.log" | sed 's/^== /     /' || true
-    # Killed or not, what it said is there.
-    if grep -HE '203\.0\.113\.|192\.168\.1\.' "$files"/{iroh,relay,host,guest}.log; then
-      echo "     an address is in a log" >&2
+    # The relay's own address is no secret.
+    if grep -HE '203\.0\.113\.[12]([^0-9]|$)|192\.168\.1\.' "$files"/{relay,host,guest}.log; then
+      echo "     a player's address is in a log" >&2
       passed=1
     fi
     [ $passed = 0 ] || tail -n 15 "$files/guest.log" >&2
@@ -174,21 +212,13 @@ if [ -n "${2:-}" ]; then
   [[ " ${cases[*]} " == *" $2 "* ]] || { echo "no case $2, only ${cases[*]}" >&2; exit 1; }
   cases=("$2")
 fi
-config=${IROH_RELAY_CONFIG:-../quadrant_api/play-relay/iroh-relay.toml}
-[ -f "$config" ] || { echo "$config is missing, set IROH_RELAY_CONFIG" >&2; exit 1; }
+api=${API_CHECKOUT:-../quadrant_api}
+[ -d "$api/play-relay" ] || { echo "$api has no relay, set API_CHECKOUT" >&2; exit 1; }
 mkdir -p "$work"
 work=$(realpath "$work")
 
-container=$(docker create "$image")
-docker cp -q "$container:/iroh-relay" "$work/iroh-relay"
-docker rm "$container" >/dev/null
-# Who may use it is the API's to say, which isn't here.
-{ echo 'access = "everyone"'; grep -vE '^(\[access\.http\]|url = .*)$' "$config"; } |
-  sed "s|NAME:7781|relay.test:7781|; s|/etc/iroh-relay/|$work/|" >"$work/iroh-relay.toml"
-# As it is deployed.
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 \
-  -keyout "$work/relay.key" -out "$work/relay.crt" -subj "/CN=relay.test" \
-  -addext "subjectAltName=DNS:relay.test" -addext "basicConstraints=critical,CA:FALSE" 2>/dev/null
+cargo build --locked --manifest-path "$api/Cargo.toml" -p qntapi --bin qntapi
+cp "$(cargo metadata --manifest-path "$api/Cargo.toml" --format-version 1 --no-deps | jq -r .target_directory)/debug/qntapi" "$work/"
 printf '127.0.0.1 localhost\n203.0.113.10 relay.test\n' >"$work/hosts"
 echo 'nameserver 203.0.113.10' >"$work/resolv.conf"
 echo 'hosts: files dns' >"$work/nsswitch.conf"

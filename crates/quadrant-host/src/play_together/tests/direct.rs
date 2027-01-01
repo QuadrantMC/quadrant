@@ -1,22 +1,20 @@
 //! A host and a guest in two homes, each behind a router of its own, and the
-//! relays between them. `scripts/play-direct-linux.sh` lays the network and
-//! starts this test three times, as the relay, the host and the guest, who tell
-//! each other what the API would in files. The guest goes through the case.
+//! relay between them. `scripts/play-direct-linux.sh` lays the network, starts
+//! the relay, and starts this test twice, as the host and as the guest, who tell
+//! the relay and each other in files what the API would. The guest goes through
+//! the case.
 
-use std::{env, path::PathBuf, process::Command};
+use std::{env, path::PathBuf, process::Command, sync::OnceLock};
 
 use mjolnir::{
     PublicKey,
-    tunnel::{
-        Backoff, Event, Events,
-        iroh::{self, SecretKey},
-    },
+    tunnel::{Event, Events, iroh::SecretKey},
 };
-use quadrant_core::account::play::{MeetingPoint, Relay, Way};
+use quadrant_core::account::play::{DirectHost, MeetingPoint, Relay, Way};
 
 use super::*;
 use crate::play_together::{
-    direct::{Direct, Door, Meeting, WayTaken, bind, hang_up},
+    direct::{Direct, Door, hang_up, serve},
     tunnel,
 };
 
@@ -62,9 +60,9 @@ fn outside(words: &[&str]) -> String {
 struct Seen {
     /// Packets from one home to the other, also those that were dropped.
     between_homes: u64,
-    /// Bytes to and from Quadrant's relay, and iroh's.
-    play_relay: u64,
-    iroh_relay: u64,
+    /// Bytes to and from the relay, in tunnels and for iroh.
+    tunnels: u64,
+    iroh: u64,
 }
 
 impl Seen {
@@ -74,73 +72,47 @@ impl Seen {
         let mut next = || seen.next().unwrap();
         Self {
             between_homes: next(),
-            play_relay: next(),
-            iroh_relay: next(),
+            tunnels: next(),
+            iroh: next(),
         }
     }
 
     fn since(self, before: Self) -> Self {
         Self {
             between_homes: self.between_homes - before.between_homes,
-            play_relay: self.play_relay - before.play_relay,
-            iroh_relay: self.iroh_relay - before.iroh_relay,
+            tunnels: self.tunnels - before.tunnels,
+            iroh: self.iroh - before.iroh,
         }
     }
 }
 
-/// Lets in whom the files name.
+/// Lets in the guest whom the file names.
 struct ByFile {
-    listens: Option<&'static str>,
-    opens: &'static str,
-    target: String,
+    world: String,
 }
 
 impl Authorize for ByFile {
     async fn permits(&self, question: Question) -> anyhow::Result<Option<Permits>> {
-        let is = |name: &str| {
-            let key = fs::read_to_string(file(name)).ok();
-            key.and_then(|key| key.parse::<PublicKey>().ok()) == Some(question.key)
-        };
+        let key = fs::read_to_string(file("guest.key")).ok();
+        let key = key.and_then(|key| key.parse::<PublicKey>().ok());
         let mut permits = Permits::default();
-        let target = vec![self.target.parse()?];
-        if self.listens.is_some_and(is) {
-            permits.listen = target;
-        } else if is(self.opens) {
-            permits.open = target;
-        } else {
-            return Ok(None);
-        }
-        Ok(Some(permits))
+        permits.open = vec![self.world.parse()?];
+        Ok((key == Some(question.key)).then_some(permits))
     }
 }
 
-async fn relay() {
-    let key = PrivateKey::generate();
-    let may = ByFile {
-        listens: Some("host.key"),
-        opens: "guest.key",
-        target: tunnel::local(RELAY_PORT),
-    };
-    let config = ServerConfig::new(key.clone(), may);
-    let server = TunnelServer::bind("0.0.0.0:7780".parse().unwrap(), config);
-    let server = server.await.unwrap();
-    tell("relay.key", key.public_key());
-    server.run().await.unwrap();
-}
-
-async fn at_relay() -> Relay {
+fn at_relay() -> Relay {
     Relay {
         address: given("RELAY"),
-        public_key: told("relay.key").await,
+        public_key: given("RELAY_KEY"),
     }
 }
 
-async fn meeting() -> Meeting {
-    let at = MeetingPoint {
-        relay_url: given("IROH"),
+fn meeting() -> MeetingPoint {
+    MeetingPoint {
+        relay_url: format!("https://{}", given("RELAY")),
         relay_cert: given("CERTIFICATE"),
-    };
-    Meeting::read(&at).unwrap()
+    }
 }
 
 /// Says everything back.
@@ -163,9 +135,7 @@ async fn host() {
     let world = world().await;
     let key = PrivateKey::generate();
     let may = ByFile {
-        listens: None,
-        opens: "guest.key",
-        target: tunnel::local(world),
+        world: tunnel::local(world),
     };
     let mut config = ServerConfig::new(key.clone(), may);
     config.events = Events::new(|event| match event {
@@ -185,20 +155,26 @@ async fn host() {
     tokio::spawn(server.run());
 
     tell("host.key", key.public_key());
-    let way = tunnel::to_relay(&at_relay().await, RELAY_PORT, key, port).unwrap();
+    let way = tunnel::to_relay(&at_relay(), RELAY_PORT, key, port).unwrap();
     let client = tunnel::connect(&way, Duration::from_secs(20)).await;
     let client = client.unwrap();
-    tokio::spawn(client.run_reconnecting(Backoff::default(), std::future::pending()));
+    tokio::spawn(tunnel::stay_open(client));
 
     let id = SecretKey::generate();
-    let endpoint = bind(id.clone(), &meeting().await).await.unwrap();
-    tokio::spawn(iroh::serve(endpoint.clone(), handle));
+    // The API knows it before the relay asks.
     tell("host.id", id.public());
     tell("world.port", world);
-    while !file("host.ends").exists() {
-        tokio::time::sleep(Duration::from_millis(20)).await;
+    let (endpoint, at) = (OnceLock::new(), meeting());
+    let ends = async {
+        while !file("host.ends").exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    tokio::select! {
+        () = serve(id, &at, handle, &endpoint) => panic!("nobody can come directly"),
+        () = ends => {}
     }
-    hang_up(endpoint).await;
+    hang_up(endpoint.into_inner().unwrap()).await;
 }
 
 /// Numbered bytes to the world and back, in place of a game.
@@ -306,8 +282,8 @@ async fn is_between_homes(game: &Game) {
     println!("== {came} bytes back in 10 s, at most {waited:?} apart: {seen:?}");
     assert!(came > 500_000, "{came}");
     assert!(seen.between_homes > 500, "{seen:?}");
-    assert!(seen.play_relay < 1_000, "{seen:?}");
-    assert!(seen.iroh_relay < WITHOUT_GAME, "{seen:?}");
+    assert!(seen.tunnels < 1_000, "{seen:?}");
+    assert!(seen.iroh < WITHOUT_GAME, "{seen:?}");
 }
 
 /// The same through Quadrant's relay.
@@ -318,8 +294,8 @@ async fn is_relayed(game: &Game) {
     let (seen, came) = (Seen::now().since(before), game.bytes() - had);
     println!("== {came} bytes back in 10 s, at most {waited:?} apart: {seen:?}");
     assert!(came > 500_000, "{came}");
-    assert!(seen.play_relay > came * 2, "{seen:?}");
-    assert!(seen.iroh_relay < WITHOUT_GAME, "{seen:?}");
+    assert!(seen.tunnels > came * 2, "{seen:?}");
+    assert!(seen.iroh < WITHOUT_GAME, "{seen:?}");
 }
 
 /// Sockets for UDP in this home, whoever has them.
@@ -334,22 +310,25 @@ async fn guest(case: &str) {
     tell("guest.key", key.public_key());
     let world: u16 = told("world.port").await.parse().unwrap();
     let way = Way {
-        relay: at_relay().await,
+        relay: at_relay(),
         relay_port: RELAY_PORT,
         host_key: told("host.key").await,
         direct: None,
     };
     let relayed = tunnel::to_host(&way, key, &[world]).unwrap();
-    let id = SecretKey::generate();
-    tell("guest.id", id.public());
-    let direct = Direct {
-        key: id,
-        host: told("host.id").await.parse().unwrap(),
-        meeting: meeting().await,
-    };
     let agreed = case != "no-consent";
+    let mut direct = None;
+    if agreed {
+        let id = SecretKey::generate();
+        tell("guest.id", id.public());
+        let host = DirectHost {
+            endpoint_id: told("host.id").await,
+            at: meeting(),
+        };
+        direct = Some(Direct::read(id, &host).unwrap());
+    }
     let begun = Instant::now();
-    let door = Door::new(relayed, agreed.then_some(direct));
+    let door = Door::new(relayed, direct);
     let address = door.address().await.unwrap();
     let waited = begun.elapsed();
     println!("== {case}: {:?} after {waited:?}", door.way());
@@ -367,7 +346,7 @@ async fn guest(case: &str) {
                 }
                 false => assert!(waited < Duration::from_secs(3), "{waited:?}"),
             }
-            // A tunnel that iroh's relay carries isn't a direct one.
+            // A tunnel that the relay carries for iroh isn't a direct one.
             assert_eq!(met, agreed);
             is_relayed(&game).await;
             assert_eq!(udp_sockets(), 0);
@@ -401,25 +380,28 @@ async fn guest(case: &str) {
             is_between_homes(&game).await;
         }
         "relay-gone" => {
-            outside(&["kill-iroh"]);
+            outside(&["kill-relay"]);
             // Longer than iroh keeps a silent connection.
             let waited = game.plays_for(Duration::from_secs(40)).await;
-            println!("== without iroh's relay, at most {waited:?} apart");
+            println!("== without the relay, at most {waited:?} apart");
             assert!(waited < Duration::from_secs(1), "{waited:?}");
             assert_eq!(door.way(), Some(WayTaken::Direct));
         }
         "all-gone" => {
-            outside(&["kill-iroh"]);
+            outside(&["kill-relay"]);
             outside(&["cut"]);
             let ended = || game.task.is_finished();
             let took = until("the game still stands", Duration::from_secs(60), ended).await;
             println!("== the game ended after {took:?}");
-            let opens = || std::net::TcpStream::connect(&address).is_ok();
-            let took = until("the door stays shut", Duration::from_secs(10), opens).await;
-            println!("== the same port leads to the host again {took:?} later");
+            outside(&["start-relay"]);
+            // The host tries again every 15 seconds.
+            let opens = || door.way().is_some();
+            let took = until("the door stays shut", Duration::from_secs(30), opens).await;
+            println!("== the same port leads to the host {took:?} after the relay is back");
             assert_eq!(door.way(), Some(WayTaken::Relay));
             assert_eq!(door.address().await.unwrap(), address);
             is_relayed(&Game::start(&address).await).await;
+            assert_eq!(udp_sockets(), 0);
         }
         "quit-guest" => {
             assert!(!file("guest.left").exists());
@@ -448,7 +430,6 @@ async fn guest(case: &str) {
 async fn two_homes() {
     crate::start_logging();
     match given("ROLE").as_str() {
-        "relay" => relay().await,
         "host" => host().await,
         "guest" => guest(&given("CASE")).await,
         role => panic!("{role}"),
