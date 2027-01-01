@@ -1,6 +1,6 @@
 //! What is rarely done with an instance, as entries of the ⋯ menus.
 
-use gpui::App;
+use gpui::{App, prelude::FluentBuilder as _};
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use quadrant_core::error::ErrorCode;
 use quadrant_host::{
@@ -13,8 +13,9 @@ use crate::{
     assets::MdIcon,
     backend::Backend,
     i18n::t_with,
-    instances::{self, Op, play},
+    instances::{self, Instances, Op, play},
     local_packs::LocalPacks,
+    mod_search,
     ops::InFlight,
     pages::{
         Target,
@@ -64,6 +65,9 @@ pub fn entries(
     };
     let is_broken = pack.is_some_and(is_broken);
     let (folder, repair) = (id.clone(), id.clone());
+    let searched = id.clone();
+    let instances = Instances::global(cx);
+    let is_searched = instances.read(cx).search_of(&id).is_some();
     let (demo, demo_pack) = (id, pack.map(str::to_string));
     menu.item(entry(
         "menu-folder",
@@ -102,6 +106,19 @@ pub fn entries(
         )
         .disabled(!idle),
     )
+    .when(mod_search::is_for(info), |menu| {
+        let label = match is_searched {
+            true => "brokenModGoOn",
+            false => "brokenModFind",
+        };
+        let find = entry(
+            "menu-broken-mod",
+            label,
+            MdIcon::Search,
+            move |window, cx| mod_search::open(searched.clone(), window, cx),
+        );
+        menu.item(find.disabled(!(idle || is_searched)))
+    })
 }
 
 /// Deletes the instance, which are the worlds of the modpack `pack` if the menu

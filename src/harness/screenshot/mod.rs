@@ -34,6 +34,8 @@ mod log_text;
 mod log_window;
 #[cfg(feature = "launcher")]
 mod minecraft;
+#[cfg(feature = "launcher")]
+mod mod_search;
 mod modpacks;
 mod mods;
 mod mods_tab;
@@ -131,6 +133,9 @@ enum Scene {
     /// The Log tab, its dialogs, and a crash wherever it is told of.
     #[cfg(feature = "launcher")]
     LogTab,
+    /// The search for a broken mod.
+    #[cfg(feature = "launcher")]
+    ModSearch,
     /// The log in a window of its own.
     #[cfg(feature = "launcher")]
     LogWindow,
@@ -202,6 +207,8 @@ impl Scene {
         #[cfg(feature = "launcher")]
         Scene::LogTab,
         #[cfg(feature = "launcher")]
+        Scene::ModSearch,
+        #[cfg(feature = "launcher")]
         Scene::LogWindow,
         #[cfg(feature = "launcher")]
         Scene::Worlds,
@@ -257,6 +264,8 @@ impl Scene {
             #[cfg(feature = "launcher")]
             Scene::LogTab => "log-tab",
             #[cfg(feature = "launcher")]
+            Scene::ModSearch => "mod-search",
+            #[cfg(feature = "launcher")]
             Scene::LogWindow => "log-window",
             #[cfg(feature = "launcher")]
             Scene::Worlds => "worlds",
@@ -288,6 +297,7 @@ impl Scene {
                 | Scene::Start
                 | Scene::Log
                 | Scene::LogTab
+                | Scene::ModSearch
                 | Scene::LogWindow
                 | Scene::Worlds
                 | Scene::Screenshots
@@ -350,6 +360,8 @@ impl Scene {
             Scene::Log => log_text::log(stage, camera).await,
             #[cfg(feature = "launcher")]
             Scene::LogTab => log_tab::tab(stage, camera).await,
+            #[cfg(feature = "launcher")]
+            Scene::ModSearch => mod_search::dialog(stage, camera).await,
             #[cfg(feature = "launcher")]
             Scene::LogWindow => log_window::window(stage, camera).await,
             #[cfg(feature = "launcher")]

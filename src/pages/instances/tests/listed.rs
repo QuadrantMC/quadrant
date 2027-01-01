@@ -236,3 +236,41 @@ fn the_large_card_says_why_its_game_crashed(cx: &mut TestAppContext) {
     play(&mut app, 1);
     app.wait_shown("crash-note");
 }
+
+#[gpui::test]
+fn a_search_for_a_broken_mod_is_gone_back_to_from_its_entry(cx: &mut TestAppContext) {
+    let mut app = open(cx);
+    let pack = app.dir.path().join("mc/modpacks/Pack");
+    let mods = [
+        ("iris", "Iris", "minecraft"),
+        ("sodium", "Sodium", "minecraft"),
+    ];
+    make_pack(&pack, &mods).unwrap();
+    let host = app.host();
+    let made = host.launcher().new_for_modpack("Pack").unwrap();
+    host.launcher()
+        .bind_modpack("Pack", Some(made.id()))
+        .unwrap();
+    app.cx.update(|_, cx| {
+        LocalPacks::global(cx).update(cx, |packs, cx| packs.refresh(cx));
+        Instances::changed(cx);
+    });
+    app.wait_shown("pack-0");
+    assert!(!app.shows("go-on-searching"));
+    app.click("more-0");
+    app.click("menu-broken-mod");
+    app.wait_shown("start-form");
+    app.click("confirm");
+    app.wait_shown("play-round");
+    app.click("confirm");
+    app.wait("the dialog to close", |app| !app.dialog_open());
+    assert_eq!(folders(&app).len(), 2);
+    assert!(!app.shows("entry-0") && !app.shows("entry-1") && !app.shows("pack-1"));
+    app.click("go-on-searching");
+    app.wait_shown("play-round");
+    app.click("end-search");
+    app.wait("the end", |app| {
+        !app.dialog_open() && !app.shows("go-on-searching")
+    });
+    assert_eq!(folders(&app).len(), 1);
+}

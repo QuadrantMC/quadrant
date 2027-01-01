@@ -23,7 +23,7 @@ use crate::{
     fonts,
     i18n::{t, t_with},
     instances::{self, Instances, play},
-    launcher,
+    launcher, mod_search,
     ops::InFlight,
     sign_in::{self, SignIn},
     theme::{self, Tone},
@@ -129,6 +129,24 @@ impl CrashNote {
         Some(button)
     }
 
+    /// Finds the mod that did it, where nothing says which one it was.
+    fn render_search(&self, info: &InstanceInfo, cx: &App) -> Option<Button> {
+        let found = self.crashes.read(cx).found(&self.id)?;
+        if words::headline(&found.explanation).is_some() || !mod_search::is_for(info) {
+            return None;
+        }
+        let id = info.instance.id().to_string();
+        let has_one = self.instances.read(cx).search_of(&id).is_some();
+        let label = match has_one {
+            true => t("brokenModGoOn"),
+            false => t("brokenModFind"),
+        };
+        let button = widgets::small_pill_button("find-broken-mod", Tone::Control, label, None, cx)
+            .debug_selector(|| "find-broken-mod".into())
+            .on_click(move |_, window, cx| mod_search::open(id.clone(), window, cx));
+        Some(button)
+    }
+
     fn render_fix(&self, nth: usize, fix: &Fix, info: &InstanceInfo, cx: &App) -> Button {
         let is_idle = info.state == InstanceState::Idle;
         let button = |label: SharedString, icon| {
@@ -205,6 +223,7 @@ impl Render for CrashNote {
             }
             _ => Vec::new(),
         };
+        let search = info.as_ref().and_then(|info| self.render_search(info, cx));
         let play = match self.place {
             Place::List => None,
             Place::Log { .. } => info.as_ref().map(|info| self.render_play(info, cx)),
@@ -215,6 +234,7 @@ impl Render for CrashNote {
             .min_h(rems(2.25))
             .children(self.render_first(cx))
             .children(fixes)
+            .children(search)
             .children(play);
         let note = v_flex()
             .debug_selector(|| "crash-note".into())

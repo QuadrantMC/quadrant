@@ -96,6 +96,13 @@ impl Suspects {
         &self.mods
     }
 
+    /// The others that don't work without the mod at `place`.
+    pub fn needing(&self, place: usize) -> Vec<&Suspect> {
+        let others = (0..self.mods.len()).filter(|other| *other != place);
+        let needing = others.filter(|other| whole(&self.mods, *other).contains(&place));
+        needing.map(|other| &self.mods[other]).collect()
+    }
+
     pub(super) fn units(&self) -> usize {
         self.units.len()
     }

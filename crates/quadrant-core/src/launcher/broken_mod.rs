@@ -219,6 +219,11 @@ impl Search {
         self.suspects.all()
     }
 
+    /// See [`Suspects::needing`].
+    pub fn needing(&self, place: usize) -> Vec<&Suspect> {
+        self.suspects.needing(place)
+    }
+
     /// Every round that was answered, the first one first.
     pub fn told(&self) -> &[Told] {
         &self.told

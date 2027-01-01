@@ -263,7 +263,8 @@ fn told(repairs: &[ModRepair], done: &[anyhow::Result<Repaired>]) -> (SnackbarKi
     (SnackbarKind::Warning, text)
 }
 
-fn told_one(repair: &ModRepair, done: &Repaired) -> (SnackbarKind, SharedString) {
+/// How to say what came of `repair`.
+pub fn told_one(repair: &ModRepair, done: &Repaired) -> (SnackbarKind, SharedString) {
     let name = repair.name.as_str();
     match done {
         Repaired::Installed { plan, version, .. } => {

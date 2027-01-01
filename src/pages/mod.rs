@@ -41,9 +41,9 @@ pub use instances::{games_import::offer as offer_games, last_played, time_played
 pub use mod_install::OpenedFrom;
 #[cfg(all(feature = "launcher", feature = "screenshot"))]
 pub use modpacks::ListDialog;
-#[cfg(feature = "launcher")]
-pub use modpacks::Tab as EntryTab;
 pub use modpacks::{ModpacksPage, is_installing};
+#[cfg(feature = "launcher")]
+pub use modpacks::{Tab as EntryTab, in_words};
 #[cfg(feature = "launcher")]
 pub use pack_ui::muted;
 pub use search::SearchPage;
