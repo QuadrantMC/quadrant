@@ -1,6 +1,7 @@
-//! Copying Prism Launcher's instances into Quadrant's.
+//! Copying the games of other launchers into Quadrant's instances.
 
 use gpui::{App, SharedString};
+use quadrant_core::launcher::instance::GameId;
 use quadrant_host::{
     QuadrantHost,
     launcher::{GiveUp, Imported},
@@ -17,10 +18,10 @@ use crate::{
 /// How many of those that weren't imported are named.
 const NAMED: usize = 5;
 
-/// The instances with these ids. There is one import at a time.
+/// The games with these ids. There is one import at a time.
 #[derive(Clone, Debug)]
 pub struct Import {
-    pub ids: Vec<String>,
+    pub ids: Vec<GameId>,
     pub give_up: GiveUp,
 }
 
@@ -32,7 +33,7 @@ impl ops::Op for Import {
     }
 
     async fn perform(self, host: QuadrantHost) -> anyhow::Result<Imported> {
-        host.launcher().import_prism(self.ids, self.give_up).await
+        host.launcher().import_games(self.ids, self.give_up).await
     }
 
     fn ended(&self, result: &Result<Imported, SharedString>, cx: &mut App) {
@@ -56,10 +57,10 @@ impl ops::Op for Import {
             let reasons = reasons.map(|reason| describe(anyhow::Error::msg(reason.clone())));
             let reasons = reasons.collect::<Vec<_>>().join(" ");
             let values = [("names", named.as_str()), ("error", &reasons)];
-            let text = t_count("prismImportFailed", names.len(), &values);
+            let text = t_count("gamesImportFailed", names.len(), &values);
             snackbar::show(cx, SnackbarKind::Error, text);
         } else if !imported.made.is_empty() {
-            let text = t_count("prismImported", imported.made.len(), &[]);
+            let text = t_count("gamesImported", imported.made.len(), &[]);
             snackbar::show(cx, SnackbarKind::Success, text);
         }
     }

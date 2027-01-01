@@ -1,24 +1,18 @@
-//! Copies of Prism Launcher's instances.
-//!
-//! A copy has the game folder, the Minecraft version, the loader in the version
-//! it has now, and of the options only the memory and the window's size.
-//! Arguments, variables and commands stay behind, since an instance runs those
-//! as they are and somebody else may have made the one in Prism.
+//! Prism Launcher's instances, read for a copy.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use chrono::{DateTime, Utc};
+use chrono::DateTime;
 
 use super::{
-    Instance, InstanceLoader, Instances, LoaderVersion, MAX_NAME, NewInstance, folders::Leftover,
+    InstanceLoader, Instances, LoaderVersion,
+    folders::Leftover,
+    other_game::{GameFiles, GameId, OtherGame},
 };
 use crate::{
     Result,
     archive::unpack_prism_instance,
-    error::ErrorCode,
-    export_parts::is_about_the_past,
-    fs::tree::{Links, Tree},
-    game_dir::{GameDir, placed},
+    game_dir::GameDir,
     give_up::GiveUp,
     launcher::options::InstanceOptions,
     models::GameWindow,
@@ -26,47 +20,27 @@ use crate::{
     settings::is_memory,
 };
 
-/// An instance of Prism Launcher as a copy would be.
-#[derive(Debug, Clone, PartialEq)]
-pub struct PrismGame {
-    /// The name of its folder.
-    pub id: String,
-    pub name: String,
-    /// Without one it can't be copied.
-    pub minecraft_version: Option<String>,
-    pub loader: Option<InstanceLoader>,
-    /// The modpack of Quadrant that is applied to it, and would be to the copy.
-    pub modpack: Option<String>,
-    /// Whether its game has more parts than Quadrant can install, such as a jar
-    /// mod, which the copy would lack.
-    pub loses_parts: bool,
-    /// Whether it isn't among Prism's own instances, so that its id says
-    /// nothing.
-    is_elsewhere: bool,
-    folder: PathBuf,
-    options: InstanceOptions,
-    last_played: Option<DateTime<Utc>>,
-    seconds_played: u64,
-}
-
-impl PrismGame {
+impl OtherGame {
     /// Every instance in `instances_dir` that can be read, by their names.
-    pub fn list(instances_dir: &Path, mc_folder: &Path) -> Result<Vec<Self>> {
+    pub fn all_of_prism(instances_dir: &Path, mc_folder: &Path) -> Result<Vec<Self>> {
         let folders = prism::instance_dirs(instances_dir)?.into_iter();
         let games = folders.filter_map(|folder| {
-            let game = Self::read(&folder, mc_folder);
+            let game = Self::prism(&folder, mc_folder);
             game.inspect_err(|error| {
                 log::warn!("Skipping {}: {error:#}", folder.display());
             })
             .ok()
         });
         let mut games: Vec<_> = games.collect();
-        games.sort_by_cached_key(|game| (game.name.to_lowercase(), game.id.clone()));
+        games.sort_by_cached_key(|game| {
+            let id = game.source().map(GameId::to_string);
+            (game.name.to_lowercase(), id)
+        });
         Ok(games)
     }
 
     /// The one in `folder`.
-    pub fn read(folder: &Path, mc_folder: &Path) -> Result<Self> {
+    pub fn prism(folder: &Path, mc_folder: &Path) -> Result<Self> {
         let id = folder.file_name().unwrap_or_default().to_string_lossy();
         let instance = prism::read_instance(folder, id.to_string(), mc_folder)?;
         let parts = Parts::of(&prism::read_pack_manifest(folder)?)?;
@@ -74,6 +48,7 @@ impl PrismGame {
         let number = |key| -> Option<u64> { ini_value(&config, key)?.parse().ok() };
         let last_played = number("lastLaunchTime").filter(|at| *at > 0);
         Ok(Self {
+            source: Some(GameId::Prism(instance.id)),
             name: instance.name,
             minecraft_version: instance.minecraft_version,
             loader: parts.loader.map(|(kind, version)| InstanceLoader {
@@ -85,77 +60,18 @@ impl PrismGame {
             modpack: instance.applied_modpack,
             // Prism keeps the parts that were changed by hand in there.
             loses_parts: parts.has_others || has_files(&folder.join("patches")),
-            is_elsewhere: false,
             options: options(&config),
             last_played: last_played
                 .and_then(|at| DateTime::from_timestamp_millis(at.try_into().ok()?)),
             seconds_played: number("totalTimePlayed").unwrap_or_default(),
-            folder: folder.to_path_buf(),
-            id: instance.id,
-        })
-    }
-
-    /// The same for a folder that isn't in Prism's.
-    pub fn from_elsewhere(self) -> Self {
-        Self {
-            is_elsewhere: true,
-            ..self
-        }
-    }
-
-    /// How many bytes a copy takes. `counted` hears of each file, and ends it by
-    /// failing. This can take a while.
-    pub fn size(&self, counted: &mut dyn FnMut(u64) -> Result<()>) -> Result<u64> {
-        self.with_tree(|tree| tree.map_or(Ok(0), |tree| tree.size(counted)))
-    }
-
-    /// Hands `then` what is copied, unless the game never ran.
-    fn with_tree<T>(&self, then: impl FnOnce(Option<&Tree>) -> Result<T>) -> Result<T> {
-        let game_dir = GameDir::prism(&self.folder);
-        // What was unpacked could have anything of the user's copied.
-        if self.is_elsewhere && game_dir.root().is_symlink() {
-            return Err(ErrorCode::PrismInstanceUnreadable.into());
-        }
-        let tree = Tree {
-            root: game_dir.root(),
-            // Somebody else's record says nothing of this computer's modpacks.
-            skip: &|path| {
-                is_about_the_past(path) || self.is_elsewhere && path == Path::new(placed::FILE)
+            sharing_with: None,
+            files: GameFiles {
+                root: GameDir::prism(folder).root().to_path_buf(),
+                left_out: Vec::new(),
+                // Prism can make instances whose files are links to another
+                // one's, and a copy has to outlive both.
+                without: folder.parent().unwrap_or(folder).to_path_buf(),
             },
-            // Prism can make instances whose files are links to another one's,
-            // and a copy has to outlive both. A modpack stays applied even if
-            // it is in there.
-            links: if self.is_elsewhere {
-                Links::Inside
-            } else {
-                Links::Without {
-                    folder: self.folder.parent().unwrap_or(&self.folder),
-                    but: self.modpack.as_ref().map(|_| Path::new("mods")),
-                }
-            },
-            is_lenient: false,
-        };
-        then(tree.root.is_dir().then_some(&tree))
-    }
-
-    fn new_instance(&self) -> Result<NewInstance> {
-        let name = self
-            .name
-            .chars()
-            .filter(|character| !character.is_control());
-        let name: String = name.take(MAX_NAME).collect();
-        Ok(NewInstance {
-            name: if name.trim().is_empty() {
-                "Prism Launcher".to_string()
-            } else {
-                name
-            },
-            minecraft_version: self
-                .minecraft_version
-                .clone()
-                .ok_or(ErrorCode::GameVersionMissing)?,
-            loader: self.loader.clone(),
-            options: self.options.clone(),
         })
     }
 }
@@ -194,15 +110,8 @@ fn has_files(folder: &Path) -> bool {
 /// An instance of Prism Launcher that was in an archive. Its files are there for
 /// as long as this is kept.
 pub struct UnpackedGame {
-    pub game: PrismGame,
+    pub game: OtherGame,
     _folder: Leftover,
-}
-
-impl Instance {
-    /// The folder's name of the Prism Launcher instance it is a copy of.
-    pub fn prism_instance(&self) -> Option<&str> {
-        self.prism_instance.as_deref()
-    }
 }
 
 impl Instances {
@@ -217,36 +126,18 @@ impl Instances {
         let folder = self.lock()?.hidden_folder()?;
         let unpacked = unpack_prism_instance(archive, &folder.folder, give_up)?;
         Ok(UnpackedGame {
-            game: PrismGame::read(&unpacked, mc_folder)?.from_elsewhere(),
+            game: OtherGame::prism(&unpacked, mc_folder)?.from_elsewhere(),
             _folder: folder,
         })
-    }
-
-    /// Makes an instance that is a copy of `game`, which stays as it is.
-    /// `copied` hears of the size of each file that was copied, and gives the
-    /// import up by failing. This can take a while.
-    pub fn import(
-        &self,
-        game: &PrismGame,
-        copied: &mut dyn FnMut(u64) -> Result<()>,
-    ) -> Result<Instance> {
-        let mut instance = Instance::new(game.new_instance()?)?;
-        instance.prism_instance = (!game.is_elsewhere).then(|| game.id.clone());
-        instance.last_played = game.last_played;
-        instance.seconds_played = game.seconds_played;
-
-        let partial = self.lock()?.hidden_folder()?;
-        let to = GameDir::instance(&partial.folder);
-        std::fs::create_dir_all(to.root())?;
-        game.with_tree(|tree| tree.map_or(Ok(()), |tree| tree.copy(to.root(), copied)))?;
-        self.take_in(partial, instance)
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
-    use crate::{error::user_facing, models::ModLoader};
+    use crate::{error::user_facing, launcher::instance::Instance, models::ModLoader};
     use serde_json::json;
     use tempfile::TempDir;
 
@@ -286,8 +177,8 @@ mod tests {
             self.write_instance(id, &format!("name={id}\n"), minecraft);
         }
 
-        fn read(&self, id: &str) -> PrismGame {
-            PrismGame::read(&self.prism().join(id), &self.dir.path().join("mc")).unwrap()
+        fn read(&self, id: &str) -> OtherGame {
+            OtherGame::prism(&self.prism().join(id), &self.dir.path().join("mc")).unwrap()
         }
 
         /// The folder of the game after an import.
@@ -308,7 +199,7 @@ mod tests {
         }
     }
 
-    fn measured(game: &PrismGame) -> u64 {
+    fn measured(game: &OtherGame) -> u64 {
         game.size(&mut |_| Ok(())).unwrap()
     }
 
@@ -355,7 +246,7 @@ mod tests {
         );
         let made = &folders.made()[0];
         assert_eq!(made.name, "Наш світ");
-        assert_eq!(made.prism_instance(), Some("a"));
+        assert_eq!(made.copy_of(), Some(GameId::Prism("a".into())));
         assert_eq!(made.minecraft_version, "1.21.1");
         let loader = made.loader.clone().unwrap();
         assert_eq!(loader.kind, ModLoader::Fabric);
@@ -376,7 +267,7 @@ mod tests {
         assert_eq!(made.options, expected);
 
         let copy = folders.instances.duplicate(made.id(), "b", true).unwrap();
-        assert_eq!(copy.prism_instance(), None);
+        assert_eq!(copy.copy_of(), None);
     }
 
     #[test]
@@ -406,7 +297,7 @@ mod tests {
         folders.write_instance("e", "name=unknown\n", json!([]));
         folders.write_instance("f", "name=Broken\n", json!({}));
 
-        let list = PrismGame::list(&folders.prism(), folders.dir.path()).unwrap();
+        let list = OtherGame::all_of_prism(&folders.prism(), folders.dir.path()).unwrap();
         let list: Vec<_> = list
             .iter()
             .map(|game| (&game.name[..], game.loader.is_some(), game.loses_parts))
@@ -423,7 +314,7 @@ mod tests {
         let refused = user_facing(refused.unwrap_err()).to_string();
         assert_eq!(refused, "errorGameVersionMissing");
         assert!(folders.made().is_empty());
-        let none = PrismGame::list(&folders.prism().join("gone"), folders.dir.path());
+        let none = OtherGame::all_of_prism(&folders.prism().join("gone"), folders.dir.path());
         assert!(none.unwrap().is_empty());
     }
 
@@ -572,7 +463,7 @@ mod tests {
             let _ = std::fs::remove_file(&mods);
             symlink(&pack, &mods).unwrap();
 
-            let game = PrismGame::read(&folders.prism().join("a"), &mc_folder).unwrap();
+            let game = OtherGame::prism(&folders.prism().join("a"), &mc_folder).unwrap();
             let made = folders.instances.import(&game, &mut |_| Ok(())).unwrap();
             let copy = folders.instances.duplicate(made.id(), "c", true).unwrap();
             for id in [made.id(), copy.id()] {

@@ -11,7 +11,7 @@ use quadrant_core::{
     error::user_facing,
     events::{GameEnd, HostEvent, PlayingAs},
     give_up::GiveUp,
-    launcher::{files::Check, sources::Sources},
+    launcher::{files::Check, instance::GameId, sources::Sources},
     models::{EnvVar, InstalledMod, JavaChoice, ModType, QuickPlay},
 };
 use serde_json::json;
@@ -963,7 +963,7 @@ async fn without_a_quadrant_id_nothing_starts_or_is_made() {
     needs_one(launcher.duplicate("a", "b".into(), true).await.unwrap_err());
     let nowhere = PathBuf::from("nowhere");
     let give_up = GiveUp::default();
-    let refused = launcher.import_prism(vec!["a".into()], give_up.clone());
+    let refused = launcher.import_games(vec![GameId::Prism("a".into())], give_up.clone());
     needs_one(refused.await.unwrap_err());
     let refused = launcher.import_prism_archive(nowhere.clone(), give_up.clone());
     needs_one(refused.await.unwrap_err());

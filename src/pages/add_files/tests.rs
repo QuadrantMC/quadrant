@@ -480,7 +480,7 @@ mod launcher {
         app.drop(&[file]);
         app.wait_shown("import-file");
         click(&mut app.cx, "confirm");
-        app.wait_told("1 instance imported");
+        app.wait_told("1 game imported");
     }
 
     #[gpui::test]

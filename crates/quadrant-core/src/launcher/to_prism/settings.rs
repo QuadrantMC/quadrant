@@ -9,7 +9,7 @@ use super::ExportPart;
 use crate::{
     launcher::{
         java::program_at,
-        options::{InstanceOptions, split_arguments},
+        options::{InstanceOptions, megabytes, split_arguments},
     },
     models::{GameWindow, GraphicsCard, GraphicsChoice, JavaChoice, QuickPlay},
     prism::config::Config,
@@ -176,21 +176,6 @@ impl JavaArguments {
         }
         all
     }
-}
-
-/// How much `size` is as Java reads it: `4G`, `512m`, or bytes.
-fn megabytes(size: &str) -> Option<u64> {
-    let number = size.trim_end_matches(|end: char| end.is_ascii_alphabetic());
-    let unit = match &size[number.len()..].to_ascii_lowercase()[..] {
-        "" => 1,
-        "k" => 1 << 10,
-        "m" => 1 << 20,
-        "g" => 1 << 30,
-        "t" => 1 << 40,
-        _ => return None,
-    };
-    let bytes = number.parse::<u64>().ok()?.checked_mul(unit)?;
-    Some(bytes >> 20).filter(|megabytes| *megabytes > 0)
 }
 
 /// What was typed as Prism splits it, which knows other ways to quote.

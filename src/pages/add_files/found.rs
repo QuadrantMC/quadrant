@@ -229,7 +229,7 @@ impl Found {
         let progress = match event {
             HostEvent::ModpackDownloadProgress { progress, .. } => *progress,
             #[cfg(feature = "launcher")]
-            HostEvent::PrismImport(event) => event.progress(),
+            HostEvent::GameImport(event) => event.progress(),
             _ => return,
         };
         self.progress = Some(progress.percent());

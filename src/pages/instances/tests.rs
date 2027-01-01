@@ -48,11 +48,12 @@ use crate::{
 };
 
 mod entry;
+mod games_import;
 mod listed;
+mod offered;
 mod only;
 mod options;
 mod play;
-mod prism_import;
 mod rollout;
 mod scroll;
 #[cfg(unix)]

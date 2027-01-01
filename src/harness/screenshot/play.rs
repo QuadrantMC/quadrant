@@ -36,7 +36,7 @@ use crate::{
     harness::stage::BETA_PACK,
     i18n::Locale,
     instances::{Instances, play},
-    pages::{EntryTab as Tab, PrismImport},
+    pages::{EntryTab as Tab, GamesImport},
     prefs::Prefs,
     route::Route,
 };
@@ -279,17 +279,17 @@ async fn details(stage: &Stage, camera: &Camera, made: &InstanceInfos, suffix: &
         .await?;
     stage.resize(small)?;
     stage.settings(|page, _, cx| page.preview_launcher_defaults(cx))?;
-    prism_import(stage, camera, suffix).await?;
+    games_import(stage, camera, suffix).await?;
     stage.show(Route::Modpacks)
 }
 
 /// The list of Prism Launcher's instances in the settings, and its import.
-async fn prism_import(stage: &Stage, camera: &Camera, suffix: &str) -> Result<()> {
+async fn games_import(stage: &Stage, camera: &Camera, suffix: &str) -> Result<()> {
     stage.show(Route::Settings)?;
-    let import = |change: fn(&mut PrismImport, &mut Context<PrismImport>)| {
-        stage.settings(move |page, _, cx| page.prism_import_view().update(cx, change))
+    let import = |change: fn(&mut GamesImport, &mut Context<GamesImport>)| {
+        stage.settings(move |page, _, cx| page.games_import_view().update(cx, change))
     };
-    import(PrismImport::toggle)?;
+    import(GamesImport::toggle)?;
     stage.timer(Duration::from_secs(1)).await;
     let small = stage.update(|window, _| window.viewport_size())?;
     stage.resize(size(small.width, px(3000.)))?;

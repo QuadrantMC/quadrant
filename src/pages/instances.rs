@@ -12,11 +12,11 @@ pub mod defaults;
 mod dialogs;
 mod game;
 mod game_page;
+pub mod games_import;
 pub mod menu;
 mod options;
 mod performance;
 mod player;
-pub mod prism_import;
 #[cfg(test)]
 mod tests;
 pub mod ui;

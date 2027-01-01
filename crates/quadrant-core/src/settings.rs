@@ -358,6 +358,9 @@ settings! {
         });
     /// Whether modpacks are only played in Quadrant: see quadrant-host's `places`.
     LAUNCHER_ONLY: bool = Setting::new("launcherOnly", || false).left_unset();
+    /// Whether the user was asked for that.
+    #[cfg(feature = "launcher")]
+    LAUNCHER_ONLY_OFFERED: bool = Setting::new("launcherOnlyOffered", || false).left_unset();
     /// What the list of modpacks is ordered by, which `entries::order` reads.
     ENTRY_ORDER: Option<String> = Setting::new("entryOrder", || None);
     /// The groups in that list and what is in them, for `entries::groups`. This
@@ -604,6 +607,7 @@ mod tests {
             "packPlaces",
             "launcherOnly",
             "javaFolders",
+            "launcherOnlyOffered",
         ] {
             assert!(!synced(key), "{key}");
         }

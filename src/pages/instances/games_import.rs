@@ -1,23 +1,26 @@
-//! The part of the Settings page that copies Prism Launcher's instances into
-//! Quadrant's: which there are, how much room each takes, and the import of the
-//! ticked ones.
+//! The part of the Settings page that copies the games of Prism Launcher and
+//! Minecraft Launcher into Quadrant's instances: which there are, how much room
+//! each takes, and the import of the ticked ones. [`offer`] asks for the same in
+//! a dialog.
 
 use std::collections::{HashMap, HashSet};
 
 use gpui::{
-    AnyElement, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Task,
-    Window, accesskit::Toggled, div, prelude::FluentBuilder as _, rems,
+    AnyElement, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Task, Window, accesskit::Toggled, div,
+    prelude::FluentBuilder as _, rems,
 };
-use gpui_component::{h_flex, v_flex};
+use gpui_component::{WindowExt as _, h_flex, v_flex};
 use quadrant_core::{
     events::{HostEvent, ImportProgress},
-    launcher::instance::Instance,
+    launcher::instance::{GameId, Instance},
 };
-use quadrant_host::launcher::{GiveUp, PrismChoice};
+use quadrant_host::launcher::{GameChoice, GiveUp};
 
 use crate::{
     backend::Backend,
+    dialog::{self, Ask, Ready},
     events::HostEvents,
     i18n::{t, t_count, t_with},
     instances::{Import, mismatch},
@@ -31,37 +34,37 @@ use crate::{
 
 /// Folded until it is asked for: most people import once, and to measure the
 /// instances takes a while.
-pub struct PrismImport {
+pub struct GamesImport {
     is_open: bool,
-    list: Loadable<Vec<PrismChoice>>,
+    list: Loadable<Vec<GameChoice>>,
     reading: Reload,
     /// By id. Those that are missing haven't been measured yet.
-    sizes: HashMap<String, Loadable<u64>>,
+    sizes: HashMap<GameId, Loadable<u64>>,
     measuring: Task<()>,
     /// Dropping the task leaves the host at it.
     stop_measuring: GiveUp,
-    ticked: HashSet<String>,
+    ticked: HashSet<GameId>,
     ops: Entity<InFlight<Import>>,
     /// Of the running import, once it copies.
     progress: Option<ImportProgress>,
 }
 
-impl PrismImport {
+impl GamesImport {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let ops = InFlight::follow(cx);
         cx.subscribe(&ops, |this: &mut Self, _, ended: &Ended<Import>, cx| {
             this.progress = None;
             if let Ok(imported) = &ended.result {
-                let made = imported.made.iter().filter_map(Instance::prism_instance);
+                let made = imported.made.iter().filter_map(Instance::copy_of);
                 for id in made {
-                    this.ticked.remove(id);
+                    this.ticked.remove(&id);
                 }
             }
             this.refresh(cx);
         })
         .detach();
         cx.subscribe(&HostEvents::global(cx), |this, _, event: &HostEvent, cx| {
-            if let HostEvent::PrismImport(progress) = event {
+            if let HostEvent::GameImport(progress) = event {
                 this.progress = Some(progress.clone());
                 cx.notify();
             }
@@ -96,7 +99,7 @@ impl PrismImport {
         cx.notify();
     }
 
-    /// Reads the instances again, which may have changed in Prism Launcher.
+    /// Reads the games again, which may have changed in their launchers.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         if self.is_open && launcher::is_shown(cx) && self.reading.ask() {
             self.start_read(cx);
@@ -116,8 +119,7 @@ impl PrismImport {
 
     fn start_read(&mut self, cx: &mut Context<Self>) {
         self.list.reload();
-        let task =
-            Backend::global(cx).run(cx, |host| async move { host.launcher().prism_instances() });
+        let task = Backend::global(cx).run(cx, |host| async move { host.launcher().other_games() });
         self.reading.start(cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
@@ -137,7 +139,7 @@ impl PrismImport {
         cx.notify();
     }
 
-    pub(super) fn all(&self) -> &[PrismChoice] {
+    pub(super) fn all(&self) -> &[GameChoice] {
         match &self.list {
             Loadable::Ready(list) => list,
             Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => &[],
@@ -145,9 +147,9 @@ impl PrismImport {
     }
 
     /// The ids of those that can be ticked.
-    fn importable(&self) -> HashSet<String> {
+    fn importable(&self) -> HashSet<GameId> {
         let can = self.all().iter().filter(|each| can_import(each));
-        can.map(|each| each.game.id.clone()).collect()
+        can.map(|each| each.id.clone()).collect()
     }
 
     fn stop_measuring(&mut self) {
@@ -161,13 +163,13 @@ impl PrismImport {
         self.stop_measuring = GiveUp::default();
         let stop = self.stop_measuring.clone();
         let can = self.all().iter().filter(|each| can_import(each));
-        let ids: Vec<_> = can.map(|each| each.game.id.clone()).collect();
+        let ids: Vec<_> = can.map(|each| each.id.clone()).collect();
         self.measuring = cx.spawn(async move |this, cx| {
             for id in ids {
                 let (asked, stop) = (id.clone(), stop.clone());
                 let task = this.update(cx, |_, cx| {
                     Backend::global(cx).run(cx, move |host| async move {
-                        host.launcher().prism_size(&asked, stop).await
+                        host.launcher().other_game_size(&asked, stop).await
                     })
                 });
                 let Ok(task) = task else {
@@ -182,7 +184,7 @@ impl PrismImport {
         });
     }
 
-    fn tick(&mut self, id: String, cx: &mut Context<Self>) {
+    fn tick(&mut self, id: GameId, cx: &mut Context<Self>) {
         if !self.ticked.remove(&id) {
             self.ticked.insert(id);
         }
@@ -200,7 +202,7 @@ impl PrismImport {
     }
 
     fn start(&mut self, cx: &mut Context<Self>) {
-        let ticked = self.all().iter().map(|each| each.game.id.clone());
+        let ticked = self.all().iter().map(|each| each.id.clone());
         let ids: Vec<_> = ticked.filter(|id| self.ticked.contains(id)).collect();
         if !ids.is_empty() {
             let give_up = GiveUp::default();
@@ -210,10 +212,10 @@ impl PrismImport {
 
     /// What the size of the instance `id` is as text, or none while it is
     /// measured.
-    pub(super) fn size(&self, id: &str) -> Option<SharedString> {
+    pub(super) fn size(&self, id: &GameId) -> Option<SharedString> {
         match self.sizes.get(id)? {
             Loadable::Ready(size) => Some(format_size(*size).into()),
-            Loadable::Failed(_) => Some(t("prismImportSizeUnknown")),
+            Loadable::Failed(_) => Some(t("gamesImportSizeUnknown")),
             Loadable::Idle | Loadable::Loading => None,
         }
     }
@@ -231,13 +233,13 @@ impl PrismImport {
         if known_count < sizes.len() {
             size.push_str(" + …");
         }
-        t_count("prismImportChosen", sizes.len(), &[("size", &size)])
+        t_count("gamesImportChosen", sizes.len(), &[("size", &size)])
     }
 
-    fn render_row(&self, choice: &PrismChoice, cx: &mut Context<Self>) -> AnyElement {
+    fn render_row(&self, choice: &GameChoice, cx: &mut Context<Self>) -> AnyElement {
         let p = theme::palette();
         let game = &choice.game;
-        let id = game.id.clone();
+        let id = choice.id.clone();
         let can = can_import(choice);
         let facts = game.minecraft_version.as_ref().map(|version| {
             let loader = game.loader.as_ref().map(|loader| loader.kind);
@@ -253,8 +255,12 @@ impl PrismImport {
             .text_color(p.text_muted)
             .children(facts.map(part))
             .children(modpack.map(part))
+            .child(part(match &choice.id {
+                GameId::Prism(_) => "Prism Launcher".into(),
+                GameId::Minecraft(_) => "Minecraft Launcher".into(),
+            }))
             .children(choice.is_imported.then(|| {
-                part(t("prismImportedBefore"))
+                part(t("gamesImportedBefore"))
                     .text_color(p.text)
                     .debug_selector({
                         let id = id.clone();
@@ -272,10 +278,16 @@ impl PrismImport {
             )
             .child(facts)
             .when(!can, |this| {
-                this.child(widgets::hint(t("prismImportNoVersion")))
+                this.child(widgets::hint(t("gamesImportNoVersion")))
             })
+            .children(
+                game.sharing_with
+                    .as_ref()
+                    .filter(|_| can)
+                    .map(|other| widgets::hint(t_with("gamesImportShares", &[("name", other)]))),
+            )
             .when(can && game.loses_parts, |this| {
-                this.child(widgets::note(t("prismImportLosesParts")))
+                this.child(widgets::note(t("gamesImportLosesParts")))
             });
         if !can {
             // As far in as the names of those with a tick.
@@ -293,13 +305,13 @@ impl PrismImport {
                 .child(size)
                 .debug_selector({
                     let id = id.clone();
-                    move || format!("prism-size-{id}")
+                    move || format!("size-{id}")
                 })
                 .into_any_element(),
             None => widgets::spinner().into_any_element(),
         };
         let state = Toggled::from(self.ticked.contains(&id));
-        let selector = format!("prism-{id}");
+        let selector = id.to_string();
         let row = SharedString::from(format!("instance-{id}"));
         widgets::tick_row(row, game.name.clone().into(), state)
             .on_click(cx.listener(move |this, _, _, cx| this.tick(id.clone(), cx)))
@@ -309,10 +321,11 @@ impl PrismImport {
             .into_any_element()
     }
 
-    fn render_list(&self, list: &[PrismChoice], cx: &mut Context<Self>) -> AnyElement {
+    /// The games with a tick each, or that there are none.
+    fn render_choices(&self, list: &[GameChoice], cx: &mut Context<Self>) -> AnyElement {
         if list.is_empty() {
-            return widgets::hint(t("prismImportNone"))
-                .debug_selector(|| "prism-none".into())
+            return widgets::hint(t("gamesImportNone"))
+                .debug_selector(|| "games-none".into())
                 .into_any_element();
         }
         let count = list.iter().filter(|each| can_import(each)).count();
@@ -326,17 +339,28 @@ impl PrismImport {
             let title = div().font_weight(FontWeight::BOLD).child(label.clone());
             widgets::tick_row("every", label, state)
                 .on_click(cx.listener(|this, _, _, cx| this.tick_all(cx)))
-                .debug_selector(|| "prism-every".into())
+                .debug_selector(|| "games-every".into())
                 .child(title)
         });
+        let rows: Vec<_> = list.iter().map(|each| self.render_row(each, cx)).collect();
+        // The ticks line up with the text above, and the rows reach out around
+        // them.
+        v_flex()
+            .mx(rems(-0.5))
+            .children(every)
+            .children(rows)
+            .into_any_element()
+    }
+
+    fn render_start(&self, cx: &mut Context<Self>) -> AnyElement {
         let start = widgets::pill_button(
-            "import-prism",
+            "import-games",
             Tone::Positive,
-            t("prismImportStart"),
+            t("gamesImportStart"),
             None,
             cx,
         )
-        .debug_selector(|| "import-prism".into())
+        .debug_selector(|| "import-games".into())
         .px_6();
         let start = ops::opener(
             start,
@@ -345,23 +369,25 @@ impl PrismImport {
             cx,
         )
         .map(widgets::disabled_when(self.ticked.is_empty()));
-        let rows: Vec<_> = list.iter().map(|each| self.render_row(each, cx)).collect();
-        v_flex()
+        h_flex()
+            .flex_wrap()
+            .justify_end()
             .gap_4()
-            // The ticks line up with the text above, and the rows reach out
-            // around them.
-            .child(v_flex().mx(rems(-0.5)).children(every).children(rows))
-            .child(
-                h_flex()
-                    .flex_wrap()
-                    .justify_end()
-                    .gap_4()
-                    .when(!self.ticked.is_empty(), |this| {
-                        this.child(div().font_weight(FontWeight::BOLD).child(self.sum()))
-                    })
-                    .child(start),
-            )
+            .when(!self.ticked.is_empty(), |this| {
+                this.child(div().font_weight(FontWeight::BOLD).child(self.sum()))
+            })
+            .child(start)
             .into_any_element()
+    }
+
+    /// Shows `list` with a tick at all that most people want: what wasn't
+    /// imported yet, and each world once.
+    fn start_ticked(&mut self, list: Vec<GameChoice>, cx: &mut Context<Self>) {
+        self.is_open = true;
+        let usual = list.iter().filter(|each| is_usual(each));
+        self.ticked = usual.map(|each| each.id.clone()).collect();
+        self.list = Loadable::Ready(list);
+        self.measure(cx);
     }
 
     /// Ticks all, or has them copied if `progress` says how far that is.
@@ -382,14 +408,14 @@ impl PrismImport {
         let ops = self.ops.read(cx);
         let give_up = ops.iter().next()?.give_up.clone();
         let (text, percent) = match &self.progress {
-            None => (t("prismImportPreparing"), 0),
+            None => (t("gamesImportPreparing"), 0),
             Some(progress) => {
                 let values = [
                     ("name", progress.name.as_str()),
                     ("done", &format_size(progress.bytes_done)),
                     ("size", &format_size(progress.bytes)),
                 ];
-                let text = t_with("prismImporting", &values);
+                let text = t_with("gamesImporting", &values);
                 (text, i32::from(progress.progress().percent()))
             }
         };
@@ -421,14 +447,81 @@ impl PrismImport {
 }
 
 /// Quadrant can't make an instance without a Minecraft version.
-fn can_import(choice: &PrismChoice) -> bool {
+fn can_import(choice: &GameChoice) -> bool {
     choice.game.minecraft_version.is_some()
 }
 
-impl Render for PrismImport {
+fn is_usual(choice: &GameChoice) -> bool {
+    can_import(choice) && !choice.is_imported && choice.game.sharing_with.is_none()
+}
+
+/// Asks which of `list` to import, unless there is nothing new in it. `started`
+/// runs once the import does.
+pub fn offer(
+    list: Vec<GameChoice>,
+    started: impl Fn(&mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if !list.iter().any(is_usual) {
+        return;
+    }
+    let import = cx.new(|cx| {
+        let mut import = GamesImport::new(cx);
+        import.start_ticked(list, cx);
+        import
+    });
+    let (shown, summed, asked, left) = (
+        import.clone(),
+        import.clone(),
+        import.clone(),
+        import.clone(),
+    );
+    let scroll = ScrollHandle::new();
+    Ask::new(t("gamesImportOffer"), t("gamesImportStart"))
+        .of_launcher()
+        .on_cancel(move |_, cx| left.update(cx, |import, _| import.stop_measuring()))
+        .open_form(
+            move |window, cx| {
+                let choices =
+                    shown.update(cx, |import, cx| import.render_choices(import.all(), cx));
+                let sum = summed.read(cx).sum();
+                let list = div()
+                    .id("games-offer")
+                    .debug_selector(|| "games-offer".into())
+                    // Leaves room for the text over it and the sum.
+                    .max_h(dialog::room(window) - rems(8.).to_pixels(window.rem_size()))
+                    .overflow_y_scroll()
+                    .track_scroll(&scroll)
+                    .px_2()
+                    .child(choices);
+                v_flex()
+                    .gap_3()
+                    .child(t("gamesImportOfferText"))
+                    .child(list)
+                    .child(div().font_weight(FontWeight::BOLD).child(sum))
+            },
+            move |cx| match asked.read(cx).ticked.is_empty() {
+                true => Ready::No,
+                false => Ready::Yes,
+            },
+            move |dialog, window, cx| {
+                import.update(cx, |import, cx| {
+                    import.stop_measuring();
+                    import.start(cx);
+                });
+                window.close_dialog_by_id(dialog, cx);
+                started(window, cx);
+            },
+            window,
+            cx,
+        );
+}
+
+impl Render for GamesImport {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (title, hint) = (t("prismImport"), t("prismImportHint"));
-        let fold = setting_rows::fold("prism-import", title, hint, self.is_open)
+        let (title, hint) = (t("gamesImport"), t("gamesImportHint"));
+        let fold = setting_rows::fold("games-import", title, hint, self.is_open)
             .on_click(cx.listener(|this, _, _, cx| this.toggle(cx)));
         let list = self.is_open.then(|| {
             let list = match &self.list {
@@ -437,10 +530,14 @@ impl Render for PrismImport {
                     .child(widgets::spinner())
                     .into_any_element(),
                 Loadable::Failed(error) => widgets::note(error.clone()).into_any_element(),
-                Loadable::Ready(list) => self.render_list(list, cx),
+                Loadable::Ready(list) => v_flex()
+                    .gap_4()
+                    .child(self.render_choices(list, cx))
+                    .when(!list.is_empty(), |this| this.child(self.render_start(cx)))
+                    .into_any_element(),
             };
             setting_rows::below()
-                .child(setting_rows::hint(t("prismImportStays")))
+                .child(setting_rows::hint(t("gamesImportStays")))
                 .child(list)
         });
         v_flex()

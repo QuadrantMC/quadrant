@@ -145,7 +145,7 @@ fn show(event: &HostEvent, cx: &mut App) {
         }
         // The Settings page shows whose turn it is.
         #[cfg(feature = "launcher")]
-        HostEvent::PrismImport(event) => taskbar::progress(cx, Job::Import, event.progress()),
+        HostEvent::GameImport(event) => taskbar::progress(cx, Job::Import, event.progress()),
         #[cfg(feature = "launcher")]
         HostEvent::LauncherShown(_) | HostEvent::LauncherOnly(_) => launcher::follow_host(cx),
     }

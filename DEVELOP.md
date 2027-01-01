@@ -301,19 +301,24 @@ GPUI puts only text on the clipboard of Linux, so `src/platform/clipboard.rs` co
 - Nothing is changed in the other launchers. A modpack that is applied there stays applied, but Quadrant doesn't say so, and where each modpack went last (`packPlaces`) is kept for when the switch is off again. Renaming or deleting a modpack still takes its links there along.
 - The modpacks stay in the Minecraft folder. Only its own resource packs and shaders are left out.
 - A resource pack or shader for a modpack that no game of Quadrant's plays yet has nowhere to go, and Quadrant says so (`ErrorCode::NoGameYet`).
-- "Import from Prism Launcher" is under the switch then, and reads Prism Launcher's folder once the user opens it.
+- "Import from other launchers" stays, and reads their folders once the user opens it.
+- Somebody with a connected Minecraft account is asked once whether they want this (`src/only_offer.rs`, remembered as `launcherOnlyOffered`). After a yes comes the list of what can be imported, if there is anything new. The games that most people want are ticked already.
 - There is no page "Current modpack".
 
-### Copies of Prism Launcher's instances
+### Copies of other launchers' games
 
-Under the Prism Launcher folder on the Settings page (or under "Only play in Quadrant" while that is on), "Import from Prism Launcher" lists its instances with the size of each and copies the ticked ones (`src/pages/instances/prism_import.rs`, `launcher::instance::PrismGame` in quadrant-core). Prism Launcher's own stay as they are. An import tells how far it is, goes on without the page and can be cancelled: the instance being copied is then removed, and those already copied stay.
+"Import from other launchers" on the Settings page lists Prism Launcher's instances and Minecraft Launcher's profiles with the size of each and copies the ticked ones (`src/pages/instances/games_import.rs`, `launcher::instance::OtherGame` in quadrant-core). The originals stay as they are. An import tells how far it is, goes on without the page and can be cancelled: the instance being copied is then removed, and those already copied stay.
 
-- A copy has the game folder, the Minecraft version and the loader in exactly the version it had, the play time, and of the options only the memory and the window's size. It never gets arguments, variables, commands or the path of a Java: an instance runs those as they are, and somebody else may have made the one in Prism.
+- A copy has the game folder, the Minecraft version and the loader in exactly the version it had, the play time, and of the options only the memory and the window's size. It never gets arguments, variables, commands or the path of a Java: an instance runs those as they are, and somebody else may have made the original.
 - `logs` and `crash-reports` aren't copied and don't count for the size.
 - A link stays a link, so a modpack that was applied still is. Only one that leads to another of Prism's instances is copied as what it leads to, since the copy has to outlive that instance.
 - An instance without a known Minecraft version can't be ticked. One with parts that Quadrant can't install, such as a jar mod or a version file changed by hand, says that the copy won't have them.
 
-`prismInstance` in `instance.json` names the instance it is a copy of, which is how the list knows what was imported before.
+- A profile of Minecraft Launcher runs in the Minecraft folder unless it has one of its own. Its copy goes without what the launcher keeps there (versions, libraries, assets, sign-ins), Quadrant's modpacks and the folders of other profiles. Profiles that run in the same folder have the same worlds and mods, so each copy has all of them; the list says so, and only the one played last is ticked at first.
+- Minecraft Launcher's own "Latest release" and "Latest snapshot" are listed once they were played, and become the version that they are now.
+- A profile's loader is read from its version file. OptiFine and LiteLoader count as parts that Quadrant can't install.
+
+`prismInstance` or `minecraftProfile` in `instance.json` names what it is a copy of, which is how the list knows what was imported before.
 
 ### Exports for Prism Launcher
 

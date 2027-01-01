@@ -237,6 +237,21 @@ pub fn split_arguments(typed: &str) -> Result<Vec<String>> {
     Ok(arguments)
 }
 
+/// How much `size` is as Java reads it: `4G`, `512m`, or bytes.
+pub(super) fn megabytes(size: &str) -> Option<u64> {
+    let number = size.trim_end_matches(|end: char| end.is_ascii_alphabetic());
+    let unit = match &size[number.len()..].to_ascii_lowercase()[..] {
+        "" => 1,
+        "k" => 1 << 10,
+        "m" => 1 << 20,
+        "g" => 1 << 30,
+        "t" => 1 << 40,
+        _ => return None,
+    };
+    let bytes = number.parse::<u64>().ok()?.checked_mul(unit)?;
+    Some(bytes >> 20).filter(|megabytes| *megabytes > 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

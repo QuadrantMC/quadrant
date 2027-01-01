@@ -153,7 +153,7 @@ async fn dialogs(stage: &Stage, camera: &Camera, samples: &Samples, look: &str) 
     for (picture, paths) in [
         ("found-many", &samples.many[..]),
         ("import", std::slice::from_ref(&samples.mrpack)),
-        ("import-prism", std::slice::from_ref(&samples.prism)),
+        ("import-games", std::slice::from_ref(&samples.prism)),
     ] {
         add(paths, true)?;
         camera.take(stage, &name(picture)).await?;

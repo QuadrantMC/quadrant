@@ -60,7 +60,7 @@ pub fn open_with(import: Entity<Import>, window: &mut Window, cx: &mut App) {
     let (shown, asked, cancelled) = (import.clone(), import.clone(), import.clone());
     let noted = import.clone();
     let title = t_with("importFileTitle", &[("name", name)]);
-    Ask::new(title, t("prismImportStart"))
+    Ask::new(title, t("gamesImportStart"))
         .on_cancel(move |_, cx| cancelled.read(cx).stop())
         .notes(move |cx| noted.read(cx).notes(cx))
         .open_form(
@@ -144,7 +144,7 @@ impl Import {
         let progress = match event {
             HostEvent::ModpackDownloadProgress { progress, .. } => *progress,
             #[cfg(feature = "launcher")]
-            HostEvent::PrismImport(event) => event.progress(),
+            HostEvent::GameImport(event) => event.progress(),
             _ => return,
         };
         self.progress = Some(progress.percent());

@@ -355,7 +355,7 @@ impl Report {
         }
         #[cfg(feature = "launcher")]
         if !self.instances.is_empty() {
-            say(t_count("prismImported", self.instances.len(), &[]));
+            say(t_count("gamesImported", self.instances.len(), &[]));
         }
         if !self.failed.is_empty() {
             let names = some_of(self.failed.iter().map(|(name, _)| name.as_str()));

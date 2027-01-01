@@ -51,12 +51,12 @@ fn the_other_launchers_go_and_come_back_as_they_were(cx: &mut TestAppContext) {
     go(&mut app, Route::CurrentModpack);
     go(&mut app, Route::Settings);
     app.wait_shown("prismLauncher");
-    assert!(app.shows("prism-import"));
+    assert!(app.shows("games-import"));
 
     app.click("launcherOnly");
     wait_only(true, &mut app);
     assert!(app.shows("launcherOnly") && !app.shows("prismLauncher"));
-    assert!(app.shows("prism-import"), "that is no use of the launcher");
+    assert!(app.shows("games-import"), "that is no use of the launcher");
     assert!(!app.shows("rail-currentModpack"));
     assert!(mods.exists(), "it stays applied");
     let back = MouseButton::Navigate(NavigationDirection::Back);

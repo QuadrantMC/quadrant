@@ -1,4 +1,4 @@
-//! Copies of Prism Launcher's instances.
+//! Copies of what Prism Launcher and Minecraft Launcher play.
 
 use std::{collections::HashSet, path::PathBuf};
 
@@ -6,7 +6,7 @@ use quadrant_core::{
     Result,
     error::{ErrorCode, user_facing},
     events::{HostEvent, ImportProgress},
-    launcher::instance::{Instance, PrismGame},
+    launcher::instance::{GameId, Instance, OtherGame},
     ports::EventSink as _,
     prism::resolve_instance_dir,
 };
@@ -14,10 +14,11 @@ use quadrant_core::{
 use super::{GiveUp, Launcher};
 use crate::{places::Places, prism::PrismLauncher};
 
-/// An instance of Prism Launcher that can be copied.
+/// A game of another launcher that can be copied.
 #[derive(Debug, Clone, PartialEq)]
-pub struct PrismChoice {
-    pub game: PrismGame,
+pub struct GameChoice {
+    pub id: GameId,
+    pub game: OtherGame,
     /// Whether one of Quadrant's instances is a copy of it already.
     pub is_imported: bool,
 }
@@ -33,7 +34,7 @@ pub struct Imported {
 
 impl Imported {
     fn note_failure(&mut self, name: String, error: anyhow::Error) {
-        log::warn!("Couldn't copy {name:?} from Prism Launcher: {error:#}");
+        log::warn!("Couldn't copy {name:?}: {error:#}");
         self.failed
             .push((name, format!("{:#}", user_facing(error))));
     }
@@ -46,41 +47,65 @@ impl Launcher {
         PrismLauncher::new(config.clone(), places).instances_dir_for_import()
     }
 
-    /// Prism Launcher's instances, by their names. None while the user
-    /// doesn't let Quadrant use Prism Launcher. Somebody who only plays in
-    /// Quadrant can still copy them.
-    pub fn prism_instances(&self) -> Result<Vec<PrismChoice>> {
-        let Some(folder) = self.prisms_folder()? else {
-            return Ok(Vec::new());
-        };
+    /// Prism Launcher's instances and then Minecraft Launcher's profiles, each
+    /// by their names. None of Prism Launcher's while the user doesn't let
+    /// Quadrant use it. Somebody who only plays in Quadrant can still copy them.
+    pub fn other_games(&self) -> Result<Vec<GameChoice>> {
         let made = self.inner.instances.list()?.instances;
-        let made: HashSet<_> = made.iter().filter_map(Instance::prism_instance).collect();
-        let games = PrismGame::list(&folder, &self.inner.config.minecraft_folder()?)?;
-        let choices = games.into_iter().map(|game| PrismChoice {
-            is_imported: made.contains(&game.id[..]),
-            game,
+        let made: HashSet<_> = made.iter().filter_map(Instance::copy_of).collect();
+        let mut games = match self.prisms_folder()? {
+            Some(folder) => {
+                OtherGame::all_of_prism(&folder, &self.inner.config.minecraft_folder()?)?
+            }
+            None => Vec::new(),
+        };
+        match self.minecrafts_profiles() {
+            Ok(profiles) => games.extend(profiles),
+            Err(error) => log::warn!("Couldn't read Minecraft Launcher's profiles: {error:#}"),
+        }
+        let choices = games.into_iter().filter_map(|game| {
+            let id = game.source()?.clone();
+            Some(GameChoice {
+                is_imported: made.contains(&id),
+                id,
+                game,
+            })
         });
         Ok(choices.collect())
     }
 
-    fn prism_game(&self, id: &str) -> Result<PrismGame> {
-        let folder = self.prisms_folder()?;
-        let folder = folder.ok_or(ErrorCode::PrismInstanceMissing)?;
-        let folder = resolve_instance_dir(&folder, id)?;
-        PrismGame::read(&folder, &self.inner.config.minecraft_folder()?)
+    fn minecrafts_profiles(&self) -> Result<Vec<OtherGame>> {
+        let mc_folder = self.inner.config.minecraft_folder()?;
+        OtherGame::all_of_minecraft(&mc_folder, &self.inner.instances.place()?)
     }
 
-    /// How many bytes a copy of Prism Launcher's instance `id` takes.
-    pub async fn prism_size(&self, id: &str, give_up: GiveUp) -> Result<u64> {
-        let game = self.prism_game(id)?;
+    fn find_game(&self, id: &GameId) -> Result<OtherGame> {
+        match id {
+            GameId::Prism(name) => {
+                let folder = self.prisms_folder()?;
+                let folder = folder.ok_or(ErrorCode::PrismInstanceMissing)?;
+                let folder = resolve_instance_dir(&folder, name)?;
+                OtherGame::prism(&folder, &self.inner.config.minecraft_folder()?)
+            }
+            GameId::Minecraft(_) => {
+                let mut profiles = self.minecrafts_profiles()?.into_iter();
+                let game = profiles.find(|game| game.source() == Some(id));
+                Ok(game.ok_or(ErrorCode::MinecraftProfileMissing)?)
+            }
+        }
+    }
+
+    /// How many bytes a copy of the game `id` takes.
+    pub async fn other_game_size(&self, id: &GameId, give_up: GiveUp) -> Result<u64> {
+        let game = self.find_game(id)?;
         tokio::task::spawn_blocking(move || game.size(&mut |_| give_up.check())).await?
     }
 
-    /// Copies Prism Launcher's instances with these ids into Quadrant's, one
-    /// after the other, and tells how far it is as [`HostEvent::PrismImport`].
+    /// Copies these games of other launchers into Quadrant's instances, one
+    /// after the other, and tells how far it is as [`HostEvent::GameImport`].
     /// One that fails doesn't keep the others from being copied. Those that
     /// were copied before it is given up stay.
-    pub async fn import_prism(&self, ids: Vec<String>, give_up: GiveUp) -> Result<Imported> {
+    pub async fn import_games(&self, ids: Vec<GameId>, give_up: GiveUp) -> Result<Imported> {
         self.require_quadrant_id()?;
         let copying = self.copying(&give_up);
         let launcher = self.clone();
@@ -88,8 +113,8 @@ impl Launcher {
             let _copying = copying;
             // All at once, before somebody chooses another folder of Prism's.
             let games = ids.into_iter().map(|id| {
-                let game = launcher.prism_game(&id);
-                (id, game)
+                let game = launcher.find_game(&id);
+                (id.name().to_string(), game)
             });
             launcher.import_all(games.collect(), &give_up)
         };
@@ -97,7 +122,7 @@ impl Launcher {
     }
 
     /// Makes an instance of the one that somebody exported from Prism Launcher to
-    /// `archive`. Tells how far it is as [`Self::import_prism`] does, once it is
+    /// `archive`. Tells how far it is as [`Self::import_games`] does, once it is
     /// unpacked.
     pub async fn import_prism_archive(
         &self,
@@ -118,7 +143,7 @@ impl Launcher {
     }
 
     /// Copies the instance of Prism Launcher in `folder`, which can be anywhere.
-    /// Tells how far it is as [`Self::import_prism`] does.
+    /// Tells how far it is as [`Self::import_games`] does.
     pub async fn import_prism_folder(&self, folder: PathBuf, give_up: GiveUp) -> Result<Instance> {
         self.require_quadrant_id()?;
         let copying = self.copying(&give_up);
@@ -127,13 +152,13 @@ impl Launcher {
             let _copying = copying;
             let folder = folder.canonicalize()?;
             let mc_folder = launcher.inner.config.minecraft_folder()?;
-            let game = PrismGame::read(&folder, &mc_folder)?.from_elsewhere();
+            let game = OtherGame::prism(&folder, &mc_folder)?.from_elsewhere();
             launcher.import_measured(&game, &give_up)
         };
         tokio::task::spawn_blocking(import).await?
     }
 
-    fn import_measured(&self, game: &PrismGame, give_up: &GiveUp) -> Result<Instance> {
+    fn import_measured(&self, game: &OtherGame, give_up: &GiveUp) -> Result<Instance> {
         let bytes = game.size(&mut |_| give_up.check())?;
         self.import_game(game, 0, bytes, give_up)
     }
@@ -142,7 +167,7 @@ impl Launcher {
     /// that couldn't.
     fn import_all(
         &self,
-        found: Vec<(String, Result<PrismGame>)>,
+        found: Vec<(String, Result<OtherGame>)>,
         give_up: &GiveUp,
     ) -> Result<Imported> {
         let mut imported = Imported::default();
@@ -179,7 +204,7 @@ impl Launcher {
     /// Copies `game` after others with `done` of the `bytes` that all have.
     fn import_game(
         &self,
-        game: &PrismGame,
+        game: &OtherGame,
         done: u64,
         bytes: u64,
         give_up: &GiveUp,
@@ -190,7 +215,7 @@ impl Launcher {
             bytes,
         };
         let tell = |progress: &ImportProgress| {
-            let event = HostEvent::PrismImport(progress.clone());
+            let event = HostEvent::GameImport(progress.clone());
             self.inner.events.publish(event);
         };
         tell(&progress);
@@ -204,7 +229,7 @@ impl Launcher {
             }
             Ok(())
         })?;
-        log::info!("Copied {:?} from Prism Launcher", game.id);
+        log::info!("Copied {:?} from another launcher", game.name);
         Ok(self.as_new(made))
     }
 }
@@ -225,14 +250,18 @@ mod tests {
         fs::write(world.join("level.dat"), vec![0; size]).unwrap();
     }
 
-    fn ids(ids: &[&str]) -> Vec<String> {
-        ids.iter().map(ToString::to_string).collect()
+    fn prism(id: &str) -> GameId {
+        GameId::Prism(id.to_string())
+    }
+
+    fn ids(ids: &[&str]) -> Vec<GameId> {
+        ids.iter().map(|id| prism(id)).collect()
     }
 
     fn listed(launcher: &Launcher) -> Vec<(String, bool)> {
-        let choices = launcher.prism_instances().unwrap().into_iter();
+        let choices = launcher.other_games().unwrap().into_iter();
         choices
-            .map(|choice| (choice.game.id, choice.is_imported))
+            .map(|choice| (choice.id.name().to_string(), choice.is_imported))
             .collect()
     }
 
@@ -248,11 +277,11 @@ mod tests {
         let import = launcher.import_prism_folder(elsewhere.clone(), GiveUp::default());
         let made = import.await.unwrap();
         // One of Prism's own that is called the same isn't imported by this.
-        assert_eq!((made.id(), made.prism_instance()), ("a", None));
+        assert_eq!((made.id(), made.copy_of()), ("a", None));
         let world = launcher.game_folder("a").unwrap();
         assert!(world.join("saves/World/level.dat").is_file());
         let told = std::iter::from_fn(|| events.try_recv().ok());
-        let mut told = told.filter(|event| matches!(event, HostEvent::PrismImport(_)));
+        let mut told = told.filter(|event| matches!(event, HostEvent::GameImport(_)));
         assert!(told.next().is_some());
 
         let give_up = GiveUp::default();
@@ -278,11 +307,14 @@ mod tests {
         let host = folders.host();
         let (launcher, mut events) = (host.launcher(), host.subscribe_events());
         assert_eq!(
-            launcher.prism_size("b", GiveUp::default()).await.unwrap(),
+            launcher
+                .other_game_size(&prism("b"), GiveUp::default())
+                .await
+                .unwrap(),
             300
         );
 
-        let import = launcher.import_prism(ids(&["a", "b"]), GiveUp::default());
+        let import = launcher.import_games(ids(&["a", "b"]), GiveUp::default());
         let imported = import.await.unwrap();
         assert!(imported.failed.is_empty(), "{:?}", imported.failed);
         let made: Vec<_> = imported.made.iter().map(|made| made.id()).collect();
@@ -294,7 +326,7 @@ mod tests {
 
         let told = std::iter::from_fn(|| events.try_recv().ok());
         let told = told.filter_map(|event| match event {
-            HostEvent::PrismImport(progress) => Some((progress.name, progress.bytes_done)),
+            HostEvent::GameImport(progress) => Some((progress.name, progress.bytes_done)),
             _ => None,
         });
         let expected = [("a", 0), ("a", 100), ("b", 100), ("b", 400)];
@@ -310,7 +342,7 @@ mod tests {
         let host = folders.host();
         let import = host
             .launcher()
-            .import_prism(ids(&["bad", "../good", "gone", "good"]), GiveUp::default());
+            .import_games(ids(&["bad", "../good", "gone", "good"]), GiveUp::default());
         let imported = import.await.unwrap();
         assert_eq!(imported.made.len(), 1);
         let failed = [
@@ -329,7 +361,7 @@ mod tests {
         let host = folders.host();
         let give_up = GiveUp::default();
         give_up.clone().now();
-        let import = host.launcher().import_prism(ids(&["a"]), give_up);
+        let import = host.launcher().import_games(ids(&["a"]), give_up);
         let imported = import.await.unwrap();
         assert!(imported.made.is_empty() && imported.failed.is_empty());
         assert!(host.launcher().list().unwrap().instances.is_empty());
@@ -360,9 +392,40 @@ mod tests {
         assert_eq!(listed(host.launcher()), []);
         assert!(
             host.launcher()
-                .prism_size("a", GiveUp::default())
+                .other_game_size(&prism("a"), GiveUp::default())
                 .await
                 .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn minecraft_launchers_profiles_are_copied_too() {
+        let folders = Folders::new();
+        write(&folders, "a", 1);
+        let host = folders.host();
+        let launcher = host.launcher();
+        let mc_folder = launcher.inner.config.minecraft_folder().unwrap();
+        fs::write(mc_folder.join("launcher_profiles.json"), "{").unwrap();
+        assert_eq!(listed(launcher), [("a".to_string(), false)], "for now");
+
+        let profile = json!({"name": "Mine", "type": "custom", "lastVersionId": "1.21.1"});
+        let profiles = json!({"profiles": {"a": profile}}).to_string();
+        fs::write(mc_folder.join("launcher_profiles.json"), profiles).unwrap();
+        fs::create_dir_all(mc_folder.join("saves/World")).unwrap();
+        fs::write(mc_folder.join("saves/World/level.dat"), "world").unwrap();
+        // The same name in both launchers is two games.
+        let id = GameId::Minecraft("a".into());
+        let size = launcher.other_game_size(&id, GiveUp::default());
+        assert_eq!(size.await.unwrap(), 5);
+        let gone = GameId::Minecraft("gone".into());
+        let import = launcher.import_games(vec![id.clone(), gone], GiveUp::default());
+        let imported = import.await.unwrap();
+        assert_eq!(imported.made[0].copy_of(), Some(id));
+        let missing = ErrorCode::MinecraftProfileMissing.key().to_string();
+        assert_eq!(imported.failed, [("gone".to_string(), missing)]);
+        let expected = [("a", false), ("a", true)];
+        assert_eq!(listed(launcher), expected.map(|(id, on)| (id.into(), on)));
+        let world = launcher.game_folder("Mine").unwrap();
+        assert!(world.join("saves/World/level.dat").is_file());
     }
 }

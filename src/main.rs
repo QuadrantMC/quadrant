@@ -33,6 +33,8 @@ mod minecraft_versions;
 mod mod_catalog;
 mod motion;
 mod notifications;
+#[cfg(feature = "launcher")]
+mod only_offer;
 mod ops;
 mod pages;
 mod platform;
@@ -165,6 +167,8 @@ impl UserRun {
             snackbar::show(cx, snackbar::SnackbarKind::Error, text);
         }
         notifications::fetch_news(cx);
+        #[cfg(feature = "launcher")]
+        only_offer::install(cx);
         #[cfg(feature = "updater")]
         if !self.args.no_updater {
             updater::Updater::start(self.args.relaunch(Relaunch::Replace), cx);

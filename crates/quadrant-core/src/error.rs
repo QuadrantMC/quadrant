@@ -70,6 +70,7 @@ error_codes! {
     NoGameYet => "errorNoGameYet",
     Busy => "errorBusy",
     PrismInstanceMissing => "errorPrismInstanceMissing",
+    MinecraftProfileMissing => "errorMinecraftProfileMissing",
     PrismInstanceUnreadable => "errorPrismInstanceUnreadable",
     PrismLoaderVersionRequired => "errorPrismLoaderVersionRequired",
     PrismLoaderVersionNotFound => "errorPrismLoaderVersionNotFound",

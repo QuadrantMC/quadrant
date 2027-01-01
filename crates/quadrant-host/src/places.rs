@@ -90,6 +90,7 @@ mod tests {
         events::{HostEvent, LauncherAccess},
         game_dir::GameDir,
         give_up::GiveUp,
+        launcher::instance::GameId,
         models::{ModLoader, ModType},
     };
     use serde_json::json;
@@ -341,14 +342,14 @@ mod tests {
         let folders = Folders::new();
         folders.write_instance("alpha", "Alpha");
         let host = folders.host();
-        let choices = || host.launcher().prism_instances().unwrap().len();
+        let choices = || host.launcher().other_games().unwrap().len();
         // Its own switch isn't there to turn back on.
         folders.use_prism(false);
         assert_eq!(choices(), 0);
         only_quadrant(&host, true);
         assert_eq!(choices(), 1);
-        let ids = vec!["alpha".to_string()];
-        let import = host.launcher().import_prism(ids, GiveUp::default());
+        let ids = vec![GameId::Prism("alpha".to_string())];
+        let import = host.launcher().import_games(ids, GiveUp::default());
         assert_eq!(import.await.unwrap().made.len(), 1);
     }
 }

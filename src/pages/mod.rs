@@ -33,10 +33,10 @@ pub use account::minecraft::{MinecraftSection, Preview as MinecraftPreview, skin
 pub use current_modpack::{ChooseModpack, CurrentModpackPage};
 pub use install_location::is_pack;
 pub use installed_content::InstalledContentPage;
-#[cfg(feature = "launcher")]
-pub use instances::{last_played, time_played};
 #[cfg(all(feature = "launcher", feature = "screenshot"))]
-pub use instances::{preview_cards, prism_import::PrismImport};
+pub use instances::{games_import::GamesImport, preview_cards};
+#[cfg(feature = "launcher")]
+pub use instances::{games_import::offer as offer_games, last_played, time_played};
 #[cfg(feature = "screenshot")]
 pub use mod_install::OpenedFrom;
 #[cfg(all(feature = "launcher", feature = "screenshot"))]

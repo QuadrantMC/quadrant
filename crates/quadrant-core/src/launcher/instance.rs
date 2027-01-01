@@ -5,9 +5,11 @@
 mod bindings;
 mod deleted;
 pub(super) mod folders;
+mod from_minecraft;
 mod from_prism;
 mod journal;
 mod moving;
+mod other_game;
 mod place;
 mod prepared;
 
@@ -37,8 +39,8 @@ use crate::{
     pack_dir::{PackDir, lock_packs},
 };
 use folders::Leftover;
-pub use from_prism::PrismGame;
 pub use moving::{MovePlan, Moved, OnCopied, Usage};
+pub use other_game::{GameId, OtherGame};
 pub use place::Chosen;
 use place::free_id;
 pub use prepared::PreparedInstance;
@@ -98,6 +100,9 @@ pub struct Instance {
     /// The folder's name of the Prism Launcher instance it was copied from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     prism_instance: Option<String>,
+    /// The key of the Minecraft Launcher profile it was copied from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    minecraft_profile: Option<String>,
     /// The Java that the user wants although it isn't the right one. Another
     /// one, or another Minecraft version, is asked about again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -125,6 +130,7 @@ impl Instance {
             account: None,
             options: new.options,
             prism_instance: None,
+            minecraft_profile: None,
             accepted_java: None,
             created: Utc::now(),
             last_played: None,
@@ -310,7 +316,7 @@ impl Instances {
         copy.last_played = None;
         copy.seconds_played = 0;
         copy.bound_modpacks.clear();
-        copy.prism_instance = None;
+        copy.set_copy_of(None);
         copy.check()?;
 
         // Copied under a name that is no instance yet, and without the lock,

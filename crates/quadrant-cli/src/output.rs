@@ -191,7 +191,7 @@ fn progress_line(event: &HostEvent) -> Option<(String, bool)> {
         }
         HostEvent::ExportProgress(progress) => ("Exporting".to_string(), progress),
         #[cfg(feature = "launcher")]
-        HostEvent::PrismImport(import) => {
+        HostEvent::GameImport(import) => {
             let progress = import.progress();
             let label = format!("Copying {}", plain(&import.name));
             return Some((

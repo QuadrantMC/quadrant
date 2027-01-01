@@ -4,7 +4,7 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::{
-    launcher::instance::{InstanceLoader, LoaderVersion, NewInstance, PrismGame},
+    launcher::instance::{InstanceLoader, LoaderVersion, NewInstance, OtherGame},
     models::{GameWindow, ModLoader},
     test_support::ProviderServer,
 };
@@ -130,7 +130,7 @@ fn an_export_is_an_instance_for_prism() {
         std::fs::write(path, text).unwrap();
     }
     let mc = folders.dir.path().join("mc");
-    let game = PrismGame::read(&prism, &mc).unwrap();
+    let game = OtherGame::prism(&prism, &mc).unwrap();
     assert_eq!(game.name, "Наш світ");
     assert_eq!(game.minecraft_version.as_deref(), Some("1.21.1"));
     let version = "0.16.9".to_string();

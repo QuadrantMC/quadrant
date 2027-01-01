@@ -129,7 +129,7 @@ pub enum HostEvent {
     Instance(InstanceEvent),
     /// Whoever asked for the import knows how it ends.
     #[cfg(feature = "launcher")]
-    PrismImport(ImportProgress),
+    GameImport(ImportProgress),
     /// How much of the launcher there is from now on.
     #[cfg(feature = "launcher")]
     LauncherShown(LauncherAccess),

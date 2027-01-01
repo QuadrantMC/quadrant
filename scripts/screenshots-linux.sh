@@ -39,6 +39,8 @@ instance Survival '{"uid":"net.minecraft","version":"1.21.1"}'
 file "$box/prism/instances/Survival/minecraft/resourcepacks/FreshAnimations_v1.10.5.zip" 645632
 instance Modded '{"uid":"net.minecraft","version":"1.21.1"},{"uid":"net.fabricmc.fabric-loader","version":"0.16.5"}'
 ln -s "/home/alex/box/mc/modpacks/Alpha Pack" "$box/prism/instances/Modded/minecraft/mods"
+profile() { printf '"%s":{"name":"%s","type":"custom","lastVersionId":"%s","lastUsed":"%sT10:00:00.000Z"}' "$1" "$1" "$2" "$3"; }
+printf '{"profiles":{%s,%s}}' "$(profile "Friends' server" 1.21.1 2026-09-19)" "$(profile Snapshots 1.20.1 2026-08-02)" >"$mc/launcher_profiles.json"
 printf '{"prismLauncherFolder":"/home/alex/box/prism"}' >"$box/data/config.json"
 cat >"$root/bus.conf" <<'XML'
 <busconfig><type>session</type><listen>unix:tmpdir=/tmp</listen>

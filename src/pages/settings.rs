@@ -257,7 +257,7 @@ pub struct SettingsPage {
     #[cfg(feature = "launcher")]
     launcher: Entity<super::instances::defaults::LauncherDefaults>,
     #[cfg(feature = "launcher")]
-    prism_import: Entity<super::instances::prism_import::PrismImport>,
+    games_import: Entity<super::instances::games_import::GamesImport>,
     #[cfg(feature = "launcher")]
     folder: Entity<folder::Folder>,
 }
@@ -298,7 +298,7 @@ impl SettingsPage {
             |this, _, _: &SettingsChanged, cx| {
                 this.reload(false, cx);
                 #[cfg(feature = "launcher")]
-                this.prism_import
+                this.games_import
                     .update(cx, |import, cx| import.refresh(cx));
             },
         )
@@ -308,7 +308,7 @@ impl SettingsPage {
             // Another process may have changed `launcherOnly`.
             this.reload(false, cx);
             // Whether there are any to import may depend on that.
-            this.prism_import
+            this.games_import
                 .update(cx, |import, cx| import.refresh(cx));
         });
         let ops = InFlight::follow(cx);
@@ -325,7 +325,7 @@ impl SettingsPage {
             ]
             .contains(&key)
             {
-                this.prism_import
+                this.games_import
                     .update(cx, |import, cx| import.start_over(cx));
             }
             this.reload(false, cx);
@@ -394,8 +394,8 @@ impl SettingsPage {
             #[cfg(feature = "launcher")]
             launcher,
             #[cfg(feature = "launcher")]
-            prism_import: {
-                let import = cx.new(super::instances::prism_import::PrismImport::new);
+            games_import: {
+                let import = cx.new(super::instances::games_import::GamesImport::new);
                 cx.observe(&import, |_, _, cx| cx.notify()).detach();
                 import
             },
@@ -416,7 +416,7 @@ impl SettingsPage {
         self.reload(true, cx);
         self.network.update(cx, |network, cx| network.reload(cx));
         #[cfg(feature = "launcher")]
-        self.prism_import
+        self.games_import
             .update(cx, |import, cx| import.refresh(cx));
         #[cfg(feature = "launcher")]
         self.folder.update(cx, |folder, cx| folder.reload(cx));
@@ -702,16 +702,13 @@ impl SettingsPage {
         if Self::offers(Toggle::LauncherOnly, cx) {
             rows.push(self.render_toggle(Toggle::LauncherOnly, settings, cx));
         }
-        let import = if Self::offers(Toggle::PrismLauncher, cx) {
+        if Self::offers(Toggle::PrismLauncher, cx) {
             let on = settings.get(Toggle::PrismLauncher);
             rows.push(self.render_toggle(Toggle::PrismLauncher, settings, cx));
             rows.extend(on.then(|| self.render_prism_folder(settings, cx)));
-            self.prism_import(on, cx)
-        } else {
-            self.prism_import(true, cx)
-        };
-        let words = [t("prismImport"), t("prismImportHint")];
-        rows.extend(import.map(|import| Row::new(words, import)));
+        }
+        let words = [t("gamesImport"), t("gamesImportHint")];
+        rows.extend(self.games_import(cx).map(|import| Row::new(words, import)));
         rows
     }
 
@@ -807,8 +804,8 @@ impl SettingsPage {
     }
 
     #[cfg(all(feature = "launcher", feature = "screenshot"))]
-    pub fn prism_import_view(&self) -> Entity<super::instances::prism_import::PrismImport> {
-        self.prism_import.clone()
+    pub fn games_import_view(&self) -> Entity<super::instances::games_import::GamesImport> {
+        self.games_import.clone()
     }
 
     /// How Quadrant's own instances start, while the launcher is shown.
@@ -832,22 +829,21 @@ impl SettingsPage {
         None
     }
 
-    /// The way to copy Prism Launcher's instances, while the launcher can make
-    /// some. Of a copy that runs, the way out stays when it no longer can and
-    /// when Prism Launcher is turned `on` no longer.
-    fn prism_import(&self, on: bool, cx: &mut App) -> Option<AnyElement> {
+    /// The way to copy the games of other launchers, while the launcher can make
+    /// instances. Of a copy that runs, the way out stays when it no longer can.
+    fn games_import(&self, cx: &mut App) -> Option<AnyElement> {
         #[cfg(feature = "launcher")]
         return if !launcher::is_shown(cx) {
             None
-        } else if on && launcher::can_play(cx) {
-            Some(self.prism_import.clone().into_any_element())
+        } else if launcher::can_play(cx) {
+            Some(self.games_import.clone().into_any_element())
         } else {
-            self.prism_import
+            self.games_import
                 .update(cx, |import, cx| import.render_progress(cx))
         };
         #[cfg(not(feature = "launcher"))]
         {
-            let _ = (on, cx);
+            let _ = cx;
             None
         }
     }

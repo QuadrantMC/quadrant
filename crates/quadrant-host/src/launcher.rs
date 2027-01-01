@@ -20,12 +20,12 @@ mod copying;
 mod data_packs;
 mod duplicate;
 mod follow;
-mod from_prism;
 pub(crate) mod gate;
 mod hooks;
 mod importing;
 mod logs;
 mod moving;
+mod other_games;
 mod others;
 mod output;
 mod performance;
@@ -78,9 +78,9 @@ use crate::{
     PutBack, config_store::ConfigStore, content::settle_games, events::Events, minecraft::Minecraft,
 };
 
-pub use from_prism::{Imported, PrismChoice};
 pub use logs::LAST_RUN;
 pub(crate) use moving::instances;
+pub use other_games::{GameChoice, Imported};
 pub use performance::Profiler;
 pub use play::{PlayError, PlayOptions};
 pub use quadrant_core::give_up::GiveUp;

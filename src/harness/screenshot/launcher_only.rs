@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use gpui::{px, size};
+use gpui_component::WindowExt as _;
 use quadrant_core::{
     launcher::{instance::NewInstance, options::InstanceOptions},
     settings::LAUNCHER_ONLY,
@@ -16,7 +17,14 @@ use super::{
     samples::ALPHA_PACK,
     settings::apply,
 };
-use crate::{i18n::Locale, instances::Instances, pages::PrismImport, prefs::Prefs, route::Route};
+use crate::{
+    i18n::Locale,
+    instances::Instances,
+    only_offer,
+    pages::{GamesImport, offer_games},
+    prefs::Prefs,
+    route::Route,
+};
 
 /// Tall enough for the switches and the list of the import.
 const TALL: f32 = 2600.;
@@ -34,6 +42,14 @@ pub async fn pages(stage: &Stage, camera: &Camera) -> Result<()> {
     .await?;
     stage.update(|_, cx| Instances::changed(cx))?;
     camera.take(stage, "launcher-only/before.png").await?;
+    stage.update(only_offer::ask)?;
+    camera.take(stage, "launcher-only/offer.png").await?;
+    stage.update(|window, cx| window.close_dialog(cx))?;
+    let games = on_host(stage, |host| async move { host.launcher().other_games() }).await?;
+    stage.update(|window, cx| offer_games(games, |_, _| {}, window, cx))?;
+    stage.timer(Duration::from_secs(1)).await;
+    camera.take(stage, "launcher-only/offer-games.png").await?;
+    stage.update(|window, cx| window.close_dialog(cx))?;
     switch(stage, true).await?;
     let shot = shots(stage, camera).await;
     switch(stage, false).await?;
@@ -86,9 +102,9 @@ async fn shots(stage: &Stage, camera: &Camera) -> Result<()> {
         camera.take(stage, &name).await?;
     }
     apply(stage, base)?;
-    stage.settings(|page, _, cx| page.prism_import_view().update(cx, PrismImport::toggle))?;
+    stage.settings(|page, _, cx| page.games_import_view().update(cx, GamesImport::toggle))?;
     stage.timer(Duration::from_secs(1)).await;
     camera.take(stage, "launcher-only/import.png").await?;
-    stage.settings(|page, _, cx| page.prism_import_view().update(cx, PrismImport::toggle))?;
+    stage.settings(|page, _, cx| page.games_import_view().update(cx, GamesImport::toggle))?;
     stage.resize(WINDOW)
 }
