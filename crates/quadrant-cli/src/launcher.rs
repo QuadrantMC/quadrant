@@ -23,7 +23,7 @@ const COMMANDS: [&str; 6] = [
 ];
 
 /// Those of `quadrantmc modpack`.
-const OF_A_MODPACK: [&str; 1] = ["server"];
+const OF_A_MODPACK: [&str; 2] = ["server", "export-server"];
 
 /// Whatever is asked of one of these begins here.
 pub async fn require(host: &QuadrantHost) -> Result<()> {

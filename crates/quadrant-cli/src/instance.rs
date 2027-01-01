@@ -1,7 +1,7 @@
 //! Quadrant's own instances: keeping, installing and playing them.
 
 mod choices;
-mod export;
+pub(crate) mod export;
 mod folder;
 mod logs;
 mod performance;
@@ -295,7 +295,10 @@ async fn import(path: &Path, ctx: &Ctx) -> Result<Report> {
 
 /// What comes of `work`, which Ctrl+C gives up. It deletes what it has written
 /// so far.
-async fn until_given_up<T>(work: impl Future<Output = Result<T>>, give_up: &GiveUp) -> Result<T> {
+pub(crate) async fn until_given_up<T>(
+    work: impl Future<Output = Result<T>>,
+    give_up: &GiveUp,
+) -> Result<T> {
     tokio::pin!(work);
     tokio::select! {
         done = &mut work => done,

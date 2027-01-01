@@ -31,6 +31,8 @@ mod proxy;
 mod screenshot;
 #[cfg(feature = "launcher")]
 mod server;
+#[cfg(feature = "launcher")]
+mod server_pack;
 mod settings;
 mod sync;
 mod updates;

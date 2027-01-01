@@ -160,7 +160,11 @@ pub async fn plan(
 
     let unsaid = found.iter().filter(|it| !it.is_settled());
     let unsaid: Vec<_> = unsaid.map(|it| it.jar.clone()).collect();
-    let sides = sides_of(&unsaid, providers).await;
+    let mut sides = sides_of(&unsaid, providers).await;
+    if unsaid.iter().all(|jar| sides.found.contains_key(&jar.sha1)) {
+        // The other website knew it all.
+        sides.silent.clear();
+    }
     let known: Vec<_> = (found.iter())
         .map(|it| Known {
             name: it.name.clone(),

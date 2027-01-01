@@ -34,6 +34,7 @@ mod process;
 mod record;
 mod run;
 mod screenshots;
+mod server_pack;
 mod servers;
 mod shared_logs;
 mod shortcut;

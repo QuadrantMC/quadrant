@@ -130,6 +130,11 @@ pub enum ModpackCommand {
     #[cfg(feature = "launcher")]
     #[command(hide = true)]
     Server(crate::pack_server::ServerArgs),
+    /// Make a dedicated server of a modpack: a folder with its mods, its loader
+    /// and Minecraft's server.
+    #[cfg(feature = "launcher")]
+    #[command(hide = true)]
+    ExportServer(crate::server_pack::ExportServerArgs),
     /// Install a modpack from CurseForge or Modrinth.
     Install(InstallPackArgs),
     /// Add mods, resource packs and shaders from files on this computer.
@@ -301,6 +306,8 @@ pub async fn run(command: ModpackCommand, ctx: &Ctx) -> Result<Report> {
         }
         #[cfg(feature = "launcher")]
         ModpackCommand::Server(args) => crate::pack_server::run(args, ctx).await,
+        #[cfg(feature = "launcher")]
+        ModpackCommand::ExportServer(args) => crate::server_pack::run(args, ctx).await,
         ModpackCommand::Install(request) => pack_files::install(ctx, request).await,
         ModpackCommand::AddFile(request) => pack_files::add_file(ctx, request).await,
         ModpackCommand::Missing(request) => pack_files::missing(ctx, request).await,
