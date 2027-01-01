@@ -166,3 +166,26 @@ fn a_profiler_that_left_its_place_is_said(cx: &mut TestAppContext) {
     app.wait("nothing chosen", |app| chosen(app).is_none());
     app.wait("its place", |app| !app.shows("missing-VisualVM"));
 }
+
+#[gpui::test]
+fn the_search_finds_game_settings(cx: &mut TestAppContext) {
+    let (mut app, _) = App::details(InstanceOptions::default(), Tab::GameSettings, cx);
+    let page = app.page.clone();
+    page.update_in(&mut app.cx, |page, window, cx| {
+        page.focus_search(window, cx)
+    });
+    app.cx.simulate_input("JAVA provider");
+    assert!(app.shows("follow-java"));
+    assert!(!app.shows("follow-memory") && !app.shows("launch-options"));
+
+    // Of the folded ones it shows what it finds.
+    app.write("find-setting", "wrapper");
+    assert!(app.shows("follow-commands") && !app.shows("follow-arguments"));
+    app.write("find-setting", "launch options");
+    assert!(app.shows("follow-commands") && app.shows("follow-arguments"));
+
+    app.write("find-setting", "zzz");
+    app.click("clear-search");
+    assert!(app.shows("follow-java") && app.shows("launch-options"));
+    assert!(!app.shows("follow-commands") && !app.shows("settings-not-found"));
+}

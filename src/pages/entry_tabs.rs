@@ -6,6 +6,7 @@ mod dates;
 #[cfg(feature = "launcher")]
 mod log;
 pub mod mods;
+pub mod pinned;
 #[cfg(all(feature = "launcher", any(test, feature = "screenshot")))]
 pub mod samples;
 #[cfg(feature = "launcher")]

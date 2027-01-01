@@ -6,7 +6,7 @@ use gpui::{
     ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, accesskit::Toggled,
     div, prelude::FluentBuilder as _, px, rems,
 };
-use gpui_component::{Icon, h_flex, input::Input};
+use gpui_component::{Icon, h_flex};
 use quadrant_core::modpacks::items::{PackItem, RulesChange};
 
 use super::{ModsTab, Shown};
@@ -15,7 +15,7 @@ use crate::{
     assets::MdIcon,
     i18n::{t, t_count},
     ops,
-    pages::{Target, add_files, modpacks::menu::entry, search::logic::ContentType},
+    pages::{Target, add_files, modpacks::menu::entry, pack_ui, search::logic::ContentType},
     theme::{self, Tone},
     widgets::{self, Button, Round},
 };
@@ -46,34 +46,16 @@ impl ModsTab {
     }
 
     fn search_field(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let p = theme::palette();
-        let is_empty = self.search.read(cx).value().is_empty();
-        let input = Input::new(&self.search)
-            .appearance(false)
-            .aria_label(self.search_name())
-            .prefix(Icon::new(MdIcon::Search).size_4().text_color(p.text_muted))
-            .when(!is_empty, |this| {
-                this.suffix(
-                    widgets::clear_search("clear-find")
-                        .on_click(cx.listener(|this, _, window, cx| this.clear_search(window, cx))),
-                )
-            })
-            .h_10()
-            .pl_3p5()
-            .pr_2()
-            .rounded(theme::radius_pill())
-            .map(theme::field)
-            .text_sm()
-            .font_weight(FontWeight::BOLD);
-        div().flex_1().flex_basis(rems(11.)).min_w_0().child(input)
+        let tab = cx.weak_entity();
+        let clear = move |window: &mut Window, cx: &mut App| {
+            let _ = tab.update(cx, |this, cx| this.clear_search(window, cx));
+        };
+        pack_ui::find_field(self.search_name(), &self.search, clear, cx)
     }
 
     /// Empties the search field and leaves the cursor in it.
     pub(super) fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.search.update(cx, |search, cx| {
-            search.set_value(String::new(), window, cx);
-            search.focus(window, cx);
-        });
+        pack_ui::clear_field(&self.search, window, cx);
     }
 
     fn updates_button(&self, cx: &mut Context<Self>) -> Button {

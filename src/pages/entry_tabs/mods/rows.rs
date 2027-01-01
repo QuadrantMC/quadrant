@@ -300,10 +300,8 @@ impl ModsTab {
         let content = match part {
             Part::Top => return div().children(self.top.clone()).into_any_element(),
             // It is at the top of the screen, and here is its place.
-            Part::Bar if self.bar_is_held => {
-                return div().h(self.bar_height.get()).into_any_element();
-            }
-            Part::Bar => return self.bar(cx),
+            Part::Bar if self.bar.is_held => return self.bar.space().into_any_element(),
+            Part::Bar => return self.render_bar(cx),
             Part::Mod(place) => self.render_mod(place, cx),
             Part::Head(kind, count) => render_head(kind, count),
             Part::UnlistedHead => self.render_unlisted_head(cx),

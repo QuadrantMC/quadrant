@@ -5,10 +5,11 @@
 use chrono::{DateTime, Local, Utc};
 use gpui::{
     App, Context, Div, Entity, EventEmitter, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, rems,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, rems,
 };
 use gpui_component::{
-    h_flex,
+    Icon, h_flex,
     input::{Input, InputState},
     v_flex,
 };
@@ -86,6 +87,44 @@ pub fn text_input(name: &'static str, label: SharedString, state: &Entity<InputS
                 .h_10()
                 .rounded(theme::radius_pill()),
         ))
+}
+
+/// The field in a tab's bar that finds what the tab has, which `name` says, with
+/// what empties it once something is typed.
+pub fn find_field(
+    name: SharedString,
+    state: &Entity<InputState>,
+    clear: impl Fn(&mut Window, &mut App) + 'static,
+    cx: &App,
+) -> Div {
+    let p = theme::palette();
+    let is_empty = state.read(cx).value().is_empty();
+    let input = Input::new(state)
+        .appearance(false)
+        .aria_label(name)
+        .prefix(Icon::new(MdIcon::Search).size_4().text_color(p.text_muted))
+        .when(!is_empty, |this| {
+            this.suffix(
+                widgets::clear_search("clear-find")
+                    .on_click(move |_, window, cx| clear(window, cx)),
+            )
+        })
+        .h_10()
+        .pl_3p5()
+        .pr_2()
+        .rounded(theme::radius_pill())
+        .map(theme::field)
+        .text_sm()
+        .font_weight(FontWeight::BOLD);
+    div().flex_1().flex_basis(rems(11.)).min_w_0().child(input)
+}
+
+/// Empties a search field and leaves the cursor in it.
+pub fn clear_field(state: &Entity<InputState>, window: &mut Window, cx: &mut App) {
+    state.update(cx, |state, cx| {
+        state.set_value(String::new(), window, cx);
+        state.focus(window, cx);
+    });
 }
 
 /// The name of a new modpack under its label.

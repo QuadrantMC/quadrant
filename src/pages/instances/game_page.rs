@@ -2,24 +2,34 @@
 //! entry's page.
 
 use gpui::{
-    AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Window, div,
+    AnyElement, App, AppContext as _, Context, Div, Entity, EventEmitter, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div,
 };
-use gpui_component::h_flex;
+use gpui_component::{
+    h_flex,
+    input::{InputEvent, InputState},
+};
 use quadrant_core::launcher::{instance::Instance, options::InstanceOptions};
 use quadrant_host::launcher::{InstanceInfo, InstanceState};
 
 use super::{
     game::{Game, GameForm},
-    options::{OptionsForm, Subject},
+    options::{OptionsForm, Subject, words},
     performance::Performance,
     player::PlayerChoice,
     ui::{self, last_played, time_played},
 };
 use crate::{
+    assets::MdIcon,
     i18n::t,
     instances::{Change, Group, Instances, Op, Players, mismatch},
     ops::InFlight,
+    pages::{
+        pack_ui::{clear_field, find_field},
+        setting_rows::{Query, Row},
+    },
+    prefs::Prefs,
     theme::{self, Tone},
     widgets::{self, Inside},
 };
@@ -54,7 +64,14 @@ pub struct GamePage {
     performance: Entity<Performance>,
     /// Whether the [`LAUNCH_OPTIONS`] are unfolded.
     is_open: bool,
+    /// Finds cards. The page draws it, as it stays there while they scroll.
+    search: Entity<InputState>,
 }
+
+/// Something else is looked for, so other cards are shown.
+pub struct Searched;
+
+impl EventEmitter<Searched> for GamePage {}
 
 impl GamePage {
     /// Of the instance `id`, on the page of the modpack `pack` if it has one.
@@ -82,6 +99,21 @@ impl GamePage {
         let player = cx.new(|cx| PlayerChoice::new(id.clone(), account, window, cx));
         let performance = cx.new(|cx| Performance::of_game(id.clone(), pack, cx));
         cx.observe(&player, |_, _, cx| cx.notify()).detach();
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(t("settingsSearch")));
+        cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.emit(Searched);
+                cx.notify();
+            }
+        })
+        .detach();
+        // It follows a language change.
+        cx.observe_global_in::<Prefs>(window, |this, window, cx| {
+            this.search.update(cx, |search, cx| {
+                search.set_placeholder(t("settingsSearch"), window, cx)
+            })
+        })
+        .detach();
         let mut this = Self {
             id,
             instances,
@@ -92,6 +124,7 @@ impl GamePage {
             player,
             performance,
             is_open: false,
+            search,
         };
         this.read_worlds(cx);
         this
@@ -111,9 +144,45 @@ impl GamePage {
         self.performance.update(cx, |it, cx| it.read(cx));
     }
 
+    pub fn focus_search(&self, window: &mut Window, cx: &mut App) {
+        self.search
+            .update(cx, |search, cx| search.focus(window, cx));
+    }
+
+    pub fn search_bar(&self, cx: &App) -> Div {
+        let search = self.search.clone();
+        let clear = move |window: &mut Window, cx: &mut App| clear_field(&search, window, cx);
+        let field = find_field(t("settingsSearch"), &self.search, clear, cx);
+        // As the cards under it.
+        h_flex()
+            .debug_selector(|| "find-setting".into())
+            .pl_6()
+            .pr_8()
+            .pb_4()
+            .child(field)
+    }
+
+    fn render_nothing(&self, cx: &App) -> AnyElement {
+        let search = self.search.clone();
+        let clear = widgets::pill_button("clear-search", Tone::Control, t("clearSearch"), None, cx)
+            .debug_selector(|| "clear-search".into())
+            .on_click(move |_, window, cx| clear_field(&search, window, cx));
+        widgets::empty_state(MdIcon::Search, t("settingsNotFound"), "".into())
+            .debug_selector(|| "settings-not-found".into())
+            .child(div().mt_4().child(clear))
+            .into_any_element()
+    }
+
     pub fn toggle_launch_options(&mut self, cx: &mut Context<Self>) {
         self.is_open = !self.is_open;
         cx.notify();
+    }
+
+    #[cfg(feature = "screenshot")]
+    pub fn find(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.search.update(cx, |search, cx| {
+            search.set_value(text.to_string(), window, cx)
+        });
     }
 
     /// Unfolds everything.
@@ -197,18 +266,22 @@ impl GamePage {
             .into_any_element()
     }
 
-    /// The parts of the form about these options.
+    /// The parts of the form about these options, as far as `query` finds them,
+    /// also by the `name` of them all.
     fn render_options(
         &self,
         groups: &[Group],
+        name: Option<&SharedString>,
+        query: &Query,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+    ) -> Vec<Row> {
         self.options.update(cx, |options, cx| {
-            let sections = groups.iter();
-            sections
-                .map(|group| options.section(*group, window, cx))
-                .collect()
+            let rows = groups.iter().map(|group| {
+                let words = words(*group).into_iter().chain(name.cloned());
+                Row::new(words, options.section(*group, window, cx))
+            });
+            rows.filter(|row| row.is_found(query)).collect()
         })
     }
 }
@@ -229,27 +302,41 @@ impl Render for GamePage {
             // Until the list is read, or the page has noticed that it is gone.
             return div().into_any_element();
         };
-        let version = self.render_version(&info, cx);
-        let options = self.render_options(&OPTIONS, window, cx);
-        let player = self
-            .player
-            .read(cx)
-            .is_a_question(cx)
-            .then(|| self.player.clone().into_any_element());
+        let query = Query::new(&self.search.read(cx).value());
+        let version = [
+            t("tabVersion"),
+            t("minecraftVersion"),
+            t("loader"),
+            t("showSnapshots"),
+            "Fabric Quilt Forge NeoForge".into(),
+        ];
+        let mut rows = vec![Row::new(version, self.render_version(&info, cx))];
+        rows.extend(self.render_options(&OPTIONS, None, &query, window, cx));
+        if self.player.read(cx).is_a_question(cx) {
+            rows.push(Row::new([t("minecraftAccount")], self.player.clone()));
+        }
         let (title, hint) = (t("tabLaunchOptions"), t("launchOptionsHint"));
-        let fold = ui::fold("launch-options", title, hint, self.is_open)
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_launch_options(cx)))
-            .into_any_element();
-        let launch = match self.is_open {
-            true => self.render_options(&LAUNCH_OPTIONS, window, cx),
-            false => Vec::new(),
-        };
-        let cards = [version].into_iter().chain(options).chain(player);
-        let cards = cards.chain([fold]).chain(launch);
-        let cards = cards.chain([
-            self.performance.clone().into_any_element(),
-            render_play_time(&info.instance),
-        ]);
+        // What is found shows without unfolding it first.
+        let launch = (self.is_open || !query.is_empty())
+            .then(|| self.render_options(&LAUNCH_OPTIONS, Some(&title), &query, window, cx));
+        if query.is_empty() {
+            let fold = ui::fold("launch-options", title, hint, self.is_open)
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_launch_options(cx)));
+            rows.push(Row::new([], fold));
+        }
+        rows.extend(launch.into_iter().flatten());
+        let performance = [
+            t("profilers"),
+            t("performanceHint"),
+            "Flight Recorder VisualVM JProfiler".into(),
+        ];
+        rows.push(Row::new(performance, self.performance.clone()));
+        rows.push(Row::new([t("played")], render_play_time(&info.instance)));
+        let rows = rows.into_iter().filter(|row| row.is_found(&query));
+        let mut cards: Vec<_> = rows.map(|row| row.element).collect();
+        if cards.is_empty() {
+            cards.push(self.render_nothing(cx));
+        }
         ui::cards("game-settings", cards).into_any_element()
     }
 }

@@ -2,7 +2,7 @@
 //! settings, for a computer with two graphics cards and two accounts.
 
 use anyhow::{Context as _, Result};
-use gpui::{Pixels, Size, px, size};
+use gpui::{Context, Pixels, Size, Window, px, size};
 use quadrant_core::{
     launcher::options::InstanceOptions,
     models::{
@@ -17,7 +17,7 @@ use crate::{
     color_theme,
     i18n::Locale,
     instances::{Instances, Players},
-    pages::{EntryTab as Tab, preview_cards},
+    pages::{EntryTab as Tab, ModpacksPage, preview_cards},
     prefs::Prefs,
     route::Route,
 };
@@ -93,6 +93,14 @@ async fn looks(
         stage.modpacks(|page, window, cx| page.open_instance(id, Tab::GameSettings, window, cx))?;
         stage.timer(NETWORK_SETTLE).await;
         camera.take(stage, &picture(part)).await?;
+        if part.is_empty() {
+            stage.wheel(-450.)?;
+            camera.take(stage, &picture("-scrolled")).await?;
+            stage.modpacks(|page, window, cx| find(page, "command", window, cx))?;
+            camera.take(stage, &picture("-found")).await?;
+            stage.modpacks(|page, window, cx| find(page, "", window, cx))?;
+            stage.wheel(1_000_000.)?;
+        }
         stage.modpacks(|page, _, cx| {
             if let Some(settings) = page.game_settings(cx) {
                 Players::global(cx).update(cx, |it, cx| it.preview(&PLAYERS, cx));
@@ -111,6 +119,12 @@ async fn looks(
     stage.resize(window)?;
     stage.settings(|page, _, cx| page.preview_launcher_defaults(cx))?;
     stage.show(Route::Modpacks)
+}
+
+fn find(page: &ModpacksPage, text: &str, window: &mut Window, cx: &mut Context<ModpacksPage>) {
+    if let Some(settings) = page.game_settings(cx) {
+        settings.update(cx, |settings, cx| settings.find(text, window, cx));
+    }
 }
 
 /// A game that has a recording, on a computer that has VisualVM and had

@@ -60,7 +60,7 @@ fn the_header_scrolls_away_with_the_mods(cx: &mut TestAppContext) {
     assert_eq!(app.top("entry-header"), header.map(|top| top - px(50.)));
     assert_eq!(app.top("tabMods"), tabs.map(|top| top - px(50.)));
     app.wheel(1000.);
-    assert_eq!((app.top("entry-header"), app.top("add-mods")), (None, None));
+    assert_eq!((app.top("entry-header"), app.top("tabMods")), (None, None));
     app.wheel(-5000.);
     assert_eq!(app.top("entry-header"), header);
 }
@@ -68,6 +68,13 @@ fn the_header_scrolls_away_with_the_mods(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_search_and_the_selection_stay_over_the_mods(cx: &mut TestAppContext) {
     let mut app = App::with_many_mods(cx);
+    let search = app.top("add-mods").unwrap();
+    app.wheel(1000.);
+    let held = app.top("add-mods").unwrap();
+    assert!(px(0.) < held && held < search, "{held:?}");
+    app.wheel(-5000.);
+    assert_eq!(app.top("add-mods"), Some(search));
+
     app.click("select");
     let bar = app.top("selection-bar").unwrap();
     app.wheel(1000.);
@@ -180,4 +187,49 @@ fn the_wheel_over_the_bar_scrolls_the_mods(cx: &mut TestAppContext) {
     let bar = app.cx.debug_bounds("selection-bar").unwrap().center();
     app.wheel_at(bar, -5000.);
     assert_eq!(app.top("entry-header"), header);
+}
+
+/// With few rows left there is nothing to scroll, so the bar is back in its
+/// place.
+#[gpui::test]
+fn a_search_that_finds_one_mod_has_no_gap_over_it(cx: &mut TestAppContext) {
+    let mut app = App::with_many_mods(cx);
+    let (header, bar) = (app.top("entry-header"), app.top("add-mods"));
+    app.wheel(1000.);
+    let page = app.page.clone();
+    page.update_in(&mut app.cx, |page, window, cx| {
+        page.focus_search(window, cx)
+    });
+    app.cx.simulate_input("mod 39");
+    assert_eq!(app.top("entry-header"), header);
+    assert_eq!(app.top("add-mods"), bar);
+    assert!(app.top("mod-Mod 39").is_some());
+}
+
+#[gpui::test]
+fn the_search_stays_over_the_game_settings(cx: &mut TestAppContext) {
+    let (mut app, _) = App::details(InstanceOptions::default(), Tab::GameSettings, cx);
+    app.cx.simulate_resize(size(px(1082.), px(500.)));
+    let (header, search) = (app.top("entry-header"), app.top("find-setting").unwrap());
+    app.wheel(1000.);
+    assert_eq!(app.top("entry-header"), None);
+    let held = app.top("find-setting").unwrap();
+    assert!(px(0.) < held && held < search, "{held:?}");
+
+    // Over the bar the wheel scrolls them too.
+    let bar = app.cx.debug_bounds("find-setting").unwrap().center();
+    app.wheel_at(bar, -5000.);
+    assert_eq!(app.top("entry-header"), header);
+    assert_eq!(app.top("find-setting"), Some(search));
+
+    // What is found is under the bar, which has its place back with so few.
+    app.wheel(1000.);
+    app.click("find-setting");
+    app.cx.simulate_input("zzz");
+    app.wait_shown("settings-not-found");
+    let (bar, nothing) = (
+        app.cx.debug_bounds("find-setting").unwrap(),
+        app.top("settings-not-found").unwrap(),
+    );
+    assert!(bar.bottom() <= nothing && nothing < bar.bottom() + px(60.));
 }

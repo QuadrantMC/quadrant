@@ -353,6 +353,28 @@ pub fn title(group: Group) -> &'static str {
     }
 }
 
+/// What the choices of `group` are called, which it is found by.
+pub fn words(group: Group) -> Vec<SharedString> {
+    let more: &[&str] = match group {
+        Group::Java => &["settingsJavaVersion", "settingsJavaProvider"],
+        Group::Graphics => &["graphicsCard", "zinkHint"],
+        Group::WhilePlaying => &["openLogOnStart"],
+        Group::Window => &["windowShape", "windowSides", "windowFullscreen"],
+        Group::Memory => &["memoryAtStartAutomatic"],
+        Group::Arguments => &["jvmArguments", "gameArguments"],
+        Group::Commands => &["preLaunchCommand", "wrapperCommand", "postExitCommand"],
+        Group::QuickPlay => &["quickPlayTitle", "quickPlayWorld", "quickPlayServer"],
+        Group::Environment => &[],
+    };
+    let zink = (group == Group::Graphics).then(|| "Zink".into());
+    let more = more.iter().map(|key| t(key));
+    [t(title(group))]
+        .into_iter()
+        .chain(more)
+        .chain(zink)
+        .collect()
+}
+
 /// A text field whose changes `edited` hears of.
 fn input(
     edited: impl Fn(&mut OptionsForm, &mut Context<OptionsForm>) + 'static,

@@ -8,7 +8,7 @@ use gpui_component::v_flex;
 use quadrant_core::launcher::options::InstanceOptions;
 
 use super::{
-    options::{OptionsForm, Subject, title},
+    options::{OptionsForm, Subject, title, words},
     performance::Performance,
 };
 use crate::{
@@ -113,27 +113,6 @@ impl LauncherDefaults {
 fn titled(title: SharedString, body: Option<Div>) -> Div {
     let title = div().font_weight(FontWeight::BOLD).child(title);
     v_flex().gap_3().child(title).children(body)
-}
-
-/// What the choices of `group` are called.
-fn words(group: Group) -> Vec<SharedString> {
-    let more: &[&str] = match group {
-        Group::Java => &["settingsJavaVersion", "settingsJavaProvider"],
-        Group::Graphics => &["graphicsCard", "zinkHint"],
-        Group::WhilePlaying => &["openLogOnStart"],
-        Group::Window => &["windowShape", "windowSides"],
-        Group::Memory => &["memoryAtStartAutomatic"],
-        Group::Arguments => &["jvmArguments", "gameArguments"],
-        Group::Commands => &["preLaunchCommand", "wrapperCommand", "postExitCommand"],
-        _ => &[],
-    };
-    let zink = (group == Group::Graphics).then(|| "Zink".into());
-    let more = more.iter().map(|key| t(key));
-    [t(title(group))]
-        .into_iter()
-        .chain(more)
-        .chain(zink)
-        .collect()
 }
 
 #[cfg(test)]

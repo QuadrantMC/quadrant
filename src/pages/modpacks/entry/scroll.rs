@@ -1,6 +1,7 @@
 //! How the page of an entry scrolls: all of it does, the header and the tabs
 //! too. A tab with a list has them as the list's first item. Another tab scrolls
-//! under them with the page. The log is as long as a game made it and is read
+//! under them with the page, and the search of the game settings stays at the
+//! top, as the bar over the mods does ([`PinnedBar`]). The log is as long as a game made it and is read
 //! from its end, so over it they fold away instead ([`Folding`]).
 //!
 //! Whichever tab is opened next has them where the last one had them.
@@ -16,7 +17,13 @@ use gpui::{
 use gpui_component::{scroll::ScrollableElement as _, v_flex};
 
 use super::{EntryPage, Tab};
-use crate::{motion, pages::entry_tabs::LogTab};
+use crate::{
+    motion,
+    pages::entry_tabs::{
+        LogTab,
+        pinned::{self, PinnedBar},
+    },
+};
 
 /// The header and the tabs, drawn wherever the open tab scrolls them.
 pub(super) struct Top(pub WeakEntity<EntryPage>);
@@ -55,6 +62,25 @@ pub(super) struct Scroll {
     /// Of the page, where the tab scrolls with it.
     page: ScrollHandle,
     folding: Folding,
+    /// The search of the game settings.
+    bar: PinnedBar,
+}
+
+impl Scroll {
+    /// Whether the header and the tabs are so far gone that what is under them
+    /// is at the top of the screen.
+    fn is_past_top(&self) -> impl Fn(&Window) -> bool + 'static {
+        let (page, height) = (self.page.clone(), self.folding.height.clone());
+        move |window| -page.offset().y > height.get() - pinned::over(window)
+    }
+
+    /// Scrolls back to where what is under them begins, if that is further up.
+    pub(super) fn leave_top(&self, window: &Window) {
+        if self.bar.is_held {
+            let top = self.folding.height.get() - pinned::over(window);
+            self.page.set_offset(point(px(0.), -top.max(px(0.))));
+        }
+    }
 }
 
 /// How much of the header and the tabs is folded away over the log.
@@ -168,7 +194,11 @@ impl EntryPage {
     }
 
     /// The page with the open tab on it.
-    pub(super) fn render_scrolling(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_scrolling(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let list = match self.tab {
             Tab::Mods => self.mods().cloned().map(IntoElement::into_any_element),
             Tab::Worlds => self.worlds.clone().map(IntoElement::into_any_element),
@@ -186,18 +216,42 @@ impl EntryPage {
             Tab::GameSettings => self.settings.clone().map(IntoElement::into_any_element),
             _ => None,
         };
+        let settings = self.settings.as_ref();
+        let bar = settings.filter(|_| self.tab == Tab::GameSettings);
+        let bar = bar.map(|settings| {
+            let bar = settings.read(cx).search_bar(cx);
+            self.scroll.bar.measured(bar, cx.entity_id())
+        });
+        let is_past = self.scroll.is_past_top();
+        let has_bar = bar.is_some();
+        self.scroll.bar.is_held = has_bar && is_past(window);
+        let (held, in_place) = match self.scroll.bar.is_held {
+            true => (bar, Some(self.scroll.bar.space())),
+            false => (None, bar),
+        };
         let page = &self.scroll.page;
-        div()
-            .relative()
+        let body = div().w_full().children(in_place).children(shown);
+        let body = div()
+            .id("entry-scroll")
             .size_full()
-            .child(
-                div()
-                    .id("entry-scroll")
-                    .size_full()
-                    .overflow_y_scroll()
-                    .track_scroll(page)
-                    .child(self.top_in_place())
-                    .child(self.coming_in(div().w_full().children(shown))),
+            .overflow_y_scroll()
+            .track_scroll(page)
+            .child(self.top_in_place())
+            .child(self.coming_in(body));
+        let wheel = page.clone();
+        self.scroll
+            .bar
+            .render(
+                held.map(IntoElement::into_any_element),
+                body,
+                move |down, _| {
+                    let most = wheel.max_offset().y;
+                    let y = (wheel.offset().y - down).clamp(-most, px(0.));
+                    wheel.set_offset(point(px(0.), y));
+                },
+                move |window| has_bar && is_past(window),
+                cx.entity_id(),
+                window,
             )
             .vertical_scrollbar(page)
             .into_any_element()

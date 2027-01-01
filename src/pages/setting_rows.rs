@@ -59,6 +59,12 @@ impl Query {
         Self(words.split_whitespace().map(ToString::to_string).collect())
     }
 
+    /// Whether nothing is looked for, which everything has.
+    #[cfg(feature = "launcher")]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// Whether the lowercase `text` has all of it.
     pub fn is_in(&self, text: &str) -> bool {
         self.0.iter().all(|word| text.contains(word))

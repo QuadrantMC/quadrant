@@ -32,7 +32,7 @@ use crate::{
     ops::{Ended, InFlight},
     pages::{
         entry_tabs::{LogTab, Screenshots, Worlds, mods::ModsTab},
-        instances::{GamePage, Whose},
+        instances::{GamePage, Searched, Whose},
         modpack_view::ModpackView,
         pack_ui::{Back, back_button, header_bar, header_notes, unreadable_notice},
         search::controls::option_tab,
@@ -209,6 +209,11 @@ impl EntryPage {
                 mods.update(cx, |mods, cx| mods.focus_search(window, cx));
             }
             (Tab::Log, _, Some(log)) => log.update(cx, |log, cx| log.focus_search(window, cx)),
+            (Tab::GameSettings, ..) => {
+                if let Some(settings) = &self.settings {
+                    settings.update(cx, |settings, cx| settings.focus_search(window, cx));
+                }
+            }
             _ => {}
         }
     }
@@ -304,7 +309,13 @@ impl EntryPage {
             }
             (Tab::GameSettings, Some(id)) if self.settings.is_none() => {
                 let pack = self.modpack().map(|modpack| modpack.name.clone());
-                self.settings = Some(cx.new(|cx| GamePage::new(id, pack, window, cx)));
+                let settings = cx.new(|cx| GamePage::new(id, pack, window, cx));
+                cx.subscribe_in(&settings, window, |this, _, _: &Searched, window, cx| {
+                    this.scroll.leave_top(window);
+                    cx.notify();
+                })
+                .detach();
+                self.settings = Some(settings);
             }
             (Tab::Log, Some(id)) if self.log.is_none() => {
                 self.log = Some(cx.new(|cx| LogTab::new(id, window, cx)));
@@ -510,11 +521,11 @@ impl EntryPage {
 }
 
 impl Render for EntryPage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .debug_selector(|| "entry-page".into())
             .size_full()
-            .child(self.render_scrolling(cx))
+            .child(self.render_scrolling(window, cx))
     }
 }
 
