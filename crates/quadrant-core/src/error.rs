@@ -130,6 +130,8 @@ error_codes! {
     WorldInUse => "errorWorldInUse",
     InvalidWorldName => "errorInvalidWorldName",
     BackupMissing => "errorBackupMissing",
+    /// It was made on a system that can have other names.
+    BackupNames => "errorBackupNames",
     NoWorldFound => "errorNoWorldFound",
     NotADataPack => "errorNotADataPack",
     ServersUnreadable => "errorServersUnreadable",

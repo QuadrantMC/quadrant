@@ -1564,5 +1564,6 @@
   "discord": "Oyununuzu Discord'da göster",
   "discordHint": "Modpack'in veya oyunun adı, Minecraft sürümü, yükleyici ve başlangıç zamanı. Adınız, sunucu veya dünya asla görünmez.",
   "exportWorldBackups": "Dünya yedekleri",
-  "exportWorldBackupsHint": "Burada seçmediğiniz dünyalar da bunların içindedir."
+  "exportWorldBackupsHint": "Burada seçmediğiniz dünyalar da bunların içindedir.",
+  "errorBackupNames": "Bu yedekte, bu sistemin izin vermediği adlara sahip dosyalar var. Geri kalanını almak için zip dosyasını dünya olarak içe aktarın."
 }

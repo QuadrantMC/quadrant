@@ -1564,5 +1564,6 @@
   "discord": "Show your game in Discord",
   "discordHint": "The name of the modpack or game, Minecraft's version, the loader and since when. Never your own name, a server or a world.",
   "exportWorldBackups": "Backups of worlds",
-  "exportWorldBackupsHint": "They have your worlds too, even those you leave out here."
+  "exportWorldBackupsHint": "They have your worlds too, even those you leave out here.",
+  "errorBackupNames": "This backup has files with names that this system can't have. Import its zip as a world to get the rest."
 }

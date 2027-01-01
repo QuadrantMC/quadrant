@@ -471,6 +471,41 @@ mod tests {
         assert_eq!(region(), "chunks");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_world_comes_back_with_every_name_it_had() {
+        let game = tempdir().unwrap();
+        let world = make_world(game.path(), "Hill", "Hill", "1.21.1");
+        let odd = [
+            "data/minecraft:overworld/claims.dat",
+            "aux",
+            "a\\b.dat",
+            "C:",
+        ];
+        for name in odd {
+            let path = world.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, name).unwrap();
+        }
+        automatic(game.path(), "Hill").unwrap();
+        let file = list(game.path(), None).remove(0).file;
+        let from = DeletedFrom::minecraft(game.path());
+        restore_in_place(game.path(), &file, &from).unwrap();
+        for name in odd {
+            assert_eq!(std::fs::read_to_string(world.join(name)).unwrap(), name);
+        }
+
+        let hostile = game.path().join(BACKUPS).join("hostile.zip");
+        let level = std::fs::read(world.join(LEVEL)).unwrap();
+        for name in ["Hill/../../out", "Hill//out", "Hill/./out"] {
+            let files: [(&str, &[u8]); 2] = [("Hill/level.dat", &level), (name, b"x")];
+            std::fs::write(&hostile, crate::test_support::zip_of(&files)).unwrap();
+            let error = restore_in_place(game.path(), "hostile.zip", &from).unwrap_err();
+            assert_eq!(user_facing(error).to_string(), "errorUnsafeArchive");
+            assert!(world.join("aux").is_file() && !game.path().join("out").exists());
+        }
+    }
+
     #[test]
     fn a_backup_that_is_damaged_costs_no_world() {
         let game = tempdir().unwrap();
