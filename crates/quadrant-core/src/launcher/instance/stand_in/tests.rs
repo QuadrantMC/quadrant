@@ -182,9 +182,13 @@ fn nothing_in_it_leads_to_the_modpack_or_out_of_the_folder() {
     let shared = player.dir.path().join("shared");
     fs::create_dir_all(&shared).unwrap();
     fs::write(shared.join("shared.json"), "mine").unwrap();
-    std::os::unix::fs::symlink(&shared, player.game("a").join("config/shared")).unwrap();
+    let link = std::os::unix::fs::symlink::<&Path, PathBuf>;
+    link(&shared, player.game("a").join("config/shared")).unwrap();
+    let world = player.game("a").join("saves/Home");
+    link(&shared, world.join("DIM-1")).unwrap();
+    link(&world, world.join("itself")).unwrap();
 
-    let stand_in = player.search(None).unwrap();
+    let stand_in = player.search(Some("Home")).unwrap();
     let (instances, id) = (&player.instances, stand_in.id());
     let search = instances.search_in(id).unwrap();
     assert_eq!(search.modpack.as_deref(), Some("alpha"));
@@ -202,8 +206,19 @@ fn nothing_in_it_leads_to_the_modpack_or_out_of_the_folder() {
     instances.prepare_round(id).unwrap();
     assert!(player.on(id).is_empty());
     assert!(pack.join("looks.jar").is_file());
+
+    let (world, of_round) = (world.join("DIM-1"), game.join("saves/Home"));
+    assert!(!of_round.join("DIM-1").is_symlink() && !of_round.join("itself").exists());
+    for text in ["theirs", "theirs again"] {
+        let chunks = of_round.join("DIM-1/shared.json");
+        assert_eq!(fs::read(&chunks).unwrap(), b"mine");
+        fs::write(chunks, text).unwrap();
+        assert_eq!(fs::read(world.join("shared.json")).unwrap(), b"mine");
+        instances.prepare_round(id).unwrap();
+    }
     instances.erase(id).unwrap();
     assert!(pack.join("looks.jar").is_file());
+    assert!(world.join("shared.json").is_file());
 }
 
 #[test]

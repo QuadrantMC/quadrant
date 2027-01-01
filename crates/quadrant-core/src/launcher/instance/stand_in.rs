@@ -200,7 +200,7 @@ impl Instances {
         let suspects = source.copy(&copy.root().join("mods"))?;
         copy_all(game.root(), copy.root(), &is_left_out)?;
         let kept = partial.folder.join(KEPT);
-        let copied = world.map(|world| changes::copy(game.root(), world, &kept, None));
+        let copied = world.map(|world| changes::copy_without_links(game.root(), world, &kept));
         let world = copied.transpose()?;
 
         let mut stand_in = instance.into_stand_in();
