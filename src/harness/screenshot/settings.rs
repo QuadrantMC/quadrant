@@ -1,6 +1,8 @@
 use std::time::Duration;
 
 use anyhow::Result;
+use quadrant_core::account::library::Unsent;
+use quadrant_host::LibraryState;
 
 use super::{Camera, Stage, mods::search_resource_packs};
 use crate::{
@@ -18,7 +20,46 @@ pub async fn page(stage: &Stage, camera: &Camera) -> Result<()> {
     stage.show(Route::Settings)?;
     camera.take(stage, "settings.png").await?;
     stage.resize_height(FULL_HEIGHT)?;
-    camera.take(stage, "settings-full.png").await
+    camera.take(stage, "settings-full.png").await?;
+    library(stage, camera).await
+}
+
+/// What Settings says of synced favorites and notes, and how it asks to delete
+/// them.
+async fn library(stage: &Stage, camera: &Camera) -> Result<()> {
+    let base = stage.update(|_, cx| Prefs::global(cx).clone())?;
+    let unsent = |is_full, too_long| LibraryState {
+        unsent: Unsent { is_full, too_long },
+        ..LibraryState::default()
+    };
+    for (locale, name) in [
+        (Locale::English, "en"),
+        (Locale::Turkish, "tr"),
+        (Locale::Ukrainian, "uk"),
+    ] {
+        let prefs = Prefs {
+            locale,
+            chosen_locale: Some(locale),
+            ..base.clone()
+        };
+        apply(stage, prefs)?;
+        for (state, library) in [
+            ("synced", unsent(false, 0)),
+            ("full", unsent(true, 0)),
+            ("too-long", unsent(false, 2)),
+        ] {
+            stage.settings(|page, _, cx| page.preview_library(library, cx))?;
+            camera
+                .take(stage, &format!("library/{state}-{name}.png"))
+                .await?;
+        }
+        stage.settings(|page, window, cx| page.preview_delete_library(window, cx))?;
+        camera
+            .take(stage, &format!("library/delete-{name}.png"))
+            .await?;
+        stage.close_dialogs().await?;
+    }
+    apply(stage, base)
 }
 
 /// As unlike the app's own as a font gets.
