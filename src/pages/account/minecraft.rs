@@ -263,6 +263,10 @@ impl MinecraftSection {
         section
     }
 
+    pub fn is_connecting(&self) -> bool {
+        self.connecting.is_some()
+    }
+
     /// Reads everything again as the page is opened again.
     pub fn reopen(&mut self, cx: &mut Context<Self>) {
         self.asked_for.clear();

@@ -404,6 +404,20 @@ impl QuadrantApp {
         }
     }
 
+    /// Has the page of `route` as it first opens. One with work under way that
+    /// would end with it is kept, and only closes the content of its own.
+    fn start_over(&mut self, route: Route, cx: &mut Context<Self>) {
+        let Some(page) = self.pages.get(&route).cloned() else {
+            return;
+        };
+        if page.is_working(cx) {
+            while page.back(cx) {}
+        } else {
+            self.pages.remove(&route);
+        }
+        cx.notify();
+    }
+
     #[cfg(feature = "launcher")]
     fn leave_what_is_gone(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !crate::launcher::is_only(cx) {
@@ -770,6 +784,88 @@ mod tests {
             press(at, NavigationDirection::Forward, &mut cx);
             assert_eq!(open_page(&mut cx), (Route::Modpacks, None));
         }
+    }
+
+    /// Clicks `button` twice, as fast as for a double click.
+    fn double_click(button: &'static str, cx: &mut VisualTestContext) {
+        test_app::at_rest(cx);
+        let position = cx.debug_bounds(button).expect(button).center();
+        for click_count in [1, 2] {
+            cx.simulate_event(gpui::MouseDownEvent {
+                position,
+                button: MouseButton::Left,
+                click_count,
+                ..Default::default()
+            });
+            cx.simulate_event(gpui::MouseUpEvent {
+                position,
+                button: MouseButton::Left,
+                click_count,
+                ..Default::default()
+            });
+        }
+        test_app::at_rest(cx);
+    }
+
+    #[gpui::test]
+    fn a_double_click_in_the_rail_starts_a_page_over(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, mut cx) = test_app::open(dir.path(), cx, |window, cx| {
+            QuadrantApp::new(Route::Modpacks, window, cx)
+        });
+        for (route, button) in [
+            (Route::Modpacks, "rail-apply"),
+            (Route::CurrentModpack, "rail-currentModpack"),
+            (Route::Search, "rail-search"),
+            (Route::InstalledContent, "rail-installedContent"),
+            (Route::QuadrantId, "rail-account"),
+            (Route::Settings, "rail-settings"),
+        ] {
+            let page = |cx: &mut VisualTestContext| {
+                app.update_in(cx, |app, window, cx| {
+                    app.page(route, window, cx).view().downgrade()
+                })
+            };
+            test_app::press(&mut cx, button);
+            let before = page(&mut cx);
+            test_app::press(&mut cx, button);
+            assert_eq!(page(&mut cx), before, "{route:?}");
+
+            test_app::wait_for(&mut cx, "the host", test_app::has_answers);
+            double_click(button, &mut cx);
+            assert_ne!(page(&mut cx), before, "{route:?}");
+            test_app::wait_for(&mut cx, "the old page to go", |cx| {
+                cx.update(|window, _| window.refresh());
+                before.upgrade().is_none()
+            });
+            assert_eq!(app.read_with(&cx, |app, _| app.route()), route);
+        }
+    }
+
+    #[gpui::test]
+    fn a_page_is_not_dropped_with_a_change_that_waits(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, mut cx) = test_app::open(dir.path(), cx, |window, cx| {
+            QuadrantApp::new(Route::Settings, window, cx)
+        });
+        app.update_in(&mut cx, |app, window, cx| {
+            let Page::Settings(page) = app.page(Route::Settings, window, cx) else {
+                unreachable!();
+            };
+            page.update(cx, |page, cx| page.change_twice(cx));
+            app.start_over(Route::Settings, cx);
+            let kept = app.pages.get(&Route::Settings).map(Page::view);
+            assert_eq!(kept.map(|view| view.entity_id()), Some(page.entity_id()));
+        });
+        test_app::wait_for(&mut cx, "both changes", |cx| {
+            app.update_in(cx, |app, window, cx| {
+                !app.page(Route::Settings, window, cx).is_working(cx)
+            })
+        });
+        app.update(&mut cx, |app, cx| {
+            app.start_over(Route::Settings, cx);
+            assert!(!app.pages.contains_key(&Route::Settings));
+        });
     }
 
     #[gpui::test]

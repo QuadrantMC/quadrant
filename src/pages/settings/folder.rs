@@ -69,6 +69,10 @@ impl Folder {
         this
     }
 
+    pub fn is_working(&self) -> bool {
+        !matches!(self.doing, Doing::Nothing)
+    }
+
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         if !crate::launcher::is_shown(cx) || matches!(self.doing, Doing::Moving { .. }) {
             return;
