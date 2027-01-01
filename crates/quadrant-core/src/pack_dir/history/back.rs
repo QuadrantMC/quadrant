@@ -20,7 +20,7 @@ use crate::{
     error::ErrorCode,
     fs::write_file_atomically,
     models::InstalledModpack,
-    pack_dir::{PackDir, PacksLock, lock_packs, notes::now},
+    pack_dir::{PackDir, PacksLock, lock_packs},
 };
 
 const GOING_BACK: &str = "goingBack.json";
@@ -87,7 +87,7 @@ fn go_back_locked(pack: &PackDir, lock: &PacksLock, number: u32) -> Result<Optio
     let link = history.link_at(number)?;
     let became_another = matches!(link, Link::Becomes(_));
     let from = history.keep(Reason::WentBack, became_another)?;
-    tidy_notes(pack, lock);
+    pack.tidy_notes_before_writing(lock);
     let going = GoingBack {
         to: number,
         link,
@@ -100,16 +100,9 @@ fn go_back_locked(pack: &PackDir, lock: &PacksLock, number: u32) -> Result<Optio
     if let Err(error) = history.prune_now() {
         log::warn!("Can't delete old points: {error:#}");
     }
-    tidy_notes(pack, lock);
+    // Again, as a mod can have been back before it went with this.
+    pack.tidy_notes_before_writing(lock);
     Ok(from)
-}
-
-/// Before and after, as a mod can have come back before it goes here, and the
-/// time of its note begins anew then.
-fn tidy_notes(pack: &PackDir, lock: &PacksLock) {
-    if let Err(error) = pack.tidy_notes(lock, now()) {
-        log::warn!("Can't tidy the notes of \"{}\": {error:#}", pack.name());
-    }
 }
 
 /// Whether the modpack is on its way back since a crash.

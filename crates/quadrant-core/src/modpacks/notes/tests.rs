@@ -245,7 +245,7 @@ fn what_is_in_the_file_is_only_lost_when_it_is_changed() {
     let mut now: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
     let gone = now["mods"][1].as_object_mut().unwrap().remove("gone");
-    assert!(gone.unwrap()["seen"].is_string());
+    assert!(gone.unwrap()["seen"][0]["at"].is_string());
     assert_eq!(now, expected);
 }
 
@@ -281,7 +281,7 @@ fn a_mod_that_was_back_unseen_leaves_its_note_for_the_whole_time() {
         || -> serde_json::Value { serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap() };
     delete_mods(&pack, std::slice::from_ref(&item)).unwrap();
     let mut gone = read()["mods"][0]["gone"].clone();
-    gone["away"] = (31 * 24 * 60 * 60).into();
+    gone["seen"][0]["away"] = (31 * 24 * 60 * 60).into();
     gone["told"] = true.into();
     let go_back = || {
         let point = history::history(&pack).unwrap()[0].point;

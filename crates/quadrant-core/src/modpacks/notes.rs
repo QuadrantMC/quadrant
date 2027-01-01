@@ -4,7 +4,10 @@ use super::items::{PackItem, listed};
 use crate::{
     Result,
     models::Note,
-    pack_dir::{PackDir, notes::now},
+    pack_dir::{
+        PackDir,
+        notes::{Writing, now},
+    },
 };
 
 /// Changes the note of the pack, or of the mod `item` in it, and returns what
@@ -56,7 +59,7 @@ fn write_note(
             let mut notes = pack.notes_to_change(&lock)?;
             let note = changed(notes.of(entry).unwrap_or_default())?;
             notes.set(entry, &note);
-            notes.keep_only(&manifest.mods, &manifest.quadrant_version, now());
+            notes.keep_only(&manifest.mods, &Writing::of(pack, &manifest), now());
             pack.write_notes(&lock, notes)?;
             note
         }

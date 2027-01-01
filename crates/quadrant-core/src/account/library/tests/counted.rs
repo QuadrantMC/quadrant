@@ -6,6 +6,10 @@ use super::{
     memory::digest_of,
     *,
 };
+use crate::{
+    models::quadrant_version,
+    modpacks::items::{PackItem, delete_mods},
+};
 
 #[tokio::test]
 async fn an_edit_elsewhere_changes_nothing_about_the_time_here() {
@@ -220,4 +224,102 @@ async fn who_asked_is_bound_by_it_however_little_time_it_saw() {
     pass(&cloud, 1, &[&one], &[&one]).await;
     assert!(cloud.note(&mod_key("a")).is_none());
     assert!(!files(&one).contains("Secret"));
+}
+
+/// As a program does that doesn't look at the notes.
+fn write_manifest(computer: &Computer, ids: &[&str], at: DateTime<Utc>) {
+    computer.have_mods(ids);
+    let file = std::fs::File::options();
+    let path = computer.pack().join("modConfigV2.json");
+    let file = file.clone().write(true).open(path).unwrap();
+    file.set_modified(at.into()).unwrap();
+}
+
+#[tokio::test]
+async fn the_same_older_quadrant_can_have_had_the_mod_back() {
+    let (cloud, one, _two) = two_with("Secret").await;
+    let now = || cloud.with(|kept| kept.now);
+    write_manifest(&one, &["b"], now());
+    pass(&cloud, 25, &[&one], &[&one]).await;
+    let before = posts(&cloud);
+    // Back and gone again, which leaves the same text.
+    write_manifest(&one, &["a", "b"], now());
+    write_manifest(&one, &["b"], now() + TimeDelta::seconds(9));
+    pass(&cloud, 1, &[&one], &[&one]).await;
+    assert_eq!(posts(&cloud), before + 1, "it asks anew");
+    pass(&cloud, 28, &[&one], &[&one]).await;
+    assert!(files(&one).contains("Secret") && cloud.note(&mod_key("a")).is_some());
+    pass(&cloud, 4, &[&one], &[&one]).await;
+    assert!(!files(&one).contains("Secret") && cloud.note(&mod_key("a")).is_none());
+}
+
+#[tokio::test]
+async fn an_install_doesnt_hide_that_an_older_quadrant_had_the_mod_back() {
+    let (cloud, one, _two) = two_with("Secret").await;
+    let now = || cloud.with(|kept| kept.now);
+    write_manifest(&one, &["b"], now());
+    pass(&cloud, 25, &[&one], &[]).await;
+    write_manifest(&one, &["b"], now() + TimeDelta::seconds(9));
+    let (pack, b) = (one.open(), [named_mod("b")]);
+    let lock = pack.lock().unwrap();
+    pack.carry_rules(&lock, &b, &b).unwrap();
+    drop(lock);
+    // As the install writes it then.
+    pack.edit(|_| Ok(())).unwrap();
+    pass(&cloud, 28, &[&one], &[]).await;
+    assert!(files(&one).contains("Secret"));
+    pass(&cloud, 4, &[&one], &[]).await;
+    assert!(!files(&one).contains("Secret"));
+}
+
+#[tokio::test]
+async fn a_clock_that_is_wrong_every_day_takes_a_week_off_at_most() {
+    let empty = |_| DateTime::UNIX_EPOCH + TimeDelta::minutes(1);
+    let slow = |now| now - TimeDelta::seconds(2);
+    let ahead = |now| now + TimeDelta::days(3650);
+    let wrong: [(&dyn Fn(DateTime<Utc>) -> DateTime<Utc>, usize); 3] =
+        [(&empty, 29), (&slow, 29), (&ahead, 21)];
+    for (wrong, days) in wrong {
+        let (cloud, one, _two) = two_with("Secret").await;
+        one.have_mods(&["b"]);
+        one.tidy(cloud.with(|kept| kept.now));
+        let pass_days = async |days| {
+            for _ in 0..days {
+                let now = cloud.with(|kept| kept.now);
+                one.tidy(wrong(now));
+                one.tidy(wrong(now) + TimeDelta::minutes(5));
+                pass(&cloud, 1, &[&one], &[]).await;
+            }
+        };
+        pass_days(days).await;
+        assert!(files(&one).contains("Secret"));
+        pass_days(3).await;
+        assert!(!files(&one).contains("Secret"));
+    }
+}
+
+#[tokio::test]
+async fn an_update_after_a_change_doesnt_begin_anew() {
+    for change in 0..3 {
+        let (cloud, one, _two) = two_with("Secret").await;
+        one.have_mods(&["b"]);
+        pass(&cloud, 20, &[&one], &[&one]).await;
+        match change {
+            0 => one.open().note(|_| Ok(())).unwrap(),
+            1 => one.open().edit_or_create(|_| Ok(())).unwrap(),
+            _ => delete_mods(&one.open(), &[PackItem::of(&named_mod("b"))]).unwrap(),
+        }
+        let manifest = one.open().manifest().unwrap().unwrap();
+        assert_eq!(manifest.quadrant_version, quadrant_version());
+        let notes = std::fs::read_to_string(one.pack().join(NOTES)).unwrap();
+        // Nobody looked since, and then there is a later version.
+        let notes: serde_json::Value = serde_json::from_str(&notes).unwrap();
+        let of_a = notes["mods"].as_array().unwrap();
+        let of_a = of_a.iter().find(|it| it["id"] == "a").unwrap();
+        let by = json!({ "by": manifest.quadrant_version });
+        assert_eq!(of_a["gone"]["manifest"], by);
+        assert_eq!(of_a["gone"]["told"], true);
+        pass(&cloud, 12, &[&one], &[]).await;
+        assert!(!files(&one).contains("Secret"));
+    }
 }

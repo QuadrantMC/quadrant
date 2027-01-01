@@ -16,7 +16,10 @@ use crate::{
     Result,
     favorites::{Favorite, Favorites},
     models::{InstalledMod, Note},
-    pack_dir::{PackDir, PacksLock, notes::Left},
+    pack_dir::{
+        PackDir, PacksLock,
+        notes::{Left, Writing},
+    },
     settings::{FAVORITES_SYNCED, Values},
 };
 
@@ -52,8 +55,7 @@ pub struct Pack {
     /// Those of the notes that the modpack doesn't have, also when the note's time
     /// was over.
     left: BTreeMap<Key, Left>,
-    /// The Quadrant that wrote the manifest.
-    written_by: String,
+    manifest: Writing,
     /// The mods whose note's time was over before the last sync. That it is
     /// missing says nothing.
     pub expired: BTreeMap<Key, InstalledMod>,
@@ -127,7 +129,8 @@ impl Here {
             Some((key, entry))
         };
         let expired = file.expired().into_iter().filter_map(named).collect();
-        let left = file.left(&manifest, now).into_iter();
+        let writing = Writing::of(&dir, &manifest);
+        let left = file.left(&manifest, &writing, now).into_iter();
         let left = left.filter_map(|it| Some((named(it.entry.clone())?.0, it)));
         let left = left.collect();
         let mut mods = BTreeMap::new();
@@ -144,7 +147,7 @@ impl Here {
         let [synced, owner] = [file.synced(), file.owner()].map(|it| it.map(str::to_string));
         let pack = Pack {
             dir,
-            written_by: manifest.quadrant_version,
+            manifest: writing,
             synced,
             owner,
             mods,
@@ -313,7 +316,7 @@ impl Pack {
             is_changed = true;
         }
         for (_, left) in current.left.iter().filter(|(key, _)| told.contains(key)) {
-            file.set_told(&left.entry, &current.written_by, now.at);
+            file.set_told(&left.entry, &current.manifest, now.at);
         }
         for (_, entry) in self.expired.iter().filter(|(key, _)| now.knows(key)) {
             file.forget_expired(entry);

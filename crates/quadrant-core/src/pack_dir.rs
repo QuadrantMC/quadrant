@@ -274,8 +274,8 @@ impl PackDir {
     ) -> Result<T> {
         let lock = self.lock()?;
         let mut manifest = self.manifest()?.ok_or(ErrorCode::ModpackMissing)?;
-        self.tidy_notes_after_another(&lock, &manifest);
         let result = change(&mut manifest)?;
+        self.tidy_notes_before_writing(&lock);
         self.write_manifest(&Changing::nothing(&lock), manifest)?;
         Ok(result)
     }
@@ -288,8 +288,8 @@ impl PackDir {
     ) -> Result<T> {
         let lock = self.lock()?;
         let mut manifest = self.manifest_or_empty()?;
-        self.tidy_notes_after_another(&lock, &manifest);
         let result = change(&mut manifest)?;
+        self.tidy_notes_before_writing(&lock);
         self.write_manifest(&self.change(&lock, Reason::Edited), manifest)?;
         Ok(result)
     }

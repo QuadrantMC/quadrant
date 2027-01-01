@@ -15,7 +15,7 @@ use crate::{
         folders::{free_path, numbered},
         write_file_atomically,
     },
-    models::{InstalledMod, InstalledModpack, ModNote, Note, PackNotes, quadrant_version},
+    models::{InstalledMod, InstalledModpack, ModNote, Note, PackNotes},
 };
 
 mod gone;
@@ -23,7 +23,7 @@ mod gone;
 #[cfg(test)]
 pub(crate) use gone::TEST_CLOCK;
 use gone::{EXPIRED, GONE, digest, gone_of};
-pub(crate) use gone::{Left, now};
+pub(crate) use gone::{Left, Writing, now};
 
 const NOTES: &str = ".quadrantNotes.json";
 /// In the file, [`NotesFile::synced`].
@@ -176,16 +176,15 @@ impl NotesFile {
         }
     }
 
-    /// Says that the pack has only `mods` at `now`, by a manifest that the Quadrant
-    /// `version` wrote. The notes about others stay for [`DAYS_KEPT`] days, out of
+    /// Says that the pack has only `mods` at `now`, by this `manifest`. The notes about others stay for [`DAYS_KEPT`] days, out of
     /// sight, and are there again with the mod: after it was deleted by mistake, or
     /// from the history. The oldest go earlier once they are too many.
-    pub fn keep_only(&mut self, mods: &[InstalledMod], version: &str, now: DateTime<Utc>) {
-        self.drop_old(mods, version, now);
+    pub fn keep_only(&mut self, mods: &[InstalledMod], manifest: &Writing, now: DateTime<Utc>) {
+        self.drop_old(mods, manifest, now);
         self.drop_too_many(mods);
     }
 
-    fn drop_old(&mut self, mods: &[InstalledMod], version: &str, now: DateTime<Utc>) {
+    fn drop_old(&mut self, mods: &[InstalledMod], manifest: &Writing, now: DateTime<Utc>) {
         let was_synced = self.synced().is_some();
         let Some(notes) = self.root.get_mut("mods").and_then(Value::as_array_mut) else {
             return;
@@ -202,7 +201,7 @@ impl NotesFile {
                 return true;
             }
             let mut gone = gone_of(it);
-            gone.look(&note.note, version, now);
+            gone.look(&note.note, manifest, now);
             if gone.away() < TimeDelta::days(DAYS_KEPT) {
                 it[GONE] = json!(gone);
                 return true;
@@ -322,10 +321,12 @@ impl PackDir {
                 notes.set(entry, &note.unwrap_or_default());
             }
         }
-        let (version, now) = (quadrant_version(), now());
+        let now = now();
+        let manifest = self.manifest().ok().flatten();
+        let manifest = manifest.map_or_else(Writing::ours, |it| Writing::of(self, &it));
         // Until the manifest is written, it can still be the old one.
-        notes.keep_only(&[old, new].concat(), &version, now);
-        notes.drop_old(new, &version, now);
+        notes.keep_only(&[old, new].concat(), &manifest, now);
+        notes.drop_old(new, &Writing::ours(), now);
         self.write_notes(lock, notes)
     }
 
@@ -336,13 +337,19 @@ impl PackDir {
         written.is_ok()
     }
 
-    /// [`Self::tidy_notes`] before the manifest that another Quadrant wrote isn't by
-    /// it any more.
-    pub(super) fn tidy_notes_after_another(&self, lock: &PacksLock, manifest: &InstalledModpack) {
-        if manifest.quadrant_version == quadrant_version() {
-            return;
-        }
-        if let Err(error) = self.tidy_notes(lock, now()) {
+    /// [`Self::tidy_notes`] before this Quadrant writes the manifest. The entries
+    /// say so already, or the next version would take the manifest for one that
+    /// was written without looking at them.
+    pub(super) fn tidy_notes_before_writing(&self, lock: &PacksLock) {
+        let now = now();
+        let tidied = self.tidied_notes(lock, now).and_then(|tidied| {
+            let Some((mut notes, manifest)) = tidied else {
+                return Ok(());
+            };
+            notes.keep_only(&manifest.mods, &Writing::ours(), now);
+            self.write_notes(lock, notes)
+        });
+        if let Err(error) = tidied {
             log::warn!("Can't tidy the notes of \"{}\": {error:#}", self.name);
         }
     }
@@ -351,13 +358,24 @@ impl PackDir {
     /// deletes those about mods that left it long ago. Nothing changes while the
     /// notes or the manifest can't be read.
     pub(crate) fn tidy_notes(&self, lock: &PacksLock, now: DateTime<Utc>) -> Result<()> {
+        match self.tidied_notes(lock, now)? {
+            Some((notes, _)) => self.write_notes(lock, notes),
+            None => Ok(()),
+        }
+    }
+
+    fn tidied_notes(
+        &self,
+        lock: &PacksLock,
+        now: DateTime<Utc>,
+    ) -> Result<Option<(NotesFile, InstalledModpack)>> {
         let Some(mut notes) = self.notes_to_sync(lock)? else {
-            return Ok(());
+            return Ok(None);
         };
         let Some(manifest) = self.manifest()? else {
-            return Ok(());
+            return Ok(None);
         };
-        notes.keep_only(&manifest.mods, &manifest.quadrant_version, now);
-        self.write_notes(lock, notes)
+        notes.keep_only(&manifest.mods, &Writing::of(self, &manifest), now);
+        Ok(Some((notes, manifest)))
     }
 }
