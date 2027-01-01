@@ -84,7 +84,7 @@ use crate::{
 };
 
 pub use logs::LAST_RUN;
-pub use mod_search::SearchInfo;
+pub use mod_search::{SearchInfo, SuspectNow};
 pub(crate) use moving::instances;
 pub use other_games::{GameChoice, Imported};
 pub use performance::Profiler;

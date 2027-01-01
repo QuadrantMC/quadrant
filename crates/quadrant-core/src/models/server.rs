@@ -1,6 +1,8 @@
 //! A Minecraft server as its name and address, and the address as a player
 //! types it.
 
+use std::fmt;
+
 use serde::{Deserialize, Deserializer, Serialize};
 use url::Host;
 
@@ -15,6 +17,9 @@ pub struct Address {
 impl Address {
     pub const PORT: u16 = 25565;
 
+    /// Reads `host`, `host:port`, `[v6]:port` or a bare IPv6 address. What is no
+    /// letter, digit, `-`, `_` or `.` in a host is refused: the game fills in
+    /// `${…}`, and a `-` at the start makes it an option.
     pub fn parse(address: &str) -> Result<Self> {
         let invalid = || anyhow::Error::from(ErrorCode::InvalidServerAddress);
         let (host, port) = match address.rsplit_once(':') {
@@ -28,10 +33,24 @@ impl Address {
             Host::parse(host).map_err(|_| invalid())?
         };
         let port = port.map(str::parse).transpose().map_err(|_| invalid())?;
-        if address.len() > 255 || port == Some(0) {
+        let is_safe = |domain: &str| {
+            let is_known = |c: char| c.is_ascii_alphanumeric() || "-_.".contains(c);
+            domain.chars().all(is_known)
+                && !domain.starts_with(['-', '.'])
+                && !domain.contains("..")
+        };
+        let is_wrong = matches!(&host, Host::Domain(domain) if !is_safe(domain));
+        let address = Self { host, port };
+        if is_wrong || address.to_string().len() > 255 || port == Some(0) {
             return Err(invalid());
         }
-        Ok(Self { host, port })
+        Ok(address)
+    }
+
+    /// Whether both are the same server, as far as the addresses say.
+    pub fn is_same(&self, other: &Self) -> bool {
+        let port = |address: &Self| address.port.unwrap_or(Self::PORT);
+        self.host == other.host && port(self) == port(other)
     }
 
     /// The domain whose records can name another server, which the game asks only
@@ -53,6 +72,19 @@ impl Address {
     }
 }
 
+/// As the game and [`ping`](crate::launcher::servers::ping) connect to it. A host
+/// that isn't ASCII is in Punycode, so no letter looks like another.
+impl fmt::Display for Address {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let host = self.host();
+        match (&self.host, self.port) {
+            (Host::Ipv6(_), Some(port)) => write!(f, "[{host}]:{port}"),
+            (_, Some(port)) => write!(f, "{host}:{port}"),
+            (_, None) => f.write_str(&host),
+        }
+    }
+}
+
 /// The server that a modpack is for. It comes with modpacks from other people,
 /// so it only ever holds an address that can be one and a name to show. Nothing
 /// connects to it unless the player asks for that.
@@ -69,8 +101,7 @@ impl PackServer {
     /// Fails with [`ErrorCode::InvalidServerAddress`]. Without a name it is
     /// called by its address.
     pub fn new(name: &str, address: &str) -> Result<Self> {
-        let address = visible(address);
-        Address::parse(&address)?;
+        let address = Address::parse(address.trim())?.to_string();
         let name: String = visible(name).chars().take(Self::MAX_NAME).collect();
         let name = name.trim_end();
         Ok(Self {
@@ -102,25 +133,43 @@ impl PackServer {
         if raw.is_null() {
             return Ok(None);
         }
-        let server = serde_json::from_value::<Raw>(raw)
-            .map_err(anyhow::Error::from)
-            .and_then(|raw| Self::new(&raw.name, &raw.address));
-        Ok(server
-            .inspect_err(|error| log::warn!("Ignoring the server of a modpack: {error}"))
-            .ok())
+        let raw = serde_json::from_value::<Raw>(raw).ok();
+        let server = raw.and_then(|raw| Self::new(&raw.name, &raw.address).ok());
+        if server.is_none() {
+            // Without what is in it, which can be somebody's address.
+            log::warn!("Ignoring the server of a modpack, which has no address that can be one");
+        }
+        Ok(server)
     }
 }
 
-/// `text` without what can't be seen and what turns the text around it, which
-/// would make an address look like another.
-fn visible(text: &str) -> String {
+/// `text` without the game's marks for colors, without what can't be seen and
+/// without what turns the text around it.
+pub(crate) fn visible(text: &str) -> String {
     let hides = |c: char| {
         c.is_control()
-            || matches!(c, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}')
-            || matches!(c, '\u{2060}'..='\u{206f}' | '\u{feff}')
+            || matches!(
+                c,
+                '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}'
+            )
+            || matches!(
+                c,
+                '\u{17b4}' | '\u{17b5}' | '\u{180b}'..='\u{180f}' | '\u{2800}'
+            )
+            || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}')
+            || matches!(c, '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}')
+            || matches!(c, '\u{feff}' | '\u{ffa0}' | '\u{e0000}'..='\u{e0fff}')
     };
-    let text: String = text.chars().filter(|c| !hides(*c)).collect();
-    text.trim().to_string()
+    let mut shown = String::new();
+    let mut characters = text.chars();
+    while let Some(character) = characters.next() {
+        if character == '\u{a7}' {
+            characters.next();
+        } else if !hides(character) {
+            shown.push(character);
+        }
+    }
+    shown.trim().to_string()
 }
 
 #[cfg(test)]
@@ -136,8 +185,38 @@ mod tests {
         );
         assert_eq!(PackServer::new("", "10.0.0.7").unwrap().name(), "10.0.0.7");
         assert!(PackServer::new("Ours", "http://a.example/").is_err());
+        for nothing in ["\u{3164}", "\u{a7}c\u{a7}l", "\u{e0041} \u{fe0f}"] {
+            let server = PackServer::new(nothing, "10.0.0.7").unwrap();
+            assert_eq!(server.name(), "10.0.0.7", "{nothing:?}");
+        }
+        assert_eq!(
+            PackServer::new("\u{a7}cRed", "a.example").unwrap().name(),
+            "Red"
+        );
         let long = PackServer::new(&"я".repeat(500), "::1").unwrap();
         assert_eq!(long.name().chars().count(), PackServer::MAX_NAME);
+    }
+
+    #[test]
+    fn an_address_says_where_the_game_connects() {
+        for (typed, address) in [
+            ("play%2Eexample.net", "play.example.net"),
+            ("PLAY.example.net\u{fe0f}:25566", "play.example.net:25566"),
+            ("p\u{34f}lay.example", "play.example"),
+            ("play。example", "play.example"),
+            ("раypal.com", "xn--ypal-43d9g.com"),
+            ("1", "0.0.0.1"),
+            ("[::0001]:5", "[::1]:5"),
+            ("::1", "::1"),
+        ] {
+            let server = PackServer::new("", typed).unwrap();
+            assert_eq!(server.address(), address, "{typed:?}");
+            let again = PackServer::new("", address).unwrap();
+            assert_eq!(server, again);
+        }
+        let parse = |address| Address::parse(address).unwrap();
+        assert!(parse("A.example").is_same(&parse("a.example:25565")));
+        assert!(!parse("a.example").is_same(&parse("a.example:1")));
     }
 
     #[test]
@@ -160,7 +239,22 @@ mod tests {
         assert_eq!(domain("10.0.0.7"), None);
         let long = "a".repeat(300);
         for wrong in [
-            "", ":1", "a b", "a/b", "a:b", "a:99999", "a:0", "a@b", &long,
+            "",
+            ":1",
+            "a b",
+            "a/b",
+            "a:b",
+            "a:99999",
+            "a:0",
+            "a@b",
+            "-a",
+            ".a",
+            "a..b",
+            "-a.example:1",
+            "${auth_access_token}.example",
+            "a$b.example",
+            "a'b.example",
+            &long,
         ] {
             assert!(Address::parse(wrong).is_err(), "{wrong:?}");
         }

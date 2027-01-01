@@ -4,7 +4,7 @@ use serde_json::json;
 use tempfile::tempdir;
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-use super::super::test_support::jar;
+use super::super::test_support::{jar, old_installer};
 use super::{
     super::test_support::{Servers, sha1},
     *,
@@ -150,18 +150,74 @@ touch run.sh run.bat user_jvm_args.txt loader-installer.jar.log forge-shim.jar
     assert_eq!(user_facing(error).to_string(), "errorLoaderUnavailable");
 }
 
+/// The installer of a Forge for Minecraft 1.12 or older, which says it in another
+/// way.
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[tokio::test]
-async fn an_installer_that_fails_is_told() {
+async fn forges_old_installer_runs_beside_what_it_needs_too() {
     let servers = Servers::new();
-    let installer = jar(&[("install_profile.json", b"{}")]);
-    servers.has_forge("1.12.2", "14.23.5.2860", &installer);
-    servers.has_java("#!/bin/sh\necho no; exit 1");
+    let maven = servers.server.url("/maven/");
+    for (name, sidecar) in [("sum", false), ("sidecar", true)] {
+        let path = format!("/maven/a/{name}/1/{name}-1.jar");
+        servers.has(&path, name);
+        if sidecar {
+            servers.has(&format!("{path}.sha1"), sha1(name));
+        }
+    }
+    let installer = |sum: &str| {
+        old_installer(json!([
+            {"name": "net.minecraftforge:forge:1", "url": maven},
+            {"name": "a:client:1", "url": maven, "clientreq": true},
+            {"name": "a:sum:1", "url": maven, "serverreq": true, "checksums": [sum, "other"]},
+            {"name": "a:sidecar:1", "url": maven, "serverreq": true},
+        ]))
+    };
+    let (right, wrong) = (installer(&sha1("sum")), installer(&sha1("another")));
+    servers.has_forges(
+        "1.12.2",
+        &[("14.23.5.2847", &right), ("14.23.5.2846", &wrong)],
+    );
+    servers.has_java(
+        "#!/bin/sh\n\
+         grep -q sum libraries/a/sum/1/sum-1.jar || exit 5\n\
+         grep -q sidecar libraries/a/sidecar/1/sidecar-1.jar || exit 6\n\
+         grep -q server minecraft_server.1.12.2.jar || exit 7\n\
+         touch forge-1.12.2-2.jar\n",
+    );
     let folder = tempdir().unwrap();
-    let forge = pinned(ModLoader::Forge, "14.23.5.2860");
+    let forge = pinned(ModLoader::Forge, "14.23.5.2847");
+    let start = put(&servers, &forge, folder.path()).await.unwrap();
+    assert_eq!(start, ServerStart::Jar("forge-1.12.2-2.jar".into()));
+
+    std::fs::remove_dir_all(servers.shared().libraries()).unwrap();
+    let folder = tempdir().unwrap();
+    let forge = pinned(ModLoader::Forge, "14.23.5.2846");
     let error = put(&servers, &forge, folder.path()).await.unwrap_err();
+    assert_eq!(user_facing(error).to_string(), "errorChecksum");
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[tokio::test]
+async fn an_installer_that_fails_or_says_nothing_is_told() {
+    let servers = Servers::new();
+    let fails = old_installer(json!([]));
+    let silent = jar(&[("install_profile.json", b"{}")]);
+    servers.has_forges(
+        "1.12.2",
+        &[("14.23.5.2847", &fails), ("14.23.5.2846", &silent)],
+    );
+    servers.has_java("#!/bin/sh\necho no; exit 1");
+    let (fails, silent) = (
+        pinned(ModLoader::Forge, "14.23.5.2847"),
+        pinned(ModLoader::Forge, "14.23.5.2846"),
+    );
+    let folder = tempdir().unwrap();
+    let error = put(&servers, &fails, folder.path()).await.unwrap_err();
     assert!(format!("{error:#}").contains("no"));
     assert_eq!(user_facing(error).to_string(), "errorLoaderInstallFailed");
+    let folder = tempdir().unwrap();
+    let error = put(&servers, &silent, folder.path()).await.unwrap_err();
+    assert_eq!(user_facing(error).to_string(), "errorBadResponse");
 }
 
 #[test]

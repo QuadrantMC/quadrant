@@ -2,12 +2,13 @@
 
 use quadrant_core::{
     launcher::broken_mod::{Answer, Crash, RoundKind, Verdict, Waits},
+    on_off::find_file,
     recently_deleted::RecentlyDeleted,
 };
 
 use super::*;
 use crate::{
-    launcher::{process::Process, record::Record},
+    launcher::{mod_search::erase_lost, process::Process, record::Record},
     testing::jar_about,
 };
 
@@ -172,12 +173,18 @@ async fn the_next_quadrant_notes_the_crash_of_a_game_that_nobody_saw_the_end_of(
     let path = folder.with_file_name("search.json");
     let text = fs::read_to_string(&path).unwrap();
     fs::write(&path, text.replace("forAnAnswer", "forTheGame")).unwrap();
-    let record = Record {
+    let mut record = Record {
         process: Process::default(),
         game,
     };
     record.write(&folder).unwrap();
+    // The end was noted already, and only the record stayed.
+    let next = games.other();
+    let search = next.launcher.search_of("a").unwrap().unwrap().search;
+    assert_eq!(search.rounds.search().told().len(), 0);
 
+    record.game.started -= chrono::Duration::milliseconds(1);
+    record.write(&folder).unwrap();
     let next = games.other();
     let search = next.launcher.search_of("a").unwrap().unwrap().search;
     let told = search.rounds.search().told();
@@ -199,6 +206,18 @@ async fn a_search_goes_with_its_instance_and_its_game() {
     assert!(!folder.join("mod-search").exists());
     let deleted = RecentlyDeleted::of(&folder).list();
     assert_eq!(deleted.len(), 1, "a temporary one isn't kept");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_search_that_cant_be_read_is_erased_by_the_next_quadrant() {
+    let games = Games::with_mods("quick");
+    games.launcher.start_search("a", None).await.unwrap();
+    let folder = games.folders.path().join("data/instances/mod-search");
+    erase_lost(&games.launcher.inner.instances);
+    assert!(folder.exists());
+    fs::write(folder.join("search.json"), "{}").unwrap();
+    erase_lost(&games.launcher.inner.instances);
+    assert!(!folder.exists());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -236,4 +255,54 @@ async fn what_was_found_is_turned_off_with_what_needs_it() {
     launcher.detach_modpack(&of_pack).await.unwrap();
     assert!(host.turn_off_found(&of_pack, 0).await.is_err());
     assert!(folders.pack_file("good.jar").is_file());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_search_without_a_clear_end_stays_for_the_other_mods() {
+    let fixture = Fixture::new();
+    let (host, launcher) = (&fixture.host, fixture.host.launcher());
+    let new = NewInstance {
+        name: "own".into(),
+        minecraft_version: "1.21.1".into(),
+        loader: None,
+        options: InstanceOptions::default(),
+    };
+    let own = launcher.create(new).unwrap().id().to_string();
+    let folder = launcher.game_folder(&own).unwrap().join("mods");
+    put_mods(&folder);
+    let search = launcher.start_search(&own, None).await.unwrap();
+    let mut answers = vec![Answer::Gone, Answer::StillThere];
+    let instances = &launcher.inner.instances;
+    while search_of(launcher, &own)
+        .search
+        .rounds
+        .search()
+        .verdict()
+        .is_none()
+    {
+        let answer = answers.pop().unwrap_or(Answer::Unclear);
+        let went = instances.go_on_searching(&search.stand_in, |rounds| {
+            rounds.ended(None);
+            rounds.answer(answer)
+        });
+        went.unwrap();
+    }
+    let search = search_of(launcher, &own);
+    let suspects = search.search.rounds.search().suspects();
+    let Some(Verdict::OneOf { mods, .. }) = search.search.rounds.search().verdict() else {
+        panic!("{search:?}");
+    };
+    assert!(search.changed.is_empty());
+    let (first, last) = (mods[0], *mods.last().unwrap());
+    assert_ne!(first, last);
+
+    host.turn_off_found(&own, first).await.unwrap();
+    assert_eq!(search_of(launcher, &own).changed[&first], SuspectNow::Off);
+    let file = find_file(&folder, &suspects[last].file).unwrap();
+    fs::remove_file(file.path).unwrap();
+    assert_eq!(search_of(launcher, &own).changed[&last], SuspectNow::Gone);
+}
+
+fn search_of(launcher: &Launcher, id: &str) -> SearchInfo {
+    launcher.search_of(id).unwrap().unwrap()
 }

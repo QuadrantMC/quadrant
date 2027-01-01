@@ -11,9 +11,9 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    App, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Rems,
-    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
-    div, prelude::FluentBuilder as _, px, rems,
+    App, Div, FontWeight, InteractiveElement as _, IntoElement, List, ListState,
+    ParentElement as _, Pixels, Rems, ScrollHandle, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{
     WindowExt as _,
@@ -414,6 +414,20 @@ pub fn scrolling<E: IntoElement>(
                 .overflow_y_scroll()
                 .children(parts),
         )
+        .child(div().absolute().inset_0().child(bar))
+}
+
+/// [`scrolling`] for a list with too many rows to lay out all of them, which
+/// fills `room`.
+pub fn scrolling_list(state: &ListState, room: Pixels, rows: List) -> Div {
+    let gutter = rems(0.75);
+    let bar = Scrollbar::vertical(state)
+        .mode(ScrollbarMode::Always)
+        .viewport_from_layout();
+    div()
+        .relative()
+        .mx(-gutter)
+        .child(div().h(room).child(rows.size_full().px(gutter)))
         .child(div().absolute().inset_0().child(bar))
 }
 

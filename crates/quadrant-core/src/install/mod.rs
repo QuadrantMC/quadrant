@@ -20,6 +20,7 @@ use std::path::PathBuf;
 mod choose;
 pub mod modpack;
 pub mod moving;
+mod patience;
 mod place;
 pub mod plan;
 pub mod several;

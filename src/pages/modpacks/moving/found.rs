@@ -4,11 +4,10 @@
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Context, Div, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, Render, SharedString, Styled as _, UniformListScrollHandle, Window,
-    div, prelude::FluentBuilder as _, px, rems, uniform_list,
+    AnyElement, App, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, Styled as _, div, prelude::FluentBuilder as _, rems,
 };
-use gpui_component::{h_flex, scroll::ScrollableElement as _, v_flex};
+use gpui_component::h_flex;
 use quadrant_core::{
     install::moving::{Fate, MovePlan, PlannedMove, Why},
     providers::ReleaseType,
@@ -21,9 +20,8 @@ use crate::{
     theme, widgets,
 };
 
-/// How high every row is, in rems, a heading too: the list draws only those in
-/// sight, and for that all are the same.
-const ROW: f32 = 2.75;
+/// How high every row is, in rems, a heading too.
+pub const ROW: f32 = 2.75;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Group {
@@ -81,6 +79,8 @@ pub struct Line {
     pub says: SharedString,
     pub release_type: ReleaseType,
     pub is_off: bool,
+    /// Whether the modpack only lists it.
+    pub is_absent: bool,
 }
 
 impl Line {
@@ -97,12 +97,19 @@ impl Line {
             }
             Fate::Elsewhere {
                 provider,
+                name,
                 version,
                 release_type,
             } => {
                 release = *release_type;
                 let site = mod_ui::source_label(&(*provider).into());
-                format!("{site} · {version}").into()
+                match *name == planned.name {
+                    true => format!("{site} · {version}").into(),
+                    false => t_with(
+                        "moveElsewhereAs",
+                        &[("site", &site), ("name", name), ("version", version)],
+                    ),
+                }
             }
             Fate::NotYet => SharedString::default(),
             Fate::Unknown { why } => t(match why {
@@ -110,6 +117,8 @@ impl Line {
                 Why::Upload => "moveUpload",
                 Why::File => "moveFile",
                 Why::Barred => "moveBarred",
+                Why::NoCurseForge => "moveNoCurseForge",
+                Why::Nameless => "moveNameless",
                 Why::Failed => "moveFailed",
             }),
         };
@@ -120,6 +129,7 @@ impl Line {
             says,
             release_type: release,
             is_off: planned.is_off,
+            is_absent: planned.is_absent,
         }
     }
 }
@@ -132,8 +142,6 @@ enum Row {
 pub struct Found {
     plan: Arc<MovePlan>,
     rows: Vec<Row>,
-    room: Pixels,
-    scroll: UniformListScrollHandle,
 }
 
 impl Found {
@@ -147,14 +155,13 @@ impl Found {
                 says: t_with("moveNeededBy", &[("names", &file.needed_by.join(", "))]),
                 release_type: listed.map_or(ReleaseType::Release, |it| it.release_type),
                 is_off: false,
+                is_absent: false,
             }
         });
         let lines = plan.mods.iter().map(Line::of).chain(needed).collect();
         Self {
             rows: rows(lines),
             plan,
-            room: px(0.),
-            scroll: UniformListScrollHandle::new(),
         }
     }
 
@@ -162,9 +169,22 @@ impl Found {
         &self.plan
     }
 
-    /// How high it may be, though it always is a few rows.
-    pub fn set_room(&mut self, room: Pixels) {
-        self.room = room;
+    pub fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    /// How many of the modpack have a file, in words.
+    pub fn summary(&self) -> SharedString {
+        let in_pack = self.count(|group| group != Group::Needed);
+        let with_file = self.count(|group| group != Group::Needed && group.has_file());
+        let (ready, all) = (with_file.to_string(), in_pack.to_string());
+        t_with("moveSummary", &[("ready", &ready), ("all", &all)])
+    }
+
+    pub fn render_row(&self, row: usize, cx: &App) -> AnyElement {
+        self.rows
+            .get(row)
+            .map_or_else(|| div().into_any_element(), |row| render_row(row, cx))
     }
 
     fn count(&self, matches: impl Fn(Group) -> bool) -> usize {
@@ -207,9 +227,12 @@ fn render_row(row: &Row, cx: &App) -> AnyElement {
     let p = theme::palette();
     let round = Prefs::global(cx).clip_icons;
     let selector = format!("move-{}", line.name);
-    let off = line
-        .is_off
-        .then(|| widgets::badge(t("moveIsOff"), None, p.control, p.text).flex_none());
+    let state = match (line.is_absent, line.is_off) {
+        (true, _) => Some("moveAbsent"),
+        (_, true) => Some("moveIsOff"),
+        _ => None,
+    };
+    let state = state.map(|key| widgets::badge(t(key), None, p.control, p.text).flex_none());
     let icon = mod_ui::mod_icon(&line.icon_url, &line.name, rems(1.75), round);
     h_flex()
         .w_full()
@@ -232,7 +255,7 @@ fn render_row(row: &Row, cx: &App) -> AnyElement {
             this.child(says.min_w_0().max_w(rems(14.)).truncate())
         })
         .children(mod_ui::release_badge(line.release_type).map(|badge| badge.flex_none()))
-        .children(off)
+        .children(state)
         .into_any_element()
 }
 
@@ -248,41 +271,4 @@ fn heading(group: Group, count: usize) -> Div {
                 .child(group.title()),
         )
         .child(muted(count.to_string()).debug_selector(move || format!("move-{group:?}")))
-}
-
-impl Render for Found {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let rem = window.rem_size();
-        let height = (rems(ROW * self.rows.len() as f32) * rem)
-            .min(self.room.max(rems(3.5 * ROW) * rem))
-            .min(rems(24.) * rem);
-        let in_pack = self.count(|group| group != Group::Needed);
-        let with_file = self.count(|group| group != Group::Needed && group.has_file());
-        let says = t_with(
-            "moveSummary",
-            &[
-                ("ready", &with_file.to_string()),
-                ("all", &in_pack.to_string()),
-            ],
-        );
-        let list = uniform_list(
-            "move-found",
-            self.rows.len(),
-            cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
-                range
-                    .map(|index| render_row(&this.rows[index], cx))
-                    .collect()
-            }),
-        );
-        v_flex()
-            .debug_selector(|| "move-found".into())
-            .child(div().font_weight(FontWeight::BOLD).child(says))
-            .child(
-                div()
-                    .relative()
-                    .h(height)
-                    .child(list.size_full().pr_3().track_scroll(&self.scroll))
-                    .vertical_scrollbar(&self.scroll),
-            )
-    }
 }

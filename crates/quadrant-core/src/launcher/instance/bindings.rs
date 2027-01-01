@@ -1,4 +1,5 @@
-//! Which instance a modpack is always played with.
+//! Which instance a modpack is always played with, and what stays when its name
+//! changes.
 
 use super::{Instance, Instances, place::InstancesLock};
 use crate::Result;
@@ -12,45 +13,53 @@ impl Instances {
             // Before the others lose it.
             self.get(id)?;
         }
-        self.rebind(&lock, pack, |instance, _| {
-            (id == Some(instance.id())).then_some(pack)
+        self.change_each(&lock, |instance| {
+            let is_bound = id == Some(instance.id());
+            instance.rebind(pack, is_bound.then_some(pack));
         })
     }
 
-    /// Keeps the binding of the modpack `from` after it got the name `to`, or
-    /// forgets it after the modpack was deleted.
-    pub fn follow_binding(&self, from: &str, to: Option<&str>) -> Result<()> {
+    /// Keeps what the instances know of the modpack `from` after it got the name
+    /// `to`: which of them it is bound to, and which got its server. Forgets it
+    /// after the modpack was deleted.
+    pub fn follow_name(&self, from: &str, to: Option<&str>) -> Result<()> {
         // The lock would make the folder, also for who never had an instance.
         if !self.root()?.is_dir() {
             return Ok(());
         }
         let lock = self.lock()?;
-        self.rebind(&lock, from, |_, was_bound| to.filter(|_| was_bound))
+        self.change_each(&lock, |instance| {
+            let bound = to.filter(|_| instance.is_bound_to(from));
+            instance.rebind(from, bound);
+            let given = instance.given_servers.remove(from);
+            if let (Some(given), Some(to)) = (given, to) {
+                instance.given_servers.insert(to.to_string(), given);
+            }
+        })
     }
 
-    /// Replaces the binding to `pack` in every instance by what `now` says for
-    /// it and for whether it was bound.
-    fn rebind<'a>(
-        &self,
-        lock: &InstancesLock,
-        pack: &str,
-        now: impl Fn(&Instance, bool) -> Option<&'a str>,
-    ) -> Result<()> {
+    fn change_each(&self, lock: &InstancesLock, change: impl Fn(&mut Instance)) -> Result<()> {
         for mut instance in self.list()?.instances {
-            let before = instance.bound_modpacks.clone();
-            let bound = now(&instance, instance.is_bound_to(pack));
-            instance.bound_modpacks.retain(|name| name != pack);
-            if let Some(name) = bound
-                && !instance.is_bound_to(name)
-            {
-                instance.bound_modpacks.push(name.to_string());
-                instance.bound_modpacks.sort();
-            }
-            if instance.bound_modpacks != before {
+            let before = instance.clone();
+            change(&mut instance);
+            if instance != before {
                 lock.write(&instance)?;
             }
         }
         Ok(())
+    }
+}
+
+impl Instance {
+    /// Replaces the binding to `pack`, if there is one, by one to `now`.
+    fn rebind(&mut self, pack: &str, now: Option<&str>) {
+        self.bound_modpacks.retain(|name| name != pack);
+        if let Some(name) = now
+            && !self.is_bound_to(name)
+        {
+            self.bound_modpacks.push(name.to_string());
+            self.bound_modpacks.sort();
+        }
     }
 }
 
@@ -86,9 +95,9 @@ mod tests {
 
         let copy = instances.duplicate("b", "c", true).unwrap();
         assert!(copy.bound_modpacks.is_empty(), "it has one instance");
-        instances.follow_binding("Pack", Some("Renamed")).unwrap();
+        instances.follow_name("Pack", Some("Renamed")).unwrap();
         assert_eq!(bound("b"), ["Renamed"]);
-        instances.follow_binding("Renamed", None).unwrap();
+        instances.follow_name("Renamed", None).unwrap();
         instances.bind("Other", None).unwrap();
         assert!(bound("a").is_empty() && bound("b").is_empty());
     }
@@ -97,8 +106,8 @@ mod tests {
     fn a_modpack_without_instances_leaves_nothing_behind() {
         let dir = tempfile::tempdir().unwrap();
         let instances = Instances::new(dir.path());
-        instances.follow_binding("Pack", Some("Renamed")).unwrap();
-        instances.follow_binding("Renamed", None).unwrap();
+        instances.follow_name("Pack", Some("Renamed")).unwrap();
+        instances.follow_name("Renamed", None).unwrap();
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 }

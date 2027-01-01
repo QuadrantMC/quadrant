@@ -1,8 +1,9 @@
 //! How a search is put into words.
 
 use gpui::SharedString;
-use quadrant_core::launcher::broken_mod::{
-    Crash, Round, RoundKind, Search, Suspect, Verdict, Waits,
+use quadrant_core::launcher::{
+    broken_mod::{Crash, Round, RoundKind, Search, Suspect, Verdict, Waits},
+    instance::ModSearch,
 };
 use quadrant_host::launcher::SearchInfo;
 
@@ -52,6 +53,12 @@ pub fn kind(round: &Round, search: &Search) -> SharedString {
             t_count("brokenModWithSome", round.on.len(), &[("all", &all)])
         }
     }
+}
+
+/// Which mods no round has, if there are some.
+pub fn left_out(search: &ModSearch) -> Option<SharedString> {
+    let count = search.left_out.len();
+    (count > 0).then(|| t_count("brokenModLeftOut", count, &[]))
 }
 
 /// Why the app didn't ask about the last round.

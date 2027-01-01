@@ -17,7 +17,10 @@ use crate::{
     error::ErrorCode,
     events::{HostEvent, Progress},
     export_parts::find_files,
-    fs::hash_file,
+    fs::{
+        folders::{partial_beside, remove_abandoned_partial},
+        hash_file,
+    },
     give_up::GiveUp,
     launcher::{
         files::{self, Check, Expected, FileJob},
@@ -80,7 +83,12 @@ pub async fn write(
         plan.modpack,
         to.path().display()
     );
-    let staging = PartialFolder::beside(to.path())?;
+    if let Some(parent) = to.path().parent() {
+        // What a crash left, or Java on Windows, which still had it open.
+        remove_abandoned_partial(parent);
+    }
+    let staging = PartialFolder(partial_beside(to.path())?);
+    std::fs::create_dir(&staging.0)?;
     let climb = Mutex::new(Climb::default());
     let report = |transfer: Transfer| {
         let mut climb = climb.lock().unwrap_or_else(PoisonError::into_inner);

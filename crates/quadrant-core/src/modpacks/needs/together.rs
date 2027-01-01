@@ -11,6 +11,7 @@ pub(crate) struct ServerMod<'a> {
     pub path: &'a Path,
     /// Where it does something, if its jar says so.
     pub side: Option<Side>,
+    pub seems_client: bool,
     /// For each thing it needs, the places of the mods that bring it. What no
     /// mod brings is in [`Self::lacks`].
     pub needs: Vec<Vec<usize>>,
@@ -31,6 +32,7 @@ impl PackNeeds {
                 name: &it.name,
                 path: &it.path,
                 side: it.jar.side,
+                seems_client: it.jar.seems_client,
                 lacks: (it.jar.server_needs.iter())
                     .filter(|need| bringing(need).is_empty())
                     .map(|need| need.name().to_string())

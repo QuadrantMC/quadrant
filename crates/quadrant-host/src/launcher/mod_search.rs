@@ -9,14 +9,18 @@
 //! unless the game crashed as it did at first and said why. What was found can be looked at,
 //! and the last answer taken back, until the search is ended.
 
+use std::collections::BTreeMap;
+
+use chrono::{DateTime, Utc};
 use quadrant_core::{
     Result,
     error::ErrorCode,
     launcher::{
-        broken_mod::{Answer, Crash, Rounds, Suspect},
-        instance::{Instance, InstanceList, Instances, ModSearch},
+        broken_mod::{Answer, Crash, Rounds, Suspect, Verdict},
+        instance::{Instance, InstanceList, Instances, ModSearch, SearchSize},
         repair::{Game, Repair},
     },
+    on_off::find_file,
 };
 
 use super::{InstanceState, Launcher, Stop, slot::try_lock};
@@ -31,20 +35,33 @@ pub struct SearchInfo {
     pub stand_in: String,
     pub search: ModSearch,
     pub state: InstanceState,
+    /// Those of [`Verdict::OneOf`] that the instance doesn't have any more as
+    /// they were searched, by their places.
+    pub changed: BTreeMap<usize, SuspectNow>,
+}
+
+/// What became of a mod since the search began.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SuspectNow {
+    Off,
+    /// It has another version, or is deleted.
+    Gone,
 }
 
 impl Launcher {
     /// Begins to search the instance `id`, with a copy of `world` to play in.
     /// This copies most of its game folder, which can take a while. Fails with
-    /// `NoModsOn` if there is nothing to search.
+    /// `NoModsOn` if there is nothing to search, and with `DiskFull` before it
+    /// copies anything.
     pub async fn start_search(&self, id: &str, world: Option<String>) -> Result<SearchInfo> {
         self.require_quadrant_id()?;
+        // Before looking, as another Quadrant can begin one too.
+        let slot = self.claim(id).await?;
         if self.search_of(id)?.is_some() {
             return Err(ErrorCode::InvalidRequest.into());
         }
         // There can be one that can't be read.
         self.end_search(id).await?;
-        let slot = self.claim(id).await?;
         let mc_folder = self.inner.config.minecraft_folder()?;
         let instances = self.inner.instances.clone();
         let of = id.to_string();
@@ -53,6 +70,16 @@ impl Launcher {
             instances.start_search(&of, &mc_folder, world.as_deref())
         });
         self.describe_search(&started.await??)
+    }
+
+    /// What [`Self::start_search`] would take. This reads the size of every file.
+    pub async fn search_size(&self, id: &str, world: Option<String>) -> Result<SearchSize> {
+        let mc_folder = self.inner.config.minecraft_folder()?;
+        let (instances, id) = (self.inner.instances.clone(), id.to_string());
+        let size = tokio::task::spawn_blocking(move || {
+            instances.search_size(&id, &mc_folder, world.as_deref())
+        });
+        size.await?
     }
 
     /// The search among the mods of the instance `id`, if there is one.
@@ -74,13 +101,34 @@ impl Launcher {
 
     fn describe_search(&self, stand_in: &Instance) -> Result<SearchInfo> {
         let id = stand_in.id().to_string();
+        let of = stand_in.stands_in_for().unwrap_or_default().to_string();
+        // First, since it can note the end of a game.
+        let state = self.state(&id)?;
+        let search = self.inner.instances.search_in(&id)?;
         Ok(SearchInfo {
-            of: stand_in.stands_in_for().unwrap_or_default().to_string(),
-            // First, since it can note the end of a game.
-            state: self.state(&id)?,
-            search: self.inner.instances.search_in(&id)?,
+            changed: self.changed_since(&of, &search)?,
+            of,
+            search,
+            state,
             stand_in: id,
         })
+    }
+
+    fn changed_since(&self, of: &str, search: &ModSearch) -> Result<BTreeMap<usize, SuspectNow>> {
+        let search = search.rounds.search();
+        let Some(Verdict::OneOf { mods, .. }) = search.verdict() else {
+            return Ok(BTreeMap::new());
+        };
+        let folder = self.game_folder(of)?.join("mods");
+        let changed = mods.iter().filter_map(|place| {
+            let file = &search.suspects().get(*place)?.file;
+            match find_file(&folder, file) {
+                Some(file) if file.is_on => None,
+                Some(_) => Some((*place, SuspectNow::Off)),
+                None => Some((*place, SuspectNow::Gone)),
+            }
+        });
+        Ok(changed.collect())
     }
 
     fn needed_search(&self, id: &str) -> Result<SearchInfo> {
@@ -108,6 +156,7 @@ impl Launcher {
         let _slot = self.claim(&info.stand_in).await?;
         let instances = &self.inner.instances;
         info.search = instances.go_on_searching(&info.stand_in, change)?;
+        info.changed = self.changed_since(&info.of, &info.search)?;
         Ok(info)
     }
 
@@ -127,6 +176,19 @@ impl Launcher {
         Ok(())
     }
 
+    /// Ends the search among the mods of `id` after something was done about what
+    /// it found, unless there are others that it can be.
+    async fn end_search_if_sure(&self, id: &str) {
+        let search = self.search_of(id).ok().flatten();
+        let goes_on = search.is_some_and(|it| {
+            let verdict = it.search.rounds.search().verdict();
+            matches!(verdict, Some(Verdict::OneOf { .. }))
+        });
+        if !goes_on {
+            self.try_to_end_search(id).await;
+        }
+    }
+
     /// [`Self::end_search`] after something that is done either way.
     pub(super) async fn try_to_end_search(&self, id: &str) {
         if let Err(error) = self.end_search(id).await {
@@ -143,9 +205,9 @@ impl Launcher {
         tokio::task::spawn_blocking(move || instances.prepare_round(&id)).await?
     }
 
-    /// Notes that the game of `id` is over, if that is the one of a search. Only
-    /// for whoever has the instance.
-    pub(super) fn round_ended(&self, id: &str, has_crashed: bool) {
+    /// Notes that the game of `id` that began at `started` is over, if that is the
+    /// one of a search. Only for whoever has the instance.
+    pub(super) fn round_ended(&self, id: &str, started: DateTime<Utc>, has_crashed: bool) {
         let instances = &self.inner.instances;
         let is_search = instances
             .get(id)
@@ -160,11 +222,7 @@ impl Launcher {
                 error: why.ok().and_then(|why| why.exception),
             }
         });
-        let noted = instances.go_on_searching(id, |rounds| {
-            rounds.ended(crash);
-            Ok(())
-        });
-        if let Err(error) = noted {
+        if let Err(error) = instances.end_round(id, started, crash) {
             log::warn!("Couldn't note the end of a round in {id:?}: {error:#}");
         }
     }
@@ -176,13 +234,19 @@ fn is_lost(stand_in: &Instance, list: &InstanceList) -> bool {
     !list.ids().any(|id| Some(id) == of)
 }
 
-/// Erases the temporary instances that nobody can go on with, because what they
-/// are for was deleted while they couldn't be.
+/// Erases the temporary instances that nobody can go on with: what they are for
+/// was deleted while they couldn't be, or how far they are can't be read.
 pub(super) fn erase_lost(instances: &Instances) {
     let Ok(list) = instances.list() else {
         return;
     };
-    for stand_in in list.stand_ins.iter().filter(|it| is_lost(it, &list)) {
+    let is_unreadable = |stand_in: &Instance| {
+        let search = instances.search_in(stand_in.id());
+        search
+            .is_err_and(|error| ErrorCode::classify(&error) == Some(ErrorCode::InstanceUnreadable))
+    };
+    let lost = list.stand_ins.iter();
+    for stand_in in lost.filter(|it| is_lost(it, &list) || is_unreadable(it)) {
         let id = stand_in.id();
         let free = instances
             .run_folder(id)
@@ -197,8 +261,8 @@ pub(super) fn erase_lost(instances: &Instances) {
 
 impl QuadrantHost {
     /// Turns off the mod at `place` among the suspects of the search of `id`,
-    /// with those that need it, and ends the search. Returns the names of all
-    /// that it turned off.
+    /// with those that need it, and ends the search unless it can be another one
+    /// too. Returns the names of all that it turned off.
     pub async fn turn_off_found(&self, id: &str, place: usize) -> Result<Vec<String>> {
         let launcher = self.launcher();
         let (found, modpack) = self.found(id, place)?;
@@ -228,12 +292,12 @@ impl QuadrantHost {
                 turned_off.await??
             }
         };
-        launcher.try_to_end_search(id).await;
+        launcher.end_search_if_sure(id).await;
         Ok(names)
     }
 
-    /// Looks for another version of the mod at `place`, and ends the search if
-    /// there is one. Only a modpack's mods can have one.
+    /// Looks for another version of the mod at `place`, and ends the search like
+    /// [`Self::turn_off_found`] if there is one. Only a modpack's mods can have one.
     pub async fn replace_found(&self, id: &str, place: usize) -> Result<Repaired> {
         let launcher = self.launcher();
         let (found, modpack) = self.found(id, place)?;
@@ -247,7 +311,7 @@ impl QuadrantHost {
         let mut repaired = self.repair_mods(&modpack, &[repair], &game, &[]).await?;
         let repaired = repaired.pop().ok_or(ErrorCode::ModMissing)??;
         if !matches!(repaired, Repaired::Lacks(_)) {
-            launcher.try_to_end_search(id).await;
+            launcher.end_search_if_sure(id).await;
         }
         Ok(repaired)
     }

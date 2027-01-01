@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use quadrant_core::{
     Result,
     error::ErrorCode,
@@ -37,6 +37,7 @@ const EVERY: Duration = Duration::from_millis(50);
 pub(super) struct BackedUp {
     /// What the worlds are played with from now on.
     setup: Option<Setup>,
+    was_skipped: bool,
     /// What the game's log says of it.
     pub(super) notes: Vec<(LogLevel, String)>,
 }
@@ -87,19 +88,23 @@ impl Meter<'_> {
 impl Launcher {
     /// Backs up the worlds that the game would open with other mods than they
     /// were last played with, if that is `wanted`. Its progress is an install's.
+    /// Nothing is left to do if the mods are as they were at the last call,
+    /// which came to `before`.
     pub(super) async fn back_up_changed(
         &self,
         slot: &Slot,
         instance: &Instance,
         wanted: bool,
+        before: BackedUp,
     ) -> BackedUp {
+        let wanted = wanted && !before.was_skipped;
         let give_up = GiveUp::default();
         *lock(&slot.job.backups) = Some(give_up.clone());
         // Also while the start is given up, which nobody waits for.
         let _ends = give_up.when_dropped();
         let (launcher, job) = (self.clone(), slot.job.clone());
         let instance = instance.clone();
-        let work = move || launcher.back_up_now(&instance, &job, wanted, &give_up);
+        let work = move || launcher.back_up_now(&instance, &job, wanted, before, &give_up);
         let done = tokio::task::spawn_blocking(work).await;
         *lock(&slot.job.backups) = None;
         done.map_err(anyhow::Error::from)
@@ -115,12 +120,16 @@ impl Launcher {
         instance: &Instance,
         job: &Arc<Job>,
         wanted: bool,
+        before: BackedUp,
         give_up: &GiveUp,
     ) -> Result<BackedUp> {
         let id = instance.id();
         let game = self.game_folder(id)?;
         let loader = instance.loader.as_ref().map(|loader| loader.kind);
         let setup = Setup::now(&game, &instance.minecraft_version, loader);
+        if before.setup.as_ref() == Some(&setup) {
+            return Ok(before);
+        }
         let mut notes = Vec::new();
         // The search for a broken mod plays with a copy of a world.
         let due = match wanted && instance.stands_in_for().is_none() {
@@ -176,12 +185,13 @@ impl Launcher {
         }
         Ok(BackedUp {
             setup: Some(setup),
+            was_skipped: before.was_skipped || give_up.is_asked(),
             notes,
         })
     }
 
-    /// Notes what the worlds are played with, once the game is about to run.
-    pub(super) fn note_setup(&self, id: &str, backed_up: BackedUp) {
+    /// Notes what the worlds are played with since the game was `started`.
+    pub(super) fn note_setup(&self, id: &str, backed_up: BackedUp, started: DateTime<Utc>) {
         let Some(setup) = backed_up.setup else {
             return;
         };
@@ -189,9 +199,17 @@ impl Launcher {
             .inner
             .instances
             .folder(id)
-            .and_then(|folder| Setups::note(&folder, setup, Utc::now()));
+            .and_then(|folder| Setups::note(&folder, setup, started));
         if let Err(error) = noted {
             log::warn!("Couldn't note what {id:?} is played with: {error:#}");
+        }
+    }
+
+    /// Notes that the worlds aren't played with that any more.
+    pub(super) fn note_end(&self, id: &str, end: DateTime<Utc>) {
+        let folder = self.inner.instances.folder(id);
+        if let Err(error) = folder.and_then(|folder| Setups::note_end(&folder, end)) {
+            log::warn!("Couldn't note when the game of {id:?} ended: {error:#}");
         }
     }
 
@@ -240,12 +258,10 @@ impl Launcher {
 /// them as they are.
 fn due(instance: &Path, game: &Path, setup: &Setup) -> Vec<Due> {
     let changed = Setups::read(instance).changed(game, setup);
-    let due = changed.into_iter().filter_map(|folder| {
-        let is_due = !backups::is_backed_up(game, &folder).unwrap_or(false);
-        is_due.then(|| Due {
-            size: backups::size(game, &folder).unwrap_or_default(),
-            folder,
-        })
-    });
-    due.collect()
+    let due = backups::not_backed_up(game, changed).into_iter();
+    due.map(|folder| Due {
+        size: backups::size(game, &folder).unwrap_or_default(),
+        folder,
+    })
+    .collect()
 }

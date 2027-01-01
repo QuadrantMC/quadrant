@@ -185,3 +185,73 @@ fn the_edit_dialog_leads_to_a_copy_with_new_files(cx: &mut TestAppContext) {
         cx.debug_bounds("move-Unknown").is_some()
     });
 }
+
+/// The window is the smallest one, and there is more than is laid out at once.
+#[gpui::test]
+fn what_is_to_be_decided_is_in_sight_above_a_long_list(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut mods: Vec<_> = (0..60)
+        .map(|row| entry(&format!("link-{row}"), "ModSource.online"))
+        .collect();
+    mods.push(entry("move-silent", "ModSource.modRinth"));
+    let (pack, mut cx) = open_list("1.21.1", mods.into(), dir.path(), cx);
+    cx.update(|_, cx| {
+        let host = Backend::global(cx).host();
+        host.set_config_value("curseforge", false.into()).unwrap();
+    });
+    cx.simulate_resize(gpui::size(gpui::px(800.), gpui::px(500.)));
+    test_app::stand_in().mock(|when, then| {
+        when.path("/v2/project/move-silent/version");
+        then.status(400);
+    });
+    let form = cx.update(|window, cx| open(pack, Some(fabric("1.20.1")), window, cx));
+    wait_for(&mut cx, "what there is", |cx| {
+        cx.debug_bounds("move-again").is_some()
+    });
+    test_app::at_rest(&mut cx);
+    let below = cx.debug_bounds("confirm").unwrap().top();
+    for what in ["pack-name", "move-again", "move-off", "move-leave-out"] {
+        let bounds = cx.debug_bounds(what).unwrap();
+        assert!(
+            bounds.bottom() < below,
+            "{what} is at {bounds:?}, not above {below}"
+        );
+    }
+    form.update(&mut cx, |form, cx| {
+        form.list.state.scroll_to(gpui::ListOffset {
+            item_ix: 1,
+            offset_in_item: gpui::px(0.),
+        });
+        cx.notify();
+    });
+    test_app::at_rest(&mut cx);
+    assert!(cx.debug_bounds("move-Unknown").is_some());
+}
+
+#[gpui::test]
+fn a_modpack_that_changed_meanwhile_is_looked_at_again(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mods = json!([entry("link", "ModSource.online")]);
+    let (pack, mut cx) = open_list("1.21.1", mods, dir.path(), cx);
+    let form = cx.update(|window, cx| open(pack, Some(fabric("1.20.1")), window, cx));
+    wait_for(&mut cx, "what there is", |cx| {
+        cx.debug_bounds("move-Unknown").is_some()
+    });
+    let manifest = dir.path().join("mc/modpacks/Alpha 1.21.1/modConfigV2.json");
+    let mut changed: Value =
+        serde_json::from_str(&std::fs::read_to_string(&manifest).unwrap()).unwrap();
+    let more = entry("another", "ModSource.online");
+    changed["mods"].as_array_mut().unwrap().push(more);
+    std::fs::write(&manifest, changed.to_string()).unwrap();
+
+    click(&mut cx, "confirm");
+    wait_for(&mut cx, "the other look", |cx| {
+        form.read_with(cx, |form, _| {
+            form.plan().is_some_and(|plan| plan.mods.len() == 2)
+        })
+    });
+    assert!(is_open(&mut cx));
+    assert!(!dir.path().join("mc/modpacks/Alpha 1.20.1").exists());
+    let said = cx.update(|_, cx| snackbar::text(cx)).unwrap();
+    assert_eq!(said, t("errorModpackChanged"));
+}

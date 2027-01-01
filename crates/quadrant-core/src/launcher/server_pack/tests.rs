@@ -4,6 +4,8 @@ use serde_json::json;
 use tempfile::tempdir;
 
 use super::*;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+use crate::launcher::loaders::test_support::old_installer;
 use crate::{
     error::user_facing,
     events::{HostEvent, Progress},
@@ -310,7 +312,7 @@ async fn a_folder_gets_all_that_a_server_needs_but_no_consent() {
 async fn forges_server_logs_as_mojang_says_too() {
     let bench = bench();
     let version = "14.23.5.2847";
-    let installer = zip_of(&[("install_profile.json", b"{}")]);
+    let installer = old_installer(json!([]));
     bench.servers.has_forge("1.12.2", version, &installer);
     let made = format!("forge-1.12.2-{version}.jar");
     bench.servers.has_java(&format!("#!/bin/sh\ntouch {made}"));

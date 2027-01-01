@@ -7,34 +7,29 @@
 //! It isn't among [`InstanceList::instances`](super::InstanceList), counts no
 //! time, and is erased when the search is over.
 
-use std::{
-    io::ErrorKind,
-    path::{Path, PathBuf},
-};
+use std::{io::ErrorKind, path::Path};
 
 use anyhow::Context as _;
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use super::{Instance, Instances};
+use self::source::{Source, copy_game, size_of_game};
+use super::{Instance, Instances, moving::SPARE};
 use crate::{
     Result,
     error::ErrorCode,
-    export_parts::{is_about_the_past, is_of_a_crash},
-    fs::{
-        folders::is_partial,
-        tree::{Links, Tree},
-        write_file_atomically,
-    },
-    game_dir::{GameDir, placed},
+    fs::{folders::free_space, write_file_atomically},
+    game_dir::GameDir,
     launcher::{
-        broken_mod::{Rounds, Suspect},
+        broken_mod::{Crash, Rounds},
         worlds::changes,
     },
-    models::{ContentKind, ModLoader, QuickPlay, WhilePlaying},
-    modpacks::{items::PackItem, needs::PackNeeds},
-    on_off::{read_name, switch_file},
-    pack_dir::{PackDir, SYNC_INFO, history},
+    models::QuickPlay,
+    modpacks::items::PackItem,
+    on_off::switch_file,
 };
+
+mod source;
 
 /// In its folder, how far the search is.
 const FILE: &str = "search.json";
@@ -43,28 +38,6 @@ const FORMAT: u32 = 1;
 /// In its folder, a game folder with nothing but the chosen world, as it was.
 const KEPT: &str = "kept";
 pub(super) const NAME: &str = "mod-search";
-
-/// What mods keep about worlds outside of these, often with many GB, and what
-/// only tells of the past.
-const ABOUT_WORLDS: [&str; 17] = [
-    "saves",
-    "backups",
-    "screenshots",
-    "schematics",
-    "recordings",
-    "replay_recordings",
-    "replay_videos",
-    "flashback",
-    "simplebackups",
-    "Distant_Horizons_server_data",
-    ".bobby",
-    ".voxy",
-    "journeymap/data",
-    "xaero",
-    "XaeroWorldMap",
-    "XaeroWaypoints",
-    "voxelmap",
-];
 
 /// A search as it is kept beside the game that it is played in.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
@@ -75,7 +48,28 @@ pub struct ModSearch {
     pub modpack: Option<String>,
     /// The folder of the world that is played in, of which there is a copy.
     pub world: Option<String>,
+    /// The files of the mods that no round has, as they are in subfolders.
+    #[serde(default)]
+    pub left_out: Vec<String>,
+    /// When the last game began whose end was noted.
+    #[serde(default)]
+    noted: Option<DateTime<Utc>>,
     pub rounds: Rounds,
+}
+
+/// What a search takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SearchSize {
+    pub bytes: u64,
+    /// What is left on the drive, where the system says it.
+    pub free: Option<u64>,
+}
+
+impl SearchSize {
+    pub fn fits(&self) -> bool {
+        self.free
+            .is_none_or(|free| free >= self.bytes.saturating_add(SPARE))
+    }
 }
 
 impl Instance {
@@ -92,93 +86,13 @@ impl Instance {
         self.set_copy_of(None);
         let options = &mut self.options;
         // The user's commands can do things to the instance they are written
-        // for, and nobody wants the app to close in the middle of a search.
+        // for.
         options.pre_launch = Some(String::new());
         options.post_exit = Some(String::new());
-        options.while_playing = Some(WhilePlaying::default());
         options.open_log = Some(false);
         options.quick_play = None;
         self
     }
-}
-
-/// The folder that an instance has its mods from.
-struct Source {
-    /// The one that is applied. Without one the mods are the instance's own.
-    pack: Option<PackDir>,
-    folder: PathBuf,
-    loader: ModLoader,
-}
-
-impl Source {
-    fn of(instance: &Instance, game: &GameDir, mc_folder: &Path) -> Result<Self> {
-        let pack = game.applied_pack(mc_folder);
-        let pack = pack.map(|pack| PackDir::open(mc_folder, &pack));
-        let folder = game.root().join("mods");
-        if folder.is_symlink() && !folder.is_dir() {
-            return Err(ErrorCode::InstanceModpackMissing.into());
-        }
-        Ok(Self {
-            pack: pack.transpose()?,
-            folder,
-            loader: (instance.loader.as_ref()).map_or(ModLoader::Unknown, |loader| loader.kind),
-        })
-    }
-
-    fn needs(&self) -> Result<PackNeeds> {
-        match &self.pack {
-            Some(pack) => PackNeeds::read_now(pack),
-            None if !self.folder.is_dir() => Err(ErrorCode::NoModsOn.into()),
-            None => PackNeeds::of_folder(&self.folder, self.loader, &[]),
-        }
-    }
-
-    /// The mods that are on, whose files `to` gets.
-    fn copy(&self, to: &Path) -> Result<Vec<Suspect>> {
-        let _lock = self.pack.as_ref().map(PackDir::lock).transpose()?;
-        let linked = self.needs()?.linked();
-        let suspects: Vec<_> = linked.into_iter().map(Suspect::from).collect();
-        if suspects.is_empty() {
-            return Err(ErrorCode::NoModsOn.into());
-        }
-        let is_left_out = |path: &Path| {
-            let name = path.to_string_lossy();
-            !read_name(&name).1
-                || name == SYNC_INFO
-                || name == history::FOLDER
-                || is_partial(&name)
-                || ContentKind::ALL.iter().any(|kind| kind.folder() == name)
-        };
-        copy_all(&self.folder, to, &is_left_out)?;
-        match suspects.iter().all(|it| to.join(&it.file).is_file()) {
-            true => Ok(suspects),
-            false => Err(ErrorCode::ModFileMissing.into()),
-        }
-    }
-}
-
-/// Copies what links lead to, and not the links.
-fn copy_all(from: &Path, to: &Path, skip: &dyn Fn(&Path) -> bool) -> Result<()> {
-    let tree = Tree {
-        root: from,
-        skip,
-        never: &[],
-        links: Links::Followed,
-        is_lenient: false,
-    };
-    tree.copy(to, &mut |_| Ok(()))
-}
-
-/// Whether the game of a search goes without `path` of the game's folder.
-fn is_left_out(path: &Path) -> bool {
-    let name = path.to_string_lossy();
-    is_about_the_past(path)
-        || ABOUT_WORLDS.iter().any(|it| path == Path::new(it))
-        || name == "mods"
-        || name.starts_with("mods-backup-")
-        || name == placed::FILE
-        || is_of_a_crash(&name)
-        || is_partial(&name)
 }
 
 impl Instances {
@@ -193,12 +107,16 @@ impl Instances {
     ) -> Result<Instance> {
         let (instance, game) = (self.get(id)?, self.game_dir(id)?);
         let source = Source::of(&instance, &game, mc_folder)?;
+        let size = self.size_of_search(&source, &game, world)?;
+        if !size.fits() {
+            return Err(ErrorCode::DiskFull.into());
+        }
         let partial = self.lock()?.hidden_folder()?;
         let copy = GameDir::instance(&partial.folder);
         // First, as it says whether there is anything to search.
         std::fs::create_dir_all(copy.root())?;
-        let suspects = source.copy(&copy.root().join("mods"))?;
-        copy_all(game.root(), copy.root(), &is_left_out)?;
+        let (suspects, left_out) = source.copy(&copy.root().join("mods"))?;
+        copy_game(&game, copy.root())?;
         let kept = partial.folder.join(KEPT);
         let copied = world.map(|world| changes::copy_without_links(game.root(), world, &kept));
         let world = copied.transpose()?;
@@ -209,12 +127,41 @@ impl Instances {
             format: FORMAT,
             modpack: source.pack.map(|pack| pack.name().to_string()),
             world,
+            left_out,
+            noted: None,
             rounds: Rounds::new(suspects.into()),
         };
         write(&partial.folder, &search)?;
         let stand_in = self.take_in(partial, stand_in)?;
         log::info!("Searching the mods of {id:?} in {:?}", stand_in.id());
         Ok(stand_in)
+    }
+
+    /// Reads how much [`Self::start_search`] would copy.
+    pub fn search_size(
+        &self,
+        id: &str,
+        mc_folder: &Path,
+        world: Option<&str>,
+    ) -> Result<SearchSize> {
+        let (instance, game) = (self.get(id)?, self.game_dir(id)?);
+        let source = Source::of(&instance, &game, mc_folder)?;
+        self.size_of_search(&source, &game, world)
+    }
+
+    fn size_of_search(
+        &self,
+        source: &Source,
+        game: &GameDir,
+        world: Option<&str>,
+    ) -> Result<SearchSize> {
+        let world = world.map(|world| changes::size_without_links(game.root(), world));
+        // As it was at first, and the one that is played in.
+        let worlds = 2 * world.transpose()?.unwrap_or(0);
+        Ok(SearchSize {
+            bytes: source.size()? + size_of_game(game)? + worlds,
+            free: free_space(&self.root()?).ok(),
+        })
     }
 
     /// The search that is played in the temporary instance `id`.
@@ -235,9 +182,29 @@ impl Instances {
         id: &str,
         change: impl FnOnce(&mut Rounds) -> Result<()>,
     ) -> Result<ModSearch> {
+        self.change_search(id, |search| change(&mut search.rounds))
+    }
+
+    /// Notes that the game which began at `started` is over, with this crash if it
+    /// was one. Once for each game, however often that is found out.
+    pub fn end_round(&self, id: &str, started: DateTime<Utc>, crash: Option<Crash>) -> Result<()> {
+        self.change_search(id, |search| {
+            if search.noted.replace(started) != Some(started) {
+                search.rounds.ended(crash);
+            }
+            Ok(())
+        })?;
+        Ok(())
+    }
+
+    fn change_search(
+        &self,
+        id: &str,
+        change: impl FnOnce(&mut ModSearch) -> Result<()>,
+    ) -> Result<ModSearch> {
         let _lock = self.lock()?;
         let mut search = self.search_in(id)?;
-        change(&mut search.rounds)?;
+        change(&mut search)?;
         write(&self.folder(id)?, &search)?;
         Ok(search)
     }
@@ -249,11 +216,15 @@ impl Instances {
             return Ok(());
         }
         for stand_in in self.list()?.stand_ins {
-            let _lock = self.lock()?;
-            let mut search = self.search_in(stand_in.id())?;
-            if search.modpack.as_deref() == Some(modpack) {
-                search.modpack = Some(to.to_string());
-                write(&self.folder(stand_in.id())?, &search)?;
+            let id = stand_in.id();
+            let followed = self.change_search(id, |search| {
+                if search.modpack.as_deref() == Some(modpack) {
+                    search.modpack = Some(to.to_string());
+                }
+                Ok(())
+            });
+            if let Err(error) = followed {
+                log::warn!("The search in {id:?} doesn't follow its modpack: {error:#}");
             }
         }
         Ok(())
@@ -272,14 +243,14 @@ impl Instances {
                 .with_context(|| suspect.file.clone())
                 .context(ErrorCode::ModFileMissing)?;
         }
-        let Some(world) = &search.world else {
-            return Ok(());
-        };
+        // One that was made in an earlier round has lost what other mods put there.
         match std::fs::remove_dir_all(game.root().join("saves")) {
             Err(error) if error.kind() != ErrorKind::NotFound => return Err(error.into()),
             _ => {}
         }
-        changes::copy(&folder.join(KEPT), world, game.root(), None)?;
+        if let Some(world) = &search.world {
+            changes::copy(&folder.join(KEPT), world, game.root(), None)?;
+        }
         Ok(())
     }
 

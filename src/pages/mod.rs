@@ -10,7 +10,7 @@ pub mod export;
 mod friends;
 mod heart;
 mod install_location;
-mod installed_content;
+pub mod installed_content;
 #[cfg(feature = "launcher")]
 mod instances;
 mod mod_cards;
@@ -20,7 +20,7 @@ mod mod_ui;
 mod mod_uploads;
 mod modpack_view;
 mod modpacks;
-mod notes;
+pub mod notes;
 pub mod pack_diff;
 pub mod pack_history;
 mod pack_server;

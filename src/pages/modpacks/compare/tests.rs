@@ -125,3 +125,61 @@ fn a_share_code_is_only_looked_at(cx: &mut TestAppContext) {
         cx.debug_bounds("compare-failed").is_some()
     });
 }
+
+#[gpui::test]
+fn what_is_compared_folds_away_and_only_one_is_picked(cx: &mut TestAppContext) {
+    let mut share = test_app::stand_in().mock(|when, then| {
+        when.path("/quadrant/share/get")
+            .query_param("code", "7654322");
+        then.status(200).json_body(json!({
+            "code": 7654322, "uses_left": 1,
+            "mod_config": manifest("Shared", &["folded-mod"]).to_string(),
+        }));
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let (form, mut cx) = compare(&["their-mod"], dir.path(), cx);
+    let theirs = PackRef::Local("Theirs".into());
+    let picks = |cx: &mut VisualTestContext| {
+        form.update_in(cx, |form, window, cx| {
+            form.picker.as_ref().unwrap().select(&theirs, window, cx);
+            form.pick(theirs.clone(), cx);
+        });
+        wait_for(cx, "the modpack", |cx| {
+            cx.debug_bounds("diff-their-mod").is_some()
+        });
+    };
+    picks(&mut cx);
+    test_app::at_rest(&mut cx);
+    assert!(cx.debug_bounds("compare-pick").is_none());
+
+    click(&mut cx, "compare-change");
+    test_app::at_rest(&mut cx);
+    assert!(cx.debug_bounds("compare-pick").is_some());
+    assert!(cx.debug_bounds("diff-their-mod").is_some(), "until another");
+    picks(&mut cx);
+    test_app::at_rest(&mut cx);
+    assert!(
+        cx.debug_bounds("compare-pick").is_none(),
+        "the same one counts too"
+    );
+
+    click(&mut cx, "compare-change");
+    form.update_in(&mut cx, |form, window, cx| {
+        let code = form.code.clone();
+        code.update(cx, |code, cx| code.insert("7654322", window, cx));
+    });
+    wait_for(&mut cx, "the shared one", |cx| {
+        cx.debug_bounds("diff-folded-mod").is_some()
+    });
+    form.read_with(&cx, |form, cx| {
+        assert_eq!(form.other, Some(PackRef::Shared("7654322".into())));
+        assert_ne!(form.picker.as_ref().unwrap().selected(cx), Some(&theirs));
+        assert_eq!(form.code.read(cx).value(), "7654322");
+    });
+    picks(&mut cx);
+    assert_eq!(
+        form.read_with(&cx, |form, cx| form.code.read(cx).value()),
+        ""
+    );
+    share.delete();
+}

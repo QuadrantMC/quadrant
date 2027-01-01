@@ -171,15 +171,24 @@ impl<V: Clone + PartialEq + 'static> Picker<V> {
     }
 
     pub fn field(&self) -> Div {
-        let select = Select::new(&self.state).appearance(false);
-        let select = match self.asks {
+        let select = Select::new(&self.state);
+        self.field_of(match self.asks {
             Some(key) => select.placeholder(t(key)),
             None => select,
-        };
-        div()
-            .w_full()
-            .max_w(rems(20.))
-            .child(theme::field(select).h_10().rounded(theme::radius_pill()))
+        })
+    }
+
+    /// [`Self::field`] that says `asks` until something is chosen.
+    pub fn field_asking(&self, asks: SharedString) -> Div {
+        self.field_of(Select::new(&self.state).placeholder(asks))
+    }
+
+    fn field_of(&self, select: Select<SearchableVec<Choice<V>>>) -> Div {
+        div().w_full().max_w(rems(20.)).child(
+            theme::field(select.appearance(false))
+                .h_10()
+                .rounded(theme::radius_pill()),
+        )
     }
 
     /// [`Self::field`] as low as a row of the settings.

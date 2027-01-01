@@ -41,6 +41,9 @@ pub(crate) struct About {
     pub server_needs: Vec<Vec<String>>,
     /// Where it does something, if it says so.
     pub side: Option<Side>,
+    /// Whether it asks for the game only where a player is. That makes it one for
+    /// players most of the time, but a server loads it all the same.
+    pub seems_client: bool,
 }
 
 /// A mod as its jar names it.
@@ -217,6 +220,7 @@ fn fabric(file: &Value) -> About {
             .map(|(id, wanted)| (id.clone(), ranges(wanted)))
             .collect(),
         side: side(&file["environment"]),
+        seems_client: false,
     }
 }
 
@@ -266,6 +270,7 @@ fn quilt(file: &Value) -> About {
         needs: ids.clone(),
         server_needs: ids,
         side: side(&file["minecraft"]["environment"]),
+        seems_client: false,
     }
 }
 
@@ -291,14 +296,13 @@ fn forge(file: &toml::Table) -> About {
         .flat_map(|needs| tables(Some(needs)))
         .filter(is_needed)
         .collect();
-    // One that wants the game itself only where a player is has nothing to do
-    // elsewhere.
     let mut of_game = all.iter().filter(|need| {
         let id = field(need, "modId").map(|id| id.to_lowercase());
         id.is_some_and(|id| ["minecraft", "forge", "neoforge"].contains(&id.as_str()))
     });
-    let is_client_only = file.get("clientSideOnly").and_then(toml::Value::as_bool) == Some(true)
-        || of_game.clone().next().is_some() && of_game.all(|need| is_for(need, "client"));
+    let seems_client =
+        of_game.clone().next().is_some() && of_game.all(|need| is_for(need, "client"));
+    let is_client_only = file.get("clientSideOnly").and_then(toml::Value::as_bool) == Some(true);
     let but = |side: &'static str| all.iter().filter(move |need| !is_for(need, side));
     let ids = |need: &&toml::Table| Some(vec![field(need, "modId")?]);
     let needs: Vec<_> = but("server").collect();
@@ -320,6 +324,7 @@ fn forge(file: &toml::Table) -> About {
         needs: needs.iter().copied().filter_map(ids).collect(),
         server_needs: but("client").filter_map(ids).collect(),
         side: is_client_only.then_some(Side::Client),
+        seems_client,
     }
 }
 
@@ -495,7 +500,9 @@ type="incompatible"
 
     #[test]
     fn forge_mods_say_in_two_ways_that_only_a_player_has_use_for_them() {
-        let side = |file: &str| Format::Forge.read(file.as_bytes()).unwrap().side;
+        let read = |file: &str| Format::Forge.read(file.as_bytes()).unwrap();
+        let side = |file: &str| read(file).side;
+        let seems = |file: &str| read(file).seems_client;
         let needs = |id: &str, side: &str| {
             format!("[[dependencies.a]]\nmodId=\"{id}\"\nmandatory=true\nside=\"{side}\"\n")
         };
@@ -506,11 +513,12 @@ type="incompatible"
             Some(Side::Client)
         );
         let both = [needs("forge", "CLIENT"), needs("minecraft", "CLIENT")].concat();
-        assert_eq!(side(&format!("{own}{both}")), Some(Side::Client));
+        assert!(seems(&format!("{own}{both}")));
+        assert_eq!(side(&format!("{own}{both}")), None, "servers load it");
         let one = [needs("forge", "BOTH"), needs("minecraft", "CLIENT")].concat();
-        assert_eq!(side(&format!("{own}{one}")), None);
+        assert!(!seems(&format!("{own}{one}")));
         // What only its looks need says nothing of the rest.
-        assert_eq!(side(&format!("{own}{}", needs("other", "CLIENT"))), None);
+        assert!(!seems(&format!("{own}{}", needs("other", "CLIENT"))));
     }
 
     #[test]

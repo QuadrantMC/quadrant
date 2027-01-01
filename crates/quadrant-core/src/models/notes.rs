@@ -84,13 +84,35 @@ impl Note {
             .retain(|known| !tags.iter().any(|tag| is_same_tag(known, tag)));
     }
 
+    /// Does to it what made `before` into `after`, so that what it got
+    /// meanwhile stays.
+    pub fn redo(&mut self, before: &Self, after: &Self) {
+        if before.text != after.text {
+            self.text.clone_from(&after.text);
+        }
+        if self.tags == before.tags {
+            self.tags.clone_from(&after.tags);
+            return;
+        }
+        let missing = |from: &Self, of: &Self| -> Vec<String> {
+            let tags = of.tags.iter().filter(|tag| !from.has_tag(tag));
+            tags.cloned().collect()
+        };
+        self.remove_tags(&missing(after, before));
+        self.add_tags(&missing(before, after));
+    }
+
     pub fn has_tag(&self, tag: &str) -> bool {
         self.tags.iter().any(|known| is_same_tag(known, tag))
     }
 
     /// Whether a search for `query` finds something in it, ignoring case. A
-    /// search for nothing doesn't.
+    /// search for nothing doesn't, and [one for a tag](search_for) only finds
+    /// that one.
     pub fn matches(&self, query: &str) -> bool {
+        if let Some(tag) = asked_tag(query) {
+            return self.has_tag(tag);
+        }
         let query = query.trim().to_lowercase();
         let has = |text: &String| text.to_lowercase().contains(&query);
         !query.is_empty() && (has(&self.text) || self.tags.iter().any(has))
@@ -100,6 +122,17 @@ impl Note {
 /// Whether both are one tag, which doesn't depend on case.
 pub fn is_same_tag(one: &str, other: &str) -> bool {
     one.to_lowercase() == other.to_lowercase()
+}
+
+/// The search that finds what has `tag`, and nothing else.
+pub fn search_for(tag: &str) -> String {
+    format!("#{tag}")
+}
+
+/// The tag that `query` [asks for](search_for), if it does.
+pub fn asked_tag(query: &str) -> Option<&str> {
+    let tag = query.trim().strip_prefix('#')?.trim();
+    Some(tag).filter(|tag| !tag.is_empty())
 }
 
 fn clean_text(text: &str) -> String {
@@ -219,5 +252,29 @@ mod tests {
         let it = note("Keep it, the boss needs it", &["Performance"]);
         assert!(it.matches("BOSS") && it.matches("perform") && it.has_tag("performance"));
         assert!(!it.matches("shader") && !it.matches(" "));
+    }
+
+    #[test]
+    fn a_search_for_a_tag_finds_no_other_one_and_no_text() {
+        let it = note("Lan #party", &["Slow PC", "#1"]);
+        assert!(it.matches("#slow pc") && it.matches(&search_for("#1")));
+        for other in ["#slow", "#pc", "#lan", "#party", "#"] {
+            assert_eq!(it.matches(other), other == "#", "{other}");
+        }
+    }
+
+    #[test]
+    fn a_change_leaves_what_came_meanwhile() {
+        let before = note("Old", &["lan", "slow"]);
+        let after = note("New", &["slow", "quests"]);
+        let mut it = note("Old", &["lan", "slow", "from outside"]);
+        it.redo(&before, &after);
+        assert_eq!(it, note("New", &["slow", "from outside", "quests"]));
+        let mut it = note("Other", &["lan"]);
+        it.redo(&before, &before);
+        assert_eq!(it, note("Other", &["lan"]));
+        let mut it = before.clone();
+        it.redo(&before, &after);
+        assert_eq!(it, after);
     }
 }

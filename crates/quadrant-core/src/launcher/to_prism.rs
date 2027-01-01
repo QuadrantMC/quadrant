@@ -28,7 +28,9 @@ use crate::{
     Result,
     export_parts::{find_files, find_parts},
     fs::write_atomically,
-    models::JavaChoice,
+    models::{JavaChoice, PackServer},
+    modpacks::export::{is_manifest, without_server},
+    pack_dir::{MANIFEST, parse_manifest},
     prism::components::{LoaderIndex, loader_component_uid, new_pack},
 };
 
@@ -36,6 +38,8 @@ use crate::{
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ExportChoices {
     pub parts: Vec<ExportChoice>,
+    /// That of [`ExportPart::ModpackServer`].
+    pub server: Option<PackServer>,
     /// Which of the instance's settings Prism has no setting for.
     pub loses: Vec<LostSetting>,
 }
@@ -134,10 +138,24 @@ impl PrismExport {
             (LostSetting::Java, has_java),
         ];
         let loses = loses.into_iter().filter(|(_, has)| *has);
+        let mut parts: Vec<_> = own.chain(find_parts(&self.game_folder, found)?).collect();
+        let server = self.server();
+        if server.is_some() {
+            let part = ExportPart::ModpackServer;
+            let at = parts.partition_point(|choice| choice.part < part);
+            parts.insert(at, ExportChoice { part, bytes: 0 });
+        }
         Ok(ExportChoices {
-            parts: own.chain(find_parts(&self.game_folder, found)?).collect(),
+            parts,
+            server,
             loses: loses.map(|(setting, _)| setting).collect(),
         })
+    }
+
+    /// The server of the modpack whose mods the game has.
+    fn server(&self) -> Option<PackServer> {
+        let manifest = std::fs::read(self.game_folder.join("mods").join(MANIFEST)).ok()?;
+        parse_manifest(&manifest, "").ok()?.server
     }
 
     /// The loader as this computer has it, or as its server says.
@@ -176,6 +194,7 @@ impl PrismExport {
             files.retain(|file| file.source != replaced);
         }
         let all = files.iter().map(|file| file.bytes).sum();
+        let with_server = parts.contains(&ExportPart::ModpackServer);
 
         let uid = loader.map(|loader| {
             let uid = loader_component_uid(loader.pinned.kind).unwrap_or(FABRIC);
@@ -203,9 +222,20 @@ impl PrismExport {
                 let (mut done, mut buffer) = (0, vec![0; 1 << 20]);
                 for file in &files {
                     let name = format!(".minecraft/{}", file.name);
-                    archive.start_file(&name[..], options(&name))?;
                     // A modpack can be changed meanwhile, or a file unreadable.
                     let about = || file.source.display().to_string();
+                    let in_mods = file.name.strip_prefix("mods/");
+                    if !with_server && in_mods.is_some_and(is_manifest) {
+                        let text = std::fs::read_to_string(&file.source).with_context(about)?;
+                        if let Some(text) = without_server(&text) {
+                            archive.start_file(&name[..], options(&name))?;
+                            archive.write_all(text.as_bytes())?;
+                        }
+                        done += file.bytes;
+                        written(done.min(all), all)?;
+                        continue;
+                    }
+                    archive.start_file(&name[..], options(&name))?;
                     let mut source = std::fs::File::open(&file.source).with_context(about)?;
                     loop {
                         let read = source.read(&mut buffer).with_context(about)?;

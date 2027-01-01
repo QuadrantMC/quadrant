@@ -20,6 +20,10 @@ pub enum Feature {
     Social,
 }
 
+/// The commands of a modpack with an option about its server.
+#[cfg(feature = "launcher")]
+const WITH_A_SERVER: [&str; 2] = ["export", "share"];
+
 impl Feature {
     const ALL: &[Self] = &[
         #[cfg(feature = "launcher")]
@@ -149,10 +153,21 @@ fn understood(words: &[OsString]) -> Result<(Option<String>, GlobalArgs)> {
 fn with_the_commands(shown: &[Feature]) -> clap::Command {
     let names = shown.iter().flat_map(|feature| feature.commands());
     let show = |command: clap::Command| command.hide(false);
-    names.fold(Cli::command(), |cli, name| match name.split_once(' ') {
+    let cli = names.fold(Cli::command(), |cli, name| match name.split_once(' ') {
         Some((group, name)) => cli.mut_subcommand(group, |it| it.mut_subcommand(name, show)),
         None => cli.mut_subcommand(name, show),
-    })
+    });
+    #[cfg(feature = "launcher")]
+    if shown.contains(&Feature::Launcher) {
+        return cli.mut_subcommand("modpack", |modpack| {
+            WITH_A_SERVER.iter().fold(modpack, |modpack, name| {
+                modpack.mut_subcommand(*name, |command| {
+                    command.mut_arg("without_server", |option| option.hide(false))
+                })
+            })
+        });
+    }
+    cli
 }
 
 #[cfg(all(test, feature = "launcher"))]
@@ -260,6 +275,10 @@ mod tests {
         assert!(!names_of(Feature::Social, &help), "{help}");
         let help = answer(dir.path(), "modpack --help").unwrap();
         assert!(help.contains("\n  server "), "{help}");
+        for words in ["modpack export --help", "modpack share --help"] {
+            let help = answer(dir.path(), words).unwrap();
+            assert!(help.contains("--without-server"), "{help}");
+        }
         for words in ["instance --help", "help instance", "instance bogus"] {
             let text = answer(dir.path(), words).unwrap();
             assert!(text.contains("quadrantmc instance"), "{words}: {text}");

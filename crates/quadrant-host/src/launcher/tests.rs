@@ -576,6 +576,9 @@ fn a_game_outlives_quadrant_and_the_next_one_takes_over() {
         assert_eq!(next.state(), InstanceState::Idle);
         assert!(next.end().await.stopped);
         let played = next.launcher.get("a").unwrap().instance.seconds_played;
+        let folder = next.launcher.inner.instances.folder("a").unwrap();
+        let setups = fs::read_to_string(folder.join("setups.json")).unwrap();
+        assert!(setups.contains("until"), "{setups}");
         assert!((590..=601).contains(&played), "{played}");
         // Counted once.
         next.launcher.list().unwrap();

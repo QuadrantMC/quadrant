@@ -19,6 +19,7 @@ use gpui_component::{h_flex, v_flex};
 use quadrant_core::{
     models::{
         ContentKind, FileInPack, InstalledMod, LocalModpack, ModState, Note, PrereleaseChoice,
+        search_for,
     },
     modpacks::{items::PackItem, needs::PackNeeds},
 };
@@ -54,6 +55,8 @@ pub struct ModRow {
     pub state: State,
     /// What the user wrote about it.
     pub note: Note,
+    /// The note and the tags for the search, in lower case.
+    pub sought: String,
     /// What its jar says, unless that wasn't read yet.
     pub jar: Option<Jar>,
 }
@@ -99,15 +102,19 @@ impl ModRow {
     }
 
     fn is_found_by(&self, query: &Query) -> bool {
-        let mut text = match &self.item {
+        if query.tag().is_some_and(|tag| self.note.has_tag(tag)) {
+            return true;
+        }
+        let text = match &self.item {
             PackItem::File(name) => format!("{}\n{name}", self.name),
             PackItem::Mod { .. } => String::new(),
         };
-        for written in self.note.tags.iter().chain([&self.note.text]) {
-            text.push('\n');
-            text.push_str(written);
-        }
-        query.finds(&text, self.listed.as_ref().map(|listed| &listed.card))
+        let card = self.listed.as_ref().map(|listed| &listed.card);
+        let sought = match query.tag() {
+            Some(_) => "",
+            None => &self.sought,
+        };
+        query.finds_beside(sought, &text, card)
     }
 
     /// "0.6.13 · Modrinth", or nothing before the jar was read, so that no
@@ -207,6 +214,7 @@ pub fn rows(pack: Option<&LocalModpack>, needs: Option<&PackNeeds>, cx: &mut App
         let name = named(&card.project.name)
             .or_else(|| Some(needs?.jar_of(&item)?.name.to_string()))
             .unwrap_or_else(|| entry.id.clone());
+        let note = pack.notes.of(entry).cloned().unwrap_or_default();
         ModRow {
             kind: kind_of(entry),
             key: format!("{:?}-{}", entry.source, entry.id).into(),
@@ -216,7 +224,8 @@ pub fn rows(pack: Option<&LocalModpack>, needs: Option<&PackNeeds>, cx: &mut App
                 locked,
                 prereleases,
             },
-            note: pack.notes.of(entry).cloned().unwrap_or_default(),
+            sought: format!("{}\n{}", note.tags.join("\n"), note.text).to_lowercase(),
+            note,
             jar,
             item,
             listed: Some(Listed {
@@ -240,6 +249,7 @@ pub fn rows(pack: Option<&LocalModpack>, needs: Option<&PackNeeds>, cx: &mut App
                 prereleases: PrereleaseChoice::default(),
             },
             note: Note::default(),
+            sought: String::new(),
             // One that was added since the jars were read isn't missing.
             jar: jar(&item).filter(|jar| matches!(jar, Jar::There { .. })),
             item,
@@ -415,7 +425,9 @@ impl ModsTab {
             Rc::new(move |tag, window, cx| {
                 let _ = tab.update(cx, |tab, cx| {
                     let search = &tab.search;
-                    search.update(cx, |search, cx| search.set_value(tag.clone(), window, cx));
+                    search.update(cx, |search, cx| {
+                        search.set_value(search_for(tag), window, cx)
+                    });
                 });
             })
         };

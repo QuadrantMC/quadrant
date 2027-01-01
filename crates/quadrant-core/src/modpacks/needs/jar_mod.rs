@@ -37,6 +37,9 @@ pub(super) struct JarMod {
     /// Where the mod does something, if it says so.
     #[cfg(feature = "launcher")]
     pub side: Option<crate::models::Side>,
+    /// See [`About`].
+    #[cfg(feature = "launcher")]
+    pub seems_client: bool,
     /// Which versions it asks for of what it needs, by lowercase ids. The game
     /// is one of them.
     #[cfg(feature = "launcher")]
@@ -115,6 +118,8 @@ impl From<About> for JarMod {
                 .collect(),
             #[cfg(feature = "launcher")]
             side: about.side,
+            #[cfg(feature = "launcher")]
+            seems_client: about.seems_client,
         }
     }
 }

@@ -45,6 +45,8 @@ error_codes! {
     ModpackMissing => "errorModpackMissing",
     ModpackRequired => "modpackRequired",
     ModpackExists => "errorModpackExists",
+    /// It isn't any more what was planned for.
+    ModpackChanged => "errorModpackChanged",
     InvalidModpackName => "errorInvalidModpackName",
     ModAlreadyRegistered => "errorModAlreadyRegistered",
     ModMissing => "errorModMissing",
@@ -132,6 +134,8 @@ error_codes! {
     WorldInUse => "errorWorldInUse",
     InvalidWorldName => "errorInvalidWorldName",
     BackupMissing => "errorBackupMissing",
+    /// It was made on a system that can have other names.
+    BackupNames => "errorBackupNames",
     NoWorldFound => "errorNoWorldFound",
     NotADataPack => "errorNotADataPack",
     ServersUnreadable => "errorServersUnreadable",

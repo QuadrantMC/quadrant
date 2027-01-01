@@ -217,6 +217,7 @@ fn favorite_table(favorites: &[&Favorite]) -> String {
 mod tests {
     use clap::Parser as _;
     use quadrant_core::models::{InstalledMod, ModLoader};
+    use serde_json::json;
 
     use super::*;
     use crate::{Cli, dispatch};
@@ -270,5 +271,78 @@ mod tests {
         let gone = run("remove SODIUM").await.unwrap();
         assert_eq!(gone, "Removed Sodium from your favorites.");
         assert_eq!(run("list").await.unwrap(), "No favorites.");
+    }
+
+    /// A stand-in for Modrinth, where Lamps has a file for 1.21.1 and Fabric,
+    /// and Ropes has none.
+    fn modrinth() -> httpmock::MockServer {
+        let server = httpmock::MockServer::start();
+        let jar = "/data/LAMPS/versions/lamps-file/lamps.jar";
+        let version = json!({
+            "id": "lamps-file", "project_id": "LAMPS", "version_number": "1.0",
+            "game_versions": ["1.21.1"], "loaders": ["fabric"], "dependencies": [],
+            "date_published": "2026-01-01T00:00:00Z",
+            "files": [{
+                "hashes": { "sha1": quadrant_core::cache::file_hash(b"a jar"),
+                    "sha512": concat!(
+                        "62c325725324b53798beec048a1c33f38fa7300ba19081ffd9ae6ece8e194423",
+                        "3c87dc41b4225341abc8db8a2ddbcef3f2e5b0094a010d4ddb22a2a7a14ad79a",
+                    ) },
+                "url": server.url(jar), "filename": "lamps.jar", "primary": true, "size": 5,
+            }],
+        });
+        for (id, versions) in [("LAMPS", json!([version])), ("ROPES", json!([]))] {
+            server.mock(|when, then| {
+                when.path(format!("/v2/project/{id}/version"));
+                then.json_body(versions);
+            });
+            server.mock(|when, then| {
+                when.path(format!("/v2/project/{id}"));
+                then.json_body(json!({
+                    "id": id, "slug": id.to_lowercase(), "title": id, "project_type": "mod",
+                }));
+            });
+        }
+        server.mock(|when, then| {
+            when.path(jar);
+            then.body("a jar");
+        });
+        server
+    }
+
+    #[tokio::test]
+    async fn what_a_modpack_can_have_is_installed_and_the_rest_fails_the_command() {
+        let server = modrinth();
+        let dir = tempfile::tempdir().unwrap();
+        // No other test of this crate asks a provider or downloads anything.
+        unsafe {
+            std::env::set_var("QUADRANT_TEST_MODRINTH_API_BASE", server.base_url());
+            std::env::set_var("QUADRANT_TEST_CACHE_DIR", dir.path().join("cache"));
+        }
+        let ctx = Ctx::in_dir(dir.path());
+        let created = ctx
+            .host
+            .create_modpack("Pack".into(), "1.21.1".into(), ModLoader::Fabric);
+        created.await.unwrap();
+        let run = async |words: &str| {
+            let command = ["quadrantmc", "mod", "favorites"].into_iter();
+            let command = Cli::try_parse_from(command.chain(words.split_whitespace()))?.command;
+            dispatch(command, &ctx).await
+        };
+        for id in ["LAMPS", "ROPES"] {
+            run(&format!("add {id} --source mr")).await.unwrap();
+        }
+        let done = run("install --modpack Pack").await.unwrap();
+        let said = done.rendered(false).unwrap().unwrap();
+        assert_eq!(said, "Installed LAMPS into Pack.");
+        // Printing it is what gives the command its exit status.
+        let failure = ctx.out.print(done).unwrap_err();
+        assert_eq!(failure.to_string(), "Pack can't have ROPES");
+        assert!(dir.path().join("mc/modpacks/Pack/lamps.jar").is_file());
+        let pack = find_modpack(&ctx.host, "Pack").await.unwrap();
+        let listed: Vec<_> = pack.mods.iter().map(|it| it.id.as_str()).collect();
+        assert_eq!(listed, ["LAMPS"]);
+        let again = run("install lamps --modpack Pack").await.unwrap();
+        ctx.out.print(again).unwrap();
     }
 }

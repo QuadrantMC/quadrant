@@ -1,21 +1,18 @@
 //! The dialog that takes a modpack to another Minecraft version or loader, as a
-//! copy. Once a version is picked it lists what there is for it (`found`), and
+//! copy. Once a version is picked it lists what there is for it (`found`, `view`), and
 //! while the copy is made (`op`) it stays and shows how far that is. Cancel then
 //! gives it up, which leaves nothing behind.
 
 use std::{sync::Arc, time::Duration};
 
 use gpui::{
-    App, AppContext as _, ClickEvent, Context, Div, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Task, Window, div, prelude::FluentBuilder as _, rems,
+    App, AppContext as _, Context, Entity, ScrollHandle, SharedString, Subscription, Task, Window,
+    rems,
 };
-use gpui_component::{
-    IndexPath, WindowExt as _, h_flex, input::InputState, select::SelectState, v_flex,
-};
+use gpui_component::{IndexPath, WindowExt as _, input::InputState, select::SelectState};
 use quadrant_core::{
     events::HostEvent,
-    install::moving::{MovePlan, MoveTarget, Moved, WithoutFile},
+    install::moving::{MovePlan, MoveTarget, WithoutFile},
     models::{LocalModpack, ModLoader, stated_version},
 };
 
@@ -23,15 +20,14 @@ use super::form::{self, VersionField};
 use crate::{
     app,
     backend::Backend,
-    dialog::{self, Ask, Ready},
+    dialog::{Ask, Ready},
     events::HostEvents,
     i18n::{describe, t, t_with},
-    installs::clash_text,
     loadable::Loadable,
     local_packs::LocalPacks,
     ops::InFlight,
-    pages::pack_ui::{field, muted, name_field},
-    widgets::{self, Choice},
+    pages::mod_grid::HintedList,
+    widgets::Choice,
 };
 
 mod found;
@@ -40,9 +36,10 @@ mod op;
 pub mod preview;
 #[cfg(test)]
 mod tests;
+mod view;
 
-use found::Found;
-use op::Move;
+use found::{Found, ROW};
+use op::{Made, Move};
 
 /// How long nothing is typed before a version counts as typed.
 const TYPED: Duration = Duration::from_millis(600);
@@ -59,7 +56,9 @@ pub struct MoveForm {
     _sanitizes: Subscription,
     /// What was picked last, unless it is what the modpack is for already.
     target: Option<MoveTarget>,
-    found: Loadable<Entity<Found>>,
+    found: Loadable<Found>,
+    /// What was found last. Trying again only asks for what it lacks.
+    before: Option<Arc<MovePlan>>,
     asking: Task<()>,
     without_file: WithoutFile,
     /// While it runs.
@@ -67,6 +66,9 @@ pub struct MoveForm {
     /// In percent.
     progress: Option<u8>,
     scroll: ScrollHandle,
+    /// For many rows, with what stands above them as the first.
+    list: HintedList,
+    listed: Vec<usize>,
 }
 
 /// Asks where to take `pack`, with `target` picked already if there is one.
@@ -79,10 +81,9 @@ pub fn open(
     let title = t_with("moveTitle", &[("name", &pack.name)]);
     let form = cx.new(|cx| MoveForm::new(pack, target, window, cx));
     let opened = form.clone();
-    let (shown, asked, noted, cancelled) = (form.clone(), form.clone(), form.clone(), form.clone());
+    let (shown, asked, cancelled) = (form.clone(), form.clone(), form.clone());
     Ask::new(title, t("moveStart"))
         .on_cancel(move |_, cx| cancelled.read(cx).stop())
-        .notes(move |cx| noted.read(cx).notes(cx))
         .open_form(
             move |_, _| shown.clone(),
             move |cx| asked.read(cx).ready(cx),
@@ -91,9 +92,19 @@ pub fn open(
                     return;
                 };
                 let (window, making) = (window.window_handle(), form.clone());
-                let then = move |result: &Result<Option<Moved>, SharedString>, cx: &mut App| {
-                    let Ok(Some(moved)) = result else {
-                        return making.update(cx, |form, cx| form.stay(cx));
+                let then = move |result: &Result<Made, SharedString>, cx: &mut App| {
+                    let moved = match result {
+                        Ok(Made::Copy(moved)) => moved,
+                        Ok(Made::Changed) => {
+                            let _ = window.update(cx, |_, window, cx| {
+                                making.update(cx, |form, cx| {
+                                    form.stay(cx);
+                                    form.look_again(window, cx);
+                                });
+                            });
+                            return;
+                        }
+                        _ => return making.update(cx, |form, cx| form.stay(cx)),
                     };
                     let _ = window.update(cx, |_, window, cx| {
                         window.close_dialog_by_id(dialog, cx);
@@ -161,11 +172,14 @@ impl MoveForm {
             _sanitizes: sanitizes,
             target: None,
             found: Loadable::Idle,
+            before: None,
             asking: Task::ready(()),
             without_file: WithoutFile::Off,
             making: None,
             progress: None,
             scroll: ScrollHandle::new(),
+            list: HintedList::new(rems(ROW).to_pixels(window.rem_size())),
+            listed: Vec::new(),
         };
         form.picked(Duration::ZERO, window, cx);
         form
@@ -198,7 +212,7 @@ impl MoveForm {
             return;
         };
         self.found = Loadable::Loading;
-        let pack = self.pack.clone();
+        let (pack, before) = (self.pack.clone(), self.before.clone());
         self.asking = cx.spawn_in(window, async move |this, cx| {
             if !after.is_zero() {
                 cx.background_executor().timer(after).await;
@@ -211,7 +225,8 @@ impl MoveForm {
                     move |host| async move { host.name_for_moved(&named, &to) },
                 );
                 let plan = backend.run(cx, move |host| async move {
-                    host.plan_move(&pack.name, &target).await
+                    let before = before.as_deref();
+                    host.plan_move(&pack.name, &target, before).await
                 });
                 (name, plan)
             });
@@ -222,12 +237,20 @@ impl MoveForm {
             let plan = plan.await;
             let _ = this.update(cx, |this, cx| {
                 this.found = match plan {
-                    Ok(plan) => Loadable::Ready(cx.new(|_| Found::new(Arc::new(plan)))),
+                    Ok(plan) => {
+                        let plan = Arc::new(plan);
+                        this.before = Some(plan.clone());
+                        Loadable::Ready(Found::new(plan))
+                    }
                     Err(error) => Loadable::Failed(describe(error)),
                 };
                 cx.notify();
             });
         });
+    }
+
+    fn look_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.look(Duration::ZERO, window, cx);
     }
 
     fn suggest(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -241,9 +264,9 @@ impl MoveForm {
         }
     }
 
-    fn plan<'a>(&self, cx: &'a App) -> Option<&'a Arc<MovePlan>> {
+    fn plan(&self) -> Option<&Arc<MovePlan>> {
         match &self.found {
-            Loadable::Ready(found) => Some(found.read(cx).plan()),
+            Loadable::Ready(found) => Some(found.plan()),
             Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => None,
         }
     }
@@ -257,7 +280,7 @@ impl MoveForm {
     fn ready(&self, cx: &App) -> Ready {
         if self.making.is_some() {
             Ready::Working
-        } else if self.plan(cx).is_some() && self.typed_name(cx).is_ok() {
+        } else if self.plan().is_some() && self.typed_name(cx).is_ok() {
             Ready::Yes
         } else {
             Ready::No
@@ -268,7 +291,7 @@ impl MoveForm {
         let op = Move::new(
             self.pack.name.clone(),
             self.typed_name(cx).ok()?,
-            self.plan(cx)?.clone(),
+            self.plan()?.clone(),
             self.without_file,
         );
         self.making = Some(op.clone());
@@ -297,134 +320,5 @@ impl MoveForm {
             self.progress = Some(progress.percent());
             cx.notify();
         }
-    }
-
-    /// What the files for the target say of each other.
-    fn notes(&self, cx: &App) -> Vec<Div> {
-        let Some(plan) = self.plan(cx) else {
-            return Vec::new();
-        };
-        let named = |key, names: Vec<&str>| {
-            let names = names.join(", ");
-            (!names.is_empty()).then(|| widgets::note_of_names(t_with(key, &[("names", &names)])))
-        };
-        let missing = plan.missing.iter().map(|it| it.name.as_str()).collect();
-        let missing = named("moveMissing", missing);
-        let missing = missing.map(|note| note.debug_selector(|| "move-missing".into()));
-        let clashes = plan.clashes.iter().map(clash_text);
-        let clashes = clashes.map(widgets::note_of_names);
-        let unchecked = plan.unchecked.iter().map(String::as_str).collect();
-        let unchecked = named("moveUnchecked", unchecked);
-        missing
-            .into_iter()
-            .chain(clashes)
-            .chain(unchecked)
-            .collect()
-    }
-
-    fn render_found(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        let again = |cx: &mut Context<Self>| {
-            widgets::try_again("move-again", cx)
-                .debug_selector(|| "move-again".into())
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.look(Duration::ZERO, window, cx);
-                }))
-        };
-        let found = match &self.found {
-            Loadable::Idle => return div().child(muted(t("movePick"))),
-            Loadable::Loading => {
-                return div()
-                    .h(rems(9.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .debug_selector(|| "move-looks".into())
-                    .child(widgets::spinner());
-            }
-            Loadable::Failed(error) => {
-                let note = widgets::note(error.clone());
-                return widgets::note_with(note, Some(again(cx)));
-            }
-            Loadable::Ready(found) => found,
-        };
-        let (is_incomplete, lacks) = {
-            let plan = found.read(cx).plan();
-            (plan.is_incomplete(), found.read(cx).lacks())
-        };
-        // What stands around the list, and the edges of the window.
-        let room = dialog::room(window) - rems(17.).to_pixels(window.rem_size());
-        found.update(cx, |found, _| found.set_room(room));
-        let incomplete = is_incomplete
-            .then(|| widgets::note_with(widgets::note(t("moveIncomplete")), Some(again(cx))));
-        v_flex()
-            .gap_4()
-            .child(found.clone())
-            .children(incomplete)
-            .when(lacks, |this| this.child(self.render_without_file(cx)))
-    }
-
-    /// What becomes of what has no file.
-    fn render_without_file(&self, cx: &mut Context<Self>) -> Div {
-        let choice = |id: &'static str, label, choice| {
-            let label = t(label);
-            let press = || {
-                cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| {
-                    this.without_file = choice;
-                    cx.notify();
-                })
-            };
-            h_flex()
-                .id(id)
-                .debug_selector(move || id.into())
-                .gap_3()
-                .cursor_pointer()
-                .on_click(press())
-                // Of its own for the keyboard, which is on it.
-                .child(
-                    widgets::radio("choice", self.without_file == choice, label.clone())
-                        .on_click(press()),
-                )
-                .child(div().min_w_0().child(label))
-        };
-        let choices = h_flex()
-            .flex_wrap()
-            .gap_x_6()
-            .gap_y_2()
-            .child(choice("move-off", "moveTurnOff", WithoutFile::Off))
-            .child(choice(
-                "move-leave-out",
-                "moveLeaveOut",
-                WithoutFile::LeftOut,
-            ));
-        field(t("moveWithoutFile"), choices)
-    }
-}
-
-impl Render for MoveForm {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let hint = t_with("moveHint", &[("name", &self.pack.name)]);
-        let found = self.render_found(window, cx);
-        let wrong_name = self.typed_name(cx).err();
-        let wrong_name = wrong_name.filter(|_| self.making.is_none());
-        let form = v_flex()
-            .gap_4()
-            .child(muted(hint))
-            .child(form::version_and_loader(&self.version, &self.loader))
-            .child(found)
-            .when(self.target.is_some(), |this| {
-                let name = name_field(&self.name);
-                this.child(name.children(wrong_name.map(widgets::note)))
-            });
-        let bar = self.progress.filter(|_| self.making.is_some());
-        let bar = bar.map(|percent| widgets::progress_bar("move-progress", percent.into()));
-        let mut room = dialog::room(window);
-        if bar.is_some() {
-            room -= rems(2.).to_pixels(window.rem_size());
-        }
-        v_flex()
-            .debug_selector(|| "move-form".into())
-            .gap_4()
-            .child(dialog::scrolling("move-form", &self.scroll, room, [form]))
-            .children(bar)
     }
 }

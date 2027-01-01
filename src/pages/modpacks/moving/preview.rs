@@ -3,11 +3,16 @@
 use std::sync::Arc;
 
 use gpui::{App, Context, Window};
-use quadrant_core::{models::LocalModpack, providers::ReleaseType};
+use quadrant_core::{
+    install::plan::{Clash, Unavailable},
+    models::LocalModpack,
+    modpacks::{items::PackItem, needs::RelatedMod},
+    providers::ReleaseType,
+};
 
 use super::{
     MoveForm,
-    found::{Group, Line},
+    found::{Found, Group, Line},
 };
 use crate::{i18n::t, loadable::Loadable, pages::modpacks::form};
 
@@ -21,12 +26,14 @@ impl MoveForm {
             says: says.to_string().into(),
             release_type,
             is_off: name == "Dynamic Lights",
+            is_absent: name == "Litematica",
         };
         let release = ReleaseType::Release;
         let link = t("moveLink");
         let mut lines = vec![
             line(Group::NotYet, "Xaero's Minimap", "", release),
             line(Group::NotYet, "Dynamic Lights", "", release),
+            line(Group::NotYet, "Litematica", "", release),
             line(Group::Unknown, "Home-made", &link, release),
             line(
                 Group::Prerelease,
@@ -45,12 +52,40 @@ impl MoveForm {
         for at in 1..90 {
             lines.push(line(Group::Ready, &format!("Mod {at}"), "1.4.2", release));
         }
-        if let Loadable::Ready(found) = &self.found {
-            found.update(cx, |found, cx| {
-                found.preview(lines);
-                cx.notify();
-            });
+        if let Loadable::Ready(found) = &mut self.found {
+            found.preview(lines);
         }
+        cx.notify();
+    }
+
+    /// Says all that files can say about each other.
+    pub fn preview_notes(&mut self, cx: &mut Context<Self>) {
+        let Some(plan) = self.plan() else { return };
+        let mut plan = (**plan).clone();
+        let related = |name: &str, because_of: &str| RelatedMod {
+            item: PackItem::File(name.to_string()),
+            name: name.to_string(),
+            because_of: vec![because_of.to_string()],
+        };
+        let missing = |name: &str, reason: &str| Unavailable {
+            name: name.to_string(),
+            url: String::new(),
+            needed_by: vec!["Xaero's Minimap".to_string()],
+            reason: reason.to_string(),
+        };
+        plan.needed_off = vec![related("Cloth Config", "Sodium Extra")];
+        plan.missing = vec![
+            missing("Architectury", "noVersion"),
+            missing("Terralith", "unsupportedDownload"),
+        ];
+        plan.clashes = vec![Clash {
+            name: "Iris".to_string(),
+            with: "OptiFabric".to_string(),
+        }];
+        plan.unchecked = vec!["Just Enough Items".to_string()];
+        plan.beyond = 12;
+        plan.not_there_yet = 2;
+        self.found = Loadable::Ready(Found::new(Arc::new(plan)));
         cx.notify();
     }
 

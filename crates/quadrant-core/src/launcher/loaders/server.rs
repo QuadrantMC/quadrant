@@ -2,8 +2,10 @@
 //!
 //! Fabric and Quilt say which libraries one needs, and a small jar that names
 //! them starts it. Forge and NeoForge have an installer for it that patches
-//! Minecraft's server. What the installer would fetch is fetched before it runs,
-//! with the hashes it is meant to have.
+//! Minecraft's server. The jars that the installer would fetch are fetched before
+//! it runs, with the hashes it lists or those of their repositories. By itself it
+//! only gets texts, over HTTPS and without a hash: the list of Forge's mirrors,
+//! and since Minecraft 1.17 Mojang's names for the game's classes.
 
 use std::{
     io::Write as _,
@@ -14,12 +16,11 @@ use std::{
 
 use anyhow::{Context as _, anyhow};
 use reqwest::Url;
-use serde::Deserialize;
 use zip::write::SimpleFileOptions;
 
 use super::{
     AT_START, LoaderVersion, PinnedLoader, archive, choose, fabric_like, forge,
-    processors::Profile, versions,
+    installer::AnyProfile, versions,
 };
 use crate::{
     Result,
@@ -169,15 +170,11 @@ impl Target<'_> {
         files::fetch_all(vec![download], Check::Quick, self.report).await?;
         let path = installer.clone();
         let needed = tokio::task::spawn_blocking(move || Needed::read(&path)).await??;
-        // Without one it is an installer for Minecraft 1.12 or older, which only
-        // it can read.
-        if let Some(needed) = needed {
-            let game = self.game_at(&needed.game_path(minecraft)?)?;
-            let mut libraries = library::files_of(self.shared, &needed.libraries, &self.platform)?;
-            // The others are in the installer, or it makes them.
-            libraries.retain(|library| library.job.url.is_some());
-            self.fetch(vec![game], libraries).await?;
-        }
+        let game = self.game_at(&needed.game_path(minecraft)?)?;
+        let mut libraries = library::files_of(self.shared, &needed.libraries, &self.platform)?;
+        // The others are in the installer, or it makes them.
+        libraries.retain(|library| library.job.url.is_some());
+        self.fetch(vec![game], libraries).await?;
         self.run_installer(&installer, &address).await?;
         let folder = self.folder.to_path_buf();
         tokio::task::spawn_blocking(move || {
@@ -246,18 +243,23 @@ struct Needed {
 }
 
 impl Needed {
-    fn read(installer: &Path) -> Result<Option<Self>> {
+    fn read(installer: &Path) -> Result<Self> {
         let mut archive = archive::open(installer)?;
-        let profile: serde_json::Value = archive::read_entry(&mut archive, "install_profile.json")?;
-        let Ok(profile) = Profile::deserialize(&profile) else {
-            return Ok(None);
+        let profile = match archive::read_entry(&mut archive, "install_profile.json")? {
+            AnyProfile::Current(profile) => profile,
+            AnyProfile::Old(profile) => {
+                return Ok(Self {
+                    libraries: profile.server_libraries()?,
+                    game: None,
+                });
+            }
         };
         let name = profile.json.trim_start_matches('/');
         let version: VersionFile = archive::read_entry(&mut archive, name)?;
-        Ok(Some(Self {
+        Ok(Self {
             libraries: [profile.libraries, version.libraries].concat(),
             game: profile.server_jar,
-        }))
+        })
     }
 
     /// Where the installer looks for Minecraft's server.

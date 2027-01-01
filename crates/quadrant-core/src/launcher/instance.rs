@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use super::{java::WrongJava, options::InstanceOptions};
+use super::{java::WrongJava, options::InstanceOptions, worlds};
 use crate::{
     Result,
     error::ErrorCode,
@@ -47,7 +47,7 @@ pub use other_game::{GameId, OtherGame};
 pub use place::Chosen;
 use place::free_id;
 pub use prepared::PreparedInstance;
-pub use stand_in::ModSearch;
+pub use stand_in::{ModSearch, SearchSize};
 
 const FILE: &str = "instance.json";
 const RUN: &str = "run";
@@ -95,10 +95,10 @@ pub struct Instance {
     /// them is applied now. See [`Instances::bind`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     bound_modpacks: Vec<String>,
-    /// The address of each modpack's server that is or was in the game's list.
+    /// The server of each modpack that is or was in the game's list.
     /// See [`Instances::give_server`].
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    given_servers: BTreeMap<String, String>,
+    given_servers: BTreeMap<String, given::Given>,
     /// The id of the Minecraft account that plays it, where that isn't the
     /// default one. It is on this computer only, and may not be connected.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -359,7 +359,9 @@ impl Instances {
                     || path == Path::new(RUN)
                     || path.strip_prefix("minecraft").is_ok_and(|path| {
                         let is_worlds = ["saves", "backups"].map(Path::new).contains(&path);
-                        is_about_the_past(path) || is_worlds && !with_worlds
+                        // Those of the worlds that the copy is made from stay there.
+                        let is_automatic = path == worlds::backups::automatic_folder();
+                        is_about_the_past(path) || is_automatic || is_worlds && !with_worlds
                     })
             },
             links: Links::Same,
@@ -549,6 +551,25 @@ mod tests {
         assert_eq!(read()["account"], notch.to_string());
         let copy = instances.duplicate(&id, "b", true).unwrap();
         assert_eq!(instances.get(copy.id()).unwrap().account, Some(notch));
+    }
+
+    #[test]
+    fn automatic_backups_stay_with_the_worlds_they_are_of() {
+        let (dir, instances) = instances();
+        let id = instances.create(new("a")).unwrap().id;
+        let backups = |id: &str| {
+            dir.path()
+                .join("instances")
+                .join(id)
+                .join("minecraft/backups")
+        };
+        std::fs::create_dir_all(backups(&id).join("automatic")).unwrap();
+        for name in ["own.zip", "automatic/a.zip"] {
+            std::fs::write(backups(&id).join(name), "").unwrap();
+        }
+        let copy = instances.duplicate(&id, "b", true).unwrap();
+        assert!(backups(copy.id()).join("own.zip").is_file());
+        assert!(!backups(copy.id()).join("automatic").exists());
     }
 
     #[test]

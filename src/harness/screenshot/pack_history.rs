@@ -67,6 +67,10 @@ async fn make(host: QuadrantHost) -> Result<()> {
     let items = |mods: &[InstalledMod]| mods.iter().map(PackItem::of).collect::<Vec<_>>();
     host.delete_mods(PACK, items(&others)).await?;
     host.switch_mods(PACK, items(&old[3..]), false).await?;
+    // So long ago that turning it on is a change of its own.
+    change(&folder.join(".quadrantHistory/2.json"), |record| {
+        record["made"] = json!(Utc::now() - TimeDelta::hours(1));
+    })?;
     host.switch_mods(PACK, items(&old[3..]), true).await?;
     let new = ["Sodium", "Iris", "Lithium"].map(|name| entry(name, "1.5.2"));
     for (old, new) in old.iter().zip(&new) {

@@ -33,6 +33,8 @@ const ADDRESS: &str = "ip";
 const ICON: &str = "icon";
 /// Marks one that the game remembers and doesn't show.
 const HIDDEN: &str = "hidden";
+/// Whether the player takes the resource packs of the server.
+const TAKES_PACKS: &str = "acceptTextures";
 const MAX_NAME: usize = 200;
 
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
@@ -76,25 +78,36 @@ pub fn add(game_folder: &Path, name: &str, address: &str) -> Result<()> {
     list.save()
 }
 
-/// Adds `server` unless its address is in the list. One with the address
-/// `before` takes the new one instead.
-pub fn give(game_folder: &Path, server: &PackServer, before: Option<&str>) -> Result<()> {
+/// Adds `server`, and answers whether it did: one whose address the player has
+/// already stays the player's. One with the address `before`, which this added,
+/// becomes the new one instead.
+pub fn give(game_folder: &Path, server: &PackServer, before: Option<&str>) -> Result<bool> {
     let listed = list(game_folder)?;
     let at = |address: &str| {
-        let mut listed = listed.iter();
-        listed.position(|it| it.address.trim().eq_ignore_ascii_case(address))
+        let wanted = Address::parse(address).ok()?;
+        listed.iter().position(|it| {
+            let there = Address::parse(it.address.trim());
+            there.is_ok_and(|there| there.is_same(&wanted))
+        })
     };
     if at(server.address()).is_some() {
-        return Ok(());
+        return Ok(false);
     }
-    match before.and_then(at) {
-        Some(index) => {
-            let address = listed[index].address.clone();
-            let row = ServerRow { index, address };
-            edit(game_folder, &row, server.name(), server.address())
-        }
-        None => add(game_folder, server.name(), server.address()),
+    let Some(index) = before.and_then(at) else {
+        add(game_folder, server.name(), server.address())?;
+        return Ok(true);
+    };
+    let address = listed[index].address.clone();
+    let mut list = ServerList::open(game_folder)?;
+    let at = list.find(&ServerRow { index, address })?;
+    if let Some(Tag::Compound(there)) = list.list_mut()?.values.get_mut(at) {
+        describe(there, server.name(), server.address())?;
+        // The player said that of another server.
+        there.remove(TAKES_PACKS);
+        there.remove(ICON);
     }
+    list.save()?;
+    Ok(true)
 }
 
 /// Changes the name and address of a server. What the player chose for its
@@ -130,15 +143,14 @@ pub fn reorder(game_folder: &Path, row: &ServerRow, to: usize) -> Result<()> {
     list.save()
 }
 
-/// Whether a server can be at `address`, which fails with
-/// [`ErrorCode::InvalidServerAddress`] otherwise.
-pub fn check_address(address: &str) -> Result<()> {
-    Address::parse(address.trim()).map(drop)
+/// `address` as the game connects to it, or [`ErrorCode::InvalidServerAddress`]
+/// where no server can be.
+pub fn check_address(address: &str) -> Result<String> {
+    Ok(Address::parse(address.trim())?.to_string())
 }
 
 fn describe(server: &mut Compound, name: &str, address: &str) -> Result<()> {
-    let address = address.trim();
-    Address::parse(address)?;
+    let address = &*check_address(address)?;
     let name: String = name.chars().filter(|c| !c.is_control()).collect();
     let name: String = name.trim().chars().take(MAX_NAME).collect();
     let name = if name.is_empty() { address } else { &name };
@@ -320,6 +332,30 @@ mod tests {
             a.remove(ICON);
         }
         assert_eq!(Nbt::open(&path).unwrap().root.list(SERVERS)[2], a);
+    }
+
+    #[test]
+    fn a_given_server_that_moves_asks_about_its_packs_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let game = dir.path();
+        let server = |address| PackServer::new("Ours", address).unwrap();
+        assert!(give(game, &server("a.example"), None).unwrap());
+        let path = game.join("servers.dat");
+        let mut file = Nbt::open(&path).unwrap();
+        if let Tag::Compound(ours) = &mut file.root.list_mut(SERVERS).unwrap().values[0] {
+            ours.set(TAKES_PACKS, Tag::Byte(1));
+        }
+        file.save(&path).unwrap();
+
+        let same = give(game, &server("A.example:25565"), None).unwrap();
+        assert!(!same, "the player has it");
+        assert!(give(game, &server("b.example"), Some("a.example")).unwrap());
+        assert_eq!(addresses(game), ["b.example"]);
+        let saved = Nbt::open(&path).unwrap();
+        let Tag::Compound(ours) = &saved.root.list(SERVERS)[0] else {
+            panic!("no server");
+        };
+        assert!(ours.get(TAKES_PACKS).is_none());
     }
 
     #[test]

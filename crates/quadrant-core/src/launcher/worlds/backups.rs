@@ -8,6 +8,7 @@
 //! its folder stays for good.
 
 use std::{
+    collections::HashSet,
     fs::Metadata,
     path::{Path, PathBuf},
 };
@@ -17,7 +18,7 @@ use serde::Serialize;
 
 use super::{
     LEVEL,
-    archive::{BACKUPS, Packing, TIME, back_up_into, require_room, unpack_backup},
+    archive::{BACKUPS, Packing, SPARE, TIME, back_up_into, require_room, unpack_backup},
     changes::{self, saves_of},
     level::Level,
     world_path,
@@ -31,11 +32,14 @@ use crate::{
         is_single_path_component,
     },
     give_up::GiveUp,
-    recently_deleted::{DeletedFrom, DeletedItem},
+    recently_deleted::{DeletedFrom, DeletedItem, empty::NEARLY_FULL},
 };
 
 const AUTOMATIC: &str = "automatic";
 const COMMENT: &str = "An automatic backup by Quadrant";
+/// What an automatic backup leaves free. With less than [`NEARLY_FULL`], what
+/// the user deleted would go for good early, for a backup nobody asked for.
+const LEFT_FREE: u64 = NEARLY_FULL + SPARE;
 /// How many automatic backups a world has.
 pub const KEPT: usize = 3;
 
@@ -57,6 +61,11 @@ pub struct Backup {
     pub version: Option<String>,
     /// Of the archive, in bytes.
     pub size: u64,
+}
+
+/// Where the automatic ones are in a game's folder.
+pub(crate) fn automatic_folder() -> PathBuf {
+    Path::new(BACKUPS).join(AUTOMATIC)
 }
 
 /// The backups of the world in `folder`, or of all worlds, those that are gone
@@ -171,13 +180,23 @@ fn path_of(game_folder: &Path, file: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
-/// Whether some backup has the world just as it is: nobody has played it since.
-pub fn is_backed_up(game_folder: &Path, folder: &str) -> Result<bool> {
-    let level = std::fs::read(world_path(game_folder, folder)?.join(LEVEL))?;
-    Ok(files(game_folder)
-        .into_iter()
-        .filter_map(|file| describe(game_folder, file, Some(folder)))
-        .any(|(_, raw)| raw == level))
+/// Those of `worlds` that no backup has just as they are, because somebody has
+/// played them since. This opens every backup once.
+pub fn not_backed_up(game_folder: &Path, mut worlds: Vec<String>) -> Vec<String> {
+    if worlds.is_empty() {
+        return worlds;
+    }
+    let all = files(game_folder).into_iter();
+    let has: HashSet<_> = all
+        .filter_map(|file| describe(game_folder, file, None))
+        .map(|(backup, level)| (backup.world, level))
+        .collect();
+    worlds.retain(|folder| {
+        let level =
+            world_path(game_folder, folder).and_then(|it| Ok(std::fs::read(it.join(LEVEL))?));
+        level.map_or(true, |level| !has.contains(&(folder.clone(), level)))
+    });
+    worlds
 }
 
 /// How many bytes an automatic backup of the world reads.
@@ -194,7 +213,7 @@ pub fn back_up_automatically(
     on_bytes: &dyn Fn(u64),
     give_up: &GiveUp,
 ) -> Result<PathBuf> {
-    require_room(game_folder, size(game_folder, folder)?)?;
+    require_room(game_folder, size(game_folder, folder)?, LEFT_FREE)?;
     let packing = Packing {
         comment: COMMENT,
         // Somebody waits for the game, and chunks are compressed already.
@@ -202,7 +221,7 @@ pub fn back_up_automatically(
         on_bytes,
         give_up,
     };
-    let automatic = game_folder.join(BACKUPS).join(AUTOMATIC);
+    let automatic = game_folder.join(automatic_folder());
     let made = back_up_into(&automatic, game_folder, folder, &packing)?;
     // Whatever the clock says, the new one stays.
     let older = automatic_ones(game_folder, folder).into_iter();
@@ -244,8 +263,10 @@ pub fn restore_in_place(game_folder: &Path, backup: &str, from: &DeletedFrom) ->
     if !is_single_path_component(&folder) {
         return Err(ErrorCode::UnsafeArchive.into());
     }
-    let replaced = match saves.join(&folder).symlink_metadata() {
-        Ok(_) => Some(changes::delete(game_folder, &folder, from)?),
+    let there = saves.join(&folder);
+    let replaced = match there.symlink_metadata() {
+        // It can have lost what makes it a world, which a backup is for.
+        Ok(_) => Some(changes::delete_any(&there, &folder, from)?),
         Err(_) => None,
     };
     if let Err(error) = incoming.finish_as(&folder) {
@@ -280,6 +301,10 @@ mod tests {
 
     fn automatic(game: &Path, folder: &str) -> Result<PathBuf> {
         back_up_automatically(game, folder, &|_| {}, &GiveUp::default())
+    }
+
+    fn is_backed_up(game: &Path, folder: &str) -> bool {
+        not_backed_up(game, vec![folder.to_string()]).is_empty()
     }
 
     /// Has an automatic backup of `folder` be from that day.
@@ -356,7 +381,7 @@ mod tests {
         let huge = of_day(game.path(), "Hill", 1);
         make_huge(game.path(), &huge, &level);
         assert!(Archive::open(&game.path().join(BACKUPS).join(&huge)).is_err());
-        assert!(is_backed_up(game.path(), "Hill").unwrap());
+        assert!(is_backed_up(game.path(), "Hill"));
         assert_eq!(files(list(game.path(), None)), [&*huge]);
         let restored = restore_as_new(game.path(), &huge, None).unwrap();
         assert_eq!(restored, "Hill (2)");
@@ -401,18 +426,18 @@ mod tests {
     fn a_world_is_backed_up_until_it_is_played_again() {
         let game = tempdir().unwrap();
         let world = make_world(game.path(), "Hill", "Hill", "1.21.1");
-        assert!(!is_backed_up(game.path(), "Hill").unwrap());
+        assert!(!is_backed_up(game.path(), "Hill"));
         let bytes = Cell::new(0);
         let count = |more| bytes.set(bytes.get() + more);
         back_up_automatically(game.path(), "Hill", &count, &GiveUp::default()).unwrap();
         let lock = world.join("session.lock").metadata().unwrap().len();
         assert_eq!(bytes.get() + lock, size(game.path(), "Hill").unwrap());
-        assert!(is_backed_up(game.path(), "Hill").unwrap());
+        assert!(is_backed_up(game.path(), "Hill"));
 
         let mut data = Compound::default();
         data.set("LastPlayed", Tag::Long(1_796_083_299_000));
         write_level(&world, data);
-        assert!(!is_backed_up(game.path(), "Hill").unwrap());
+        assert!(!is_backed_up(game.path(), "Hill"));
     }
 
     #[test]
@@ -469,6 +494,68 @@ mod tests {
         let back = restore_in_place(game.path(), backup, &from).unwrap();
         assert!(back.replaced.is_none());
         assert_eq!(region(), "chunks");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_world_comes_back_with_every_name_it_had() {
+        let game = tempdir().unwrap();
+        let world = make_world(game.path(), "Hill", "Hill", "1.21.1");
+        let odd = [
+            "data/minecraft:overworld/claims.dat",
+            "aux",
+            "a\\b.dat",
+            "C:",
+        ];
+        for name in odd {
+            let path = world.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, name).unwrap();
+        }
+        automatic(game.path(), "Hill").unwrap();
+        let file = list(game.path(), None).remove(0).file;
+        let from = DeletedFrom::minecraft(game.path());
+        restore_in_place(game.path(), &file, &from).unwrap();
+        for name in odd {
+            assert_eq!(std::fs::read_to_string(world.join(name)).unwrap(), name);
+        }
+
+        let hostile = game.path().join(BACKUPS).join("hostile.zip");
+        let level = std::fs::read(world.join(LEVEL)).unwrap();
+        for name in ["Hill/../../out", "Hill//out", "Hill/./out"] {
+            let files: [(&str, &[u8]); 2] = [("Hill/level.dat", &level), (name, b"x")];
+            std::fs::write(&hostile, crate::test_support::zip_of(&files)).unwrap();
+            let error = restore_in_place(game.path(), "hostile.zip", &from).unwrap_err();
+            assert_eq!(user_facing(error).to_string(), "errorUnsafeArchive");
+            assert!(world.join("aux").is_file() && !game.path().join("out").exists());
+        }
+    }
+
+    #[test]
+    fn a_damaged_world_is_replaced_too() {
+        let game = tempdir().unwrap();
+        let world = make_world(game.path(), "Hill", "Hill", "1.21.1");
+        automatic(game.path(), "Hill").unwrap();
+        let backup = &list(game.path(), None)[0].file;
+        let from = DeletedFrom::minecraft(game.path());
+        std::fs::remove_file(world.join(LEVEL)).unwrap();
+        #[cfg(target_os = "linux")]
+        if let Some(holder) = super::super::session::tests::Holder::of(&world) {
+            let error = restore_in_place(game.path(), backup, &from).unwrap_err();
+            assert_eq!(user_facing(error).to_string(), "errorWorldInUse");
+            drop(holder);
+        }
+        let back = restore_in_place(game.path(), backup, &from).unwrap();
+        assert!(world.join(LEVEL).is_file());
+        let deleted = RecentlyDeleted::of(game.path());
+        let there = deleted.restore(&back.replaced.unwrap().id).unwrap().path;
+        assert!(there.join("region/r.0.0.mca").is_file());
+
+        // Or there is no folder at all.
+        std::fs::remove_dir_all(&world).unwrap();
+        std::fs::write(&world, "a file").unwrap();
+        let back = restore_in_place(game.path(), backup, &from).unwrap();
+        assert!(world.join(LEVEL).is_file() && back.replaced.is_some());
     }
 
     #[test]

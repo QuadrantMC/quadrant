@@ -73,6 +73,7 @@ Quadrant Share creates a short code that other people can use to import your mod
 - **Who can see it:** anyone who has the code. They can view the modpack on usequadrant.dev or import it in the app.
 - **What it requires:** Quadrant Share requires usage statistics to be on, because each share is tied to your installation ID. When you are signed in, the share is tied to both your account and your installation ID.
 - **Retention:** a share is deleted once all of its uses are spent, when you create a new one on the same computer with the same account (or, for anonymous shares, while signed out again), or when you delete your usage data (for anonymous shares) or your account (for account shares).
+- **Statistics:** we count how many shares have ever been created and publish that number at [usequadrant.dev/usage](https://usequadrant.dev/usage). The count doesn't say who shared or what, and it stays when a share is deleted.
 
 ## 4. Quadrant ID
 
@@ -158,6 +159,7 @@ These features require a Quadrant ID.
 - **Quadrant Sync** stores each synced modpack's name, Minecraft version, mod loader, mod list and the time it was last synced.
   - Every member of a modpack can see its contents and the usernames of the other members. Its administrators also see who was invited and hasn't answered yet.
   - When someone changes, deletes, joins or leaves the modpack, the other members are notified with that person's display name. When someone invites or removes you, you are notified with theirs.
+  - We publish statistics about all synced modpacks together at [usequadrant.dev/usage](https://usequadrant.dev/usage): how many there are, and which mods are in the most of them. They never name a modpack or a person. A mod is named only if it is from Modrinth or CurseForge and is in synced modpacks of at least three accounts. Mods from other websites and uploaded mod files are never named.
 - **Settings sync** is on by default when you are signed in. It stores a selected set of app preferences: data collection, enabled mod sources, news feeds, theme, interface scale, cache duration and similar options, and which page of the app you last opened.
   - Only you can read it, in the app and in other apps you give access to it (see section 6). It isn't encrypted in a way that keeps us from reading it.
   - It never includes your installation ID, file paths, your Minecraft folder's location, the groups and icons of your modpacks, or how your games start, such as Java, memory, commands and environment variables.
@@ -310,7 +312,7 @@ If you use the app's Play page, it keeps the following on your computer too. Non
 
 - A game folder and options for each modpack or Minecraft that you play there, in the data folder or in the folder you choose for them in Settings. Your worlds are in there. A modpack's worlds stay when you delete only the modpack. If you move the games to another drive, the old copies stay in a folder called `instances-old-1` or similar until you delete them. The game's files, mod loaders and Java, which all of them share, are in the data folder.
 - For up to 100 worlds of others that you joined: the username of whose it was, the name of the modpack, and which modpack and game here belong to it, so that the next time makes no second copy. They stay when you sign out.
-- Backups of your worlds, in the folder `backups` of the game. The app makes them when you ask for one, and by itself before a game starts with other mods or another version than a world was last played with, unless you turn that off. Of those it made by itself, it keeps the last three of each world. To know when to make one, it keeps which Minecraft version and mod loader each game was started with, and a fingerprint of its mods.
+- Backups of your worlds, in the folder `backups` of the game. The app makes them when you ask for one, and by itself before a game starts with other mods or another version than a world was last played with, unless you turn that off. Of those it made by itself, it keeps the last three of each world. To know when to make one, it keeps when each of the last 500 games started and ended, with which Minecraft version and mod loader, and a fingerprint of its mods.
 - When you last played each of them, and for how long in total. This goes once you have deleted both the worlds and the modpack.
 - If you chose a Minecraft account for one of them, the ID (UUID) of that account. It stays when you sign out or disconnect the account, until you choose again or delete the worlds.
 - Small copies of the screenshots you look at in the app, in its cache folder. The app deletes them when it starts, once they are 60 days old. Until then a copy stays even if you delete the screenshot.

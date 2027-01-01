@@ -29,6 +29,9 @@ pub enum ExportPart {
     /// The world in this folder of `saves`.
     World(String),
     Mods,
+    /// The server in the manifest of the modpack whose mods these are. It is
+    /// offered by who exports the mods, since it is no file.
+    ModpackServer,
     Config,
     ResourcePacks,
     ShaderPacks,
@@ -94,7 +97,7 @@ impl ExportPart {
     /// is set aside, and what mods only keep to be faster.
     pub fn is_usual(&self) -> bool {
         match self {
-            Self::Commands | Self::Screenshots | Self::WorldBackups => false,
+            Self::Commands | Self::ModpackServer | Self::Screenshots | Self::WorldBackups => false,
             Self::Other(name) => {
                 // People sign in to servers with commands.
                 let is_private = name == "command_history.txt";

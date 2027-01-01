@@ -4,6 +4,7 @@ use gpui::{Entity, TestAppContext, VisualTestContext};
 use serde_json::json;
 
 use crate::{
+    backend::Backend,
     local_packs::LocalPacks,
     pages::modpacks::ModpacksPage,
     test_app::{self, click, press, wait_for},
@@ -73,6 +74,13 @@ fn a_tag_on_a_card_finds_the_modpack(features: &[&str], cx: &mut TestAppContext)
     assert!(shows("offered-tags", cx));
     click(cx, "cancel");
 
+    // Only what has that very tag is found.
+    click(cx, "more-1");
+    click(cx, "menu-note");
+    write("Lan", "Lan at home", cx);
+    click(cx, "confirm");
+    wait_for(cx, "the other tag", |cx| shows("tag-Lan at home", cx));
+
     click(cx, "tag-Lan");
     wait_for(cx, "the other one to go", |cx| !shows("pack-1", cx));
     assert!(shows("tag-Lan", cx));
@@ -112,7 +120,7 @@ fn a_page_shows_the_note(features: &[&str], cx: &mut TestAppContext) {
     // Without anything in it there is none.
     click(cx, "change-note");
     click(cx, "note-text");
-    cx.simulate_keystrokes("ctrl-a backspace");
+    cx.simulate_keystrokes("secondary-a backspace");
     click(cx, "confirm");
     wait_for(cx, "the note to go", |cx| !shows("pack-note", cx));
     assert_eq!(note_of("Alpha", cx), (String::new(), Vec::new()));
@@ -130,6 +138,23 @@ fn the_page_shows_the_note_while_the_launcher_is_shown(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn what_came_while_it_was_written_stays(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, mut cx) = open(&[], dir.path(), cx);
+    let cx = &mut cx;
+    click(cx, "more-0");
+    click(cx, "menu-note");
+    let host = cx.update(|_, cx| Backend::global(cx).host());
+    host.change_note("Alpha", None, |note| note.tags.push("from outside".into()))
+        .unwrap();
+    write("Written here", "here", cx);
+    click(cx, "confirm");
+    wait_for(cx, "the tag", |cx| shows("tag-here", cx));
+    let tags = vec!["from outside".to_string(), "here".to_string()];
+    assert_eq!(note_of("Alpha", cx), ("Written here".to_string(), tags));
+}
+
+#[gpui::test]
 fn what_is_too_long_cant_be_saved(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (_, mut cx) = open(&[], dir.path(), cx);
@@ -141,7 +166,7 @@ fn what_is_too_long_cant_be_saved(cx: &mut TestAppContext) {
     press(cx, "confirm");
     assert!(shows("note-text", cx), "it stays open");
 
-    cx.simulate_keystrokes("ctrl-a backspace");
+    cx.simulate_keystrokes("secondary-a backspace");
     cx.simulate_input("short");
     assert!(!shows("wrong-note", cx));
     click(cx, "confirm");

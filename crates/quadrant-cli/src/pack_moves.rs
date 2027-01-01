@@ -1,9 +1,11 @@
 //! `modpack move`: a copy of a modpack for another Minecraft version or loader.
 
-use anyhow::{Result, bail};
+use anyhow::{Result, anyhow, bail};
 use clap::Args;
 use quadrant_core::{
-    install::moving::{Fate, MovePlan, MoveTarget, Moved, PlannedMove, Why, WithoutFile},
+    install::moving::{
+        Fate, FileFailed, MovePlan, MoveTarget, Moved, PlannedMove, Why, WithoutFile,
+    },
     models::{ModLoader, stated_version},
 };
 
@@ -42,9 +44,13 @@ pub async fn move_modpack(ctx: &Ctx, request: MoveArgs) -> Result<Report> {
     let Some(minecraft) = stated_version(version.unwrap_or(&modpack.version)) else {
         bail!("{} has no Minecraft version; pass --version", modpack.name);
     };
+    let loader = request.loader.unwrap_or(modpack.mod_loader);
+    if loader == ModLoader::Unknown {
+        bail!("{} has no mod loader; pass --loader", modpack.name);
+    }
     let target = MoveTarget {
         minecraft: minecraft.to_string(),
-        loader: request.loader.unwrap_or(modpack.mod_loader),
+        loader,
     };
     if target.minecraft == modpack.version && target.loader == modpack.mod_loader {
         bail!("{} is for that already", modpack.name);
@@ -53,7 +59,7 @@ pub async fn move_modpack(ctx: &Ctx, request: MoveArgs) -> Result<Report> {
         Some(name) => valid_name(name)?,
         None => host.name_for_moved(&modpack, &target)?,
     };
-    let plan = until_interrupted(host.plan_move(&modpack.name, &target)).await?;
+    let plan = until_interrupted(host.plan_move(&modpack.name, &target, None)).await?;
     if request.plan {
         return Report::new(&plan, describe_plan);
     }
@@ -64,7 +70,15 @@ pub async fn move_modpack(ctx: &Ctx, request: MoveArgs) -> Result<Report> {
     let moved = {
         let _progress = ctx.out.track_progress(host);
         let work = host.move_modpack(&modpack.name, &plan, &name, without_file);
-        until_interrupted(work).await?
+        until_interrupted(work)
+            .await
+            .map_err(|error| match error.downcast_ref::<FileFailed>() {
+                Some(FileFailed { name }) => {
+                    let name = name.clone();
+                    anyhow!("Couldn't download {name}: {}", i18n::describe(error))
+                }
+                None => error,
+            })?
     };
     for note in notes(&plan) {
         ctx.out.note(note);
@@ -87,12 +101,28 @@ fn notes(plan: &MovePlan) -> Vec<String> {
             )
         })
         .collect();
+    notes.extend(plan.needed_off.iter().map(|it| {
+        let because_of = it.because_of.join(", ");
+        format!("{because_of} needs {}, which is off.", it.name)
+    }));
+    if plan.beyond > 0 {
+        notes.push(format!(
+            "{} more are needed and don't come along.",
+            plan.beyond
+        ));
+    }
     let clashes = plan.clashes.iter();
     notes.extend(clashes.map(|it| format!("{} doesn't work with {}.", it.name, it.with)));
     if !plan.unchecked.is_empty() {
         notes.push(format!(
             "Nobody could say what these need: {}",
             plan.unchecked.join(", ")
+        ));
+    }
+    if plan.not_there_yet > 0 {
+        notes.push(format!(
+            "Files that the modpack still misses, which the copy doesn't ask for: {}",
+            plan.not_there_yet
         ));
     }
     notes
@@ -157,24 +187,37 @@ fn row(planned: &PlannedMove) -> [String; 3] {
         } => format!("{version}{}", release_mark(*release_type)),
         Fate::Elsewhere {
             provider,
+            name,
             version,
             release_type,
-        } => format!(
-            "{version}{}, {}",
-            release_mark(*release_type),
-            args::source_name(&(*provider).into())
-        ),
+        } => {
+            let called = match *name == planned.name {
+                true => String::new(),
+                false => format!(" as {name}"),
+            };
+            format!(
+                "{version}{}, {}{called}",
+                release_mark(*release_type),
+                args::source_name(&(*provider).into())
+            )
+        }
         Fate::NotYet => String::new(),
         Fate::Unknown { why } => match why {
             Why::Link => "a link",
             Why::Upload => "an uploaded file",
             Why::File => "a file only this computer has",
             Why::Barred => "its author doesn't let other apps download it",
+            Why::NoCurseForge => "this build can't ask CurseForge",
+            Why::Nameless => "its website doesn't know it any more",
             Why::Failed => "the website didn't answer",
         }
         .to_string(),
     };
-    let off = if planned.is_off { "off" } else { "" };
+    let off = match (planned.is_absent, planned.is_off) {
+        (true, _) => "its file is missing",
+        (_, true) => "off",
+        _ => "",
+    };
     [planned.name.clone(), says, off.to_string()]
 }
 
@@ -246,10 +289,14 @@ mod tests {
             let report = move_modpack(&ctx, typed(&words).unwrap()).await;
             report.map(|report| report.rendered(false).unwrap().unwrap())
         };
+        let plan = "For 1.21.4 on Fabric\n\nCan't be told: 1\nLink  a link";
         assert_eq!(
             run(&["--plan"]).await.unwrap(),
-            "For 1.21.4 on Fabric\n\nCan't be told: 1\nLink  a link"
+            format!("{plan}  its file is missing")
         );
+        let folder = dir.path().join("mc/modpacks/Pack 1.20.1");
+        std::fs::write(folder.join("link.jar"), "jar").unwrap();
+        assert_eq!(run(&["--plan"]).await.unwrap(), plan);
         assert_eq!(host.get_modpacks(true).await.unwrap().len(), 1);
         assert_eq!(
             run(&["--leave-out"]).await.unwrap(),
@@ -260,5 +307,23 @@ mod tests {
         assert_eq!((&*moved.version, moved.mods.len()), ("1.21.4", 0));
         let back = typed(&["Pack 1.21.4", "--version", "1.21.4"]).unwrap();
         assert!(move_modpack(&ctx, back).await.is_err());
+    }
+
+    /// Otherwise everything would be looked for without a loader.
+    #[tokio::test]
+    async fn a_modpack_without_a_loader_is_moved_to_one_that_is_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = Ctx::in_dir(dir.path());
+        let created =
+            ctx.host
+                .create_modpack("Pack".to_string(), "1.20.1".to_string(), ModLoader::Unknown);
+        created.await.unwrap();
+        let run = async |words: &[&str]| {
+            let words = [&["Pack", "--version", "1.21.4", "--plan"], words].concat();
+            move_modpack(&ctx, typed(&words).unwrap()).await
+        };
+        let error = run(&[]).await.err().unwrap().to_string();
+        assert!(error.contains("--loader"), "{error}");
+        assert!(run(&["--loader", "fabric"]).await.is_ok());
     }
 }
