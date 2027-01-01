@@ -47,6 +47,7 @@ md_icons! {
     Remove => "remove",
     Search => "search",
     Settings => "settings",
+    SmartToy => "smart-toy",
     Share => "share",
     Sync => "sync",
     // Resource packs, and what was recently deleted

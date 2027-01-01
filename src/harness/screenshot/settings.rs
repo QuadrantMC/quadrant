@@ -2,10 +2,14 @@ use std::time::Duration;
 
 use anyhow::Result;
 use quadrant_core::{account::library::Unsent, settings::WhyOff};
-use quadrant_host::LibraryState;
+use quadrant_host::{
+    LibraryState,
+    assistants::{Assistant, Assistants},
+};
 
 use super::{Camera, Stage, mods::search_resource_packs};
 use crate::{
+    assistants::AssistantSetup,
     color_theme,
     i18n::{Locale, t},
     prefs::Prefs,
@@ -17,11 +21,24 @@ use crate::{
 const FULL_HEIGHT: f32 = 3400.;
 
 pub async fn page(stage: &Stage, camera: &Camera) -> Result<()> {
+    make_up_assistants(stage)?;
     stage.show(Route::Settings)?;
     camera.take(stage, "settings.png").await?;
     stage.resize_height(FULL_HEIGHT)?;
     camera.take(stage, "settings-full.png").await?;
     library(stage, camera).await
+}
+
+/// Claude Code with Quadrant, Codex without, and no opencode. A sandbox has none
+/// of its own.
+fn make_up_assistants(stage: &Stage) -> Result<()> {
+    let home = std::env::temp_dir().join("quadrant-screenshot-assistants");
+    for folder in [".claude", ".codex"] {
+        std::fs::create_dir_all(home.join(folder))?;
+    }
+    let assistants = Assistants::in_home(&home, vec!["quadrantmc".into()]);
+    assistants.set(Assistant::Claude, true)?;
+    stage.update(|_, cx| cx.set_global(AssistantSetup(assistants)))
 }
 
 /// What Settings says of synced favorites and notes, and how it asks to delete

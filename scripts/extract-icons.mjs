@@ -32,6 +32,7 @@ const icons = {
   remove: "MdRemove",
   search: "MdSearch",
   settings: "MdSettings",
+  "smart-toy": "MdSmartToy",
   share: "MdShare",
   sync: "MdSync",
   // Resource packs, and what was recently deleted

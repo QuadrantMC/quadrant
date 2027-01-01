@@ -40,18 +40,20 @@ pub enum Section {
     QuadrantId,
     Launchers,
     Start,
+    Assistants,
     System,
     Usage,
 }
 
 impl Section {
     /// In the order the page has them in.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Appearance,
         Self::Mods,
         Self::QuadrantId,
         Self::Launchers,
         Self::Start,
+        Self::Assistants,
         Self::System,
         Self::Usage,
     ];
@@ -63,6 +65,7 @@ impl Section {
             Self::QuadrantId => "Quadrant ID".into(),
             Self::Launchers => t("settingsLaunchers"),
             Self::Start => t("launcherDefaults"),
+            Self::Assistants => t("settingsAssistants"),
             Self::System => t("settingsSystem"),
             Self::Usage => t("settingsUsage"),
         }
@@ -75,6 +78,7 @@ impl Section {
             Self::QuadrantId => MdIcon::Sync,
             Self::Launchers => MdIcon::Folder,
             Self::Start => MdIcon::SportsEsports,
+            Self::Assistants => MdIcon::SmartToy,
             Self::System => MdIcon::Computer,
             Self::Usage => MdIcon::Lock,
         }
@@ -88,6 +92,7 @@ impl Section {
             Self::QuadrantId => "go-quadrant-id",
             Self::Launchers => "go-launchers",
             Self::Start => "go-start",
+            Self::Assistants => "go-assistants",
             Self::System => "go-system",
             Self::Usage => "go-usage",
         }
