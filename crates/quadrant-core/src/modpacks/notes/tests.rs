@@ -309,5 +309,6 @@ fn a_mod_that_was_back_unseen_leaves_its_note_for_the_whole_time() {
     was_away();
     pack.carry_rules(&lock, &[sodium()], &[]).unwrap();
     drop(lock);
+    assert!(std::fs::read_to_string(&file).unwrap().contains("since"));
     assert!(is_there());
 }

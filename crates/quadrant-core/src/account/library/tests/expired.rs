@@ -90,6 +90,17 @@ async fn a_computer_that_has_the_mod_keeps_its_note() {
     assert_eq!(two.text(Some("a")), "Secret");
     assert_eq!(posts(&cloud), before + 2);
 
+    // Also when it was off and nobody else synced since the question.
+    one.have_mods(&["a", "b"]);
+    pass(&cloud, 1, &both, &both).await;
+    one.have_mods(&["b"]);
+    pass(&cloud, 1, &both, &[&one]).await;
+    pass(&cloud, 40, &both, &[]).await;
+    two.sync().await;
+    one.sync().await;
+    assert_eq!(two.text(Some("a")), "Secret");
+    assert!(cloud.note(&mod_key("a")).is_some());
+
     // Until the last one deletes the mod too.
     two.have_mods(&["b"]);
     pass(&cloud, 25, &both, &both).await;
@@ -217,6 +228,26 @@ async fn a_mod_that_is_back_after_its_note_went_gets_what_the_account_has() {
 }
 
 #[tokio::test]
+async fn a_note_that_went_with_another_change_isnt_taken_for_deleted() {
+    let (cloud, one, two) = two_with("Secret").await;
+    one.have_mods(&["b"]);
+    let pack = one.open();
+    // Nothing of what is remembered of the account is looked at then.
+    for day in 0..=30 {
+        let now = cloud.with(|kept| kept.now) + TimeDelta::days(day);
+        let lock = pack.lock().unwrap();
+        pack.tidy_notes(&lock, now).unwrap();
+    }
+    assert!(pack.notes().mods.iter().all(|it| it.id != "a"));
+    one.have_mods(&["a", "b"]);
+    one.write(Some("a"), "", &[]);
+    for it in [&one, &two] {
+        it.sync().await;
+        assert_eq!(it.text(Some("a")), "Secret");
+    }
+}
+
+#[tokio::test]
 async fn nobody_brings_back_what_went() {
     let (cloud, one, two) = two_with("Secret").await;
     let both = [&one, &two];
@@ -330,6 +361,11 @@ async fn notes_that_were_kept_without_a_date_begin_when_they_are_seen() {
 async fn a_question_that_isnt_taken_is_asked_later() {
     let (cloud, one, two) = two_with("Secret").await;
     let both = [&one, &two];
+    // Somebody answered an earlier one.
+    one.have_mods(&["b"]);
+    pass(&cloud, 2, &both, &both).await;
+    have_mods(&both, &["a", "b"]);
+    pass(&cloud, 1, &both, &both).await;
     have_mods(&both, &["b"]);
     cloud.with(|kept| kept.fail_with = Some(500));
     assert!(one.try_sync().await.unwrap().failed.is_some());
