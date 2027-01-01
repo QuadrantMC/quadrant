@@ -4,7 +4,9 @@
 //!
 //! What Quadrant installs is under `runtimes/<build>/<version>`, with a
 //! `<version>.json` beside it that is written last. An update goes into a
-//! folder of its own, so a game that runs keeps the Java it started with.
+//! folder of its own, so a game that runs keeps the Java it started with. A
+//! release that was chosen is a build of its own, `pinned-<vendor>-<release>`,
+//! so that no update finds it.
 
 mod adoptium;
 mod archive;
@@ -21,6 +23,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     files::{self, Check, OnTransfer},
+    paths,
     platform::{Arch, Os, Platform},
     shared::Shared,
     version::JavaRequirement,
@@ -36,7 +39,7 @@ use adoptium::Publisher;
 
 pub use check::{check, program_at};
 pub use fit::{WrongJava, misfit};
-pub use installed::find_installed;
+pub use installed::{find_installed, in_folder};
 pub use leftovers::{forget_leftovers, leftovers};
 
 /// A Java that can start the game.
@@ -79,7 +82,7 @@ impl Record {
     /// The Java in `folder`, if it is complete.
     fn read(folder: &Path, platform: &Platform) -> Option<Java> {
         let record: Self = files::read_json(&Self::path(folder)).ok()?;
-        let program = folder.join(super::paths::relative(&record.program).ok()?);
+        let program = folder.join(paths::relative(&record.program).ok()?);
         program.is_file().then_some(Java {
             program,
             major: record.major,
@@ -98,6 +101,14 @@ fn build_folder(shared: &Shared, build: &str, platform: &Platform) -> PathBuf {
     shared.runtimes().join(format!("{build}-{platform}"))
 }
 
+/// What the folder of a chosen release starts with.
+const PINNED: &str = "pinned-";
+
+/// The name of the build that is only the release `version`.
+fn pinned(vendor: JavaVendor, version: &str) -> String {
+    format!("{PINNED}{}-{version}", vendor.id())
+}
+
 /// The Java that `choice` means for a version that asks for `required`, with
 /// everything of it on the disk. `platform` is the one the version runs on.
 /// Without the network an older installed build has to do.
@@ -109,31 +120,63 @@ pub async fn install(
     check: Check,
     report: OnTransfer<'_>,
 ) -> Result<Java> {
+    // A chosen release never changes, so nobody has to be asked about it again.
+    let pin = match choice.pin() {
+        Some((vendor, version)) => {
+            let name = pinned(vendor, version);
+            Some(build_folder(shared, paths::file_name(&name)?, platform))
+        }
+        None => None,
+    };
+    let there = pin.as_ref().and_then(|pin| {
+        let mut folders = folders_in(pin).into_iter();
+        folders.find_map(|folder| Record::read(&folder, platform))
+    });
+    if check == Check::Quick
+        && let Some(java) = &there
+    {
+        return Ok(java.clone());
+    }
     let (found, major) = match choice {
         JavaChoice::Automatic { vendor } => {
             let found = find_automatic(shared, *vendor, required, platform).await;
             (found, required.major)
         }
-        JavaChoice::Managed { vendor, major } => {
-            let found = find_of(shared, *vendor, *major, platform).await;
+        JavaChoice::Managed {
+            vendor,
+            major,
+            version,
+        } => {
+            let found = match version {
+                Some(version) => find_release(shared, *vendor, *major, version, platform).await,
+                None => find_of(shared, *vendor, *major, platform).await,
+            };
             (found, *major)
         }
         JavaChoice::Path { path } => return self::check::check(Path::new(path)).await,
     };
     let installed = match found {
-        Ok(Some(Found::Archive(build))) => {
-            archive::install(shared, &build, platform, check, report).await
+        Ok(Some(found)) => {
+            let folder = match pin {
+                Some(pin) => pin,
+                None => found.folder(shared, platform)?,
+            };
+            found.install(&folder, platform, check, report).await
         }
-        Ok(Some(Found::Mojang(build))) => {
-            mojang::install(shared, &build, platform, check, report).await
-        }
-        Ok(None) => return Err(ErrorCode::JavaUnavailable.into()),
+        // Its vendor may not offer a chosen release any more.
+        Ok(None) => return there.ok_or_else(|| ErrorCode::JavaUnavailable.into()),
         Err(error) => Err(error),
     };
     let error = match installed {
         Ok(java) => return Ok(java),
         Err(error) => error,
     };
+    if choice.pin().is_some() {
+        return match there {
+            Some(java) if crate::error::is_temporary(&error) => Ok(java),
+            _ => Err(error),
+        };
+    }
     let mut installed = installed_builds(shared, platform);
     installed.retain(|java| java.major == major);
     let chosen = choice.vendor().and_then(|vendor| {
@@ -157,6 +200,44 @@ pub async fn install(
 enum Found {
     Archive(archive::Build),
     Mojang(mojang::Build),
+}
+
+impl Found {
+    fn version(&self) -> &str {
+        match self {
+            Self::Archive(build) => &build.version,
+            Self::Mojang(build) => build.version(),
+        }
+    }
+
+    /// Where the versions of this build go, each of which replaces the one
+    /// before it.
+    fn folder(&self, shared: &Shared, platform: &Platform) -> Result<PathBuf> {
+        Ok(match self {
+            Self::Archive(build) => archive_folder(shared, build, platform),
+            Self::Mojang(build) => {
+                build_folder(shared, paths::file_name(&build.component)?, platform)
+            }
+        })
+    }
+
+    async fn install(
+        &self,
+        folder: &Path,
+        platform: &Platform,
+        check: Check,
+        report: OnTransfer<'_>,
+    ) -> Result<Java> {
+        match self {
+            Self::Archive(build) => archive::install(folder, build, platform, check, report).await,
+            Self::Mojang(build) => mojang::install(folder, build, platform, check, report).await,
+        }
+    }
+}
+
+fn archive_folder(shared: &Shared, build: &archive::Build, platform: &Platform) -> PathBuf {
+    let name = format!("{}-{}", build.vendor.id(), build.major);
+    build_folder(shared, &name, platform)
 }
 
 /// Whom to ask for the build that suits a version best, with `preferred` first.
@@ -240,6 +321,65 @@ async fn find_of(
     Ok(build.map(Found::Archive))
 }
 
+/// Every release of `major` that `vendor` offers for `platform`, the newest
+/// first.
+async fn releases_of(
+    shared: &Shared,
+    vendor: JavaVendor,
+    major: u32,
+    platform: &Platform,
+) -> Result<Vec<Found>> {
+    let publisher = match vendor {
+        JavaVendor::Temurin => Publisher::Temurin,
+        JavaVendor::Semeru => Publisher::Semeru,
+        JavaVendor::Zulu => {
+            let builds = zulu::releases(shared, major, platform).await?;
+            return Ok(builds.into_iter().map(Found::Archive).collect());
+        }
+        JavaVendor::Mojang => {
+            let builds = mojang::releases(shared, major, platform).await?;
+            return Ok(builds.into_iter().map(Found::Mojang).collect());
+        }
+    };
+    let builds = adoptium::releases(shared, publisher, major, platform).await?;
+    Ok(builds.into_iter().map(Found::Archive).collect())
+}
+
+/// The release called `version`, or else the newest that begins with it:
+/// `21.0.5` is enough for `21.0.5+11`.
+async fn find_release(
+    shared: &Shared,
+    vendor: JavaVendor,
+    major: u32,
+    version: &str,
+    platform: &Platform,
+) -> Result<Option<Found>> {
+    let mut releases = releases_of(shared, vendor, major, platform).await?;
+    let wanted = numbers(version);
+    let begins =
+        |found: &Found| !wanted.is_empty() && numbers(found.version()).starts_with(&wanted);
+    let position = releases
+        .iter()
+        .position(|found| found.version() == version)
+        .or_else(|| releases.iter().position(begins));
+    Ok(position.map(|position| releases.swap_remove(position)))
+}
+
+/// What the releases of `major` that `vendor` offers for `platform` are called,
+/// the newest first.
+pub async fn releases(
+    shared: &Shared,
+    vendor: JavaVendor,
+    major: u32,
+    platform: &Platform,
+) -> Result<Vec<String>> {
+    let releases = releases_of(shared, vendor, major, platform).await?;
+    Ok(releases
+        .iter()
+        .map(|found| found.version().to_string())
+        .collect())
+}
+
 /// Eclipse's Java for what runs on `major`, or `None` when there is none for
 /// `platform`. It brings its own zlib, while Mojang's for Linux uses the
 /// system's. That may be zlib-ng, which compresses to other bytes than the zlib
@@ -255,7 +395,8 @@ pub(super) async fn install_temurin(
     let Some(build) = adoptium::find(shared, Publisher::Temurin, major, platform).await? else {
         return Ok(None);
     };
-    let java = archive::install(shared, &build, platform, Check::Quick, report).await?;
+    let folder = archive_folder(shared, &build, platform);
+    let java = archive::install(&folder, &build, platform, Check::Quick, report).await?;
     Ok(Some(java))
 }
 
@@ -324,11 +465,19 @@ pub fn installed_builds(shared: &Shared, platform: &Platform) -> Vec<Java> {
     found
 }
 
-/// Deletes the versions of Java that an update has replaced, except for those
-/// whose program is `in_use`. Returns how many went.
-pub fn delete_replaced(shared: &Shared, in_use: &[PathBuf]) -> usize {
+/// Deletes the versions of Java that an update has replaced and the releases
+/// that aren't `chosen` any more, except for those whose program is `in_use`.
+/// Returns how many went.
+pub fn delete_replaced(shared: &Shared, chosen: &[JavaChoice], in_use: &[PathBuf]) -> usize {
     let mut deleted = 0;
+    let pins = chosen.iter().filter_map(JavaChoice::pin);
+    let pins: Vec<_> = pins
+        .map(|(vendor, version)| format!("{}-", pinned(vendor, version)))
+        .collect();
     for build in folders_in(&shared.runtimes()) {
+        let name = build.file_name().unwrap_or_default().to_string_lossy();
+        let is_chosen = pins.iter().any(|pin| name.starts_with(pin));
+        let kept = usize::from(!name.starts_with(PINNED) || is_chosen);
         let mut versions = folders_in(&build);
         versions.retain(|folder| Record::path(folder).is_file());
         // The one that was completed last is the current one.
@@ -338,7 +487,7 @@ pub fn delete_replaced(shared: &Shared, in_use: &[PathBuf]) -> usize {
                 .and_then(|file| file.modified());
             std::cmp::Reverse(written.ok())
         });
-        for folder in versions.iter().skip(1) {
+        for folder in versions.iter().skip(kept) {
             if in_use.iter().any(|program| program.starts_with(folder)) {
                 continue;
             }
@@ -349,6 +498,10 @@ pub fn delete_replaced(shared: &Shared, in_use: &[PathBuf]) -> usize {
                 Ok(()) => deleted += 1,
                 Err(error) => log::warn!("Couldn't delete {}: {error}", folder.display()),
             }
+        }
+        if kept == 0 {
+            // Stays while anything is in it.
+            let _ = std::fs::remove_dir(&build);
         }
     }
     deleted
@@ -371,7 +524,7 @@ fn numbers(version: &str) -> Vec<u32> {
 }
 
 /// The major version in `1.8.0_202`, `8u202`, `21.0.5+11` or `25-ea`.
-fn major_of(version: &str) -> Option<u32> {
+pub fn major_of(version: &str) -> Option<u32> {
     match numbers(version)[..] {
         [1, major, ..] => Some(major),
         [major, ..] => Some(major),
@@ -445,9 +598,12 @@ mod tests {
         };
         assert!(installed_builds(&shared, &mac).is_empty());
 
-        assert_eq!(delete_replaced(&shared, &[javas[0].program.clone()]), 1);
+        assert_eq!(
+            delete_replaced(&shared, &[], &[javas[0].program.clone()]),
+            1
+        );
         assert_eq!(versions(), ["21.0.13", "21.0.1"]);
-        assert_eq!(delete_replaced(&shared, &[]), 1);
+        assert_eq!(delete_replaced(&shared, &[], &[]), 1);
         assert_eq!(versions(), ["21.0.13"]);
         assert!(build.join("21.0.99").exists());
     }

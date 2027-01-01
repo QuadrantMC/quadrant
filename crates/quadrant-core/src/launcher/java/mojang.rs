@@ -9,7 +9,7 @@ use std::{
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 
-use super::{Java, Record, build_folder, major_of};
+use super::{Java, Record, major_of};
 use crate::{
     Result,
     launcher::{
@@ -65,9 +65,15 @@ struct Downloads {
 
 /// One build that can be installed.
 pub(super) struct Build {
-    component: String,
+    pub component: String,
     major: u32,
     listed: Listed,
+}
+
+impl Build {
+    pub fn version(&self) -> &str {
+        &self.listed.version.name
+    }
 }
 
 fn platform_key(platform: &Platform) -> Option<&'static str> {
@@ -135,15 +141,28 @@ pub(super) async fn majors(shared: &Shared, platform: &Platform) -> Result<Vec<u
     Ok(builds.into_iter().map(|build| build.major).collect())
 }
 
-pub(super) async fn install(
+/// What there is of `major`, the newest first. Mojang takes what it replaced out
+/// of its list.
+pub(super) async fn releases(
     shared: &Shared,
+    major: u32,
+    platform: &Platform,
+) -> Result<Vec<Build>> {
+    let mut builds = builds(shared, platform).await?;
+    builds.retain(|build| build.major == major);
+    builds.dedup_by(|a, b| a.version() == b.version());
+    Ok(builds)
+}
+
+/// Installs `build` into a folder of its own in `parent`.
+pub(super) async fn install(
+    parent: &Path,
     build: &Build,
     platform: &Platform,
     check: Check,
     report: OnTransfer<'_>,
 ) -> Result<Java> {
     let version = &build.listed.version.name;
-    let parent = build_folder(shared, paths::file_name(&build.component)?, platform);
     let folder = parent.join(paths::file_name(version)?);
 
     let list = parent.join(format!("{version}.files.json"));
@@ -360,6 +379,7 @@ mod tests {
         let mojangs_21 = JavaChoice::Managed {
             vendor: JavaVendor::Mojang,
             major: 21,
+            version: None,
         };
         let same = mojang.install(mojangs_21, 8).await;
         assert_eq!(same.unwrap(), first);

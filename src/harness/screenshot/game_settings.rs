@@ -4,10 +4,11 @@
 use anyhow::{Context as _, Result};
 use gpui::{Context, Pixels, Size, Window, px, size};
 use quadrant_core::{
-    launcher::options::InstanceOptions,
+    launcher::{options::InstanceOptions, platform::Platform},
     models::{
         EnvVar, GameWindow, GraphicsCard, GraphicsChoice, JavaChoice, JavaVendor, WhilePlaying,
     },
+    settings::JAVA_FOLDERS,
 };
 use quadrant_host::{QuadrantHost, launcher::Profiler};
 
@@ -141,7 +142,21 @@ fn make(host: &QuadrantHost) -> Result<String> {
     let visualvm = folder.join("visualvm");
     std::fs::write(&visualvm, "")?;
     let visualvm = visualvm.to_string_lossy().into_owned();
+    let javas = folder.join("javas");
+    for (vendor, version) in [
+        ("GraalVM Community", "21.0.2"),
+        ("JetBrains s.r.o.", "17.0.14"),
+    ] {
+        let home = javas.join(version);
+        std::fs::create_dir_all(home.join("bin"))?;
+        let program = Platform::current().os.java_program();
+        std::fs::write(home.join("bin").join(program), "")?;
+        let release = format!("IMPLEMENTOR=\"{vendor}\"\nJAVA_VERSION=\"{version}\"\n");
+        std::fs::write(home.join("release"), release)?;
+    }
+    let javas = javas.to_string_lossy().into_owned();
     host.change_settings(|values| {
+        JAVA_FOLDERS.write(values, vec![javas]);
         let settings = Profiler::ALL.map(Profiler::setting);
         settings[0].write(values, Some(visualvm));
         settings[1].write(values, Some("/opt/jprofiler15".into()));
@@ -155,6 +170,7 @@ fn own() -> InstanceOptions {
         java: Some(JavaChoice::Managed {
             vendor: JavaVendor::Temurin,
             major: 21,
+            version: Some("21.0.8+9".into()),
         }),
         min_memory: Some(1024),
         max_memory: Some(6144),

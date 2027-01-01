@@ -158,6 +158,7 @@ mod tests {
                 java: Some(JavaChoice::Managed {
                     vendor: JavaVendor::Zulu,
                     major: 17,
+                    version: None,
                 }),
                 ..Default::default()
             },

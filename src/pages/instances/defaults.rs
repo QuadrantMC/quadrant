@@ -47,14 +47,23 @@ impl LauncherDefaults {
         }
     }
 
-    /// The page is shown again. Meanwhile a program can have been moved.
+    /// The page is shown again. Meanwhile a program or a Java can have been
+    /// moved.
     pub fn revalidate(&mut self, cx: &mut Context<Self>) {
+        if let Some(form) = &self.form {
+            form.update(cx, |form, cx| form.read_java_folders(cx));
+        }
         self.performance.update(cx, |it, cx| it.read(cx));
     }
 
     fn toggle(&mut self, cx: &mut Context<Self>) {
         self.is_open = !self.is_open;
         cx.notify();
+    }
+
+    #[cfg(any(test, feature = "screenshot"))]
+    pub fn form(&self) -> Option<Entity<OptionsForm>> {
+        self.form.clone()
     }
 
     #[cfg(feature = "screenshot")]

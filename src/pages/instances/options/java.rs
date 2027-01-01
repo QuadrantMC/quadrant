@@ -1,9 +1,11 @@
 //! The Java the game runs with: Quadrant's own, or one that is there already.
 
+use std::path::PathBuf;
+
 use gpui::{
     Context, Div, Entity, InteractiveElement as _, IntoElement as _, ParentElement as _,
     PathPromptOptions, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
-    Window, prelude::FluentBuilder as _,
+    Window, div, prelude::FluentBuilder as _,
 };
 use gpui_component::{h_flex, input::InputState, v_flex};
 use quadrant_core::{
@@ -14,7 +16,7 @@ use quadrant_core::{
     models::{JavaChoice, JavaVendor},
 };
 
-use super::{OptionsForm, input, show};
+use super::{OptionsForm, input, on_pick, show};
 use crate::{
     assets::MdIcon,
     backend::Backend,
@@ -25,6 +27,12 @@ use crate::{
     theme::Tone,
     widgets::{self, Choice, Picker},
 };
+
+mod folders;
+mod release;
+
+use folders::Folders;
+use release::Releases;
 
 /// The Javas there are to choose from.
 #[derive(Default)]
@@ -38,6 +46,8 @@ pub struct JavaFields {
     javas: Loadable<Javas>,
     version: Picker<Version>,
     vendor: Picker<Option<JavaVendor>>,
+    releases: Releases,
+    folders: Folders,
     path: Entity<InputState>,
     /// The vendor that was picked. Another stands in for a version it doesn't
     /// build, and a path has none.
@@ -46,16 +56,21 @@ pub struct JavaFields {
     chosen: Option<JavaChoice>,
     /// A path of one's own is wanted, though none may be typed yet.
     by_path: bool,
+    /// That was picked, so the path shows though it may lead into one of the
+    /// user's folders.
+    wants_path: bool,
     /// What came of trying the Java at the path.
     checked: Loadable<Java>,
     _events: Subscription,
 }
 
 /// What is picked first. Who builds it is a choice of its own.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 enum Version {
     Automatic,
     Major(u32),
+    /// The program of a Java in one of the user's folders.
+    Added(PathBuf),
     /// A path, which has a field of its own.
     Own,
 }
@@ -107,10 +122,13 @@ impl JavaFields {
             javas: Loadable::Idle,
             version,
             vendor,
+            releases: Releases::new(window, cx),
+            folders: Folders::new(),
             path,
             preferred: None,
             chosen: None,
             by_path: false,
+            wants_path: false,
             checked: Loadable::Idle,
             _events,
         }
@@ -134,9 +152,13 @@ fn provider(vendor: JavaVendor) -> &'static str {
     }
 }
 
-/// "Java 21, Azul Zulu"
-pub(super) fn managed(vendor: JavaVendor, major: u32) -> SharedString {
-    format!("Java {major}, {}", vendor.name()).into()
+/// "Java 21, Azul Zulu", or "Java 21.0.5, Azul Zulu" for that release alone.
+pub(super) fn managed(vendor: JavaVendor, major: u32, version: Option<&str>) -> SharedString {
+    let name = vendor.name();
+    match version {
+        Some(version) => format!("Java {version}, {name}").into(),
+        None => format!("Java {major}, {name}").into(),
+    }
 }
 
 /// "Java 21.0.5, Eclipse Adoptium"
@@ -153,6 +175,7 @@ impl OptionsForm {
         if self.own.java != self.java.chosen {
             self.java.preferred = self.own.java.as_ref().and_then(JavaChoice::vendor);
             self.java.chosen.clone_from(&self.own.java);
+            self.java.wants_path = false;
         }
         self.java.by_path = false;
         if let Some(JavaChoice::Path { path }) = &self.own.java {
@@ -189,7 +212,8 @@ impl OptionsForm {
 
     fn java_version_picked(&mut self, version: Version, cx: &mut Context<Self>) {
         self.java.checked = Loadable::Idle;
-        self.java.by_path = version == Version::Own;
+        self.java.by_path = matches!(version, Version::Own | Version::Added(_));
+        self.java.wants_path = version == Version::Own;
         let java = match version {
             Version::Automatic => JavaChoice::Automatic {
                 vendor: self.java.preferred,
@@ -201,8 +225,15 @@ impl OptionsForm {
                 }
                 _ => {
                     let vendor = self.vendor_for(major);
-                    JavaChoice::Managed { vendor, major }
+                    JavaChoice::Managed {
+                        vendor,
+                        major,
+                        version: None,
+                    }
                 }
+            },
+            Version::Added(program) => JavaChoice::Path {
+                path: program.to_string_lossy().into_owned(),
             },
             // What was typed before is chosen again.
             Version::Own => return self.java_path_edited(cx),
@@ -226,7 +257,11 @@ impl OptionsForm {
         let java = match (&self.own.java, picked) {
             (Some(JavaChoice::Managed { major, .. }), Some(vendor)) => {
                 let major = *major;
-                JavaChoice::Managed { vendor, major }
+                JavaChoice::Managed {
+                    vendor,
+                    major,
+                    version: None,
+                }
             }
             _ => JavaChoice::Automatic { vendor: picked },
         };
@@ -293,15 +328,36 @@ impl OptionsForm {
         self.find_javas(cx);
         let style = self.style();
         // No heading says there what these are of.
-        let (version_label, vendor_label) = match style {
-            ui::Style::Cards => ("javaVersion", "javaProvider"),
-            ui::Style::Settings => ("settingsJavaVersion", "settingsJavaProvider"),
+        let (version_label, vendor_label, release_label) = match style {
+            ui::Style::Cards => ("javaVersion", "javaProvider", "javaRelease"),
+            ui::Style::Settings => (
+                "settingsJavaVersion",
+                "settingsJavaProvider",
+                "settingsJavaRelease",
+            ),
         };
         let own = self.own.java.clone().unwrap_or_default();
-        let shown = match own {
+        let shown = match &own {
+            JavaChoice::Path { path }
+                if !self.java.wants_path && self.java.folders.has(path.as_ref()) =>
+            {
+                Version::Added(path.into())
+            }
             _ if self.java.by_path => Version::Own,
-            JavaChoice::Managed { major, .. } => Version::Major(major),
+            JavaChoice::Managed { major, .. } => Version::Major(*major),
             _ => Version::Automatic,
+        };
+        let release = match &own {
+            JavaChoice::Managed {
+                vendor,
+                major,
+                version,
+            } if shown == Version::Major(*major) => {
+                self.find_releases(*vendor, *major, cx);
+                self.java.releases.offer(version, window, cx);
+                Some(version.is_some())
+            }
+            _ => None,
         };
         let vendor = own.vendor();
         let javas = match &self.java.javas {
@@ -328,13 +384,19 @@ impl OptionsForm {
         {
             majors.push(major);
         }
-        if shown != Version::Own && !vendors.contains(&vendor) {
+        let has_vendor = !matches!(shown, Version::Own | Version::Added(_));
+        if has_vendor && !vendors.contains(&vendor) {
             vendors.push(vendor);
         }
 
         let mut versions = vec![Choice::translated("javaAutomatic", Version::Automatic)];
         let named = |major: u32| Choice::new(format!("Java {major}"), Version::Major(major));
         versions.extend(majors.into_iter().map(named));
+        let added = self.java.folders.javas().into_iter().map(|java| {
+            let added = Version::Added(java.program.clone());
+            Choice::new(described(java), added)
+        });
+        versions.extend(added);
         versions.push(Choice::translated("javaOwnPath", Version::Own));
         self.java.version.offer(versions, &shown, window, cx);
         let vendors = vendors.into_iter().map(|vendor| match vendor {
@@ -346,7 +408,8 @@ impl OptionsForm {
             .offer(vendors.collect(), &vendor, window, cx);
 
         let about = t(match shown {
-            Version::Own => "javaOwnPathHint",
+            Version::Own | Version::Added(_) => "javaOwnPathHint",
+            Version::Major(_) if release == Some(true) => "javaPinnedHint",
             Version::Major(_) => "javaManagedHint",
             Version::Automatic => "javaAutomaticHint",
         });
@@ -366,16 +429,30 @@ impl OptionsForm {
         let version = style.picker("java-choice", &self.java.version);
         let provider = style.picker("java-provider", &self.java.vendor);
         let version = style.row(t(version_label), Some(style.hint(about)), version);
-        let provider =
-            (shown != Version::Own).then(|| style.row(t(vendor_label), about_vendor, provider));
-        let rows = [version].into_iter().chain(provider);
+        let provider = has_vendor.then(|| style.row(t(vendor_label), about_vendor, provider));
+        let release = release.map(|_| {
+            let picker = style.picker("java-release", &self.java.releases.picker);
+            let is_listed = self.java.releases.are_listed();
+            let picker = picker.when(is_listed, |this| {
+                this.child(div().debug_selector(|| "releases-listed".into()))
+            });
+            style.row(t(release_label), None, picker)
+        });
+        let rows = [version].into_iter().chain(provider).chain(release);
+        let rows = rows.map(Div::into_any_element);
+        // An instance has them where its path is typed.
+        let folders = match style {
+            ui::Style::Cards if shown != Version::Own => Vec::new(),
+            _ => self.render_java_folders(cx),
+        };
+        let shows_path = shown == Version::Own;
         v_flex()
             .when(is_listed, |this| {
                 this.debug_selector(|| "java-listed".into())
             })
             .gap_3()
-            .child(style.stack(rows.map(Div::into_any_element)))
-            .when(self.java.by_path, |this| this.child(self.render_path(cx)))
+            .child(style.stack(rows.chain(folders)))
+            .when(shows_path, |this| this.child(self.render_path(cx)))
     }
 
     fn render_path(&self, cx: &mut Context<Self>) -> Div {

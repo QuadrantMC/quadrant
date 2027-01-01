@@ -104,6 +104,7 @@ error_codes! {
     ZinkUnavailable => "errorZinkUnavailable",
     JavaUnavailable => "errorJavaUnavailable",
     JavaUnusable => "errorJavaUnusable",
+    NoJavaInFolder => "errorNoJavaInFolder",
     InvalidArguments => "errorInvalidArguments",
     InvalidProxy => "errorInvalidProxy",
     InstanceRunning => "errorInstanceRunning",

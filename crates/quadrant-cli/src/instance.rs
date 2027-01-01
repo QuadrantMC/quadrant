@@ -22,7 +22,7 @@ use quadrant_core::{
         options::InstanceOptions,
         platform::Platform,
     },
-    models::ModLoader,
+    models::{JavaChoice, ModLoader},
     settings,
 };
 use quadrant_host::launcher::{AppStart, GiveUp, Launcher, Place, Profiler, Stop};
@@ -79,6 +79,10 @@ pub enum InstanceCommand {
         /// Start the Java at this path and say what it is.
         #[arg(long, value_name = "PATH")]
         check: Option<String>,
+        /// List the releases of one, such as temurin-21. With `--java` an
+        /// instance gets a single one of them.
+        #[arg(long, value_name = "JAVA", conflicts_with = "check")]
+        releases: Option<String>,
     },
     /// Download what an instance needs, without starting it.
     Install {
@@ -222,7 +226,10 @@ pub async fn run(command: InstanceCommand, ctx: &Ctx) -> Result<Report> {
         InstanceCommand::Loaders { minecraft, loader } => {
             list_loaders(ctx, &minecraft, loader).await
         }
-        InstanceCommand::Java { check } => javas(launcher, check.as_deref()).await,
+        InstanceCommand::Java { check, releases } => match releases {
+            Some(of) => java_releases(launcher, &of).await,
+            None => javas(ctx, check.as_deref()).await,
+        },
         InstanceCommand::Install { instance, repair } => {
             let id = find(launcher, &instance)?;
             let _progress = ctx.out.track_progress(&ctx.host);
@@ -529,7 +536,24 @@ async fn list_loaders(ctx: &Ctx, minecraft: &str, only: Option<ModLoader>) -> Re
     })
 }
 
-async fn javas(launcher: &Launcher, check: Option<&str>) -> Result<Report> {
+async fn java_releases(launcher: &Launcher, of: &str) -> Result<Report> {
+    let JavaChoice::Managed { vendor, major, .. } = choices::java(of)? else {
+        bail!("name a vendor and a major version, such as temurin-21");
+    };
+    let platform = Platform::current();
+    let releases = java::releases(launcher.shared(), vendor, major, platform).await?;
+    let names: Vec<_> = releases
+        .iter()
+        .map(|release| format!("{}-{release}", vendor.id()))
+        .collect();
+    Report::new(&names, |names| match names.is_empty() {
+        true => format!("{} has no Java {major} for this computer.", vendor.name()),
+        false => names.join("\n"),
+    })
+}
+
+async fn javas(ctx: &Ctx, check: Option<&str>) -> Result<Report> {
+    let launcher = ctx.host.launcher();
     let row = |java: &java::Java| {
         [
             java.major.to_string(),
@@ -553,7 +577,15 @@ async fn javas(launcher: &Launcher, check: Option<&str>) -> Result<Report> {
     }
     let platform = Platform::current();
     let mut found = java::installed_builds(launcher.shared(), platform);
+    for folder in ctx.host.setting(&settings::JAVA_FOLDERS)? {
+        match java::in_folder(Path::new(&folder)).await {
+            Ok(javas) => found.extend(javas),
+            Err(error) => ctx.out.warn(format!("{folder}: {error:#}")),
+        }
+    }
     found.extend(java::find_installed());
+    let mut seen = std::collections::HashSet::new();
+    found.retain(|java| seen.insert(java.program.clone()));
     let available = java::available(launcher.shared(), platform).await;
     let installable: Vec<_> = available
         .iter()

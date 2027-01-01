@@ -7,6 +7,7 @@ use clap::{Args, ValueEnum};
 use quadrant_core::{
     launcher::{
         instance::{InstanceLoader, LoaderVersion},
+        java::major_of,
         loaders,
         options::InstanceOptions,
     },
@@ -101,8 +102,8 @@ pub enum Named {
 #[command(next_help_heading = "How it starts [default: what the settings say]")]
 pub struct Choices {
     /// auto, or zulu-auto to prefer a vendor, a major version such as 21, one
-    /// of a vendor such as zulu-21, semeru-21, temurin-21 or mojang-21, or the
-    /// path of a Java
+    /// of a vendor such as zulu-21, semeru-21, temurin-21 or mojang-21, one
+    /// release that isn't updated such as temurin-21.0.5, or the path of a Java
     #[arg(long, value_name = "JAVA")]
     java: Option<String>,
     /// In MB.
@@ -181,7 +182,7 @@ fn graphics_card(raw: &str) -> Result<GraphicsCard, String> {
     }
 }
 
-fn java(raw: &str) -> Result<JavaChoice> {
+pub fn java(raw: &str) -> Result<JavaChoice> {
     let is_automatic = |raw| matches!(raw, "auto" | "automatic");
     if is_automatic(raw) {
         return Ok(JavaChoice::default());
@@ -196,8 +197,15 @@ fn java(raw: &str) -> Result<JavaChoice> {
     if vendor.is_some() && is_automatic(major) {
         return Ok(JavaChoice::Automatic { vendor });
     }
-    if let Some((vendor, major)) = vendor.zip(major.parse().ok()) {
-        return Ok(JavaChoice::Managed { vendor, major });
+    let is_version =
+        major.starts_with(|c: char| c.is_ascii_digit()) && !major.contains(std::path::is_separator);
+    if is_version && let Some((vendor, number)) = vendor.zip(major_of(major)) {
+        return Ok(JavaChoice::Managed {
+            vendor,
+            major: number,
+            // A number alone follows the newest.
+            version: major.parse::<u32>().is_err().then(|| major.to_string()),
+        });
     }
     // The game starts in another folder than this command.
     let path = std::path::absolute(raw)?;
@@ -284,7 +292,11 @@ mod tests {
 
     #[test]
     fn a_java_is_named_by_its_vendor_and_version() {
-        let managed = |vendor, major| JavaChoice::Managed { vendor, major };
+        let managed = |vendor, major| JavaChoice::Managed {
+            vendor,
+            major,
+            version: None,
+        };
         assert_eq!(java("21").unwrap(), managed(JavaVendor::Temurin, 21));
         for vendor in JavaVendor::ALL {
             let raw = format!("{}-17", vendor.id());
@@ -292,6 +304,19 @@ mod tests {
             let vendor = Some(vendor);
             let raw = raw.replace("17", "auto");
             assert_eq!(java(&raw).unwrap(), JavaChoice::Automatic { vendor });
+        }
+        for (raw, vendor, major, version) in [
+            ("21.0.5", JavaVendor::Temurin, 21, "21.0.5"),
+            ("temurin-8u442-b06", JavaVendor::Temurin, 8, "8u442-b06"),
+            ("zulu-17.0.9", JavaVendor::Zulu, 17, "17.0.9"),
+        ] {
+            let version = Some(version.to_string());
+            let release = JavaChoice::Managed {
+                vendor,
+                major,
+                version,
+            };
+            assert_eq!(java(raw).unwrap(), release);
         }
         assert_eq!(java("auto").unwrap(), JavaChoice::default());
         for raw in ["oracle-21", "oracle-auto", "zulu", "zulu-x"] {

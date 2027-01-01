@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;
 
-use super::{Java, Record, build_folder, folders_in};
+use super::{Java, Record, folders_in};
 use crate::{
     Result,
     error::ErrorCode,
@@ -13,7 +13,6 @@ use crate::{
         natives::PartialFolder,
         paths::{self, untrusted},
         platform::Platform,
-        shared::Shared,
     },
     models::JavaVendor,
 };
@@ -35,8 +34,9 @@ pub(super) struct Archive {
     pub sha256: String,
 }
 
+/// Installs `build` into a folder of its own in `parent`.
 pub(super) async fn install(
-    shared: &Shared,
+    parent: &Path,
     build: &Build,
     platform: &Platform,
     check: Check,
@@ -49,7 +49,6 @@ pub(super) async fn install(
         archive,
         ..
     } = build;
-    let parent = build_folder(shared, &format!("{}-{major}", vendor.id()), platform);
     let folder = parent.join(paths::file_name(release)?);
     if check == Check::Quick
         && let Some(java) = Record::read(&folder, platform)

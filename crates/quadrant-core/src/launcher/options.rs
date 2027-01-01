@@ -296,6 +296,7 @@ mod tests {
             java: Some(JavaChoice::Managed {
                 vendor: crate::models::JavaVendor::Zulu,
                 major: 21,
+                version: None,
             }),
             min_memory: None,
             max_memory: Some(4096),

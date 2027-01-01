@@ -6,13 +6,36 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::{Java, folders_in, major_of};
-use crate::launcher::platform::{Arch, Os, Platform};
+use super::{Java, check::check, folders_in, major_of, program_at};
+use crate::{
+    Result,
+    error::ErrorCode,
+    launcher::platform::{Arch, Os, Platform},
+};
 
 /// Every Java found where systems, package managers and tools put them, the
 /// newest first. [`check`](super::check) says whether one works.
 pub fn find_installed() -> Vec<Java> {
     find_in(homes())
+}
+
+/// The Javas in a folder that the user added: it is one, or has several in
+/// folders of their own. Only a Java that doesn't say in a file what it is gets
+/// started.
+pub async fn in_folder(folder: &Path) -> Result<Vec<Java>> {
+    let mut homes = vec![folder.to_path_buf()];
+    let found = tokio::task::spawn_blocking(move || {
+        homes.extend(folders_in(&homes[0]));
+        find_in(homes)
+    })
+    .await?;
+    if !found.is_empty() {
+        return Ok(found);
+    }
+    if !program_at(folder).is_file() {
+        return Err(ErrorCode::NoJavaInFolder.into());
+    }
+    Ok(vec![check(folder).await?])
 }
 
 fn find_in(homes: Vec<PathBuf>) -> Vec<Java> {
@@ -143,6 +166,36 @@ fn homes() -> Vec<PathBuf> {
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_folder_is_a_java_or_has_several() {
+        let dir = tempdir().unwrap();
+        let make = |name: &str, release: Option<&str>| {
+            let home = dir.path().join(name);
+            std::fs::create_dir_all(home.join("bin")).unwrap();
+            let program = home.join("bin/java");
+            std::fs::write(&program, "#!/bin/sh\necho ' java.version = 9.0.4' >&2\n").unwrap();
+            crate::launcher::files::make_executable(&program).unwrap();
+            if let Some(version) = release {
+                let release = format!("JAVA_VERSION=\"{version}\"\n");
+                std::fs::write(home.join("release"), release).unwrap();
+            }
+            home
+        };
+        let empty = in_folder(dir.path()).await.unwrap_err();
+        assert_eq!(empty.to_string(), "errorNoJavaInFolder");
+        let one = make("one", Some("17.0.2"));
+        make("two", Some("21.0.5"));
+        let silent = make("silent", None);
+        let majors = async |folder: &Path| {
+            let found = in_folder(folder).await.unwrap();
+            found.iter().map(|java| java.major).collect::<Vec<_>>()
+        };
+        assert_eq!(majors(dir.path()).await, [21, 17]);
+        assert_eq!(majors(&one).await, [17]);
+        assert_eq!(majors(&silent).await, [9]);
+    }
 
     #[test]
     fn a_java_is_known_by_its_release_file() {

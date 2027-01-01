@@ -376,6 +376,7 @@ pub async fn make(host: &QuadrantHost) -> Result<InstanceInfos> {
             java: Some(JavaChoice::Managed {
                 vendor: JavaVendor::Temurin,
                 major: 21,
+                version: None,
             }),
             min_memory: Some(1024),
             max_memory: Some(6144),

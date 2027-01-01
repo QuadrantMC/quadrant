@@ -266,6 +266,7 @@ impl<F: Fn(&str) -> Option<(String, Option<ModLink>)>> Can<'_, F> {
                 Some(major) => JavaChoice::Managed {
                     vendor: self.vendor.unwrap_or_default(),
                     major,
+                    version: None,
                 },
                 None => JavaChoice::Automatic {
                     vendor: self.vendor,

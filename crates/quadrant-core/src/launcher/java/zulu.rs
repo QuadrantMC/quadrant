@@ -31,6 +31,23 @@ pub(super) async fn find(
     major: u32,
     platform: &Platform,
 ) -> Result<Option<Build>> {
+    let builds = list(shared, major, platform, false).await?;
+    Ok(builds.into_iter().next())
+}
+
+/// Every release of `major` that Azul has for `platform`, the newest first. Of
+/// several builds of the same one it is the newest.
+pub(super) async fn releases(
+    shared: &Shared,
+    major: u32,
+    platform: &Platform,
+) -> Result<Vec<Build>> {
+    let mut builds = list(shared, major, platform, true).await?;
+    builds.dedup_by(|a, b| a.version == b.version);
+    Ok(builds)
+}
+
+async fn list(shared: &Shared, major: u32, platform: &Platform, every: bool) -> Result<Vec<Build>> {
     let (os, os_in_name, kind) = match platform.os {
         Os::Linux => ("linux", "linux", "tar.gz"),
         Os::MacOs => ("macos", "macosx", "tar.gz"),
@@ -47,44 +64,52 @@ pub(super) async fn find(
     // A few versions exist only with the compiler.
     for image in ["jre", "jdk"] {
         let url = format!(
-            "{}/metadata/v1/zulu/packages/?java_version={major}&os={os}&arch={arch}&archive_type={kind}&java_package_type={image}&javafx_bundled=false&crac_supported=false&latest=true&release_status=ga&availability_types=CA&page=1&page_size=100&include_fields=sha256_hash,size",
-            shared.sources.azul
+            "{}/metadata/v1/zulu/packages/?java_version={major}&os={os}&arch={arch}&archive_type={kind}&java_package_type={image}&javafx_bundled=false&crac_supported=false&latest={}&release_status=ga&availability_types=CA&page=1&page_size=100&include_fields=sha256_hash,size",
+            shared.sources.azul, !every
         );
+        let all = if every { "-all" } else { "" };
         let path = shared
             .runtimes()
-            .join(format!("zulu-{major}-{image}-{os}-{arch}.json"));
+            .join(format!("zulu-{major}-{image}-{os}-{arch}{all}.json"));
         let packages = match files::cached_list::<Vec<Package>>(&url, &path, RELAXED).await {
             Err(error) if crate::error::is_not_found(&error) => Vec::new(),
             packages => packages?,
         };
-        let newest = packages
+        let mut packages: Vec<_> = packages
             .into_iter()
             .filter(|package| package.java_version.first() == Some(&major))
             .filter_map(|package| {
                 let release = package.name.strip_suffix(&ending)?.to_string();
                 Some((release, package))
             })
-            .max_by(|(_, a), (_, b)| {
-                let version = |it: &Package| (it.java_version.clone(), it.distro_version.clone());
-                version(a).cmp(&version(b))
-            });
-        if let Some((release, package)) = newest {
-            let version: Vec<_> = package.java_version.iter().map(u32::to_string).collect();
-            return Ok(Some(Build {
-                vendor: JavaVendor::Zulu,
-                major,
-                release,
-                version: version.join("."),
-                archive: Archive {
-                    name: package.name,
-                    url: package.download_url,
-                    size: package.size,
-                    sha256: package.sha256_hash,
-                },
-            }));
+            .collect();
+        packages.sort_by_cached_key(|(_, package)| {
+            let version = (package.java_version.clone(), package.distro_version.clone());
+            std::cmp::Reverse(version)
+        });
+        if !packages.is_empty() {
+            return Ok(packages.into_iter().map(build(major)).collect());
         }
     }
-    Ok(None)
+    Ok(Vec::new())
+}
+
+fn build(major: u32) -> impl Fn((String, Package)) -> Build {
+    move |(release, package)| {
+        let version: Vec<_> = package.java_version.iter().map(u32::to_string).collect();
+        Build {
+            vendor: JavaVendor::Zulu,
+            major,
+            release,
+            version: version.join("."),
+            archive: Archive {
+                name: package.name,
+                url: package.download_url,
+                size: package.size,
+                sha256: package.sha256_hash,
+            },
+        }
+    }
 }
 
 #[cfg(test)]

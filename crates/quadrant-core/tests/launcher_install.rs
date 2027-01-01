@@ -197,6 +197,7 @@ async fn every_vendor_has_a_java_that_works() {
         let choice = JavaChoice::Managed {
             vendor,
             major: majors[0],
+            version: None,
         };
         let required = JavaRequirement::default();
         let java = install_java(&shared, &choice, &required, platform, Check::Quick, &|_| {});

@@ -97,6 +97,7 @@ impl OptionsForm {
         };
         this.fill(window, cx);
         this.read_defaults(window, cx);
+        this.read_java_folders(cx);
         this
     }
 
@@ -289,7 +290,11 @@ impl OptionsForm {
             Group::Java => match options.java.as_ref() {
                 None => t("javaAutomatic"),
                 Some(JavaChoice::Automatic { vendor }) => java::automatic(*vendor),
-                Some(JavaChoice::Managed { vendor, major }) => java::managed(*vendor, *major),
+                Some(JavaChoice::Managed {
+                    vendor,
+                    major,
+                    version,
+                }) => java::managed(*vendor, *major, version.as_deref()),
                 Some(JavaChoice::Path { path }) => path.clone().into(),
             },
             Group::Memory => memory::summary(options.max_memory),
@@ -356,7 +361,12 @@ pub fn title(group: Group) -> &'static str {
 /// What the choices of `group` are called, which it is found by.
 pub fn words(group: Group) -> Vec<SharedString> {
     let more: &[&str] = match group {
-        Group::Java => &["settingsJavaVersion", "settingsJavaProvider"],
+        Group::Java => &[
+            "settingsJavaVersion",
+            "settingsJavaProvider",
+            "settingsJavaRelease",
+            "javaFolders",
+        ],
         Group::Graphics => &["graphicsCard", "zinkHint"],
         Group::WhilePlaying => &["openLogOnStart"],
         Group::Window => &["windowShape", "windowSides", "windowFullscreen"],

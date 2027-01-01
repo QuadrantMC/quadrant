@@ -17,7 +17,11 @@ use crate::{
 #[derive(Debug, Clone, Deserialize)]
 struct Asset {
     release_name: String,
-    binary: Binary,
+    /// In the list of the newest.
+    binary: Option<Binary>,
+    /// In the list of every release.
+    #[serde(default)]
+    binaries: Vec<Binary>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -41,6 +45,11 @@ pub(super) enum Publisher {
     Semeru,
 }
 
+/// As many as the server puts on a page.
+const PAGE: usize = 20;
+/// More than any version has.
+const MOST_PAGES: usize = 10;
+
 /// The newest build of `major` that `publisher` has, or `None` when it has none
 /// for `platform`.
 pub(super) async fn find(
@@ -49,6 +58,28 @@ pub(super) async fn find(
     major: u32,
     platform: &Platform,
 ) -> Result<Option<Build>> {
+    let builds = list(shared, publisher, major, platform, false).await?;
+    Ok(builds.into_iter().next())
+}
+
+/// Every release of `major` that `publisher` has for `platform`, the newest
+/// first.
+pub(super) async fn releases(
+    shared: &Shared,
+    publisher: Publisher,
+    major: u32,
+    platform: &Platform,
+) -> Result<Vec<Build>> {
+    list(shared, publisher, major, platform, true).await
+}
+
+async fn list(
+    shared: &Shared,
+    publisher: Publisher,
+    major: u32,
+    platform: &Platform,
+    every: bool,
+) -> Result<Vec<Build>> {
     let os = match platform.os {
         Os::Linux => "linux",
         Os::MacOs => "mac",
@@ -71,39 +102,68 @@ pub(super) async fn find(
     };
     // A few versions exist only with the compiler.
     for image in ["jre", "jdk"] {
-        let url = format!(
-            "{source}/v3/assets/latest/{major}/{machine}?os={os}&architecture={arch}&image_type={image}{rest}"
-        );
-        let path = shared
-            .runtimes()
-            .join(format!("{}-{major}-{image}-{os}-{arch}.json", vendor.id()));
-        let assets = match files::cached_list::<Vec<Asset>>(&url, &path, RELAXED).await {
-            // How it answers for a version it never had.
-            Err(error) if crate::error::is_not_found(&error) => Vec::new(),
-            assets => assets?,
+        let query = format!("os={os}&architecture={arch}&image_type={image}{rest}");
+        let name = format!("{}-{major}-{image}-{os}-{arch}", vendor.id());
+        let assets = if every {
+            let mut assets = Vec::new();
+            for page in 0..MOST_PAGES {
+                let url = format!(
+                    "{source}/v3/assets/feature_releases/{major}/ga?{query}&jvm_impl={machine}&page={page}&page_size={PAGE}&sort_order=DESC"
+                );
+                let more = read(shared, &url, &format!("{name}-all-{page}.json")).await?;
+                let is_last = more.len() < PAGE;
+                assets.extend(more);
+                if is_last {
+                    break;
+                }
+            }
+            assets
+        } else {
+            let url = format!("{source}/v3/assets/latest/{major}/{machine}?{query}");
+            read(shared, &url, &format!("{name}.json")).await?
         };
         // Semeru's list still has old builds of AdoptOpenJDK's, at times first.
-        let is_old = |asset: &Asset| {
-            publisher == Publisher::Semeru && !asset.binary.package.link.contains("semeru")
-        };
-        if let Some(asset) = assets.into_iter().min_by_key(is_old) {
-            let package = asset.binary.package;
-            let version = asset.release_name.trim_start_matches("jdk");
-            return Ok(Some(Build {
-                vendor,
-                major,
-                version: version.trim_start_matches('-').to_string(),
-                release: asset.release_name,
-                archive: Archive {
-                    name: package.name,
-                    url: package.link,
-                    size: package.size,
-                    sha256: package.checksum,
-                },
-            }));
+        let is_old =
+            |build: &Build| publisher == Publisher::Semeru && !build.archive.url.contains("semeru");
+        let mut builds: Vec<_> = assets
+            .into_iter()
+            .filter_map(|asset| build(vendor, major, asset))
+            .collect();
+        builds.sort_by_key(is_old);
+        if every {
+            builds.retain(|build| !is_old(build));
+        }
+        if !builds.is_empty() {
+            return Ok(builds);
         }
     }
-    Ok(None)
+    Ok(Vec::new())
+}
+
+async fn read(shared: &Shared, url: &str, name: &str) -> Result<Vec<Asset>> {
+    let path = shared.runtimes().join(name);
+    match files::cached_list(url, &path, RELAXED).await {
+        // How it answers for a version it never had, and after the last page.
+        Err(error) if crate::error::is_not_found(&error) => Ok(Vec::new()),
+        assets => assets,
+    }
+}
+
+fn build(vendor: JavaVendor, major: u32, asset: Asset) -> Option<Build> {
+    let package = asset.binary.or(asset.binaries.into_iter().next())?.package;
+    let version = asset.release_name.trim_start_matches("jdk");
+    Some(Build {
+        vendor,
+        major,
+        version: version.trim_start_matches('-').to_string(),
+        release: asset.release_name,
+        archive: Archive {
+            name: package.name,
+            url: package.link,
+            size: package.size,
+            sha256: package.checksum,
+        },
+    })
 }
 
 #[cfg(test)]
@@ -238,7 +298,11 @@ mod tests {
             os_version: String::new(),
         };
         let install = async |vendor| {
-            let choice = JavaChoice::Managed { vendor, major: 21 };
+            let choice = JavaChoice::Managed {
+                vendor,
+                major: 21,
+                version: None,
+            };
             let required = JavaRequirement::default();
             let quick = Check::Quick;
             java::install(&shared, &choice, &required, &linux, quick, &|_| {}).await
@@ -277,5 +341,85 @@ mod tests {
             let refused = install(vendor).await.unwrap_err();
             assert_eq!(refused.to_string(), "errorJavaUnavailable");
         }
+    }
+
+    /// The newest is followed, and a chosen release stays as it is.
+    #[tokio::test]
+    async fn an_update_replaces_all_but_a_chosen_release() {
+        let server = MockServer::start();
+        let dir = tempdir().unwrap();
+        let shared = Shared::with_sources(dir.path(), Sources::at(&server.base_url()));
+        let archive = archive();
+        server.mock(|when, then| {
+            when.path("/jre.tar.gz");
+            then.status(200).body(&archive);
+        });
+        let binary = json!({"package": {
+            "checksum": hex::encode(Sha256::digest(&archive)), "size": archive.len(),
+            "name": "jre.tar.gz", "link": server.url("/jre.tar.gz")}});
+        let latest = |release: &str| {
+            let list = json!([{"release_name": release, "binary": binary}]);
+            server.mock(|when, then| {
+                when.path("/adoptium/v3/assets/latest/21/hotspot");
+                then.status(200).body(list.to_string());
+            })
+        };
+        // A full page is followed by another.
+        let pages = (1..=21).rev().map(|patch| format!("jdk-21.0.{patch}+1"));
+        let pages: Vec<_> = pages
+            .map(|release| json!({"release_name": release, "binaries": [binary]}))
+            .collect();
+        for (number, page) in pages.chunks(PAGE).enumerate() {
+            let page = json!(page).to_string();
+            server.mock(|when, then| {
+                when.path("/adoptium/v3/assets/feature_releases/21/ga")
+                    .query_param("image_type", "jre")
+                    .query_param("page", number.to_string());
+                then.status(200).body(page);
+            });
+        }
+        let linux = Platform {
+            os: Os::Linux,
+            arch: Arch::X64,
+            os_version: String::new(),
+        };
+        let choice = |version: Option<&str>| JavaChoice::Managed {
+            vendor: JavaVendor::Temurin,
+            major: 21,
+            version: version.map(str::to_string),
+        };
+        let install = async |version, check| {
+            let (choice, any) = (choice(version), JavaRequirement::default());
+            java::install(&shared, &choice, &any, &linux, check, &|_| {}).await
+        };
+        let names = java::releases(&shared, JavaVendor::Temurin, 21, &linux).await;
+        let names = names.unwrap();
+        assert_eq!((names.len(), names[0].as_str()), (21, "21.0.21+1"));
+        assert_eq!(names[20], "21.0.1+1");
+
+        let mut list = latest("jdk-21.0.20+1");
+        let newest = install(None, Check::Quick).await.unwrap();
+        assert_eq!(newest.version, "21.0.20+1");
+        // The whole name isn't needed, and 21.0.1 is none of 21.0.10 and later.
+        let chosen = install(Some("21.0.1"), Check::Quick).await.unwrap();
+        assert_eq!(chosen.version, "21.0.1+1");
+        let refused = install(Some("21.0.99"), Check::Quick).await.unwrap_err();
+        assert_eq!(refused.to_string(), "errorJavaUnavailable");
+
+        list.delete();
+        latest("jdk-21.0.21+1");
+        std::fs::remove_file(shared.runtimes().join("temurin-21-jre-linux-x64.json")).unwrap();
+        let updated = install(None, Check::Quick).await.unwrap();
+        assert_eq!(updated.version, "21.0.21+1");
+        let choices = [choice(None), choice(Some("21.0.1"))];
+        assert_eq!(java::delete_replaced(&shared, &choices, &[]), 1);
+        assert!(!newest.program.exists());
+        assert!(updated.program.exists() && chosen.program.exists());
+        for check in [Check::Quick, Check::Full] {
+            assert_eq!(install(Some("21.0.1"), check).await.unwrap(), chosen);
+        }
+        // Once nothing wants it, it goes.
+        assert_eq!(java::delete_replaced(&shared, &choices[..1], &[]), 1);
+        assert!(!chosen.program.exists() && updated.program.exists());
     }
 }

@@ -157,7 +157,14 @@ fn java(java: &JavaChoice) -> String {
         JavaChoice::Automatic {
             vendor: Some(vendor),
         } => format!("{}-auto", vendor.id()),
-        JavaChoice::Managed { vendor, major } => format!("{}-{major}", vendor.id()),
+        JavaChoice::Managed {
+            vendor,
+            major,
+            version,
+        } => match version {
+            Some(version) => format!("{}-{version}", vendor.id()),
+            None => format!("{}-{major}", vendor.id()),
+        },
         JavaChoice::Path { path } => path.clone(),
     }
 }

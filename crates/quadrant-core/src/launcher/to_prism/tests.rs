@@ -179,7 +179,11 @@ fn it_says_which_settings_prism_does_not_have() {
     let change = |instance: &mut Instance| {
         instance.options.game_args = Some("--demo".into());
         let vendor = Default::default();
-        instance.options.java = Some(JavaChoice::Managed { vendor, major: 21 });
+        instance.options.java = Some(JavaChoice::Managed {
+            vendor,
+            major: 21,
+            version: None,
+        });
     };
     folders.instances.edit(&folders.id, change).unwrap();
     assert_eq!(loses(), [LostSetting::GameArguments, LostSetting::Java]);

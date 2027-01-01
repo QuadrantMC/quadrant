@@ -344,7 +344,11 @@ These loaders that Quadrant knows from mod sites can't be chosen for an instance
 
 ### Java
 
-"Automatic" takes the major version that the Minecraft version asks for: Adoptium's Temurin, or else Mojang's build, or else Azul's Zulu. Forge for Minecraft 1.13 to 1.16.5 gets Mojang's first, since most of its versions break on Java 8u321 and later. A preferred vendor is asked before the others, after Mojang for those versions of Forge, and its Java runs the installers of loaders too. One can also choose a vendor and a major version: Temurin, Zulu, IBM's Semeru or Mojang's. Those come from that vendor only. A path is used as it is.
+"Automatic" takes the major version that the Minecraft version asks for: Adoptium's Temurin, or else Mojang's build, or else Azul's Zulu. Forge for Minecraft 1.13 to 1.16.5 gets Mojang's first, since most of its versions break on Java 8u321 and later. A preferred vendor is asked before the others, after Mojang for those versions of Forge, and its Java runs the installers of loaders too. One can also choose a vendor and a major version: Temurin, Zulu, IBM's Semeru or Mojang's. Those come from that vendor only.
+
+What Quadrant installed is kept up to date: each start asks the vendor for its newest build, at most once a day, installs that into a folder of its own, and what it replaced is deleted once no game runs. Without a connection the installed one has to do. A single release can be chosen as well (`version` in the choice, `quadrantmc instance set --java temurin-21.0.5`; `quadrantmc instance java --releases temurin-21` lists them). It is under `runtimes/pinned-<vendor>-<release>-<system>`, nothing updates it, and it is deleted once neither the settings nor an instance has it chosen. Mojang only lists its current builds.
+
+A path is used as it is. The user can also add folders (`javaFolders` in config.json, never synced), each of them a Java or the folder of several. They are looked into again each time, and their Javas are among the versions in the app. What an instance keeps of one is its path.
 
 Which versions are offered for each system is a table in `launcher/java/mod.rs`, except for Mojang's, which are listed. A version that isn't in it can still be named with `quadrantmc instance set --java zulu-20`.
 

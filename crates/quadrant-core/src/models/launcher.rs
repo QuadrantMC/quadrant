@@ -22,6 +22,10 @@ pub enum JavaChoice {
         #[serde(default)]
         vendor: JavaVendor,
         major: u32,
+        /// The one release that is wanted, `21.0.5+11`, which no update
+        /// replaces. `None` follows the newest.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version: Option<String>,
     },
     /// The `java` program at this path, or the folder of a Java that has it in
     /// `bin`.
@@ -35,6 +39,18 @@ impl JavaChoice {
             Self::Automatic { vendor } => *vendor,
             Self::Managed { vendor, .. } => Some(*vendor),
             Self::Path { .. } => None,
+        }
+    }
+
+    /// The one release that was chosen, and whose it is.
+    pub fn pin(&self) -> Option<(JavaVendor, &str)> {
+        match self {
+            Self::Managed {
+                vendor,
+                version: Some(version),
+                ..
+            } => Some((*vendor, version)),
+            _ => None,
         }
     }
 }

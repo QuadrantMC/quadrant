@@ -112,6 +112,12 @@ static SERVER: LazyLock<&MockServer> = LazyLock::new(|| {
         {"version": "0.17.2"},
     ]);
     has("/fabric/versions/loader", loaders.to_string());
+    let releases = ["jdk-21.0.9+10", "jdk-21.0.8+9"].map(|release| {
+        let package = json!({"checksum": "", "link": "", "name": "", "size": 0});
+        json!({"release_name": release, "binaries": [{"package": package}]})
+    });
+    let path = "/adoptium/v3/assets/feature_releases/21/ga";
+    has(path, json!(releases).to_string());
     server
 });
 
@@ -793,11 +799,19 @@ fn whose_java_it_is_can_be_chosen_with_and_without_a_version(cx: &mut TestAppCon
         JavaChoice::Managed {
             vendor: zulu,
             major: 25,
+            version: None,
         },
     );
     app.pick("java-provider", 1);
     let vendor = JavaVendor::Semeru;
-    chosen(&mut app, JavaChoice::Managed { vendor, major: 25 });
+    chosen(
+        &mut app,
+        JavaChoice::Managed {
+            vendor,
+            major: 25,
+            version: None,
+        },
+    );
 
     // It is still the preferred one after a path, which has no vendor.
     app.pick("java-choice", 5);

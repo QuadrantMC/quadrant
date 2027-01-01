@@ -67,6 +67,7 @@ mod tests {
         let chosen = |major| JavaChoice::Managed {
             major,
             vendor: Default::default(),
+            version: None,
         };
         let said = |needs, java, major| warning("1.20.1", &needed(needs), &java, major);
         assert_eq!(said(17, chosen(17), 17), None);

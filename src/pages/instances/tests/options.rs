@@ -1,7 +1,10 @@
 //! What a computer with several graphics cards or accounts is asked, what
 //! happens while a game runs, and finding out what is slow.
 
-use quadrant_core::models::{GraphicsCard, WhilePlaying};
+use quadrant_core::{
+    models::{GraphicsCard, WhilePlaying},
+    settings,
+};
 use quadrant_host::launcher::Profiler;
 
 use super::*;
@@ -188,4 +191,88 @@ fn the_search_finds_game_settings(cx: &mut TestAppContext) {
     app.click("clear-search");
     assert!(app.shows("follow-java") && app.shows("launch-options"));
     assert!(!app.shows("follow-commands") && !app.shows("settings-not-found"));
+}
+
+#[gpui::test]
+fn one_release_of_a_java_can_be_chosen(cx: &mut TestAppContext) {
+    let java = |version: Option<&str>| JavaChoice::Managed {
+        vendor: JavaVendor::Temurin,
+        major: 21,
+        version: version.map(str::to_string),
+    };
+    let options = InstanceOptions {
+        java: Some(java(None)),
+        ..Default::default()
+    };
+    let (mut app, id) = App::details(options, Tab::GameSettings, cx);
+    app.wait_shown("releases-listed");
+    let chosen = |app: &mut App, java: JavaChoice| {
+        app.wait("the Java", |app| {
+            app.instance(&id).options.java.as_ref() == Some(&java)
+        });
+    };
+    app.pick("java-release", 2);
+    chosen(&mut app, java(Some("21.0.8+9")));
+    // Another vendor doesn't have that one.
+    app.pick("java-provider", 1);
+    let zulu = JavaChoice::Managed {
+        vendor: JavaVendor::Zulu,
+        major: 21,
+        version: None,
+    };
+    chosen(&mut app, zulu);
+}
+
+#[gpui::test]
+fn javas_in_the_users_folders_are_versions_to_choose(cx: &mut TestAppContext) {
+    let mut app = App::with(cx, |_, cx| LauncherDefaults::new(cx));
+    app.wait_shown("java-listed");
+    let folder = app.dir.path().join("javas");
+    let program = quadrant_core::launcher::platform::Platform::current();
+    let program = program.os.java_program();
+    for version in ["17.0.2", "21.0.5"] {
+        let home = folder.join(version);
+        std::fs::create_dir_all(home.join("bin")).unwrap();
+        std::fs::write(home.join("bin").join(program), "").unwrap();
+        let release = format!("JAVA_VERSION=\"{version}\"\n");
+        std::fs::write(home.join("release"), release).unwrap();
+    }
+    let folders = |app: &mut App<LauncherDefaults>| {
+        let values = app.host().config_values().unwrap();
+        settings::JAVA_FOLDERS.read(&values)
+    };
+    let add = |app: &mut App<LauncherDefaults>, folder: &std::path::Path| {
+        let folder = folder.to_path_buf();
+        app.page.update(&mut app.cx, |page, cx| {
+            let form = page.form().unwrap();
+            form.update(cx, |form, cx| form.add_java_folder(folder, cx));
+        });
+    };
+    // One without a Java is refused.
+    let empty = app.dir.path().join("empty");
+    std::fs::create_dir(&empty).unwrap();
+    add(&mut app, &empty);
+    let refused = t("errorNoJavaInFolder");
+    app.wait("the refusal", |app| app.told().as_ref() == Some(&refused));
+    assert!(folders(&mut app).is_empty());
+
+    add(&mut app, &folder);
+    app.wait_shown("remove-java-folder-0");
+    app.wait_shown("java-listed");
+    // The older one is the last but the path of one's own.
+    app.click("java-choice");
+    app.cx.simulate_keystrokes("up up enter");
+    let older = folder.join("17.0.2").canonicalize().unwrap();
+    app.wait("the Java", |app| match defaults(app).java {
+        Some(JavaChoice::Path { path }) => {
+            std::path::Path::new(&path).canonicalize().unwrap() == older.join("bin").join(program)
+        }
+        _ => false,
+    });
+    assert!(!app.shows("java-path"), "it was chosen by its name");
+
+    // Without the folder it is a path as any other.
+    app.click("remove-java-folder-0");
+    app.wait_shown("java-path");
+    assert!(folders(&mut app).is_empty());
 }

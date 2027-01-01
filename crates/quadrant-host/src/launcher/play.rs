@@ -32,6 +32,7 @@ use quadrant_core::{
     },
     models::{GraphicsChoice, InstallProgress, LogLevel, QuickPlay},
     ports::SettingsStore as _,
+    settings::LAUNCHER_JAVA,
 };
 use tokio::process::{Child, Command};
 
@@ -478,7 +479,12 @@ impl Launcher {
             .collect();
         let shared = self.shared();
         let loaders = loaders::delete_replaced(shared, &used);
-        let javas = java::delete_replaced(shared, &[]);
+        let chosen = list.instances.iter();
+        let mut chosen: Vec<_> = chosen
+            .filter_map(|instance| instance.options.java.clone())
+            .collect();
+        chosen.push(self.inner.config.get(&LAUNCHER_JAVA)?);
+        let javas = java::delete_replaced(shared, &chosen, &[]);
         // After the Javas, whose copies go with them.
         let mesa = graphics::delete_replaced(shared);
         shared.delete_unfinished();

@@ -295,6 +295,9 @@ settings! {
     #[cfg(feature = "launcher")]
     LAUNCHER_JAVA: JavaChoice =
         Setting::new("launcherJava", JavaChoice::default).left_unset();
+    /// Folders in which the user has Javas, for `launcher::java::in_folder`.
+    #[cfg(feature = "launcher")]
+    JAVA_FOLDERS: Vec<String> = Setting::new("javaFolders", Vec::new).left_unset();
     /// In MB. Unset, the game or Java picks.
     #[cfg(feature = "launcher")]
     LAUNCHER_MIN_MEMORY: Option<u64> =
@@ -600,6 +603,7 @@ mod tests {
             "locale",
             "packPlaces",
             "launcherOnly",
+            "javaFolders",
         ] {
             assert!(!synced(key), "{key}");
         }
