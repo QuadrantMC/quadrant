@@ -30,6 +30,8 @@ use quadrant_core::{
 };
 use quadrant_host::{LibraryState, QuadrantHost};
 
+#[cfg(feature = "launcher")]
+use crate::social;
 use crate::{
     assets::MdIcon,
     autostart::Autostart,
@@ -63,24 +65,25 @@ const RUNTIME: (&str, &str) = ("GPUI", "0.3.0");
 
 /// Every on/off setting and what the page calls it.
 macro_rules! toggles {
-    ($($toggle:ident { setting: $setting:ident, label: $label:expr },)*) => {
+    ($($(#[$attribute:meta])* $toggle:ident { setting: $setting:ident, label: $label:expr },)*) => {
         #[derive(Clone, Copy, PartialEq, Eq, Debug)]
         pub enum Toggle {
-            $($toggle,)*
+            $($(#[$attribute])* $toggle,)*
         }
 
         impl Toggle {
-            pub const ALL: [Toggle; [$(stringify!($toggle)),*].len()] = [$(Toggle::$toggle),*];
+            pub const ALL: [Toggle; [$($(#[$attribute])* ()),*].len()] =
+                [$($(#[$attribute])* Toggle::$toggle),*];
 
             pub fn setting(self) -> &'static Setting<bool> {
                 match self {
-                    $(Toggle::$toggle => &settings::$setting,)*
+                    $($(#[$attribute])* Toggle::$toggle => &settings::$setting,)*
                 }
             }
 
             fn label(self) -> SharedString {
                 match self {
-                    $(Toggle::$toggle => $label,)*
+                    $($(#[$attribute])* Toggle::$toggle => $label,)*
                 }
             }
         }
@@ -106,6 +109,8 @@ toggles! {
     LauncherOnly { setting: LAUNCHER_ONLY, label: t("launcherOnly") },
     Discord { setting: DISCORD, label: t("discord") },
     PrismLauncher { setting: PRISM_LAUNCHER, label: t("prismLauncher") },
+    #[cfg(feature = "launcher")]
+    PlayDirectly { setting: PLAY_DIRECTLY, label: t("playDirectly") },
     ExperimentalFeatures { setting: EXPERIMENTAL_FEATURES, label: t("experimentalFeatures") },
     DevMode { setting: DEV_MODE, label: t("devMode") },
 }
@@ -117,6 +122,8 @@ impl Toggle {
             Self::StreamerMode => Some(t("streamerModeHint")),
             Self::LauncherOnly => Some(t("launcherOnlyHint")),
             Self::Discord => Some(t("discordHint")),
+            #[cfg(feature = "launcher")]
+            Self::PlayDirectly => Some(t("playDirectlyHint")),
             // Linux changes the open window.
             Self::NativeDecorations if !cfg!(target_os = "linux") => Some(t("afterRelaunch")),
             _ => None,
@@ -352,6 +359,8 @@ impl SettingsPage {
             this.games_import
                 .update(cx, |import, cx| import.refresh(cx));
         });
+        #[cfg(feature = "launcher")]
+        social::observe(cx, |_: &mut Self, cx| cx.notify());
         let ops = InFlight::follow(cx);
         cx.subscribe(&ops, |this: &mut Self, _, ended: &Ended<Op>, cx| {
             let key = ended.op.key();
@@ -459,6 +468,12 @@ impl SettingsPage {
 
     pub fn focus_search(&self, window: &mut Window, cx: &mut App) {
         self.index.focus_search(window, cx);
+    }
+
+    /// Shows what a search for `text` finds.
+    #[cfg(feature = "screenshot")]
+    pub fn preview_search(&self, text: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        self.index.preview_search(text, window, cx);
     }
 
     /// Reads the settings again, now that the page is shown again, and the
@@ -696,6 +711,10 @@ impl SettingsPage {
                 ];
                 let words = words.map(t);
                 rows.push(Row::new(words, self.network.clone()));
+                #[cfg(feature = "launcher")]
+                if Self::offers(Toggle::PlayDirectly, cx) {
+                    rows.push(toggle(Toggle::PlayDirectly, cx));
+                }
                 rows.push(toggle(Toggle::ExperimentalFeatures, cx));
                 rows.push(toggle(Toggle::DevMode, cx));
                 rows
@@ -747,13 +766,16 @@ impl SettingsPage {
     }
 
     /// Whether the page has `toggle`. The one for the only launcher is there
-    /// while it has an effect, Prism Launcher's while that is a launcher, and
-    /// Discord's with the launcher, whose games it is about.
+    /// while it has an effect, Prism Launcher's while that is a launcher,
+    /// Discord's with the launcher, whose games it is about, and the one for
+    /// direct connections while the user can play with friends.
     fn offers(toggle: Toggle, cx: &App) -> bool {
         match toggle {
             Toggle::LauncherOnly => launcher::can_play(cx),
             Toggle::PrismLauncher => !launcher::is_only(cx),
             Toggle::Discord => launcher::is_shown(cx),
+            #[cfg(feature = "launcher")]
+            Toggle::PlayDirectly => social::can_play_together(cx),
             _ => true,
         }
     }
@@ -1245,6 +1267,7 @@ mod tests {
                 Toggle::LauncherOnly | Toggle::Discord | Toggle::SyncLibrary
             );
             let key = toggle.setting().key;
+            let is_shown = is_shown && key != "playDirectly";
             assert_eq!(cx.debug_bounds(key).is_some(), is_shown, "{key}");
         }
     }
@@ -1261,6 +1284,30 @@ mod tests {
                 assert!(!page.read_with(&cx, |page, _| shown(page, Toggle::Discord)));
                 crate::test_app::click(&mut cx, "discord");
                 wait_until_saved(&page, dir.path(), &[("discord", true.into())], &mut cx);
+            }
+        }
+    }
+
+    #[cfg(feature = "launcher")]
+    #[gpui::test]
+    fn who_can_play_together_chooses_how_to_connect(cx: &mut gpui::TestAppContext) {
+        for (features, is_shown) in [
+            (&["launcher", "social", "p2p"][..], true),
+            (&["launcher", "social"], false),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let (page, mut cx) = open_showing(features, dir.path(), cx);
+            cx.simulate_resize(gpui::size(gpui::px(1082.), gpui::px(5000.)));
+            crate::test_app::at_rest(&mut cx);
+            assert_eq!(cx.debug_bounds("playDirectly").is_some(), is_shown);
+            if !is_shown {
+                continue;
+            }
+            assert!(!page.read_with(&cx, |page, _| shown(page, Toggle::PlayDirectly)));
+            for on in [true, false] {
+                crate::test_app::click(&mut cx, "playDirectly");
+                let saved = [("playDirectly", on.into())];
+                wait_until_saved(&page, dir.path(), &saved, &mut cx);
             }
         }
     }
@@ -1502,7 +1549,7 @@ mod tests {
             let mut cx = crate::test_app::with_real_text();
             let dir = tempfile::tempdir().unwrap();
             let (_, mut cx) = crate::test_app::open_showing(
-                &["launcher"],
+                &["launcher", "social", "p2p"],
                 dir.path(),
                 &mut cx,
                 SettingsPage::new,
@@ -1528,6 +1575,7 @@ mod tests {
                 "wrapperCommand",
                 "choose-JProfiler",
                 "proxy",
+                "playDirectly",
                 "streamerMode",
                 "showUnupgradeableMods",
                 "launcher-defaults",
