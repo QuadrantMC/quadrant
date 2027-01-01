@@ -56,7 +56,7 @@ pub async fn run(command: FriendsCommand, ctx: &Ctx) -> Result<Report> {
             let friends = host.friends().await?;
             let who = match friendship(&friends, &username) {
                 Some(id) => ToBlock::FriendId(id.to_string()),
-                None => ToBlock::Username(username.clone()),
+                None => ToBlock::Named(username.clone()),
             };
             host.block(&who).await?;
             format!("Blocked {username}.")
