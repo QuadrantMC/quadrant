@@ -37,7 +37,7 @@ const LINES: usize = 4;
 /// How many of the tags that are in use the dialog offers.
 const OFFERED: usize = 12;
 
-/// Finds what has the tag it is given.
+/// Does something with the tag it is given: [`search_for`](quadrant_core::models::search_for) it, mostly.
 pub type Find = Rc<dyn Fn(&SharedString, &mut Window, &mut App)>;
 
 /// The `tags` side by side, if there are any. With `find`, a press on one finds
@@ -87,12 +87,17 @@ pub fn tags(of: &str, tags: &[String], find: Option<&Find>, cx: &App) -> Option<
     Some(row.children(shown))
 }
 
+/// The lines of `text` in which there is something.
+fn lines(text: &str) -> impl Iterator<Item = &str> {
+    text.lines().filter(|line| !line.trim().is_empty())
+}
+
 /// What a mod's row says of its `note`: the tags, then the start of the text.
 pub fn in_row(of: &str, note: &Note, find: Option<&Find>, cx: &App) -> Option<Div> {
     if note.is_empty() {
         return None;
     }
-    let start = note.text.lines().next().filter(|line| !line.is_empty());
+    let start = lines(&note.text).next();
     let text = start.map(|line| {
         muted(line.to_string())
             .debug_selector(|| "row-note".into())
@@ -141,7 +146,7 @@ pub fn on_page(modpack: &LocalModpack, cx: &App) -> Option<Div> {
             .text_sm()
             .line_clamp(LINES)
             .text_ellipsis()
-            .child(note.text.clone())
+            .child(lines(&note.text).collect::<Vec<_>>().join("\n"))
     });
     let written = v_flex()
         .flex_1()
@@ -170,6 +175,8 @@ struct NoteForm {
     tags: Entity<InputState>,
     /// What others have, so that one thing gets one tag.
     in_use: Vec<String>,
+    /// What was there when the dialog opened.
+    before: Note,
     /// What is typed, or why it can't be kept.
     written: Result<Note, SharedString>,
     saves: bool,
@@ -203,11 +210,16 @@ impl NoteForm {
             }
         };
         let note = note.unwrap_or_default();
+        let before = note.clone();
         let written = Ok(note.clone());
+        let asks = match &item {
+            None => "notePlaceholder",
+            Some(_) => "notePlaceholderMod",
+        };
         let text = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(4, 7)
-                .placeholder(t("notePlaceholder"))
+                .placeholder(t(asks))
                 .default_value(note.text)
         });
         let tags = cx.new(|cx| {
@@ -230,6 +242,7 @@ impl NoteForm {
             text,
             tags,
             in_use,
+            before,
             written,
             saves: false,
             scroll: ScrollHandle::new(),
@@ -237,11 +250,15 @@ impl NoteForm {
     }
 
     fn read(&mut self, cx: &mut Context<Self>) {
+        let tags = self.tags.read(cx).value();
         let note = Note {
             text: self.text.read(cx).value().to_string(),
-            tags: vec![self.tags.read(cx).value().to_string()],
+            tags: match tags == self.before.tags.join(", ") {
+                true => self.before.tags.clone(),
+                false => vec![tags.to_string()],
+            },
         };
-        self.written = note.cleaned().map_err(describe);
+        self.written = note.cleaned_after(&self.before).map_err(describe);
         cx.notify();
     }
 
@@ -260,8 +277,9 @@ impl NoteForm {
         self.saves = true;
         cx.notify();
         let (modpack, item) = (self.modpack.clone(), self.item.clone());
+        let before = self.before.clone();
         let task = Backend::global(cx).run(cx, move |host| async move {
-            host.change_note(&modpack, item.as_ref(), |note| *note = written)
+            host.change_note(&modpack, item.as_ref(), |note| note.redo(&before, &written))
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
@@ -331,8 +349,6 @@ impl Render for NoteForm {
             )
             .py_2(),
         );
-        let wrong = self.written.clone().err();
-        let wrong = wrong.map(|why| widgets::note(why).debug_selector(|| "wrong-note".into()));
         let tags = text_input("note-tags", t("tags"), &self.tags);
         let tags = v_flex()
             .gap_2()
@@ -343,8 +359,7 @@ impl Render for NoteForm {
             .gap_4()
             .child(muted(t("notesStayHere")))
             .child(field(t("note"), v_flex().child(text).child(count)))
-            .child(field(t("tags"), tags))
-            .children(wrong);
+            .child(field(t("tags"), tags));
         dialog::scrolling("note-form", &self.scroll, dialog::room(window), [parts])
     }
 }
@@ -356,14 +371,20 @@ pub fn open(modpack: &str, of_mod: Option<OfMod>, window: &mut Window, cx: &mut 
         None => (None, modpack.to_string().into()),
     };
     let form = cx.new(|cx| NoteForm::new(modpack, item, window, cx));
-    let (shown, asked) = (form.clone(), form.clone());
-    Ask::new(t_with("noteOf", &[("name", &name)]), t("save")).open_form(
-        move |_, _| shown.clone(),
-        move |cx| asked.read(cx).ready(),
-        move |dialog, window, cx| form.update(cx, |form, cx| form.save(dialog, window, cx)),
-        window,
-        cx,
-    );
+    let (shown, asked, wrong) = (form.clone(), form.clone(), form.clone());
+    Ask::new(t_with("noteOf", &[("name", &name)]), t("save"))
+        .notes(move |cx| {
+            let why = wrong.read(cx).written.clone().err();
+            let note = why.map(|why| widgets::note(why).debug_selector(|| "wrong-note".into()));
+            note.into_iter().collect()
+        })
+        .open_form(
+            move |_, _| shown.clone(),
+            move |cx| asked.read(cx).ready(),
+            move |dialog, window, cx| form.update(cx, |form, cx| form.save(dialog, window, cx)),
+            window,
+            cx,
+        );
 }
 
 #[cfg(test)]

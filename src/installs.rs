@@ -31,7 +31,7 @@ use crate::{
     snackbar::{self, Action, SnackbarKind},
 };
 
-pub use several::AddSeveral;
+pub use several::{AddSeveral, Chosen};
 
 /// Whether something is put into the modpack `name` now.
 pub fn is_added_to(name: &str, cx: &App) -> bool {

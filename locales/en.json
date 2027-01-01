@@ -1590,5 +1590,12 @@
   "notesStayHere": "They stay on this computer. They aren't shared, synced or exported.",
   "tagsPlaceholder": "performance, with friends",
   "tagsHint": "Put commas between tags. The search finds them.",
-  "findTag": "Show what has the tag “{{tag}}”"
+  "findTag": "Show what has the tag “{{tag}}”",
+  "severalTargetGone": "{{name}} isn't there anymore. Choose another modpack.",
+  "severalTargetUnreadable": "Quadrant can't read {{name}}, so it can't add anything to it. Choose another modpack.",
+  "severalTargetNoVersion": "{{name}} doesn't say its Minecraft version, so Quadrant can't tell what fits it. Choose another modpack.",
+  "severalChoose": "Choose a modpack",
+  "severalWhilePlaying": "The game is running, so {{names}} can't be turned on. Stop the game first.",
+  "notePlaceholderMod": "What is it for?",
+  "kindMod": "Mod"
 }

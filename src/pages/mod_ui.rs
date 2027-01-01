@@ -9,12 +9,12 @@ use std::{
 
 use gpui::{
     AbsoluteLength, AnyElement, App, Context, Div, ElementId, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Rems, SharedString, StatefulInteractiveElement as _, Styled,
-    StyledImage as _, Window, div, prelude::FluentBuilder as _, px, rems,
+    IntoElement, ParentElement as _, Pixels, Rems, SharedString, StatefulInteractiveElement as _,
+    Styled, StyledImage as _, Window, div, prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{Icon, h_flex, v_flex};
 use quadrant_core::{
-    models::{ContentKind, InstalledMod, LocalModpack, ModSource, ModType},
+    models::{InstalledMod, LocalModpack, ModSource, ModType},
     providers::{Project, ReleaseType},
     search::SearchResult,
 };
@@ -24,7 +24,7 @@ use crate::{
     i18n::{compact_count, t},
     installs::Running,
     motion::{self, CardId, Entrance},
-    pages::{content_words::kind_name, heart, mod_grid::CardSlot},
+    pages::{heart, mod_grid::CardSlot},
     prefs::Prefs,
     remote_images,
     theme::{self, Colors, Tone},
@@ -50,6 +50,8 @@ pub struct ModCard {
     /// The same mod on the other provider, if a search found it there too.
     pub twin: Option<Arc<Project>>,
     pub offer: Offer,
+    /// Whether it says what it is, among others that are something else.
+    pub says_kind: bool,
 }
 
 impl ModCard {
@@ -58,6 +60,7 @@ impl ModCard {
             project: Arc::new(project),
             twin: None,
             offer,
+            says_kind: false,
         }
     }
 
@@ -79,12 +82,20 @@ impl ModCard {
         self.records().map(|record| record.download_count).sum()
     }
 
-    /// What it is, where a page lists it among mods.
-    fn kind(&self) -> Option<ContentKind> {
-        match self.offer {
-            Offer::Nothing => ContentKind::of(self.project.mod_type),
-            Offer::Install => None,
+    /// What it is, as a string key, where the page doesn't say so.
+    fn kind(&self) -> Option<&'static str> {
+        match self.project.mod_type {
+            ModType::ResourcePack if self.is_among_mods() => Some("packKindResourcePack"),
+            ModType::ShaderPack if self.is_among_mods() => Some("packKindShader"),
+            ModType::Mod if self.says_kind => Some("kindMod"),
+            ModType::Modpack if self.says_kind => Some("modpack"),
+            ModType::DataPack if self.says_kind => Some("filesDataPack"),
+            _ => None,
         }
+    }
+
+    fn is_among_mods(&self) -> bool {
+        self.says_kind || matches!(self.offer, Offer::Nothing)
     }
 
     /// A mod as its manifest entry records it, which the card shows until its
@@ -101,6 +112,9 @@ pub enum Offer {
     Nothing,
     /// To install it, unless its author bars other apps from that.
     Install,
+    /// To be one of several, for which the page lays a tick over it. Nothing
+    /// else on it can be pressed.
+    Tick,
 }
 
 /// The main action a card offers.
@@ -128,11 +142,11 @@ pub fn card_actions(card: &ModCard, installed: bool, finished: bool) -> CardActi
     let primary = match offer {
         Offer::Install if can_download && installed => Some(Primary::Installed),
         Offer::Install if can_download && !finished => Some(Primary::Download),
-        Offer::Install | Offer::Nothing => None,
+        Offer::Install | Offer::Nothing | Offer::Tick => None,
     };
     CardActions {
         primary,
-        open_web: !project.url.trim().is_empty(),
+        open_web: !matches!(offer, Offer::Tick) && !project.url.trim().is_empty(),
     }
 }
 
@@ -241,8 +255,12 @@ fn mod_card<P: 'static>(
 ) -> Glow {
     let item = &card.project;
     let actions = card_actions(card, status.installed, status.finished);
-    let heart_button = card_icon_button(("heart", index), cx);
-    let heart = heart::heart(heart_button, card.records().cloned().collect(), cx);
+    let is_ticked = matches!(card.offer, Offer::Tick);
+    let heart = (!is_ticked).then(|| {
+        let button = card_icon_button(("heart", index), cx);
+        heart::heart(button, card.records().cloned().collect(), cx)
+    });
+    let heart = heart.flatten();
     let press = |what: CardPress| {
         let on_press = on_press.clone();
         let card = card.clone();
@@ -367,7 +385,7 @@ fn mod_card<P: 'static>(
                                 .gap_1p5()
                                 .items_center()
                                 .children(kind.map(|kind| {
-                                    widgets::badge(kind_name(kind), None, p.control, p.text_soft)
+                                    widgets::badge(t(kind), None, p.control, p.text_soft)
                                         .debug_selector(|| format!("mod-kind-{}", item.id))
                                 }))
                                 .children(
@@ -404,6 +422,8 @@ fn mod_card<P: 'static>(
                 .gap_2()
                 .items_center()
                 .justify_end()
+                // The tick is there.
+                .when(is_ticked, |this| this.h(CARD_BUTTON))
                 .children(buttons),
         );
     match slot {
@@ -450,6 +470,9 @@ fn card_button(
         .child(h_flex().gap_1p5().text_xs().child(label.into()).child(icon))
 }
 
+/// How high the buttons on a mod card are.
+const CARD_BUTTON: Pixels = px(38.);
+
 /// A round button on a mod card, for an icon.
 fn card_icon_button(id: impl Into<ElementId>, cx: &App) -> Button {
     let p = theme::palette();
@@ -459,7 +482,7 @@ fn card_icon_button(id: impl Into<ElementId>, cx: &App) -> Button {
         colors.label = p.text_soft;
     }
     widgets::filled(id, colors, cx)
-        .size(px(38.))
+        .size(CARD_BUTTON)
         // A fixed `w-[38px]`; the button's own rem padding would squeeze
         // the icon out of it at a larger UI scale.
         .p_0()

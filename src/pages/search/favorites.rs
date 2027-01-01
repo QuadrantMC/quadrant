@@ -26,8 +26,8 @@ use super::{controls, logic::ContentType, results::CardOpened};
 use crate::{
     assets::MdIcon,
     favorites::FavoriteStore,
-    i18n::{t, t_count},
-    installs::{AddSeveral, Installs},
+    i18n::{t, t_count, t_with},
+    installs::{AddSeveral, Chosen, Installs},
     mod_catalog::ModCatalog,
     motion::{CardId, Entrance},
     ops::{self, Ended, InFlight},
@@ -59,7 +59,9 @@ pub struct FavoritesView {
     kind: Option<ContentType>,
     search: Entity<InputState>,
     /// What is ticked, while several are being chosen.
-    selection: Option<Vec<Arc<Project>>>,
+    selection: Option<Chosen>,
+    /// How often several were chosen.
+    rounds: usize,
     /// The modpack they are chosen for, if the user came from there.
     target: Option<String>,
     /// The cards that are shown, as places in `cards`.
@@ -89,9 +91,7 @@ impl FavoritesView {
         let adding = InFlight::<AddSeveral>::follow(cx);
         cx.subscribe(&adding, |this, _, ended: &Ended<AddSeveral>, cx| {
             if ended.result.is_ok() {
-                this.selection = None;
-                this.target = None;
-                cx.notify();
+                this.added(&ended.op.chosen, cx);
             }
         })
         .detach();
@@ -122,6 +122,7 @@ impl FavoritesView {
             kind: None,
             search,
             selection: None,
+            rounds: 0,
             target: None,
             found: Vec::new(),
             list: GridList::new(ROW_HINT),
@@ -142,7 +143,11 @@ impl FavoritesView {
     }
 
     fn start_choosing(&mut self, cx: &mut Context<Self>) {
-        self.selection = Some(Vec::new());
+        self.rounds += 1;
+        self.selection = Some(Chosen {
+            round: self.rounds,
+            projects: Vec::new(),
+        });
         if self.kind == Some(ContentType::Modpacks) {
             self.kind = None;
         }
@@ -154,6 +159,20 @@ impl FavoritesView {
         self.selection = None;
         self.target = None;
         self.entrance.play(0);
+        cx.notify();
+    }
+
+    /// Takes the ticks off what was `sent`, unless they are for something else
+    /// by now, and stops choosing when none is left.
+    fn added(&mut self, sent: &Chosen, cx: &mut Context<Self>) {
+        let Some(selection) = self.selection.as_mut().filter(|it| it.round == sent.round) else {
+            return;
+        };
+        let was_sent = |it: &Arc<Project>| sent.projects.iter().any(|sent| is_same(sent, it));
+        selection.projects.retain(|it| !was_sent(it));
+        if selection.projects.is_empty() {
+            self.stop_choosing(cx);
+        }
         cx.notify();
     }
 
@@ -183,11 +202,13 @@ impl FavoritesView {
             project: catalog.record(project).clone(),
             twin: None,
             offer: Offer::Install,
+            says_kind: false,
         });
         self.cards = cards.collect();
         if let Some(selection) = &mut self.selection {
             let cards = self.cards.iter().map(|card| &card.project);
-            selection.retain(|it| cards.clone().any(|card| is_same(card, it)));
+            let projects = &mut selection.projects;
+            projects.retain(|it| cards.clone().any(|card| is_same(card, it)));
         }
     }
 
@@ -229,7 +250,7 @@ impl FavoritesView {
     }
 
     fn is_chosen(&self, project: &Project) -> bool {
-        let mut chosen = self.selection.iter().flatten();
+        let mut chosen = self.selection.iter().flat_map(|it| &it.projects);
         chosen.any(|it| is_same(it, project))
     }
 
@@ -237,9 +258,28 @@ impl FavoritesView {
         let Some(selection) = &mut self.selection else {
             return;
         };
-        match selection.iter().position(|it| is_same(it, project)) {
-            Some(place) => drop(selection.remove(place)),
-            None => selection.push(project.clone()),
+        let chosen = &mut selection.projects;
+        match chosen.iter().position(|it| is_same(it, project)) {
+            Some(place) => drop(chosen.remove(place)),
+            None => chosen.push(project.clone()),
+        }
+        cx.notify();
+    }
+
+    /// Ticks everything that is shown, or nothing of it when all of it is
+    /// ticked. What isn't shown stays as it is.
+    fn toggle_shown(&mut self, cx: &mut Context<Self>) {
+        let shown = self.shown(cx).into_iter();
+        let shown: Vec<_> = shown.map(|ix| self.cards[ix].project.clone()).collect();
+        let (chosen, new): (Vec<_>, Vec<_>) = shown.into_iter().partition(|it| self.is_chosen(it));
+        let Some(selection) = &mut self.selection else {
+            return;
+        };
+        match new.is_empty() {
+            true => selection
+                .projects
+                .retain(|it| !chosen.iter().any(|shown| is_same(shown, it))),
+            false => selection.projects.extend(new),
         }
         cx.notify();
     }
@@ -249,26 +289,20 @@ impl FavoritesView {
 impl FavoritesView {
     /// Ticks every favorite that is shown.
     pub fn choose_all(&mut self, cx: &mut Context<Self>) {
-        let shown = self.shown(cx).into_iter();
-        self.selection = Some(shown.map(|ix| self.cards[ix].project.clone()).collect());
-        cx.notify();
+        self.toggle_shown(cx);
     }
 
     /// Asks where the ticked ones go.
     pub fn add_chosen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let chosen = self.selection.clone().unwrap_or_default();
-        add::open(chosen, self.target.clone(), window, cx);
+        if let Some(chosen) = self.selection.clone() {
+            add::open(chosen, self.target.clone(), window, cx);
+        }
     }
 }
 
 impl FavoritesView {
     fn bar(&self, cx: &mut Context<Self>) -> Div {
         let bar = h_flex().flex_none().px_6().pt_5().pb_4().gap_2p5();
-        if let Some(selection) = &self.selection {
-            return bar
-                .debug_selector(|| "choosing-bar".into())
-                .children(self.choosing_bar(selection, cx));
-        }
         let back = widgets::round_button(
             "leave-favorites",
             Tone::Control,
@@ -284,6 +318,15 @@ impl FavoritesView {
         let clear = move |window: &mut Window, cx: &mut App| {
             pack_ui::clear_field(&search, window, cx);
         };
+        let find = (!self.cards.is_empty())
+            .then(|| pack_ui::find_field(t("findFavorite"), &self.search, clear, cx));
+        if let Some(selection) = &self.selection {
+            return bar
+                .debug_selector(|| "choosing-bar".into())
+                .children(find)
+                .when(self.cards.is_empty(), |this| this.justify_end())
+                .children(self.choosing_buttons(selection, cx));
+        }
         let can_choose = self
             .cards
             .iter()
@@ -298,64 +341,53 @@ impl FavoritesView {
         .debug_selector(|| "choose-favorites".into())
         .on_click(cx.listener(|this, _, _, cx| this.start_choosing(cx)));
         bar.child(back)
-            .when(!self.cards.is_empty(), |this| {
-                this.child(pack_ui::find_field(
-                    t("findFavorite"),
-                    &self.search,
-                    clear,
-                    cx,
-                ))
-            })
+            .children(find)
             .children(can_choose.then_some(choose))
     }
 
-    fn choosing_bar(&self, selection: &[Arc<Project>], cx: &mut Context<Self>) -> [AnyElement; 3] {
-        let every: Vec<_> = {
-            let shown = self.shown(cx).into_iter();
-            shown.map(|ix| self.cards[ix].project.clone()).collect()
-        };
-        let all = !every.is_empty() && every.iter().all(|it| self.is_chosen(it));
-        let state = match (all, selection.is_empty()) {
-            (true, _) => Toggled::True,
-            (false, true) => Toggled::False,
-            (false, false) => Toggled::Mixed,
-        };
-        let count = t_count("modsSelected", selection.len(), &[]);
-        let select_all = widgets::tick_row("select-all", t("installedContentSelectAll"), state)
-            .debug_selector(|| "select-all".into())
-            .w_auto()
-            .h_10()
-            .child(div().font_weight(FontWeight::EXTRA_BOLD).child(count))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.selection = Some(if all { Vec::new() } else { every.clone() });
-                cx.notify();
-            }));
+    fn choosing_buttons(&self, selection: &Chosen, cx: &mut Context<Self>) -> [AnyElement; 2] {
         let label = match &self.target {
-            Some(modpack) => crate::i18n::t_with("addToNamed", &[("name", modpack)]),
+            Some(modpack) => t_with("addToNamed", &[("name", modpack)]),
             None => t("addToModpack"),
         };
         let add = widgets::pill_button("add-chosen", Tone::Positive, label, None, cx)
             .debug_selector(|| "add-chosen".into());
-        let (chosen, target) = (selection.to_vec(), self.target.clone());
+        let (chosen, target) = (selection.clone(), self.target.clone());
         let add = ops::opener(
             add,
-            |_: &AddSeveral| true,
+            {
+                let (round, target) = (selection.round, target.clone());
+                move |op: &AddSeveral| {
+                    op.chosen.round == round || target.as_ref() == Some(&op.modpack)
+                }
+            },
             move |_, window, cx| add::open(chosen.clone(), target.clone(), window, cx),
             cx,
         )
-        .map(widgets::disabled_when(selection.is_empty()));
+        .map(widgets::disabled_when(selection.projects.is_empty()));
         let cancel = widgets::pill_button("stop-choosing", Tone::Control, t("cancel"), None, cx)
             .debug_selector(|| "stop-choosing".into())
             .on_click(cx.listener(|this, _, _, cx| this.stop_choosing(cx)));
-        [
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(select_all)
-                .into_any_element(),
-            add.into_any_element(),
-            cancel.into_any_element(),
-        ]
+        [add.into_any_element(), cancel.into_any_element()]
+    }
+
+    /// How many are ticked, and the tick for all that are shown.
+    fn select_all(&self, selection: &Chosen, cx: &mut Context<Self>) -> AnyElement {
+        let mut shown = self.found.iter().map(|ix| &self.cards[*ix].project);
+        let all = !self.found.is_empty() && shown.all(|it| self.is_chosen(it));
+        let state = match (all, selection.projects.is_empty()) {
+            (true, _) => Toggled::True,
+            (false, true) => Toggled::False,
+            (false, false) => Toggled::Mixed,
+        };
+        let count = t_count("modsSelected", selection.projects.len(), &[]);
+        widgets::tick_row("select-all", t("installedContentSelectAll"), state)
+            .debug_selector(|| "select-all".into())
+            .w_auto()
+            .h_10()
+            .child(div().font_weight(FontWeight::EXTRA_BOLD).child(count))
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_shown(cx)))
+            .into_any_element()
     }
 
     fn kind_chips(&self, cx: &mut Context<Self>) -> Option<Div> {
@@ -378,14 +410,17 @@ impl FavoritesView {
                     }))
             })
             .collect();
-        (!kinds.is_empty()).then(|| {
+        let select_all = self.selection.as_ref();
+        let select_all = select_all.map(|selection| self.select_all(selection, cx));
+        (!kinds.is_empty() || select_all.is_some()).then(|| {
             h_flex()
                 .flex_none()
                 .flex_wrap()
                 .px_6()
                 .pb_3()
                 .gap_2()
-                .children(chips)
+                .when(!kinds.is_empty(), |this| this.children(chips))
+                .children(select_all)
         })
     }
 
@@ -403,14 +438,16 @@ impl FavoritesView {
 
     fn row(&self, columns: usize, places: std::ops::Range<usize>, cx: &mut Context<Self>) -> Div {
         let gap = rems(0.75);
+        let mixed = self.kind.is_none() && !self.kinds().is_empty();
         let cards: Vec<_> = self.found[places.clone()]
             .iter()
             .map(|&ix| {
                 let mut card = self.cards[ix].clone();
                 // The tick is in the place of what can't be pressed meanwhile.
                 if self.selection.is_some() {
-                    card.offer = Offer::Nothing;
+                    card.offer = Offer::Tick;
                 }
+                card.says_kind = mixed;
                 let status = self.status(&card, cx);
                 (card, status)
             })

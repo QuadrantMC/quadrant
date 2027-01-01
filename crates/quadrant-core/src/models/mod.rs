@@ -23,4 +23,4 @@ pub use modpacks::{
 };
 pub(crate) use modpacks::{UnreadableManifest, pack_matches};
 pub use mods::{InstalledMod, ModLoader, ModSource, ModType, RecordedType, UniversalModFile};
-pub use notes::{ModNote, Note, PackNotes, each_tag, is_same_tag};
+pub use notes::{ModNote, Note, PackNotes, asked_tag, each_tag, is_same_tag, search_for};

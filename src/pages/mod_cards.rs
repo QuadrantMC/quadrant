@@ -17,7 +17,7 @@ use gpui_component::{
     scroll::ScrollableElement as _,
     v_flex,
 };
-use quadrant_core::models::{ContentKind, ModSource};
+use quadrant_core::models::{ContentKind, ModSource, asked_tag};
 
 use crate::{
     assets::MdIcon,
@@ -76,6 +76,16 @@ impl Query {
     /// doesn't find every Modrinth or CurseForge mod, and the id of an uploaded
     /// mod, its file's hash, which no one searches for.
     pub fn finds<'a>(&self, name: &str, cards: impl IntoIterator<Item = &'a ModCard>) -> bool {
+        self.finds_beside("", name, cards)
+    }
+
+    /// [`Self::finds`] that looks in `sought` too, which is in lower case.
+    pub fn finds_beside<'a>(
+        &self,
+        sought: &str,
+        name: &str,
+        cards: impl IntoIterator<Item = &'a ModCard>,
+    ) -> bool {
         if self.words.is_empty() {
             return true;
         }
@@ -92,7 +102,13 @@ impl Query {
             }
         }
         let text = text.to_lowercase();
-        self.words.iter().all(|word| text.contains(word.as_str()))
+        let is_there = |word: &String| sought.contains(word) || text.contains(word);
+        self.words.iter().all(is_there)
+    }
+
+    /// The tag it asks for, if it is a search for one.
+    pub fn tag(&self) -> Option<&str> {
+        asked_tag(&self.text)
     }
 }
 

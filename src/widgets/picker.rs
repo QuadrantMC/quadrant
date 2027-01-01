@@ -160,8 +160,17 @@ impl<V: Clone + PartialEq + 'static> Picker<V> {
     }
 
     pub fn field(&self) -> Div {
+        self.field_of(Select::new(&self.state))
+    }
+
+    /// [`Self::field`] that says `asks` until something is chosen.
+    pub fn field_asking(&self, asks: SharedString) -> Div {
+        self.field_of(Select::new(&self.state).placeholder(asks))
+    }
+
+    fn field_of(&self, select: Select<SearchableVec<Choice<V>>>) -> Div {
         div().w_full().max_w(rems(20.)).child(
-            theme::field(Select::new(&self.state).appearance(false))
+            theme::field(select.appearance(false))
                 .h_10()
                 .rounded(theme::radius_pill()),
         )

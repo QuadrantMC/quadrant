@@ -1590,5 +1590,12 @@
   "notesStayHere": "Bu bilgisayarda kalırlar; paylaşılmaz, eşitlenmez ve dışa aktarılmazlar.",
   "tagsPlaceholder": "performans, arkadaşlarla",
   "tagsHint": "Etiketleri virgülle ayırın. Aramada bulunurlar.",
-  "findTag": "“{{tag}}” etiketi olanları göster"
+  "findTag": "“{{tag}}” etiketi olanları göster",
+  "severalTargetGone": "{{name}} artık yok. Başka bir modpack seçin.",
+  "severalTargetUnreadable": "Quadrant {{name}} modpack'ini okuyamıyor, bu yüzden ona bir şey ekleyemez. Başka bir modpack seçin.",
+  "severalTargetNoVersion": "{{name}} için Minecraft sürümü belirtilmemiş, bu yüzden neyin uyacağı bilinemez. Başka bir modpack seçin.",
+  "severalChoose": "Bir modpack seçin",
+  "severalWhilePlaying": "Oyun çalıştığı için şunlar açılamaz: {{names}}. Önce oyunu durdurun.",
+  "notePlaceholderMod": "Ne işe yarıyor?",
+  "kindMod": "Mod"
 }
