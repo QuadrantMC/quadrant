@@ -63,6 +63,8 @@ pub struct NoteEditor {
     looking: Reload,
     /// Whether the user sees what it says.
     is_shown: bool,
+    /// What the user was told after they left, which is said once.
+    told: Option<SharedString>,
     /// The modpack was deleted, and the note with it.
     is_gone: bool,
     window: AnyWindowHandle,
@@ -126,6 +128,7 @@ impl NoteEditor {
             has_saved: false,
             looking: Reload::default(),
             is_shown: false,
+            told: None,
             is_gone: false,
             window: window.window_handle(),
         }
@@ -147,6 +150,7 @@ impl NoteEditor {
     }
 
     fn typed_on(&mut self, cx: &mut Context<Self>) {
+        self.told = None;
         if !matches!(self.saving, Saving::Runs(_)) {
             self.saving = match self.typed(cx) {
                 Some(text) if text != self.kept => Saving::Waits {
@@ -353,11 +357,14 @@ impl NoteEditor {
         self.warn(cx);
     }
 
-    fn warn(&self, cx: &mut Context<Self>) {
+    fn warn(&mut self, cx: &mut Context<Self>) {
         let why = self.problem(cx).filter(|_| !self.is_gone);
-        if let Some(why) = why {
+        if let Some(why) = why
+            && self.told.as_ref() != Some(&why)
+        {
             let text = t_with("noteNotSaved", &[("name", &self.modpack), ("error", &why)]);
             snackbar::show(cx, SnackbarKind::Error, text);
+            self.told = Some(why);
         }
     }
 

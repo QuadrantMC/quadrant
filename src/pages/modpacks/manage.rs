@@ -344,6 +344,9 @@ impl Manage {
             launcher::observe(cx, |_, cx| cx.notify());
         }
         entry_icon::follow(cx);
+        // A page that starts over is dropped without being left first.
+        cx.on_release(|this, cx| this.note.update(cx, |note, cx| note.hidden(cx)))
+            .detach();
         let note = NoteEditor::of(&name, window, cx);
         cx.observe(&note, |_, _, cx| cx.notify()).detach();
         let mut this = Self {
