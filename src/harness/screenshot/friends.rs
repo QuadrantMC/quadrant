@@ -81,6 +81,7 @@ pub async fn page(stage: &Stage, camera: &Camera) -> Result<()> {
     camera.take(stage, "friends/streamer-mode.png").await?;
     #[cfg(feature = "launcher")]
     if stage.update(|_, cx| social::can_play_together(cx))? {
+        together::ways(stage, camera).await?;
         together::hidden(stage, camera).await?;
         together::instance(stage, camera).await?;
     }
@@ -153,8 +154,9 @@ async fn elsewhere(stage: &Stage, camera: &Camera, name: &str) -> Result<()> {
 mod together {
     use std::time::Duration;
 
-    use quadrant_core::{error::ErrorCode, events::Progress};
+    use quadrant_core::{account::play::JoinBy, error::ErrorCode, events::Progress};
     use quadrant_host::play_together::{
+        WayTaken,
         hosting::{HostStep, Hosting},
         joining::{JoinStep, Joining, PackHere},
     };
@@ -162,6 +164,7 @@ mod together {
     use super::*;
     use crate::{
         harness::screenshot::play::{make_one, on_host, run},
+        i18n::t,
         instances::Instances,
         pages::EntryTab,
         play_together::{Together, guest, host},
@@ -186,7 +189,7 @@ mod together {
         take("open-world").await?;
         stage.update(|window, cx| host::open(INSTANCE, window, cx))?;
         stage.timer(Duration::from_millis(500)).await;
-        take("host-note").await?;
+        take("host-way").await?;
         stage.close_dialogs().await?;
 
         let session = people::open_session();
@@ -232,6 +235,9 @@ mod together {
         finding.world = None;
         let mut copied = people::joining(JoinStep::Ready(people::plan(PackHere::Same)));
         copied.address = Some("127.0.0.1:50123".into());
+        copied.way = Some(WayTaken::Direct);
+        let mut ready = people::joining(JoinStep::Ready(people::plan(PackHere::Same)));
+        ready.way = Some(WayTaken::Relay);
         let plan = people::plan;
         let steps = [
             ("guest-finding", finding),
@@ -241,10 +247,7 @@ mod together {
                 people::joining(JoinStep::Ready(plan(PackHere::Missing))),
             ),
             ("guest-changed", people::joining(JoinStep::Ready(changed))),
-            (
-                "guest-has-all",
-                people::joining(JoinStep::Ready(plan(PackHere::Same))),
-            ),
+            ("guest-has-all", ready),
             ("guest-address", copied),
             (
                 "guest-installing",
@@ -292,6 +295,66 @@ mod together {
             snackbar::view(cx).update(cx, |this, cx| this.preview_gone(cx));
             Together::global(cx).update(cx, |this, cx| this.preview(Vec::new(), None, None, cx))
         })
+    }
+
+    /// The question how to connect, what the guest sees of the way taken, and
+    /// the setting, in every language and at both sizes.
+    pub async fn ways(stage: &Stage, camera: &Camera) -> Result<()> {
+        let base = stage.update(|_, cx| Prefs::global(cx).clone())?;
+        for (locale, name) in [
+            (Locale::English, "en"),
+            (Locale::Ukrainian, "uk"),
+            (Locale::Turkish, "tr"),
+        ] {
+            let prefs = Prefs {
+                locale,
+                ..base.clone()
+            };
+            apply(stage, prefs)?;
+            for (size, window) in [("usual", WINDOW), ("smallest", SMALLEST)] {
+                stage.resize(window)?;
+                stage.show(Route::Friends)?;
+                let take = async |what: &str| {
+                    let name = format!("play-together/way-{what}-{name}-{size}.png");
+                    camera.take(stage, &name).await
+                };
+                show(stage, None, None)?;
+                stage.update(|window, cx| host::open(INSTANCE, window, cx))?;
+                stage.timer(Duration::from_millis(500)).await;
+                take("host").await?;
+                stage.close_dialogs().await?;
+                let by = JoinBy::Code(people::open_session().code);
+                stage.update(|window, cx| guest::join(by, window, cx))?;
+                stage.timer(Duration::from_millis(500)).await;
+                // One of the two is there in every language.
+                stage.press(point(window.width / 2., window.height / 2.), 1)?;
+                take("guest-picked").await?;
+                stage.close_dialogs().await?;
+
+                let plan = || JoinStep::Ready(people::plan(PackHere::Same));
+                let mut joining = people::joining(plan());
+                joining.way = Some(WayTaken::Relay);
+                show(stage, None, Some(joining.clone()))?;
+                stage.update(guest::show)?;
+                take("ready-server").await?;
+                joining.address = Some("127.0.0.1:50123".into());
+                joining.way = Some(WayTaken::Direct);
+                show(stage, None, Some(joining))?;
+                take("address-direct").await?;
+                stage.close_dialogs().await?;
+                show(stage, None, None)?;
+
+                stage.show(Route::Settings)?;
+                let search = |text| {
+                    stage.settings(move |page, window, cx| page.preview_search(text, window, cx))
+                };
+                search(t("playDirectly"))?;
+                take("setting").await?;
+                search("".into())?;
+            }
+        }
+        stage.resize(WINDOW)?;
+        apply(stage, base)
     }
 
     /// The page of the instance whose game has the world.

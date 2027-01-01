@@ -5,9 +5,12 @@ use gpui_component::WindowExt as _;
 use quadrant_core::{
     account::social::Friends,
     events::{PlayingAs, RunningGame},
-    settings::HOSTED_A_WORLD,
+    settings::PLAY_DIRECTLY,
 };
-use quadrant_host::{launcher::InstanceState, play_together::joining::PackHere};
+use quadrant_host::{
+    launcher::InstanceState,
+    play_together::{WayTaken, joining::PackHere},
+};
 
 use super::*;
 use crate::{
@@ -74,35 +77,184 @@ fn runs_after(press: impl Fn(&mut VisualTestContext), cx: &mut VisualTestContext
     ran.take()
 }
 
+/// How the user said they want to connect, if they did.
+fn answered(cx: &mut VisualTestContext) -> Option<bool> {
+    let host = cx.update(|_, cx| Backend::global(cx).host());
+    let values = host.config_values().unwrap();
+    values
+        .contains_key(PLAY_DIRECTLY.key)
+        .then(|| PLAY_DIRECTLY.read(&values))
+}
+
+fn forget_the_answer(cx: &mut VisualTestContext) {
+    let host = cx.update(|_, cx| Backend::global(cx).host());
+    host.change_settings(|values| {
+        values.remove(PLAY_DIRECTLY.key);
+        // As whoever hosted before the question has it.
+        values.insert("hostedAWorld".into(), true.into());
+    })
+    .unwrap();
+}
+
+fn invites(window: &mut Window, cx: &mut App) {
+    host::open(INSTANCE, window, cx)
+}
+
+fn joins(window: &mut Window, cx: &mut App) {
+    guest::join(JoinBy::Session("s-sam".into()), window, cx)
+}
+
 #[gpui::test]
-fn who_hosts_first_is_told_what_it_means(cx: &mut TestAppContext) {
+fn whoever_plays_together_says_first_how_to_connect(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cx = open(dir.path(), cx);
+    cx.update(|window, _| window.activate_window());
+    show(None, None, &mut cx);
+    type Begin = fn(&mut Window, &mut App);
+    let ways: [(Begin, _); 2] = [
+        (invites, "Host(\"isles\")"),
+        (joins, "Join(Session(\"s-sam\"))"),
+    ];
+    for (begin, op) in ways {
+        for (choice, directly) in [("way-direct", true), ("way-server", false)] {
+            forget_the_answer(&mut cx);
+            let asked = |cx: &mut VisualTestContext| {
+                cx.update(begin);
+                wait_for(cx, "the question", |cx| is_there("play-way", cx));
+                at_rest(cx);
+            };
+            asked(&mut cx);
+            assert!(runs("confirm", &mut cx).is_empty(), "nothing is picked");
+            assert!(runs_after(|cx| press_keys("enter enter", cx), &mut cx).is_empty());
+            assert!(is_there("play-way", &mut cx));
+            click(&mut cx, choice);
+            assert!(runs("cancel", &mut cx).is_empty());
+            wait_for(&mut cx, "the question to go", |cx| !asks(cx));
+            assert_eq!(answered(&mut cx), None);
+
+            asked(&mut cx);
+            click(&mut cx, choice);
+            assert_eq!(runs("confirm", &mut cx), [op]);
+            assert_eq!(answered(&mut cx), Some(directly));
+            cx.update(|window, cx| window.close_all_dialogs(cx));
+            at_rest(&mut cx);
+
+            assert_eq!(runs_after(|cx| cx.update(begin), &mut cx), [op]);
+            assert!(!is_there("play-way", &mut cx), "it was asked again");
+            cx.update(|window, cx| window.close_all_dialogs(cx));
+            at_rest(&mut cx);
+        }
+    }
+}
+
+#[gpui::test]
+fn the_keyboard_picks_how_to_connect(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cx = open(dir.path(), cx);
+    cx.update(|window, _| window.activate_window());
+    show(None, None, &mut cx);
+    for (keys, directly) in [
+        ("tab enter tab tab enter", true),
+        ("tab enter enter", true),
+        ("tab tab space tab enter", false),
+        // Enter on the other choice picks that one.
+        ("tab enter tab enter enter", false),
+    ] {
+        forget_the_answer(&mut cx);
+        cx.update(joins);
+        wait_for(&mut cx, "the question", |cx| is_there("play-way", cx));
+        at_rest(&mut cx);
+        let ran = runs_after(|cx| press_keys(keys, cx), &mut cx);
+        assert_eq!(ran, ["Join(Session(\"s-sam\"))"], "{keys}");
+        assert_eq!(answered(&mut cx), Some(directly));
+        cx.update(|window, cx| window.close_all_dialogs(cx));
+        at_rest(&mut cx);
+    }
+}
+
+#[gpui::test]
+fn only_the_last_press_asks_how_to_connect(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let mut cx = open(dir.path(), cx);
     show(None, None, &mut cx);
-    let knows = |cx: &mut VisualTestContext| {
-        let host = cx.update(|_, cx| Backend::global(cx).host());
-        host.setting(&HOSTED_A_WORLD).unwrap()
-    };
-    let invite = |cx: &mut VisualTestContext| {
-        cx.update(|window, cx| host::open(INSTANCE, window, cx));
-        wait_for(cx, "a dialog", asks);
-    };
-    invite(&mut cx);
-    assert!(runs("cancel", &mut cx).is_empty());
-    wait_for(&mut cx, "the note to go", |cx| !asks(cx));
-    assert!(!knows(&mut cx), "it wasn't agreed to");
-
-    invite(&mut cx);
-    assert_eq!(runs("confirm", &mut cx), ["Host(\"isles\")"]);
-    wait_for(&mut cx, "the note to be remembered", |cx| knows(cx));
-
-    cx.update(|window, cx| window.close_all_dialogs(cx));
-    at_rest(&mut cx);
-    invite(&mut cx);
-    // No note again: the world isn't really open, which only its own dialog says.
-    wait_for(&mut cx, "the world's dialog", |cx| {
-        is_there("host-again", cx)
+    cx.update(|window, cx| {
+        invites(window, cx);
+        joins(window, cx);
     });
+    wait_for(&mut cx, "the question", |cx| is_there("play-way", cx));
+    // A link can come in over it.
+    cx.update(joins);
+    at_rest(&mut cx);
+    click(&mut cx, "cancel");
+    wait_for(&mut cx, "the only question to go", |cx| !asks(cx));
+}
+
+/// The host would read an answer that isn't there as a no.
+#[gpui::test]
+fn an_answer_that_cant_be_kept_stops_nobody(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cx = open(dir.path(), cx);
+    show(None, None, &mut cx);
+    cx.update(joins);
+    wait_for(&mut cx, "the question", |cx| is_there("play-way", cx));
+    click(&mut cx, "way-direct");
+    let config = dir.path().join("data/config.json");
+    std::fs::remove_file(&config).unwrap();
+    std::fs::create_dir(&config).unwrap();
+    let ran = runs("confirm", &mut cx);
+    assert_eq!(ran, ["Join(Session(\"s-sam\"))"]);
+    assert!(config.is_dir(), "it was kept after all");
+}
+
+#[gpui::test]
+fn the_guest_sees_which_way_the_game_goes(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cx = open(dir.path(), cx);
+    show(None, None, &mut cx);
+    cx.update(guest::show);
+    for address in [None, Some("127.0.0.1:50123".to_string())] {
+        for (way, direct, server) in [
+            (None, false, false),
+            (Some(WayTaken::Direct), true, false),
+            (Some(WayTaken::Relay), false, true),
+        ] {
+            let mut joining = samples::joining(JoinStep::Ready(samples::plan(PackHere::Same)));
+            (joining.address, joining.way) = (address.clone(), way);
+            show(None, Some(joining), &mut cx);
+            assert_eq!(is_there("plays-directly", &mut cx), direct);
+            assert_eq!(is_there("plays-through-server", &mut cx), server);
+        }
+    }
+}
+
+/// Both choices are in sight at once, or the one that is would be the one taken.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_question_fits_the_smallest_window() {
+    for locale in crate::i18n::Locale::ALL {
+        crate::i18n::tests::in_locale(locale, || {
+            let mut cx = test_app::with_real_text();
+            let dir = tempfile::tempdir().unwrap();
+            let mut cx = open(dir.path(), &mut cx);
+            let height = gpui::px(500.);
+            cx.simulate_resize(gpui::size(gpui::px(800.), height));
+            show(None, None, &mut cx);
+            cx.update(invites);
+            wait_for(&mut cx, "the question", |cx| is_there("play-way", cx));
+            at_rest(&mut cx);
+            let part =
+                |part: &'static str, cx: &mut VisualTestContext| cx.debug_bounds(part).expect(part);
+            let seen = part("play-way", &mut cx);
+            let (direct, server) = (part("way-direct", &mut cx), part("way-server", &mut cx));
+            assert!(seen.top() >= gpui::px(0.), "{locale:?}");
+            assert!(direct.top() >= seen.top(), "{locale:?}");
+            assert!(
+                server.bottom() <= seen.bottom(),
+                "{locale:?}: {server:?} {seen:?}"
+            );
+            assert!(part("confirm", &mut cx).bottom() <= height, "{locale:?}");
+        });
+    }
 }
 
 #[gpui::test]
@@ -497,5 +649,5 @@ fn the_page_of_the_running_game_leads_to_the_host_dialog(cx: &mut TestAppContext
         Together::global(cx).update(cx, |this, cx| this.preview(worlds, None, None, cx));
     });
     click_meanwhile(&mut cx, "invite-friends");
-    wait_for(&mut cx, "the note", asks);
+    wait_for(&mut cx, "the question", asks);
 }

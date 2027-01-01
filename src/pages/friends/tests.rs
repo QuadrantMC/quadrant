@@ -314,7 +314,7 @@ fn the_page_fits_every_window() {
 
 #[cfg(feature = "launcher")]
 mod playing {
-    use quadrant_core::{account::play::JoinBy, error::ErrorCode};
+    use quadrant_core::{account::play::JoinBy, error::ErrorCode, settings::PLAY_DIRECTLY};
     use quadrant_host::play_together::{hosting::HostStep, joining::JoinStep};
 
     use super::*;
@@ -366,6 +366,9 @@ mod playing {
         let dir = tempfile::tempdir().unwrap();
         let _friends = serve_friends("code", &samples::no_friends());
         let (page, mut cx) = page("code", ALL, "no-friends", dir.path(), cx);
+        let host = cx.update(|_, cx| crate::backend::Backend::global(cx).host());
+        host.change_settings(|values| PLAY_DIRECTLY.write(values, false))
+            .unwrap();
         let asks =
             |cx: &mut VisualTestContext| cx.update(|window, cx| window.has_active_dialog(cx));
         let typed = |cx: &mut VisualTestContext| {

@@ -102,6 +102,8 @@ pub struct Ask {
     confirm: Confirm,
     kind: Kind,
     about: About,
+    /// How wide it is, if not as wide as the others.
+    wide: Option<Rems>,
     /// Whether nothing is left to cancel.
     is_over: Box<dyn Fn(&App) -> bool>,
     notes: Notes,
@@ -121,6 +123,7 @@ impl Ask {
             confirm: Box::new(move |_| confirm.clone()),
             kind: Kind::Plain,
             about: About::Anything,
+            wide: None,
             is_over: Box::new(|_| false),
             notes: Box::new(|_| Vec::new()),
             stays: false,
@@ -179,6 +182,16 @@ impl Ask {
     /// Is only open while what it is about is shown.
     pub fn about(self, about: About) -> Self {
         Self { about, ..self }
+    }
+
+    /// Has room for long texts, so that what there is to choose between is in
+    /// sight together.
+    #[cfg(feature = "launcher")]
+    pub fn wide(self) -> Self {
+        Self {
+            wide: Some(LONG_TEXTS),
+            ..self
+        }
     }
 
     /// With only the confirm button while `is_over`, which then has to close it.
@@ -262,6 +275,7 @@ impl Ask {
         if !self.about.is_shown(cx) {
             return None;
         }
+        let wide = self.wide.unwrap_or(wide);
         let ready = Rc::new(ready);
         let on_cancel = self.on_cancel.clone();
         let id = Rc::new(Cell::new(None));
@@ -395,6 +409,9 @@ const CORNERS: f32 = 1.25;
 const QUESTION: Rems = rems(27.);
 /// How wide a dialog with something to fill in or to choose from is.
 const FORM: Rems = rems(31.);
+/// See [`Ask::wide`].
+#[cfg(feature = "launcher")]
+const LONG_TEXTS: Rems = rems(44.);
 /// How high a body can be before the heading and the buttons leave the window.
 pub fn room(window: &Window) -> Pixels {
     let rem = window.rem_size();

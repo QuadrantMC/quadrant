@@ -159,6 +159,12 @@ impl Index {
             .update(cx, |search, cx| search.focus(window, cx));
     }
 
+    #[cfg(all(feature = "screenshot", feature = "launcher"))]
+    pub fn preview_search(&self, text: SharedString, window: &mut Window, cx: &mut App) {
+        self.search
+            .update(cx, |search, cx| search.set_value(text, window, cx));
+    }
+
     pub fn query(&self, cx: &App) -> Query {
         Query::new(&self.search.read(cx).value())
     }
