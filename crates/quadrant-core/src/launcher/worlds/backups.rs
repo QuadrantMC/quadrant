@@ -17,7 +17,7 @@ use serde::Serialize;
 
 use super::{
     LEVEL,
-    archive::{BACKUPS, Packing, TIME, back_up_into, require_room, unpack_backup},
+    archive::{BACKUPS, Packing, SPARE, TIME, back_up_into, require_room, unpack_backup},
     changes::{self, saves_of},
     level::Level,
     world_path,
@@ -31,11 +31,14 @@ use crate::{
         is_single_path_component,
     },
     give_up::GiveUp,
-    recently_deleted::{DeletedFrom, DeletedItem},
+    recently_deleted::{DeletedFrom, DeletedItem, empty::NEARLY_FULL},
 };
 
 const AUTOMATIC: &str = "automatic";
 const COMMENT: &str = "An automatic backup by Quadrant";
+/// What an automatic backup leaves free. With less than [`NEARLY_FULL`], what
+/// the user deleted would go for good early, for a backup nobody asked for.
+const LEFT_FREE: u64 = NEARLY_FULL + SPARE;
 /// How many automatic backups a world has.
 pub const KEPT: usize = 3;
 
@@ -194,7 +197,7 @@ pub fn back_up_automatically(
     on_bytes: &dyn Fn(u64),
     give_up: &GiveUp,
 ) -> Result<PathBuf> {
-    require_room(game_folder, size(game_folder, folder)?)?;
+    require_room(game_folder, size(game_folder, folder)?, LEFT_FREE)?;
     let packing = Packing {
         comment: COMMENT,
         // Somebody waits for the game, and chunks are compressed already.
