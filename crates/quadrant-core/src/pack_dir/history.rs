@@ -125,7 +125,12 @@ impl PackDir {
     /// The point from before the change that this belongs to, if it has changed
     /// something and the point could be kept.
     pub fn point(&self) -> Option<u32> {
-        self.one.as_ref()?.point.get().copied().flatten()
+        let number = self.one.as_ref()?.point.get().copied().flatten()?;
+        let history = History::of(self);
+        let before = history.read(number).ok()?.state;
+        let now = history.now(std::iter::once(&before));
+        let is_same = now.is_ok_and(|now| now.is_same(&before.seen()));
+        (!is_same).then_some(number)
     }
 
     /// Keeps the modpack as it is, for going back to. To be called when nothing

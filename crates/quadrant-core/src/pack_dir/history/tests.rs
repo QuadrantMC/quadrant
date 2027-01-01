@@ -177,6 +177,19 @@ fn one_change_of_many_mods_makes_one_point_and_one_that_fails_none() {
 }
 
 #[test]
+fn the_same_file_again_is_no_change() {
+    let (_dir, _, pack) = seeded();
+    let again = pack.as_one(Reason::Updated);
+    install(&pack, "a", "a2.jar", "a two");
+    install(&again, "a", "a2.jar", "a two");
+    assert_eq!(again.point(), None);
+    assert_eq!(history(&pack).unwrap().len(), 1);
+    install(&again, "a", "a2.jar", "a owt");
+    assert_eq!(again.point(), Some(2));
+    assert_eq!(history(&pack).unwrap().len(), 2);
+}
+
+#[test]
 fn each_content_is_kept_once_and_takes_no_space_while_the_pack_has_it() {
     let (_dir, _, pack) = seeded();
     install(&pack, "a", "a2.jar", "a two");

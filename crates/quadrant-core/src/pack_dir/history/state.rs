@@ -1,7 +1,7 @@
 //! What a point knows of a modpack: everything it takes to make it that again.
 
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs::Metadata,
     path::{Path, PathBuf},
     time::UNIX_EPOCH,
@@ -206,6 +206,18 @@ impl<'a> Known<'a> {
         Self(known)
     }
 
+    /// The contents of this size that a file of this name had, each once.
+    pub fn alike(&self, there: &There) -> impl Iterator<Item = &'a Kept> {
+        let name = read_name(&there.path).0.to_lowercase();
+        let alike = self.0.iter().filter(|((of, size, _), _)| {
+            let is_size =
+                matches!(&there.content, ContentThere::File { size: it, .. } if it == size);
+            is_size && *of == name
+        });
+        let alike: BTreeMap<_, _> = alike.map(|(_, kept)| (&*kept.id, *kept)).collect();
+        alike.into_values()
+    }
+
     pub fn find(&self, there: &There) -> Option<&'a Kept> {
         match there.content {
             ContentThere::File { size, modified } => {
@@ -217,13 +229,14 @@ impl<'a> Known<'a> {
 }
 
 impl There {
-    pub fn seen(&self, known: &Known<'_>) -> SeenFile {
+    /// What it is, as `kept` if it has that content.
+    pub fn seen(&self, kept: Option<&Kept>) -> SeenFile {
         let (name, is_on) = read_name(&self.path);
         let content = match &self.content {
             ContentThere::Link(to) => link_content(to),
-            ContentThere::File { size, modified } => known
-                .find(self)
-                .map_or_else(|| format!("{size} {modified}"), |kept| kept.id.clone()),
+            ContentThere::File { size, modified } => {
+                kept.map_or_else(|| format!("{size} {modified}"), |kept| kept.id.clone())
+            }
         };
         SeenFile {
             name: name.to_string(),

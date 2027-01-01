@@ -188,7 +188,18 @@ impl History<'_> {
         let manifest = texts(self.pack)?.read_manifest();
         let known = Known::of(states);
         let there = files_there(&self.pack.path(), manifest.as_ref())?;
-        let files = there.iter().map(|file: &There| file.seen(&known)).collect();
+        let seen = |file: &There| {
+            let found = known.find(file).or_else(|| {
+                // It can have been installed again, which changes its time.
+                let mut alike = known.alike(file);
+                let is_it = |kept: &&Kept| {
+                    has_same_bytes(&file.on_disk, &self.files().join(&kept.id)).unwrap_or(false)
+                };
+                alike.find(is_it)
+            });
+            file.seen(found)
+        };
+        let files = there.iter().map(seen).collect();
         Ok(Seen { manifest, files })
     }
 
