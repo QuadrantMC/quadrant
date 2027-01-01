@@ -3,9 +3,9 @@
 //! somebody to sign in, and whether it is the only one there is. The host decides
 //! all of it; the views ask here, and [`observe`] a change.
 
+use gpui::{App, Global};
 #[cfg(feature = "launcher")]
-use gpui::Context;
-use gpui::{App, Global, Subscription, Window};
+use gpui::{Context, Subscription, Window};
 #[cfg(feature = "launcher")]
 use quadrant_core::events::LauncherAccess;
 use quadrant_core::models::ModLoader;
@@ -107,6 +107,7 @@ pub fn is_only(cx: &App) -> bool {
 
 /// Runs `hidden` when it isn't shown anymore, as long as the subscription is
 /// kept.
+#[cfg(feature = "launcher")]
 pub fn on_hidden(
     window: &mut Window,
     cx: &mut App,

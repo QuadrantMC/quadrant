@@ -12,8 +12,8 @@ use std::{cell::Cell, rc::Rc};
 
 use gpui::{
     App, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Rems,
-    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px, rems,
+    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
+    div, prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{
     WindowExt as _,
@@ -22,9 +22,11 @@ use gpui_component::{
     v_flex,
 };
 
+#[cfg(feature = "launcher")]
+use crate::launcher;
 use crate::{
     i18n::t,
-    launcher,
+    social,
     theme::{self, Tone, mix},
     widgets,
 };
@@ -52,12 +54,56 @@ enum Kind {
     Reading,
 }
 
+/// What a dialog is about that can be hidden while it is open.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum About {
+    Anything,
+    #[cfg(feature = "launcher")]
+    Launcher,
+    Friends,
+    #[cfg(feature = "launcher")]
+    PlayingTogether,
+}
+
+impl About {
+    fn is_shown(self, cx: &App) -> bool {
+        match self {
+            Self::Anything => true,
+            #[cfg(feature = "launcher")]
+            Self::Launcher => launcher::is_shown(cx),
+            Self::Friends => social::is_shown(cx),
+            #[cfg(feature = "launcher")]
+            Self::PlayingTogether => social::can_play_together(cx),
+        }
+    }
+
+    fn on_hidden(
+        self,
+        window: &mut Window,
+        cx: &mut App,
+        hidden: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Option<Subscription> {
+        Some(match self {
+            Self::Anything => return None,
+            #[cfg(feature = "launcher")]
+            Self::Launcher => launcher::on_hidden(window, cx, hidden),
+            Self::Friends => social::on_hidden(social::is_shown, window, cx, hidden),
+            #[cfg(feature = "launcher")]
+            Self::PlayingTogether => {
+                social::on_hidden(social::can_play_together, window, cx, hidden)
+            }
+        })
+    }
+}
+
 /// A dialog to open: what it asks and what its confirm button says.
 pub struct Ask {
     title: SharedString,
     confirm: Confirm,
     kind: Kind,
-    of_launcher: bool,
+    about: About,
+    /// Whether nothing is left to cancel.
+    is_over: Box<dyn Fn(&App) -> bool>,
     notes: Notes,
     /// Taken by the first answer: until the next frame a second press still
     /// reaches the closed dialog, and must not close the one that followed.
@@ -72,7 +118,8 @@ impl Ask {
             title: title.into(),
             confirm: Box::new(move |_| confirm.clone()),
             kind: Kind::Plain,
-            of_launcher: false,
+            about: About::Anything,
+            is_over: Box::new(|_| false),
             notes: Box::new(|_| Vec::new()),
             on_cancel: Rc::new(Cell::new(Some(Box::new(|_, _| {})))),
         }
@@ -123,8 +170,19 @@ impl Ask {
     /// About something of the launcher, so it is only open while that is shown.
     #[cfg(feature = "launcher")]
     pub fn of_launcher(self) -> Self {
+        self.about(About::Launcher)
+    }
+
+    /// Is only open while what it is about is shown.
+    pub fn about(self, about: About) -> Self {
+        Self { about, ..self }
+    }
+
+    /// With only the confirm button while `is_over`, which then has to close it.
+    #[cfg(feature = "launcher")]
+    pub fn over_when(self, is_over: impl Fn(&App) -> bool + 'static) -> Self {
         Self {
-            of_launcher: true,
+            is_over: Box::new(is_over),
             ..self
         }
     }
@@ -161,12 +219,13 @@ impl Ask {
             },
             window,
             cx,
-        )
+        );
     }
 
     /// Opens a dialog that can only be confirmed while it is `ready`, and
     /// that then stays open until `on_confirm`, or what it starts, closes the
     /// one it is given. While that works, a press outside doesn't cancel it.
+    /// Answers which one it is, unless what it is about is hidden.
     pub fn open_form<B: IntoElement>(
         self,
         body: impl Fn(&mut Window, &mut App) -> B + 'static,
@@ -174,7 +233,7 @@ impl Ask {
         on_confirm: impl Fn(DialogId, &mut Window, &mut App) + 'static,
         window: &mut Window,
         cx: &mut App,
-    ) {
+    ) -> Option<DialogId> {
         self.open_as(FORM, body, ready, on_confirm, window, cx)
     }
 
@@ -186,22 +245,22 @@ impl Ask {
         on_confirm: impl Fn(DialogId, &mut Window, &mut App) + 'static,
         window: &mut Window,
         cx: &mut App,
-    ) {
-        if self.of_launcher && !launcher::is_shown(cx) {
-            return;
+    ) -> Option<DialogId> {
+        if !self.about.is_shown(cx) {
+            return None;
         }
         let ready = Rc::new(ready);
         let on_cancel = self.on_cancel.clone();
         let id = Rc::new(Cell::new(None));
-        let end = self.of_launcher.then(|| {
+        let end = {
             let (id, on_cancel) = (id.clone(), on_cancel.clone());
-            launcher::on_hidden(window, cx, move |window, cx| {
+            self.about.on_hidden(window, cx, move |window, cx| {
                 if let (Some(id), Some(on_cancel)) = (id.get(), on_cancel.take()) {
                     window.close_dialog_by_id(id, cx);
                     on_cancel(window, cx);
                 }
             })
-        });
+        };
         let confirm = Rc::new({
             let (id, ready) = (id.clone(), ready.clone());
             move |window: &mut Window, cx: &mut App| {
@@ -228,7 +287,7 @@ impl Ask {
                 .loading(ready == Ready::Working)
                 .map(widgets::disabled_when(ready != Ready::Yes))
                 .on_click(move |_, window, cx| pressed(window, cx));
-            let cancels = self.kind != Kind::Reading;
+            let cancels = self.kind != Kind::Reading && !(self.is_over)(cx);
             let cancel_button = widgets::dialog_button("cancel", Tone::Control, t("cancel"), cx)
                 .debug_selector(|| "cancel".into())
                 // Stands first but is reached last: the dialog opens on its
@@ -291,6 +350,7 @@ impl Ask {
                 .footer(footer)
         });
         id.set(Some(opened));
+        Some(opened)
     }
 }
 
