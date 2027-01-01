@@ -1,7 +1,7 @@
-//! What the user wrote down about a pack and its mods, on this computer. It is
-//! in a hidden file of its own beside the rules: a Quadrant that only knows
-//! those writes them again without the rest. The folder takes it along when the
-//! pack is renamed, duplicated, deleted or brought back.
+//! What the user wrote down about a pack and its mods. It is in a
+//! hidden file of its own beside the rules: a Quadrant that only knows those
+//! writes them again without the rest. The folder takes it along when the pack
+//! is renamed, duplicated, deleted or brought back.
 
 use std::{io::ErrorKind, path::Path};
 
@@ -18,6 +18,8 @@ use crate::{
 };
 
 const NOTES: &str = ".quadrantNotes.json";
+/// In the file, [`NotesFile::synced`].
+const SYNCED: &str = "synced";
 
 /// The file as it is, so that what this Quadrant can't read stays in it.
 pub(crate) struct NotesFile {
@@ -53,6 +55,20 @@ impl NotesFile {
         Self {
             root: Map::new(),
             before: None,
+        }
+    }
+
+    /// What the last sync left here to recognize these notes by. Notes that come
+    /// back from elsewhere, or new ones of a pack that was deleted, have another
+    /// or none.
+    pub fn synced(&self) -> Option<&str> {
+        self.root.get(SYNCED).and_then(Value::as_str)
+    }
+
+    pub fn set_synced(&mut self, synced: Option<String>) {
+        match synced {
+            Some(synced) => drop(self.root.insert(SYNCED.into(), synced.into())),
+            None => drop(self.root.remove(SYNCED)),
         }
     }
 
@@ -151,6 +167,11 @@ impl PackDir {
             None
         });
         read.map(|file| file.notes()).unwrap_or_default()
+    }
+
+    /// The notes to sync them. `None` of a damaged file, which stays.
+    pub(crate) fn notes_to_sync(&self, _lock: &PacksLock) -> Result<Option<NotesFile>> {
+        NotesFile::read(&self.path().join(NOTES))
     }
 
     /// The notes to change them. A damaged file is set aside first, in case

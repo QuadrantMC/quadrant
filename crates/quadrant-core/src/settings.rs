@@ -257,6 +257,9 @@ settings! {
         .synced()
         .accepting(|days| (1..=3650).contains(days));
     SYNC_SETTINGS: bool = Setting::new("syncSettings", || true);
+    /// Whether favorites, notes and tags are kept with the Quadrant ID. Synced, it
+    /// would turn that on again on a computer where the user doesn't want it.
+    SYNC_LIBRARY: bool = Setting::new("syncLibrary", || true);
     /// When a person last changed a synced setting here, as RFC 3339. A new
     /// installation has nothing to push, so an account's cloud copy is newer.
     LAST_SETTINGS_UPDATED: String =
@@ -372,8 +375,12 @@ settings! {
     /// on this computer, so it may never be synced.
     #[cfg(feature = "launcher")]
     PACK_PLACES: Values = Setting::new("packPlaces", Values::new).left_unset();
-    /// What the user likes, for `favorites`, which says why it isn't synced.
+    /// What the user likes, for `favorites`, which says why settings sync leaves
+    /// it out.
     FAVORITES: Vec<Value> = Setting::new("favorites", Vec::new).left_unset();
+    /// Which of `FAVORITES` the account had after the last sync, for
+    /// `account::library`.
+    FAVORITES_SYNCED: String = Setting::new("favoritesSynced", String::new).left_unset();
     SEARCH_FILTERS: SavedFilters =
         Setting::new("searchFilters", SavedFilters::default).left_unset();
 }
@@ -496,6 +503,7 @@ mod tests {
                 "dontShowUserDataRecommendation": false,
                 "cacheKeepAlive": 30,
                 "syncSettings": true,
+                "syncLibrary": true,
                 "lastSettingsUpdated": "1970-01-01T00:00:00+00:00",
                 "collectUserData": true,
             })

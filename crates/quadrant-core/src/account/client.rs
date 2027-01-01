@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{Result, error::ErrorCode, http::backend_base_url, ports::SecretStore};
 
+/// Names the reason of a refusal for an app, beside the sentence for people.
+pub(super) const ERROR_CODE_HEADER: &str = "x-quadrant-error-code";
 const ACCESS_TOKEN: &str = "accountToken";
 const REFRESH_TOKEN: &str = "refreshToken";
 /// Holds the unix time in seconds at which the access token should be

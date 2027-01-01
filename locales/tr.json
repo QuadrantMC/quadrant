@@ -1587,7 +1587,7 @@
   "noteAndTagsMenu": "Not ve etiketler…",
   "noteOf": "{{name}} için not ve etiketler",
   "notePlaceholder": "Neden böyle?",
-  "notesStayHere": "Bu bilgisayarda kalırlar; paylaşılmaz, eşitlenmez ve dışa aktarılmazlar.",
+  "notesStayHere": "Bu bilgisayarda kalırlar; paylaşılmaz, senkronize edilmez ve dışa aktarılmazlar.",
   "tagsPlaceholder": "performans, arkadaşlarla",
   "tagsHint": "Etiketleri virgülle ayırın. Aramada bulunurlar.",
   "findTag": "“{{tag}}” etiketi olanları göster",
@@ -1597,5 +1597,17 @@
   "severalChoose": "Bir modpack seçin",
   "severalWhilePlaying": "Oyun çalıştığı için şunlar açılamaz: {{names}}. Önce oyunu durdurun.",
   "notePlaceholderMod": "Ne işe yarıyor?",
-  "kindMod": "Mod"
+  "kindMod": "Mod",
+  "errorLibraryUnavailable": "Bu sunucu henüz favorileri ve notları saklayamıyor.",
+  "syncLibrary": "Favorileri, notları ve etiketleri senkronize et",
+  "libraryFull": "Quadrant ID'niz dolu, bu yüzden bir kısmı yalnızca bu bilgisayarda.",
+  "deleteLibrary": "Favorileri, notları ve etiketleri Quadrant ID'den sil",
+  "deleteLibraryTitle": "Quadrant ID'den silinsin mi?",
+  "deleteLibraryText": "Favorileriniz, notlarınız ve etiketleriniz her bilgisayarınızda kalır, ama artık aralarında senkronize edilmez.",
+  "libraryDeleted": "Quadrant ID'nizden silindi.",
+  "notesStayUntilSynced": "Bu mod paketi Quadrant Sync'inizde olana kadar bu bilgisayarda kalırlar. Başka kimse görmez.",
+  "notesSynced": "Quadrant ID'nizle tüm bilgisayarlarınızda bulunurlar. Başka kimse, bu mod paketinin diğer üyeleri de görmez.",
+  "noteTooLongToSync": "Bu not Quadrant ID'niz için çok uzun, bu yüzden yalnızca bu bilgisayarda. Her yerde olması için kısaltın.",
+  "notesTooLongToSync_one": "{{count}} not Quadrant ID'niz için çok uzun ve yalnızca bu bilgisayarda.",
+  "notesTooLongToSync_other": "{{count}} not Quadrant ID'niz için çok uzun ve yalnızca bu bilgisayarda."
 }

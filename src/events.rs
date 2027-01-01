@@ -9,8 +9,10 @@ use tokio::sync::{broadcast::error::RecvError, mpsc, oneshot};
 
 use crate::{
     backend::Backend,
+    favorites::FavoriteStore,
     i18n::t_with,
     launcher,
+    local_packs::LocalPacks,
     snackbar::{self, Message, Snack, SnackbarKind},
     taskbar::{self, Job},
 };
@@ -131,6 +133,10 @@ fn show(event: &HostEvent, cx: &mut App) {
             let uses_left = shared.uses_left.to_string();
             let text = t_with("copiedToClipboard", &[("amount", &uses_left)]);
             snackbar::show(cx, SnackbarKind::Neutral, text);
+        }
+        HostEvent::LibraryChanged => {
+            LocalPacks::changed(cx);
+            FavoriteStore::refresh(cx);
         }
         // The views that follow these show them.
         HostEvent::ModProgress(_)

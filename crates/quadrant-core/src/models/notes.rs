@@ -1,5 +1,5 @@
 //! What the user wrote down about a modpack and single mods in it, which nobody
-//! else is told.
+//! else is told. Those of a synced modpack are kept with the Quadrant ID.
 
 use serde::{Deserialize, Serialize};
 
@@ -22,6 +22,10 @@ impl Note {
     pub const MAX_TAGS: usize = 10;
     /// In characters.
     pub const MAX_TAG: usize = 30;
+    /// What an account takes of a note, which is more than somebody may write:
+    /// two texts can have become one below the other.
+    const MAX_SYNCED_TEXT: usize = 4100;
+    const MAX_SYNCED_TAGS: usize = 20;
 
     pub fn is_empty(&self) -> bool {
         self.text.is_empty() && self.tags.is_empty()
@@ -37,24 +41,37 @@ impl Note {
     pub fn cleaned_after(&self, before: &Self) -> Result<Self> {
         let text = match self.text == before.text {
             true => before.text.clone(),
-            false => self.cleaned_text()?,
+            false => self.cleaned_text(Self::MAX_TEXT)?,
         };
         let tags = match self.tags == before.tags {
             true => before.tags.clone(),
-            false => self.cleaned_tags()?,
+            false => self.cleaned_tags(Self::MAX_TAGS)?,
         };
         Ok(Self { text, tags })
     }
 
-    fn cleaned_text(&self) -> Result<String> {
+    /// [`Self::cleaned`] for an account. An error says that it doesn't take it.
+    pub(crate) fn cleaned_to_sync(&self) -> Result<Self> {
+        Ok(Self {
+            text: self.cleaned_text(Self::MAX_SYNCED_TEXT)?,
+            tags: self.cleaned_tags(Self::MAX_SYNCED_TAGS)?,
+        })
+    }
+
+    /// Whether it is so long that it can only be on this computer.
+    pub fn is_too_long_to_sync(&self) -> bool {
+        self.cleaned_to_sync().is_err()
+    }
+
+    fn cleaned_text(&self, max: usize) -> Result<String> {
         let text = clean_text(&self.text);
-        if text.chars().count() > Self::MAX_TEXT {
+        if text.chars().count() > max {
             return Err(ErrorCode::NoteTooLong.into());
         }
         Ok(text)
     }
 
-    fn cleaned_tags(&self) -> Result<Vec<String>> {
+    fn cleaned_tags(&self, max: usize) -> Result<Vec<String>> {
         let mut tags: Vec<String> = Vec::new();
         for tag in self.tags.iter().flat_map(|tag| tag.split(',')) {
             let tag = clean_tag(tag);
@@ -65,7 +82,7 @@ impl Note {
                 tags.push(tag);
             }
         }
-        if tags.len() > Self::MAX_TAGS {
+        if tags.len() > max {
             return Err(ErrorCode::TooManyTags.into());
         }
         Ok(tags)
