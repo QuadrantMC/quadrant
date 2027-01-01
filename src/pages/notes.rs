@@ -4,9 +4,9 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, AppContext as _, Context, Div, ElementId, Entity, InteractiveElement as _, IntoElement,
-    MouseButton, ParentElement as _, Render, ScrollHandle, SharedString, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px, rems,
+    App, AppContext as _, Context, Div, ElementId, Entity, FontWeight, InteractiveElement as _,
+    IntoElement, MouseButton, ParentElement as _, Render, ScrollHandle, SharedString, Styled as _,
+    Window, div, prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{
     Icon, WindowExt as _,
@@ -62,10 +62,16 @@ pub fn tags(of: &str, tags: &[String], find: Option<&Find>, cx: &App) -> Option<
             .px_2()
             .gap_1()
             .max_w_full()
-            .text_xs()
             .rounded(theme::radius_pill())
             .child(Icon::new(MdIcon::Label).size_3())
-            .child(div().min_w_0().truncate().child(tag.clone()))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_xs()
+                    .font_weight(FontWeight::BOLD)
+                    .child(tag.clone()),
+            )
             .accessibility_label(name.clone())
             .tooltip(name)
             .on_click(move |_, window, cx| find(&tag, window, cx))
@@ -200,7 +206,7 @@ impl NoteForm {
         let written = Ok(note.clone());
         let text = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .auto_grow(4, 10)
+                .auto_grow(4, 7)
                 .placeholder(t("notePlaceholder"))
                 .default_value(note.text)
         });
@@ -323,7 +329,6 @@ impl Render for NoteForm {
                     .appearance(false)
                     .rounded(theme::radius_tile()),
             )
-            .px_3()
             .py_2(),
         );
         let wrong = self.written.clone().err();

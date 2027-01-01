@@ -405,8 +405,15 @@ impl FavoritesView {
         let gap = rems(0.75);
         let cards: Vec<_> = self.found[places.clone()]
             .iter()
-            .map(|&ix| &self.cards[ix])
-            .map(|card| (card, self.status(card, cx)))
+            .map(|&ix| {
+                let mut card = self.cards[ix].clone();
+                // The tick is in the place of what can't be pressed meanwhile.
+                if self.selection.is_some() {
+                    card.offer = Offer::Nothing;
+                }
+                let status = self.status(&card, cx);
+                (card, status)
+            })
             .collect();
         let keys = cards.iter().map(|(card, status)| card_key(card, *status));
         let key = self.heights.key(columns, keys, 0);
@@ -425,7 +432,7 @@ impl FavoritesView {
                 let entrance = (&self.entrance, index);
                 let shown = opening_card(
                     index,
-                    card,
+                    &card,
                     status,
                     Some(slot),
                     on_press.clone(),
@@ -479,8 +486,8 @@ impl FavoritesView {
             .child(
                 div()
                     .absolute()
-                    .top_3()
-                    .right_3()
+                    .bottom_4()
+                    .left_4()
                     .child(widgets::checkbox(("tick", index), is_chosen)),
             )
     }
@@ -517,9 +524,11 @@ impl Render for FavoritesView {
         }
         self.found = self.shown(cx);
         let shape = Shape {
-            headers: 0,
+            // What stands in place of the cards. As a trailer it would leave the
+            // list at its end once they are there.
+            headers: usize::from(self.found.is_empty()),
             rows: Rows::new(self.found.len(), mod_grid::modpack_columns(width)),
-            trailers: usize::from(self.found.is_empty()),
+            trailers: 0,
         };
         self.list.set_shape(shape);
         let item = move |this: &mut Self, ix, _: &mut Window, cx: &mut Context<Self>| {
