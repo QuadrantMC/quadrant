@@ -119,6 +119,9 @@ fn the_header_folds_away_over_the_log(cx: &mut TestAppContext) {
     app.wheel(1000.);
     assert_eq!(app.top("entry-header"), None);
     assert!(height(&mut app) > before + px(100.), "the log has its room");
+    let bar = app.top("search-log").unwrap();
+    let page = app.cx.debug_bounds("entry-page").unwrap().top();
+    assert!(bar >= page + px(12.), "it isn't at the very top: {bar:?}");
     // The log goes up first, and the header comes when it is at its start.
     app.wheel(-200.);
     assert_eq!(app.top("entry-header"), None);

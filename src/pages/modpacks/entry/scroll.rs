@@ -93,9 +93,11 @@ struct Folding {
 
 impl Folding {
     /// Folds `by` more of them, or less below 0. Says whether that moved them.
-    fn fold(&self, by: Pixels) -> bool {
+    /// The space under them stays, over the log's bar as over a [`PinnedBar`].
+    fn fold(&self, by: Pixels, window: &Window) -> bool {
         let before = self.folded.get();
-        let after = (before + by).clamp(px(0.), self.height.get());
+        let most = (self.height.get() - pinned::over(window)).max(px(0.));
+        let after = (before + by).clamp(px(0.), most);
         self.folded.set(after);
         after != before
     }
@@ -113,14 +115,14 @@ impl Folding {
                 }
                 let down = -event.delta.pixel_delta(window.line_height()).y;
                 let takes = match phase {
-                    DispatchPhase::Capture if down > px(0.) => folding.fold(down),
+                    DispatchPhase::Capture if down > px(0.) => folding.fold(down, window),
                     DispatchPhase::Capture => {
                         place.set(Some(log.read(cx).place(cx)));
                         false
                     }
                     DispatchPhase::Bubble => {
                         let stayed = place.take() == Some(log.read(cx).place(cx));
-                        down < px(0.) && stayed && folding.fold(down)
+                        down < px(0.) && stayed && folding.fold(down, window)
                     }
                 };
                 if takes {
@@ -209,7 +211,7 @@ impl EntryPage {
             return list;
         }
         if let (Tab::Log, Some(log)) = (self.tab, &self.log) {
-            return self.render_folding(log, cx);
+            return self.render_folding(log, window, cx);
         }
         let shown = match self.tab {
             Tab::Worlds => self.whose.clone().map(IntoElement::into_any_element),
@@ -257,10 +259,15 @@ impl EntryPage {
             .into_any_element()
     }
 
-    fn render_folding(&self, log: &Entity<LogTab>, cx: &mut Context<Self>) -> AnyElement {
+    fn render_folding(
+        &self,
+        log: &Entity<LogTab>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let folding = &self.scroll.folding;
         // It can be lower than it was, when a note went or the window grew.
-        folding.fold(px(0.));
+        folding.fold(px(0.), window);
         let body = div().flex_1().min_h_0().pl_6().pr_8().pb_4();
         v_flex()
             .relative()
