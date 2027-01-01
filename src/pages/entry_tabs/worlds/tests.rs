@@ -536,3 +536,59 @@ fn every_row_keeps_its_buttons_and_a_name_in_every_language() {
         assert!(head.right() <= width, "{locale:?} at {width}");
     });
 }
+
+#[gpui::test]
+fn a_backup_comes_back_next_to_the_world_or_in_its_place(cx: &mut TestAppContext) {
+    let mut tab = open(cx, |game| {
+        make_world(game, "hill", &level("Hilltop", 0)).unwrap();
+    });
+    tab.click("more-world-hill");
+    tab.click("world-backups");
+    tab.wait_until_shown("no-backups");
+    tab.click("backups-back");
+
+    tab.click("more-world-hill");
+    tab.click("world-back-up");
+    tab.wait_until_told("Hilltop");
+    let backups = std::fs::read_dir(tab.game.join("backups")).unwrap();
+    let file = backups.map(|entry| entry.unwrap().file_name()).next();
+    let restore = format!("restore-{}", file.unwrap().to_str().unwrap());
+    let restore: &'static str = restore.leak();
+    let built = tab.game.join("saves/hill/house");
+    std::fs::write(&built, "").unwrap();
+
+    tab.click("more-world-hill");
+    tab.click("world-backups");
+    tab.wait_until_shown(restore);
+    tab.click(restore);
+    tab.click("restore-as-new");
+    tab.type_over("Before");
+    press_keys("enter", &mut tab.cx);
+    tab.wait_until_told("Before restored");
+    assert!(built.exists());
+
+    tab.click(restore);
+    tab.click("restore-in-place");
+    tab.click("cancel");
+    assert!(built.exists());
+    tab.click(restore);
+    tab.click("restore-in-place");
+    tab.click("confirm");
+    tab.wait_until_told("Hilltop restored");
+    assert!(!built.exists());
+    tab.click("backups-back");
+    wait_for(&mut tab.cx, "both worlds", |cx| {
+        tab.view.update(cx, |view, _| view.rows.len() == 5)
+    });
+
+    // A world that is gone comes back without a question.
+    std::fs::remove_dir_all(tab.game.join("saves/hill")).unwrap();
+    tab.click("import-world");
+    tab.click("import-backup");
+    tab.wait_until_shown(restore);
+    tab.click(restore);
+    tab.wait_until_shown("backups");
+    wait_for(&mut tab.cx, "the world", |_| {
+        tab.game.join("saves/hill/level.dat").is_file()
+    });
+}

@@ -128,12 +128,12 @@ async fn discord_hears_nothing_unless_it_is_wanted() {
     let discord = Fake::starts(&without.folders);
     without.wants_discord(true);
     without.demo().await.unwrap();
-    assert!(!without.launcher.offers_discord());
+    assert!(!without.launcher.knows_discord());
     assert!(discord.is_left_alone().await);
 
     let games = Games::with_discord(Some("42"));
     let discord = Fake::starts(&games.folders);
-    assert!(games.launcher.offers_discord());
+    assert!(games.launcher.knows_discord());
     games.does("wait");
     games.demo().await.unwrap();
     assert!(discord.is_left_alone().await, "it is off at first");

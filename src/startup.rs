@@ -140,6 +140,13 @@ fn credentials(args: &Args) -> [&'static str; 3] {
     ]
 }
 
+/// What Quadrant is to Discord, baked in at build time. The pictures only show
+/// the setting for it.
+fn discord_application() -> Option<&'static str> {
+    let of_pictures = cfg!(feature = "screenshot").then_some("0");
+    option_env!("QUADRANT_DISCORD_APP_ID").or(of_pictures)
+}
+
 /// Whether startup reports usage (the host sends nothing unless data collection
 /// is on): never from a test run or a build without the API key.
 fn reports_usage(args: &Args) -> bool {
@@ -217,6 +224,7 @@ pub fn host_options(
     // The host persists this as the `mcFolder` setting in the data folder.
     options.mc_folder = mc_folder;
     options.api_base_url = api_url;
+    options.discord_application_id = discord_application().map(str::to_string);
     // The host's defaults name its own crate's version; telemetry, the API's
     // User-Agent and the manifests the app writes name this app's.
     options.app_version = env!("CARGO_PKG_VERSION").to_string();

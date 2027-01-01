@@ -70,6 +70,7 @@ jobs:
           QUADRANT_API_KEY: ${{ secrets.QUADRANT_API_KEY }}
           QUADRANT_OAUTH2_CLIENT_ID: ${{ secrets.QUADRANT_OAUTH2_CLIENT_ID }}
           QUADRANT_OAUTH2_CLIENT_SECRET: ${{ secrets.QUADRANT_OAUTH2_CLIENT_SECRET }}
+          QUADRANT_DISCORD_APP_ID: ${{ secrets.QUADRANT_DISCORD_APP_ID }}
           ETERNAL_API_TOKEN: ${{ secrets.ETERNAL_API_TOKEN || (github.event_name == 'pull_request' && 'placeholder' || '') }}
         run: |
           cargo build --release --locked

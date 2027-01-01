@@ -22,7 +22,7 @@ cargo build --release
 cargo test
 ```
 
-The default build needs `ETERNAL_API_TOKEN`, the CurseForge API token, at compile time. Without one, build with `--no-default-features --features launcher`, which leaves CurseForge out. Quadrant ID, Quadrant Share and telemetry pick up `QUADRANT_OAUTH2_CLIENT_ID`, `QUADRANT_OAUTH2_CLIENT_SECRET` and `QUADRANT_API_KEY` at compile time when they are set, as the Quadrant CLI does.
+The default build needs `ETERNAL_API_TOKEN`, the CurseForge API token, at compile time. Without one, build with `--no-default-features --features launcher`, which leaves CurseForge out. Quadrant ID, Quadrant Share and telemetry pick up `QUADRANT_OAUTH2_CLIENT_ID`, `QUADRANT_OAUTH2_CLIENT_SECRET` and `QUADRANT_API_KEY` at compile time when they are set, as the Quadrant CLI does. `QUADRANT_DISCORD_APP_ID` is the ID of Quadrant's application in Discord's developer portal, whose name Discord shows as what is played. Without it the setting to show games in Discord isn't there.
 
 At startup the app refreshes the Minecraft version list in the background and, when data collection is on in Settings, sends the usage report. Only an interactive run on the user's own data folder with `QUADRANT_API_KEY` built in reports usage: a `--data-dir` sandbox, screenshot, perf and `QUADRANT_NATIVE_BACKGROUND` runs never do.
 
@@ -281,6 +281,18 @@ A start can be recorded with Java's Flight Recorder. The events that hold the co
 
 The menu beside Play (`src/pages/modpacks/starts.rs`) starts a game in another way once: with another account, offline, recorded, or straight into one of the two worlds and two servers that `launcher::destinations` names first. The pin beside an account is the only thing there that lasts, since it changes the account of the instance. The menu opens once the worlds and servers are read, so that nothing moves in it. The accounts in it are those of the store `instances::Players`, which falls back to the ones who have played on this computer while the server can't be asked. While the game runs, the menu has the profilers whose path is set, and nothing else that starts something. In streamer mode an account is a number there and wherever else the app says who plays.
 
+### Backups before a start
+
+A world that opens with mods missing or changed can lose what they put into it. So before a start, and after everything is installed, the host backs up the worlds that were last played with something else (`launcher/backups.rs` there), unless the setting or the instance says no. The start waits for it and can skip it, and no failure stops the game.
+
+What a world was played with isn't written into it. `setups.json`, next to `instance.json`, has what the instance was started with and since when (`worlds/played_with.rs` in quadrant-core): Minecraft's version, the kind of loader, and the names and sizes of the mods that are on. The start before a world's own "last played" is the one it was played with. That holds after a crash, and for a world that was copied or restored. The loader's own version doesn't count, since the newest is looked for at each start. For a world from before there was such a file, the version in its `level.dat` and the time of the mods folder decide.
+
+A world has three automatic backups, in `backups/automatic`. Quadrant deletes only files there that also say in the zip's comment that Quadrant made them, so Minecraft's and the user's own are never touched. A world that hasn't changed since its last backup isn't packed again. Restoring one in place unpacks it whole first, and then moves the world that is there to Recently deleted.
+
+### Discord
+
+While a game runs, `launcher/discord.rs` in quadrant-host tells the Discord on this computer what is played, over the socket that it has for that (a pipe on Windows). It is off until the user turns it on. It sends the name of the modpack or else of the instance, Minecraft's version, the loader and when the game started, and nothing else may be added there. If Discord isn't there, it is looked for once a minute, and only while a game runs. The app also shows games that `quadrantmc` started with `--detach`. Tests make a Discord of their own (`launcher/tests/discord.rs`) and never reach the one on the computer, since only an application ID makes it talk at all.
+
 ### Worlds, servers and screenshots
 
 `launcher/worlds`, `servers` and `screenshots` in quadrant-core read and change what is in an instance's game folder. `launcher/nbt.rs` reads `level.dat` and `servers.dat` with limits on size and depth, and writes back what it doesn't know. A change holds the instance's slot in the host, so the game can't start meanwhile, and none is made while it runs. For a world, Minecraft's own `session.lock` is taken too, which notices a game that another launcher started. A copy or an import is complete before it gets its name.
@@ -476,6 +488,7 @@ Secrets:
 | `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | the updater key, whose public half both apps check |
 | `VERSION_UPDATE_TRIGGER_TOKEN` | the `Authorization` header of `add_updates` |
 | `QUADRANT_OAUTH2_CLIENT_ID`, `QUADRANT_OAUTH2_CLIENT_SECRET`, `QUADRANT_API_KEY` | Quadrant ID, Share and telemetry, baked in at compile time |
+| `QUADRANT_DISCORD_APP_ID` | showing games in Discord, baked in at compile time; without it there is no such setting |
 | `ETERNAL_API_TOKEN` | CurseForge; without it the build passes `--no-default-features --features launcher` |
 | `FLATHUB_GH_TOKEN`, `AUR_SSH_PRIVATE_KEY`, `WINGET_TOKEN`, `MSSTORE_*` | the stores, for stable releases |
 | `QDRNT_WORKFLOW_TOKEN` | starting qdrnt-linux's `repo.yml`: a fine-grained token for that repository with write access to Actions; without it the release skips that step |

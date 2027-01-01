@@ -3,7 +3,10 @@
 use std::path::PathBuf;
 
 use gpui::{App, SharedString};
-use quadrant_core::{launcher::servers::ServerRow, recently_deleted::DeletedItem};
+use quadrant_core::{
+    launcher::{servers::ServerRow, worlds::backups::Backup},
+    recently_deleted::DeletedItem,
+};
 use quadrant_host::QuadrantHost;
 
 use super::data_packs;
@@ -44,6 +47,17 @@ pub enum Act {
         world: String,
         called: String,
     },
+    /// Makes a world of the backup, next to the one it is of.
+    RestoreAsNew {
+        backup: String,
+        name: String,
+    },
+    /// Puts the world of the backup where it was.
+    RestoreInPlace {
+        backup: String,
+        world: String,
+        called: String,
+    },
     AddServer {
         name: String,
         address: String,
@@ -67,8 +81,25 @@ impl Act {
             Self::BackUp { world, .. }
             | Self::Copy { world, .. }
             | Self::Rename { world, .. }
-            | Self::Delete { world, .. } => Some(world),
+            | Self::Delete { world, .. }
+            | Self::RestoreInPlace { world, .. } => Some(world),
             _ => None,
+        }
+    }
+
+    /// The backup this restores.
+    pub fn backup(&self) -> Option<&String> {
+        match self {
+            Self::RestoreAsNew { backup, .. } | Self::RestoreInPlace { backup, .. } => Some(backup),
+            _ => None,
+        }
+    }
+
+    pub fn restore_in_place(backup: &Backup) -> Self {
+        Self::RestoreInPlace {
+            backup: backup.file.clone(),
+            world: backup.world.clone(),
+            called: backup.name.clone(),
         }
     }
 }
@@ -129,6 +160,14 @@ impl ops::Op for Op {
             Act::Copy { world, to, name } => {
                 launcher.copy_world(id, &world, &to, Some(&name)).await?;
             }
+            Act::RestoreAsNew { backup, name } => {
+                launcher
+                    .restore_world_as_new(id, &backup, Some(&name))
+                    .await?;
+            }
+            Act::RestoreInPlace { backup, .. } => {
+                launcher.restore_world(id, &backup).await?;
+            }
             Act::Rename { world, name } => launcher.rename_world(id, &world, &name).await?,
             Act::AddServer { name, address } => launcher.add_server(id, &name, &address).await?,
             Act::EditServer { row, name, address } => {
@@ -147,7 +186,11 @@ impl ops::Op for Op {
         };
         if matches!(
             self.act,
-            Act::Import(_) | Act::Delete { .. } | Act::Copy { .. }
+            Act::Import(_)
+                | Act::Delete { .. }
+                | Act::Copy { .. }
+                | Act::RestoreAsNew { .. }
+                | Act::RestoreInPlace { .. }
         ) {
             // The game's icon can be the picture of a world.
             Instances::changed(cx);
@@ -169,6 +212,10 @@ impl ops::Op for Op {
             (Outcome::Deleted(deleted), Act::Delete { called, .. }) => {
                 let text = t_with("worldDeleted", &[("name", called)]);
                 recently_deleted::offer_undo(text, vec![deleted.clone()], cx);
+            }
+            (_, Act::RestoreAsNew { name, .. } | Act::RestoreInPlace { called: name, .. }) => {
+                let text = t_with("worldRestored", &[("name", name)]);
+                snackbar::show(cx, SnackbarKind::Success, text);
             }
             (_, Act::Copy { to, name, .. }) if *to == self.of => {
                 let text = t_with("worldCopiedHere", &[("name", name)]);

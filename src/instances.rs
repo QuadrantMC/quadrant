@@ -476,6 +476,7 @@ impl Instances {
             InstanceChange::Started(game) => InstanceState::Running { game: game.clone() },
             InstanceChange::NotInstalling | InstanceChange::Ended(_) => InstanceState::Idle,
             InstanceChange::Printed(_) => return,
+            InstanceChange::NotBackedUp(failed) => return play::tell_not_backed_up(failed, cx),
         };
         if !matches!(state, InstanceState::Installing { .. }) {
             taskbar::clear(cx, Job::GameInstall);

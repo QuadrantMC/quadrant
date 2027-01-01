@@ -145,10 +145,10 @@ impl Discord {
 }
 
 impl Launcher {
-    /// Whether the user can have Discord show the games. A build without an
-    /// application of its own there can't.
-    pub fn offers_discord(&self) -> bool {
-        self.is_shown() && self.inner.discord.application.is_some()
+    /// Whether Discord can show the games. A build without an application of its
+    /// own there can't.
+    pub fn knows_discord(&self) -> bool {
+        self.inner.discord.application.is_some()
     }
 
     /// Shows a game in Discord until [`Discord::ended`], as long as the user
@@ -201,9 +201,8 @@ impl Launcher {
         let mut shown = None;
         loop {
             let newest = discord.newest();
-            let wanted = newest.filter(|_| {
-                self.offers_discord() && self.inner.config.get(&DISCORD).unwrap_or_default()
-            });
+            let wanted = newest
+                .filter(|_| self.is_shown() && self.inner.config.get(&DISCORD).unwrap_or_default());
             if wanted.is_none() {
                 // That is how Discord stops showing it.
                 connection = None;

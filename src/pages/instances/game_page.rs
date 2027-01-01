@@ -34,11 +34,12 @@ use crate::{
     widgets::{self, Inside},
 };
 
-const OPTIONS: [Group; 4] = [
+const OPTIONS: [Group; 5] = [
     Group::Java,
     Group::Memory,
     Group::Graphics,
     Group::WhilePlaying,
+    Group::Backups,
 ];
 
 /// The options that few people change, which are folded.

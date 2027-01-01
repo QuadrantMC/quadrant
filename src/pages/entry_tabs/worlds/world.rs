@@ -163,9 +163,10 @@ impl Worlds {
         .debug_selector(|| "import-world".into())
         .loading(imports)
         .map(widgets::disabled_when(busy && !imports));
-        let id = self.id.clone();
+        let (id, view) = (self.id.clone(), cx.weak_entity());
         let import = import.with_menu(move |menu, _, _| {
             let (zip, folder) = (id.clone(), id.clone());
+            let view = view.clone();
             menu.item(ui::entry(
                 "import-zip",
                 t("importWorldZip"),
@@ -179,6 +180,15 @@ impl Worlds {
                 None,
                 MdIcon::Folder,
                 move |_, cx| import_world(folder.clone(), true, cx),
+            ))
+            .item(ui::entry(
+                "import-backup",
+                t("importWorldBackup"),
+                None,
+                MdIcon::History,
+                move |window, cx| {
+                    let _ = view.update(cx, |this, cx| this.open_backups(None, window, cx));
+                },
             ))
         });
         let runs = ui::is_running(&self.id, cx).then(|| {
@@ -235,6 +245,7 @@ impl Worlds {
             };
             let readable = world.is_readable;
             let (packs, opened) = (view.clone(), world.clone());
+            let (backups, kept) = (view.clone(), world.clone());
             menu.item(
                 ui::entry(
                     "world-back-up",
@@ -245,6 +256,16 @@ impl Worlds {
                 )
                 .disabled(busy),
             )
+            .item(ui::entry(
+                "world-backups",
+                t("backups"),
+                None,
+                MdIcon::History,
+                move |window, cx| {
+                    let world = Some(kept.clone());
+                    let _ = backups.update(cx, |this, cx| this.open_backups(world, window, cx));
+                },
+            ))
             .item(
                 ui::entry(
                     "world-copy",

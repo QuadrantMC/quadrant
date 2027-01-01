@@ -16,10 +16,12 @@ pub enum Group {
     Graphics,
     /// What Quadrant does meanwhile.
     WhilePlaying,
+    /// Whether worlds are backed up before something else opens them.
+    Backups,
 }
 
 impl Group {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 10] = [
         Self::Java,
         Self::Memory,
         Self::Arguments,
@@ -29,6 +31,7 @@ impl Group {
         Self::QuickPlay,
         Self::Graphics,
         Self::WhilePlaying,
+        Self::Backups,
     ];
 
     /// `own` with all of each group that it has something of. The rest of those
@@ -74,6 +77,7 @@ impl Group {
                 to.while_playing = from.while_playing;
                 to.open_log = from.open_log;
             }
+            Self::Backups => to.back_up_worlds = from.back_up_worlds,
         }
     }
 

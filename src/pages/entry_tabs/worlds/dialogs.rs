@@ -7,10 +7,13 @@ use gpui::{
 use gpui_component::{WindowExt as _, input::InputState, v_flex};
 use quadrant_core::launcher::{
     servers::{self, Server, ServerRow},
-    worlds::{World, fit::WorldFit},
+    worlds::{World, backups::Backup, fit::WorldFit},
 };
 
-use super::op::{Act, Op};
+use super::{
+    backups,
+    op::{Act, Op},
+};
 use crate::{
     backend::Backend,
     dialog::{self, Ask, Ready},
@@ -63,6 +66,45 @@ pub fn delete_world(of: String, world: &World, window: &mut Window, cx: &mut App
     Ask::destructive(title, t("delete")).of_launcher().open(
         dialog::text(t("deleteWorldText")),
         move |_, cx| start(&of, delete, cx),
+        window,
+        cx,
+    );
+}
+
+/// Asks what the world of a backup is called next to the one there is.
+pub fn restore_as_new(of: String, backup: &Backup, window: &mut Window, cx: &mut App) {
+    let file = backup.file.clone();
+    let name = t_with("backupName", &[("name", &backup.name)]);
+    let input = cx.new(|cx| InputState::new(window, cx).default_value(name));
+    let (typed, chosen) = (input.clone(), input.clone());
+    Ask::new(t("restoreAsNewTitle"), t("restore"))
+        .of_launcher()
+        .open_form(
+            move |_, _| ui::text_field("world-name", t("name"), &input),
+            move |cx| match ui::name(&typed.read(cx).value()) {
+                Some(_) => Ready::Yes,
+                None => Ready::No,
+            },
+            move |dialog, window, cx| {
+                if let Some(name) = ui::name(&chosen.read(cx).value()) {
+                    window.close_dialog_by_id(dialog, cx);
+                    let backup = file.clone();
+                    start(&of, Act::RestoreAsNew { backup, name }, cx);
+                }
+            },
+            window,
+            cx,
+        );
+}
+
+/// Says what becomes of the world there is before a backup takes its place.
+pub fn restore_in_place(of: String, backup: &Backup, window: &mut Window, cx: &mut App) {
+    let title = t_with("restoreInPlaceTitle", &[("name", &backup.name)]);
+    let text = t_with("restoreInPlaceText", &[("date", &backups::made(backup))]);
+    let act = Act::restore_in_place(backup);
+    Ask::new(title, t("restore")).of_launcher().open(
+        dialog::text(text),
+        move |_, cx| start(&of, act, cx),
         window,
         cx,
     );
