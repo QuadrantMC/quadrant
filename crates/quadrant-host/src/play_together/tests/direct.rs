@@ -189,7 +189,7 @@ async fn host() {
     while !file("host.ends").exists() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    hang_up(&endpoint).await;
+    hang_up(endpoint).await;
 }
 
 /// Numbered bytes to the world and back, in place of a game.

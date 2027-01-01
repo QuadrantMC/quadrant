@@ -17,6 +17,9 @@ use tokio::time::{Instant, sleep, timeout};
 
 /// One attempt to connect has its own limits for each step.
 const ATTEMPT: Duration = Duration::from_secs(25);
+/// The longest wait before the relay is tried again after it was lost. Each
+/// update of the API ends it for some seconds.
+pub(super) const LONGEST_WAIT: Duration = Duration::from_secs(15);
 
 pub(super) fn local(port: u16) -> String {
     format!("127.0.0.1:{port}")

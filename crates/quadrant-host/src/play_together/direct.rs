@@ -108,10 +108,17 @@ pub(super) async fn bind(key: SecretKey, at: &Meeting) -> Result<Endpoint> {
     endpoint.bind().await.map_err(|error| anyhow!("{error}"))
 }
 
-/// Ends all connections of `endpoint` so that the others know.
-pub(super) async fn hang_up(endpoint: &Endpoint) {
-    if timeout(GOODBYE, endpoint.close()).await.is_err() {
-        log::debug!("Not everybody heard that the direct way is over");
+/// Ends all connections of `endpoint` so that the others know. It begins at once,
+/// and what is returned waits a moment for it. It goes on without that too,
+/// because an endpoint whose `close` is dropped keeps its sockets, and closing it
+/// again does nothing.
+pub(super) fn hang_up(endpoint: Endpoint) -> impl Future<Output = ()> {
+    let closes = tokio::spawn(async move { endpoint.close().await });
+    let closed = timeout(GOODBYE, closes);
+    async {
+        if closed.await.is_err() {
+            log::debug!("Not everybody heard yet that the direct way is over");
+        }
     }
 }
 
@@ -216,27 +223,31 @@ async fn keep(
     opened: watch::Sender<Option<Open>>,
     stopped: oneshot::Receiver<()>,
 ) {
+    let mut stopped = pin!(stopped);
     let endpoint = OnceLock::new();
-    let hang_up = async || {
-        if let Some(endpoint) = endpoint.get() {
-            hang_up(endpoint).await;
-        }
-    };
-    let ways = async {
-        let (port, ask) = match direct {
+    let way = async {
+        match direct {
             Some(direct) => go_directly(&relayed, direct, &endpoint, &mut asks, &opened).await,
             None => (0, None),
-        };
-        opened.send_replace(None);
-        let through_relay = go_through_relay(relayed, port, ask, &mut asks, &opened);
-        tokio::join!(hang_up(), through_relay).1
+        }
     };
-    tokio::select! {
+    let rest = tokio::select! {
         biased;
-        _ = stopped => {}
-        never = ways => match never {},
+        _ = &mut stopped => None,
+        rest = way => Some(rest),
+    };
+    opened.send_replace(None);
+    let goodbye = endpoint.into_inner().map(hang_up);
+    if let Some((port, ask)) = rest {
+        tokio::select! {
+            biased;
+            _ = stopped => {}
+            never = go_through_relay(relayed, port, ask, &mut asks, &opened) => match never {},
+        }
     }
-    hang_up().await;
+    if let Some(goodbye) = goodbye {
+        goodbye.await;
+    }
 }
 
 /// Looks for the direct way and keeps to it while it is there. Then somebody may
@@ -366,10 +377,9 @@ async fn go_through_relay(
             answer(Some(next), port);
         }
     };
-    tokio::join!(
-        client.run_reconnecting(Backoff::default(), pending()),
-        answers
-    );
+    let mut backoff = Backoff::default();
+    backoff.max = tunnel::LONGEST_WAIT;
+    tokio::join!(client.run_reconnecting(backoff, pending()), answers);
     pending().await
 }
 
@@ -530,6 +540,42 @@ mod tests {
         assert!((least..PATIENCE * 2).contains(&waited), "{waited:?}");
         assert_eq!(door.way(), Some(WayTaken::Relay));
         door.close().await;
+    }
+
+    #[tokio::test]
+    async fn an_endpoint_that_hung_up_leaves_no_socket() {
+        let to = direct(CERTIFICATE);
+        let endpoint = bind(to.key, &to.meeting).await.unwrap();
+        let sockets = endpoint.bound_sockets();
+        assert!(!sockets.is_empty());
+        let host = EndpointAddr::new(to.host).with_relay_url(to.meeting.url);
+        let dialer = IrohDialer::new(endpoint.clone(), host);
+        // Nobody answers, so closing takes longer than is waited for.
+        let (mut config, _) = relayed().await;
+        config.jumps.clear();
+        config.dialer = Dialer::new(dialer);
+        let _ = timeout(Duration::from_secs(1), TunnelClient::connect(config)).await;
+        hang_up(endpoint).await;
+        let until = Instant::now() + Duration::from_secs(5);
+        for socket in sockets {
+            while let Err(error) = std::net::UdpSocket::bind(socket) {
+                assert!(Instant::now() < until, "{socket}: {error}");
+                sleep(Duration::from_millis(50)).await;
+            }
+        }
+    }
+
+    /// Nobody answers, so the goodbye takes as long as it may.
+    #[tokio::test]
+    async fn a_door_that_closes_lets_a_goodbye_finish() {
+        let (relayed, _) = relayed().await;
+        let door = Door::new(relayed, Some(direct(CERTIFICATE)));
+        door.address().await.unwrap();
+        let begun = Instant::now();
+        door.close().await;
+        let waited = begun.elapsed();
+        assert!(waited > GOODBYE / 2, "{waited:?}");
+        assert!(waited < GOODBYE * 2, "{waited:?}");
     }
 
     #[tokio::test]

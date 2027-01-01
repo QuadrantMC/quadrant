@@ -42,8 +42,6 @@ use crate::QuadrantHost;
 const ALIVE: Duration = Duration::from_secs(20);
 /// How long the relay is tried for before there was a way through it.
 const PATIENCE: Duration = Duration::from_secs(20);
-/// The longest wait before the relay is tried again after it was lost.
-const LONGEST_WAIT: Duration = Duration::from_secs(15);
 /// For how long the last list of guests holds while the server can't be asked,
 /// which is as long as the relay trusts its own.
 const TRUSTED: Duration = Duration::from_secs(10 * 60);
@@ -445,7 +443,8 @@ impl QuadrantHost {
             self.change_session(turn, |session| session.is_connected = false);
             let begun = Instant::now();
             client = loop {
-                let wait = (begun.elapsed() / 2).clamp(Duration::from_secs(1), LONGEST_WAIT);
+                let wait =
+                    (begun.elapsed() / 2).clamp(Duration::from_secs(1), tunnel::LONGEST_WAIT);
                 sleep(wait).await;
                 if let Ok(client) = tunnel::connect(&config, Duration::ZERO).await {
                     break client;
