@@ -20,9 +20,9 @@ pub enum Link {
     SharedModpack(String),
     /// To show the modpack of this name on this computer.
     LocalModpack(String),
-    /// To join a friend's world. A build or an account that can't play together
-    /// takes it for [`Self::Foreign`].
-    Play(PlayCode),
+    /// To join a friend's world, unless what is there is no code. A build or an
+    /// account that can't play together takes it for [`Self::Foreign`].
+    Play(Option<PlayCode>),
     /// Nothing Quadrant can do, although the link is one of its own.
     Unsupported,
     /// Nothing of Quadrant's.
@@ -130,8 +130,7 @@ fn quadrant(raw: &str, url: &Url) -> Link {
         }
         "play" => {
             let code = query(url, "code");
-            let code = code.as_deref().and_then(PlayCode::parse);
-            return code.map_or(Link::Unsupported, Link::Play);
+            return Link::Play(code.as_deref().and_then(PlayCode::parse));
         }
         _ => return Link::Foreign,
     };
@@ -146,8 +145,7 @@ fn play_page(url: &Url) -> Link {
     if !is_website(url) || url.path().trim_end_matches('/') != "/play" {
         return Link::Foreign;
     }
-    let code = url.fragment().and_then(PlayCode::parse);
-    code.map_or(Link::Unsupported, Link::Play)
+    Link::Play(url.fragment().and_then(PlayCode::parse))
 }
 
 fn is_website(url: &Url) -> bool {
@@ -268,7 +266,7 @@ impl PlayCode {
     /// [`Self::parse`] for what somebody pasted, which can be a whole link.
     pub fn from_input(input: &str) -> Option<Self> {
         Self::parse(input).or_else(|| match Link::parse(input.trim()) {
-            Ok(Link::Play(code)) => Some(code),
+            Ok(Link::Play(code)) => code,
             _ => None,
         })
     }
@@ -316,7 +314,7 @@ mod tests {
             "https://www.usequadrant.dev/play/#01abcdefgh",
             &code.link(),
         ] {
-            assert_eq!(parsed(raw), Link::Play(code.clone()), "{raw}");
+            assert_eq!(parsed(raw), Link::Play(Some(code.clone())), "{raw}");
             assert_eq!(PlayCode::from_input(raw).as_ref(), Some(&code), "{raw}");
         }
         for raw in [
@@ -326,7 +324,7 @@ mod tests {
             "https://usequadrant.dev/play#01ABC-DEFGU",
             "https://usequadrant.dev/play?code=01ABCDEFGH",
         ] {
-            assert_eq!(parsed(raw), Link::Unsupported, "{raw}");
+            assert_eq!(parsed(raw), Link::Play(None), "{raw}");
         }
         for raw in [
             "https://evil.example.com/play#01ABCDEFGH",
@@ -334,7 +332,7 @@ mod tests {
         ] {
             assert_eq!(parsed(raw), Link::Foreign, "{raw}");
         }
-        assert!(!format!("{:?}", Link::Play(code)).contains("ABC"));
+        assert!(!format!("{:?}", Link::Play(Some(code))).contains("ABC"));
     }
 
     #[test]

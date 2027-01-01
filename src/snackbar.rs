@@ -469,8 +469,23 @@ pub fn present(cx: &mut App, snack: Snack) {
     put_up(cx, snack, Vec::new());
 }
 
+/// A snackbar that was put up, for who may have to take it back.
+pub struct PutUp {
+    snackbar: Entity<Snackbar>,
+    generation: u64,
+}
+
+impl PutUp {
+    /// Sends it away, unless another one is up by now.
+    #[cfg(feature = "launcher")]
+    pub fn withdraw(self, cx: &mut App) {
+        let snackbar = self.snackbar;
+        snackbar.update(cx, |snackbar, cx| snackbar.expire(self.generation, cx));
+    }
+}
+
 /// [`present`] with buttons. Give it time enough to press one.
-pub fn put_up(cx: &mut App, snack: Snack, actions: Vec<Action>) {
+pub fn put_up(cx: &mut App, snack: Snack, actions: Vec<Action>) -> Option<PutUp> {
     let Snack {
         kind,
         message,
@@ -493,8 +508,10 @@ pub fn put_up(cx: &mut App, snack: Snack, actions: Vec<Action>) {
         let is_new = !snackbar.update_export(kind, &message) && !is_unwanted;
         is_new.then(|| snackbar.replace(kind, message, actions, cx))
     });
-    let Some(generation) = generation else {
-        return;
+    let generation = generation?;
+    let put_up = PutUp {
+        snackbar: snackbar.clone(),
+        generation,
     };
     cx.spawn(async move |cx| {
         cx.background_executor().timer(timeout).await;
@@ -511,6 +528,7 @@ pub fn put_up(cx: &mut App, snack: Snack, actions: Vec<Action>) {
         });
     })
     .detach();
+    Some(put_up)
 }
 
 impl Render for Snackbar {

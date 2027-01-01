@@ -5,7 +5,9 @@
 
 use std::{mem::discriminant, time::Duration};
 
-use gpui::{App, AppContext as _, ClipboardItem, Context, Entity, Global, SharedString, Window};
+use gpui::{
+    App, AppContext as _, ClipboardItem, Context, Entity, Global, SharedString, WeakEntity, Window,
+};
 use gpui_component::dialog::DialogId;
 use quadrant_core::{
     account::play::{JoinBy, Visibility},
@@ -29,7 +31,7 @@ use crate::{
     i18n::{describe, t, t_with},
     instances::Outcome,
     ops,
-    snackbar::{self, Action, Snack, SnackbarKind},
+    snackbar::{self, Action, PutUp, Snack, SnackbarKind},
 };
 
 pub mod guest;
@@ -49,6 +51,10 @@ pub struct Together {
     joined_by: Option<JoinBy>,
     /// The dialog about that world, while it is open.
     guest_dialog: Option<DialogId>,
+    /// The last one about the user's own world, which is gone with its dialog.
+    host_dialog: Option<WeakEntity<host::HostDialog>>,
+    /// The instance whose world the snackbar offers to invite friends into.
+    offered: Option<(String, PutUp)>,
 }
 
 struct GlobalTogether(Entity<Together>);
@@ -123,6 +129,28 @@ impl Together {
         self.joining.as_ref().map(|joining| &joining.step)
     }
 
+    /// Where a game of another launcher finds the friend's world, while the user
+    /// may start that one: what Quadrant plays itself has its own way in.
+    fn address(&self) -> Option<&str> {
+        let joining = self.joining.as_ref()?;
+        let is_ready = matches!(joining.step, JoinStep::Ready(_));
+        joining.address.as_deref().filter(|_| is_ready)
+    }
+
+    fn untold(&self) -> Untold {
+        let dialog = self.host_dialog.as_ref();
+        let has_dialog = dialog.is_some_and(|dialog| dialog.upgrade().is_some());
+        let plays_elsewhere = self.address().is_some() && self.guest_dialog.is_none();
+        Untold {
+            hosting: match self.hosting.as_ref().map(|it| &it.step) {
+                Some(HostStep::Opening) => !has_dialog,
+                Some(HostStep::Open(_)) => true,
+                Some(HostStep::Ended(_)) | None => false,
+            },
+            joining: plays_elsewhere || matches!(self.step(), Some(JoinStep::Playing { .. })),
+        }
+    }
+
     /// Shows these as if the host had them.
     #[cfg(any(test, feature = "screenshot"))]
     pub fn preview(
@@ -136,11 +164,29 @@ impl Together {
         cx.notify();
     }
 
+    #[cfg(test)]
+    pub fn way(&self) -> Option<JoinBy> {
+        self.joined_by.clone()
+    }
+
     #[cfg(feature = "screenshot")]
     pub fn preview_installed(&mut self, installed: Progress, cx: &mut Context<Self>) {
         self.installed = Some(installed);
         cx.notify();
     }
+}
+
+/// Whether friends are in a world of the user or the user in one of theirs, or
+/// soon will be.
+pub fn is_under_way(cx: &App) -> bool {
+    let Some(GlobalTogether(together)) = cx.try_global() else {
+        return false;
+    };
+    let together = together.read(cx);
+    let hosting = together.hosting.as_ref();
+    let hosts = hosting.is_some_and(|it| !matches!(it.step, HostStep::Ended(_)));
+    let step = together.step();
+    hosts || step.is_some_and(|step| !matches!(step, JoinStep::Ended(_)))
 }
 
 /// Takes over what the host says now.
@@ -154,14 +200,22 @@ pub fn follow_host(cx: &mut App) {
 /// Takes over what the host reported, and tells the user what no dialog shows.
 pub fn heard(change: &PlayTogetherChange, cx: &mut App) {
     let together = Together::global(cx);
-    let (hosted, played) = together.update(cx, |this, cx| {
-        let before = (
-            matches!(&this.hosting, Some(it) if matches!(it.step, HostStep::Open(_))),
-            matches!(this.step(), Some(JoinStep::Playing { .. })),
-        );
+    let before = together.update(cx, |this, cx| {
+        let before = this.untold();
         this.read(cx);
         before
     });
+    tell(change, before, cx);
+}
+
+/// The ways whose end the user has to be told of.
+struct Untold {
+    hosting: bool,
+    joining: bool,
+}
+
+fn tell(change: &PlayTogetherChange, before: Untold, cx: &mut App) {
+    let together = Together::global(cx);
     let this = together.read(cx);
     let ended = match change {
         PlayTogetherChange::WorldOpened { instance } => {
@@ -170,9 +224,18 @@ pub fn heard(change: &PlayTogetherChange, cx: &mut App) {
             }
             return;
         }
-        PlayTogetherChange::WorldClosed { .. } => return,
+        PlayTogetherChange::WorldClosed { instance } => {
+            let offered = together.update(cx, |this, _| {
+                let offered = this.offered.take_if(|(offered, _)| offered == instance);
+                offered.map(|(_, snackbar)| snackbar)
+            });
+            if let Some(snackbar) = offered {
+                snackbar.withdraw(cx);
+            }
+            return;
+        }
         PlayTogetherChange::Hosting => match &this.hosting {
-            Some(hosting) if hosted => match &hosting.step {
+            Some(hosting) if before.hosting => match &hosting.step {
                 // The user closed it themselves.
                 HostStep::Ended(ErrorCode::WorldNotOpen) => None,
                 HostStep::Ended(why) => Some(*why),
@@ -181,7 +244,7 @@ pub fn heard(change: &PlayTogetherChange, cx: &mut App) {
             _ => None,
         },
         PlayTogetherChange::Joining => match this.step() {
-            Some(JoinStep::Ended(why)) if played => Some(*why),
+            Some(JoinStep::Ended(why)) if before.joining => Some(*why),
             _ => None,
         },
     };
@@ -199,10 +262,14 @@ pub fn offer(world: OpenWorld, cx: &mut App) {
         timeout: Duration::from_secs(60),
         remember: false,
     };
+    let instance = world.instance.clone();
     let invite = Action::new("inviteFriends", move |window: &mut Window, cx: &mut App| {
         host::open(&world.instance, window, cx)
     });
-    snackbar::put_up(cx, snack, vec![invite]);
+    let put_up = snackbar::put_up(cx, snack, vec![invite]);
+    Together::global(cx).update(cx, |this, _| {
+        this.offered = put_up.map(|put_up| (instance, put_up));
+    });
 }
 
 /// What the user does in a world with others. The guests and the friends go by

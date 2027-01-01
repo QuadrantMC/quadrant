@@ -13,7 +13,7 @@ use gpui::{
 };
 use gpui_component::{Root, WindowExt as _, h_flex, v_flex};
 #[cfg(feature = "launcher")]
-use quadrant_core::{account::play::JoinBy, links::ModLink};
+use quadrant_core::links::ModLink;
 use quadrant_core::{links::Link, settings};
 use quadrant_host::{QuadrantHost, single_instance::Message};
 
@@ -475,7 +475,7 @@ impl QuadrantApp {
                 Link::Foreign => {}
                 #[cfg(feature = "launcher")]
                 Link::Play(code) if social::can_play_together(cx) => {
-                    play_together::guest::join(JoinBy::Code(code), window, cx)
+                    play_together::guest::follow_link(code, window, cx)
                 }
                 Link::Play(_) => {}
                 Link::Unsupported => {

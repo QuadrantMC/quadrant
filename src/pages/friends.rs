@@ -33,6 +33,7 @@ use crate::{
     ops::{self, InFlight, op_button, opener},
     prefs::Prefs,
     social::{
+        self,
         friends::{FriendList, Op},
         person,
     },
@@ -48,6 +49,9 @@ const LOOK_AGAIN: Duration = Duration::from_secs(30);
 
 pub struct FriendsPage {
     username: Entity<InputState>,
+    /// Of the code or link into somebody's world.
+    #[cfg(feature = "launcher")]
+    code: Entity<InputState>,
     list: Entity<FriendList>,
     /// Asks again while the page is shown.
     looking: Task<()>,
@@ -73,6 +77,11 @@ impl FriendsPage {
                 input.set_placeholder(t("username"), window, cx);
                 input.set_masked(streams, window, cx);
             });
+            #[cfg(feature = "launcher")]
+            this.code.update(cx, |input, cx| {
+                input.set_placeholder(t("playCodeField"), window, cx);
+                input.set_masked(streams, window, cx);
+            });
             cx.notify();
         })
         .detach();
@@ -83,6 +92,8 @@ impl FriendsPage {
         together::follow(cx);
         let mut this = Self {
             username,
+            #[cfg(feature = "launcher")]
+            code: together::code_input(streams, window, cx),
             list,
             looking: Task::ready(()),
         };
@@ -125,11 +136,16 @@ impl FriendsPage {
             return;
         };
         let page = cx.weak_entity();
+        let wanted = username.clone();
         let added = move |result: &Result<_, SharedString>, cx: &mut App| {
             if result.is_err() {
                 return;
             }
             let _ = page.update(cx, |this, cx| {
+                // The next one may be there already.
+                if this.typed(cx).as_ref() != Some(&wanted) {
+                    return;
+                }
                 let input = this.username.clone();
                 cx.with_window(cx.entity_id(), |window, cx| {
                     input.update(cx, |input, cx| input.set_value("", window, cx));
@@ -170,11 +186,12 @@ impl FriendsPage {
 
     fn render_friend(&self, friend: &Friend, cx: &mut Context<Self>) -> Div {
         let id = &friend.id;
-        let line = match &friend.playing {
+        let playing = world_of(friend, cx);
+        let line = match playing {
             Some(playing) => Some(person::live_line(plays(playing))),
             None => person::username(&friend.person, cx).map(person::line),
         };
-        let join = friend.playing.as_ref().and_then(|playing| {
+        let join = playing.and_then(|playing| {
             #[cfg(feature = "launcher")]
             return together::join_button(id, playing, cx);
             #[cfg(not(feature = "launcher"))]
@@ -224,7 +241,7 @@ impl FriendsPage {
         let mut all: Vec<_> = friends.friends.iter().collect();
         all.sort_by_key(|friend| {
             let name = person::name(&friend.person, cx).to_lowercase();
-            (friend.playing.is_none(), name)
+            (world_of(friend, cx).is_none(), name)
         });
         let all: Vec<_> = all.iter().map(|it| self.render_friend(it, cx)).collect();
         let sent = friends.outgoing.iter();
@@ -251,6 +268,12 @@ impl FriendsPage {
             .children(empty)
             .children(group(Some("blockedPeople"), blocked))
     }
+}
+
+/// What the friend plays, for who can come along.
+fn world_of<'a>(friend: &'a Friend, cx: &App) -> Option<&'a Playing> {
+    let playing = friend.playing.as_ref();
+    playing.filter(|_| social::can_play_together(cx))
 }
 
 /// `rows` under what they are, if there are some.
@@ -378,7 +401,7 @@ impl Render for FriendsPage {
                 motion::PART,
             ));
         #[cfg(feature = "launcher")]
-        let together = together::panel(cx);
+        let together = self.render_together(cx);
         #[cfg(not(feature = "launcher"))]
         let together = None::<Div>;
         div().size_full().child(

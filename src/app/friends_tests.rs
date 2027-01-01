@@ -59,6 +59,8 @@ fn without_the_privileges_nothing_shows_asks_or_fails(cx: &mut TestAppContext) {
             window,
             cx,
         );
+        let broken = ["quadrantnext://play".to_string()];
+        app.follow(deep_link::plan(&broken), window, cx);
     });
     let opened = PlayTogetherChange::WorldOpened {
         instance: "isles".into(),
@@ -72,6 +74,7 @@ fn without_the_privileges_nothing_shows_asks_or_fails(cx: &mut TestAppContext) {
         Route::Friends
     );
     assert!(!cx.update(|window, cx| window.has_active_dialog(cx)));
+    assert_eq!(cx.update(|_, cx| snackbar::text(cx)), None);
     assert_eq!(routes.each_ref().map(|route| route.calls()), [0, 0]);
 }
 
@@ -98,16 +101,54 @@ fn the_page_of_friends_comes_and_goes_with_the_privilege(cx: &mut TestAppContext
 }
 
 #[gpui::test]
-fn a_link_into_a_world_opens_the_dialog(cx: &mut TestAppContext) {
+fn a_link_into_a_world_asks_before_it_is_followed(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (app, mut cx) = app(&["launcher", "social", "p2p"], dir.path(), cx);
     let code = PlayCode::parse("K7QM2XW9RT").unwrap();
-    app.update_in(&mut cx, |app, window, cx| {
-        app.follow(deep_link::plan(&[play_link(&code)]), window, cx)
-    });
+    let follow = |link: String, cx: &mut VisualTestContext| {
+        app.update_in(cx, |app, window, cx| {
+            app.follow(deep_link::plan(&[link]), window, cx)
+        });
+    };
+    follow("https://usequadrant.dev/play#K7QM2".into(), &mut cx);
+    let said = cx.update(|_, cx| snackbar::text(cx));
+    assert_eq!(said, Some(t("errorPlayCodeUnknown")));
+    assert!(!cx.update(|window, cx| window.has_active_dialog(cx)));
+
+    follow(play_link(&code), &mut cx);
     wait_for(&mut cx, "the dialog", |cx| {
         cx.update(|window, cx| window.has_active_dialog(cx))
     });
+    let host = cx.update(|_, cx| Backend::global(cx).host());
+    assert!(host.joining().is_none() && !is_there("guest-ended", &mut cx));
+    click(&mut cx, "confirm");
     // Nobody is signed in, which ends the way at once.
     wait_for(&mut cx, "why it ended", |cx| is_there("guest-ended", cx));
+}
+
+/// Nothing of it is the page's own, so that one that starts over ends nothing.
+#[gpui::test]
+fn the_page_that_starts_over_leaves_the_way_into_a_world(cx: &mut TestAppContext) {
+    use quadrant_host::play_together::joining::JoinStep;
+
+    use crate::{
+        play_together::{Together, guest},
+        social::samples,
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let (app, mut cx) = app(&["launcher", "social", "p2p"], dir.path(), cx);
+    cx.update(|window, cx| {
+        let asking = samples::joining(JoinStep::Asking);
+        Together::global(cx).update(cx, |this, cx| {
+            this.preview(Vec::new(), None, Some(asking), cx);
+        });
+        guest::show(window, cx);
+    });
+    at_rest(&mut cx);
+    app.update(&mut cx, |app, cx| app.start_over(Route::Friends, cx));
+    at_rest(&mut cx);
+    assert!(cx.update(|window, cx| window.has_active_dialog(cx)));
+    assert!(is_there("leave-j-sam", &mut cx));
+    assert!(cx.update(|_, cx| crate::play_together::is_under_way(cx)));
 }

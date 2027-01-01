@@ -105,6 +105,8 @@ pub struct Ask {
     /// Whether nothing is left to cancel.
     is_over: Box<dyn Fn(&App) -> bool>,
     notes: Notes,
+    /// Whether a press outside it doesn't cancel.
+    stays: bool,
     /// Taken by the first answer: until the next frame a second press still
     /// reaches the closed dialog, and must not close the one that followed.
     on_cancel: Rc<Cell<Option<OnCancel>>>,
@@ -121,6 +123,7 @@ impl Ask {
             about: About::Anything,
             is_over: Box::new(|_| false),
             notes: Box::new(|_| Vec::new()),
+            stays: false,
             on_cancel: Rc::new(Cell::new(Some(Box::new(|_, _| {})))),
         }
     }
@@ -183,6 +186,16 @@ impl Ask {
     pub fn over_when(self, is_over: impl Fn(&App) -> bool + 'static) -> Self {
         Self {
             is_over: Box::new(is_over),
+            ..self
+        }
+    }
+
+    /// Isn't cancelled by a press outside it, which the second press of a double
+    /// click on what opened it can be.
+    #[cfg(feature = "launcher")]
+    pub fn stays(self) -> Self {
+        Self {
+            stays: true,
             ..self
         }
     }
@@ -304,7 +317,7 @@ impl Ask {
                 .children(cancels.then_some(cancel_button))
                 .child(confirm_button);
             // A long list of files must not push the buttons out of a small window.
-            let room = window.viewport_size().height * 0.4;
+            let room = room_for_notes(window);
             let notes = (self.notes)(cx);
             let notes = (!notes.is_empty()).then(|| {
                 let notes = v_flex()
@@ -330,7 +343,7 @@ impl Ask {
                 None => buttons.into_any_element(),
             };
             frame(dialog, wide, window)
-                .overlay_closable(ready != Ready::Working)
+                .overlay_closable(!self.stays && ready != Ready::Working)
                 .title(
                     widgets::heading(self.title.clone())
                         .text_lg()
@@ -387,6 +400,18 @@ pub fn room(window: &Window) -> Pixels {
     let rem = window.rem_size();
     let room = window.viewport_size().height - rems(12.75).to_pixels(rem);
     room.max(rems(6.).to_pixels(rem))
+}
+
+fn room_for_notes(window: &Window) -> Pixels {
+    window.viewport_size().height * 0.4
+}
+
+/// [`room`] beside as many [`Ask::notes`] as there can be.
+#[cfg(feature = "launcher")]
+pub fn room_beside_notes(window: &Window) -> Pixels {
+    let rem = window.rem_size();
+    let room = room(window) - room_for_notes(window) - rems(2.125).to_pixels(rem);
+    room.max(rems(4.).to_pixels(rem))
 }
 
 /// `parts` in `room`, with a scrollbar beside them that stays when that is too

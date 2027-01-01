@@ -20,7 +20,7 @@ use crate::{
     instances::{Instances, Op},
     log_window,
     ops::InFlight,
-    taskbar,
+    play_together, taskbar,
     theme::Tone,
     tray, widgets,
 };
@@ -84,7 +84,7 @@ fn make_room(id: String, wanted: AppMeanwhile, cx: &mut App) {
     if wanted.open_log {
         log_window::open(id.clone(), cx);
     }
-    match with_its_log(&id, wanted.app, cx) {
+    match with_what_would_end(&id, wanted.app, cx) {
         WhilePlaying::Stay => {}
         WhilePlaying::Tray => wait_in_tray(cx),
         WhilePlaying::Quit if is_flatpak() => {}
@@ -109,11 +109,12 @@ fn quit_unless_busy(id: &str, cx: &mut App) {
     }
 }
 
-/// What the app does for a game whose log may have a window, which would close
-/// if the app quit.
-fn with_its_log(id: &str, wanted: WhilePlaying, cx: &App) -> WhilePlaying {
+/// What the app does for a game whose log may have a window, or whose world may
+/// be one with others. Both would close if the app quit.
+fn with_what_would_end(id: &str, wanted: WhilePlaying, cx: &App) -> WhilePlaying {
+    let would_end = || log_window::is_open(id, cx) || play_together::is_under_way(cx);
     match wanted {
-        WhilePlaying::Quit if log_window::is_open(id, cx) => WhilePlaying::Tray,
+        WhilePlaying::Quit if would_end() => WhilePlaying::Tray,
         wanted => wanted,
     }
 }
@@ -315,7 +316,7 @@ mod tests {
         let mut cx = open(dir.path(), cx);
         let meanwhile = |wanted, cx: &mut VisualTestContext| {
             cx.run_until_parked();
-            cx.update(|_, cx| with_its_log("isles", wanted, cx))
+            cx.update(|_, cx| with_what_would_end("isles", wanted, cx))
         };
         let quit = WhilePlaying::Quit;
         assert_eq!(meanwhile(quit, &mut cx), WhilePlaying::Quit);
@@ -324,5 +325,41 @@ mod tests {
         cx.update(|_, cx| log_window::open("isles".into(), cx));
         assert_eq!(meanwhile(quit, &mut cx), WhilePlaying::Tray);
         assert_eq!(meanwhile(WhilePlaying::Stay, &mut cx), WhilePlaying::Stay);
+    }
+
+    /// The tunnel into the world ends with the app.
+    #[gpui::test]
+    fn the_app_stays_for_a_world_with_others(cx: &mut TestAppContext) {
+        use quadrant_core::error::ErrorCode;
+        use quadrant_host::play_together::{hosting::HostStep, joining::JoinStep};
+
+        use crate::{play_together::Together, social::samples};
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut cx = open(dir.path(), cx);
+        let over = ErrorCode::PlayOver;
+        let playing = JoinStep::Playing {
+            instance: "isles".into(),
+        };
+        let open = HostStep::Open(samples::open_session());
+        for (hosting, joining, expected) in [
+            (None, Some(playing), WhilePlaying::Tray),
+            (Some(open), None, WhilePlaying::Tray),
+            (
+                Some(HostStep::Ended(over)),
+                Some(JoinStep::Ended(over)),
+                WhilePlaying::Quit,
+            ),
+        ] {
+            let meanwhile = cx.update(|_, cx| {
+                let hosting = hosting.map(|step| samples::hosting("isles", step));
+                let joining = joining.map(samples::joining);
+                Together::global(cx).update(cx, |this, cx| {
+                    this.preview(Vec::new(), hosting, joining, cx);
+                });
+                with_what_would_end("isles", WhilePlaying::Quit, cx)
+            });
+            assert_eq!(meanwhile, expected);
+        }
     }
 }

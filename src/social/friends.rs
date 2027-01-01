@@ -21,6 +21,8 @@ use crate::{
 pub struct FriendList {
     friends: Loadable<Friends>,
     asking: Reload,
+    /// Whose they are.
+    login: Option<String>,
 }
 
 struct GlobalFriendList(Entity<FriendList>);
@@ -44,18 +46,40 @@ impl FriendList {
             if matches!(event, HostEvent::FriendsChanged) && !is_own() {
                 this.revalidate(cx);
             }
+            if matches!(event, HostEvent::AccountChanged) {
+                this.start_over_for_another(cx);
+            }
         })
         .detach();
         super::observe(cx, |this, cx| {
             if !super::is_shown(cx) {
-                this.friends = Loadable::Idle;
-                this.asking = Reload::default();
-                cx.notify();
+                this.forget(cx);
             }
         });
         Self {
             friends: Loadable::Idle,
             asking: Reload::default(),
+            login: Backend::global(cx).last_login(),
+        }
+    }
+
+    fn forget(&mut self, cx: &mut Context<Self>) {
+        self.friends = Loadable::Idle;
+        self.asking = Reload::default();
+        cx.notify();
+    }
+
+    /// The account also changes when its tokens do, which keeps the friends.
+    fn start_over_for_another(&mut self, cx: &mut Context<Self>) {
+        let login = Backend::global(cx).last_login();
+        if login == self.login {
+            return;
+        }
+        self.login = login;
+        let is_wanted = !matches!(self.friends, Loadable::Idle);
+        self.forget(cx);
+        if is_wanted {
+            self.revalidate(cx);
         }
     }
 

@@ -106,7 +106,9 @@ impl Services {
         cx.on_app_quit(|cx| {
             let backend = Backend::global(cx);
             backend.give_up_copies();
-            backend.stop_playing_together()
+            // Here, since gpui gives what it gets back too little time.
+            backend.stop_playing_together();
+            async {}
         })
         .detach();
     }

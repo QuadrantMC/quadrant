@@ -108,6 +108,8 @@ fn explain(world: OpenWorld, window: &mut Window, cx: &mut App) {
 pub fn show(world: OpenWorld, window: &mut Window, cx: &mut App) {
     let title = t_with("hostTitle", &[("name", &world.name)]);
     let view = cx.new(|cx| HostDialog::new(world.instance, cx));
+    let shown = view.downgrade();
+    Together::global(cx).update(cx, |together, _| together.host_dialog = Some(shown));
     Ask::reading(title).about(About::PlayingTogether).open_form(
         move |_, _| view.clone(),
         |_| Ready::Yes,
@@ -117,7 +119,7 @@ pub fn show(world: OpenWorld, window: &mut Window, cx: &mut App) {
     );
 }
 
-struct HostDialog {
+pub(super) struct HostDialog {
     instance: String,
     together: Entity<Together>,
     friends: Entity<FriendList>,
@@ -148,11 +150,7 @@ impl HostDialog {
     /// What there is once the world isn't shared, or not any more.
     fn render_closed(&self, why: Option<ErrorCode>, cx: &mut Context<Self>) -> Div {
         let is_open = self.together.read(cx).world_of(&self.instance).is_some();
-        let text = match why {
-            _ if !is_open => describe(ErrorCode::WorldNotOpen.into()),
-            Some(why) => describe(why.into()),
-            None => t("hostStopped"),
-        };
+        let text = why_closed(why, is_open);
         let again = is_open.then(|| {
             let again = button("host-again", Tone::Control, "shareAgain", cx);
             op_button(again, Op::Host(self.instance.clone()), ops::start, cx)
@@ -366,6 +364,16 @@ impl HostDialog {
     }
 }
 
+/// Why the world isn't shared, which may be open itself.
+fn why_closed(why: Option<ErrorCode>, is_open: bool) -> SharedString {
+    match why {
+        _ if !is_open => describe(ErrorCode::WorldNotOpen.into()),
+        // It was closed and opened again.
+        Some(ErrorCode::WorldNotOpen) | None => t("hostStopped"),
+        Some(why) => describe(why.into()),
+    }
+}
+
 fn take_out(guest: &Guest, name: &SharedString, cx: &mut Context<HostDialog>) -> AnyElement {
     let selector = format!("take-out-{}", guest.id);
     let button = widgets::round_button(
@@ -404,7 +412,9 @@ impl Render for HostDialog {
             Some(HostStep::Ended(why)) => vec![self.render_closed(Some(why), cx)],
             None => vec![self.render_closed(None, cx)],
         };
-        let parts = v_flex().gap_4().children(parts);
+        // The dialog opens on its first stop, and Enter has to close it rather
+        // than stop something.
+        let parts = v_flex().gap_4().tab_group().tab_index(1).children(parts);
         dialog::scrolling("host-dialog", &self.scroll, dialog::room(window), [parts])
     }
 }
@@ -416,4 +426,19 @@ pub(super) fn waiting(text: SharedString) -> Div {
         .gap_3()
         .child(widgets::spinner())
         .child(div().flex_1().min_w_0().child(text))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_world_that_is_open_again_isnt_said_to_be_closed() {
+        let not_open = describe(ErrorCode::WorldNotOpen.into());
+        let closed = Some(ErrorCode::WorldNotOpen);
+        assert_eq!(why_closed(closed, false), not_open);
+        assert_eq!(why_closed(closed, true), t("hostStopped"));
+        let lost = ErrorCode::RelayUnreachable;
+        assert_eq!(why_closed(Some(lost), true), describe(lost.into()));
+    }
 }

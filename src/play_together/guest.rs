@@ -2,11 +2,12 @@
 //! installed for it, one button, and how far it is until the game starts.
 
 use gpui::{
-    App, AppContext as _, Context, Div, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Task, Window, div,
+    App, AppContext as _, Context, Div, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, ScrollHandle, SharedString, Styled as _, Task, Window, div,
+    prelude::FluentBuilder as _,
 };
 use gpui_component::{WindowExt as _, dialog::DialogId, h_flex, v_flex};
-use quadrant_core::{account::play::JoinBy, error::ErrorCode};
+use quadrant_core::{account::play::JoinBy, error::ErrorCode, links::PlayCode};
 use quadrant_host::{
     launcher::PlayOptions,
     play_together::joining::{JoinStep, Joining, PackHere, Plan, PlannedPack},
@@ -15,7 +16,7 @@ use quadrant_host::{
 use super::{Op, Together, host::waiting};
 use crate::{
     backend::Backend,
-    dialog::{About, Ask, Ready},
+    dialog::{self, About, Ask, Ready},
     i18n::{describe, t, t_with},
     instances::{
         Instances,
@@ -26,9 +27,10 @@ use crate::{
         modpack_review::{self as review, Review},
         muted,
     },
+    snackbar::{self, SnackbarKind},
     social::person,
     theme::Tone,
-    widgets,
+    widgets::{self, Button},
 };
 
 /// Asks to come into a world, in place of any other, and opens the dialog about
@@ -44,6 +46,32 @@ pub fn join(by: JoinBy, window: &mut Window, cx: &mut App) {
     }
     InFlight::start(Op::Join(by), cx);
     show(window, cx);
+}
+
+/// Asks before a link is followed, which anybody can have made: the host learns
+/// who the user is.
+pub fn follow_link(code: Option<PlayCode>, window: &mut Window, cx: &mut App) {
+    let Some(code) = code else {
+        let unknown = describe(ErrorCode::PlayCodeUnknown.into());
+        return snackbar::show(cx, SnackbarKind::Error, unknown);
+    };
+    let left = Together::global(cx).read(cx).joining().and_then(|joining| {
+        let world = joining.world.as_ref()?;
+        let is_over = matches!(joining.step, JoinStep::Ended(_));
+        (!is_over).then(|| t_with("playLinkLeaves", &[("name", &world.world_name)]))
+    });
+    let body = move |_: &mut Window, _: &mut App| {
+        let texts = [Some(t("playLinkText")), left.clone()];
+        v_flex().gap_3().children(texts.into_iter().flatten())
+    };
+    Ask::new(t("playLinkTitle"), t("join"))
+        .about(About::PlayingTogether)
+        .open(
+            body,
+            move |window, cx| join(JoinBy::Code(code), window, cx),
+            window,
+            cx,
+        );
 }
 
 /// What can be done now.
@@ -80,9 +108,15 @@ pub fn show(window: &mut Window, cx: &mut App) {
         })
         .over_when(move |cx| over.read(cx).next(cx) == Next::Close)
         .notes(move |cx| noted.read(cx).notes(cx))
+        .stays()
         .on_cancel(|_, cx| {
-            Together::global(cx).update(cx, |together, _| together.guest_dialog = None);
-            InFlight::start(Op::Leave, cx);
+            let plays_elsewhere = Together::global(cx).update(cx, |together, _| {
+                together.guest_dialog = None;
+                together.address().is_some()
+            });
+            if !plays_elsewhere {
+                InFlight::start(Op::Leave, cx);
+            }
         })
         .open_form(
             move |_, _| view.clone(),
@@ -183,6 +217,10 @@ struct GuestDialog {
     /// The modpack that is being looked at.
     looked_at: Option<String>,
     looking: Task<()>,
+    /// Where the dialog opens, so that no button gets an Enter before there is
+    /// something to confirm.
+    start: FocusHandle,
+    scroll: ScrollHandle,
 }
 
 impl GuestDialog {
@@ -201,6 +239,8 @@ impl GuestDialog {
             review: None,
             looked_at: None,
             looking: Task::ready(()),
+            start: cx.focus_handle().tab_stop(true).tab_index(0),
+            scroll: ScrollHandle::default(),
         };
         this.look(cx);
         this
@@ -256,22 +296,23 @@ impl GuestDialog {
         match &joining.step {
             JoinStep::Ended(why) if may_work_again(*why) => Next::TryAgain,
             JoinStep::Ended(_) => Next::Close,
-            _ if joining.address.is_some() => Next::Close,
-            JoinStep::Ready(plan) => match to_install(plan) {
-                None => Next::Play { installs: false },
-                Some(pack) if self.review(pack).is_some() => Next::Play { installs: true },
-                Some(_) => Next::Wait,
-            },
+            JoinStep::Ready(_) if joining.address.is_some() => Next::Close,
+            JoinStep::Ready(plan) => self.next_with(plan),
             _ => Next::Wait,
+        }
+    }
+
+    fn next_with(&self, plan: &Plan) -> Next {
+        match to_install(plan) {
+            None => Next::Play { installs: false },
+            Some(pack) if self.review(pack).is_some() => Next::Play { installs: true },
+            Some(_) => Next::Wait,
         }
     }
 
     /// What to know before the modpack is installed and the game starts.
     fn notes(&self, cx: &App) -> Vec<Div> {
-        let Some(joining) = self.joining(cx).filter(|it| it.address.is_none()) else {
-            return Vec::new();
-        };
-        let JoinStep::Ready(plan) = &joining.step else {
+        let Some(plan) = self.plan(cx) else {
             return Vec::new();
         };
         let mut notes = Vec::new();
@@ -306,10 +347,7 @@ impl GuestDialog {
             }
             None => t("guestNeedsNothing"),
         };
-        let copy =
-            widgets::small_pill_button("copy-address", Tone::Control, t("copyAddress"), None, cx)
-                .debug_selector(|| "copy-address".into());
-        let copy = op_button(copy, Op::CopyAddress, ops::start, cx);
+        let copy = copy_button(cx);
         let elsewhere = h_flex()
             .w_full()
             .flex_wrap()
@@ -323,7 +361,15 @@ impl GuestDialog {
             .child(elsewhere)
     }
 
-    fn render_address(&self, address: &str, cx: &mut Context<Self>) -> Div {
+    fn render_address(&self, address: &str, plan: &Plan, cx: &mut Context<Self>) -> Div {
+        let (label, can_play) = match self.next_with(plan) {
+            Next::Play { installs: true } => ("installAndPlay", true),
+            next => ("play", next != Next::Wait),
+        };
+        let play_here = widgets::small_pill_button("play-here", Tone::Positive, t(label), None, cx)
+            .debug_selector(|| "play-here".into())
+            .map(widgets::disabled_when(!can_play))
+            .on_click(|_, window, cx| play(PlayOptions::default(), window, cx));
         let leave =
             widgets::small_pill_button("leave-world", Tone::Control, t("leaveWorld"), None, cx)
                 .debug_selector(|| "leave-world".into());
@@ -335,7 +381,12 @@ impl GuestDialog {
                     .min_w_0()
                     .child(t_with("guestAddress", &[("address", address)])),
             )
-            .child(h_flex().child(leave))
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .children([copy_button(cx), play_here, leave]),
+            )
     }
 
     fn render_step(&self, cx: &mut Context<Self>) -> Div {
@@ -348,16 +399,14 @@ impl GuestDialog {
         };
         let host = joining.world.as_ref();
         let host = host.map_or_else(SharedString::default, |world| person::name(&world.host, cx));
-        if let Some(address) = &joining.address
-            && !matches!(joining.step, JoinStep::Ended(_))
-        {
-            return self.render_address(address, cx);
-        }
         match &joining.step {
             JoinStep::Finding => waiting(t("guestFinding")),
             JoinStep::Asking => waiting(t_with("guestAsking", &[("name", &host)])),
             JoinStep::Connecting => waiting(t_with("guestConnecting", &[("name", &host)])),
-            JoinStep::Ready(plan) => self.render_ready(plan, cx),
+            JoinStep::Ready(plan) => match &joining.address {
+                Some(address) => self.render_address(address, plan, cx),
+                None => self.render_ready(plan, cx),
+            },
             JoinStep::Installing(_) => {
                 let installed = self.together.read(cx).installed;
                 let percent = installed.map_or(0, |progress| progress.percent());
@@ -381,8 +430,15 @@ impl GuestDialog {
     }
 }
 
+fn copy_button(cx: &mut Context<GuestDialog>) -> Button {
+    let copy =
+        widgets::small_pill_button("copy-address", Tone::Control, t("copyAddress"), None, cx)
+            .debug_selector(|| "copy-address".into());
+    op_button(copy, Op::CopyAddress, ops::start, cx)
+}
+
 impl Render for GuestDialog {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let world = self.joining(cx).and_then(|joining| joining.world.clone());
         let world = world.map(|world| {
             let facts =
@@ -392,6 +448,24 @@ impl Render for GuestDialog {
                 .child(muted(facts));
             person::row(&world.host, Some(lines.into_any_element()), [], cx)
         });
-        v_flex().gap_4().children(world).child(self.render_step(cx))
+        let parts = v_flex()
+            .gap_4()
+            .tab_group()
+            .tab_index(1)
+            .children(world)
+            .child(self.render_step(cx));
+        let room = match self.notes(cx).is_empty() {
+            true => dialog::room(window),
+            false => dialog::room_beside_notes(window),
+        };
+        div()
+            .debug_selector(|| "guest-dialog".into())
+            .track_focus(&self.start)
+            .child(dialog::scrolling(
+                "guest-dialog",
+                &self.scroll,
+                room,
+                [parts],
+            ))
     }
 }

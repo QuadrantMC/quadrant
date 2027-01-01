@@ -184,16 +184,16 @@ impl Backend {
         (host.open_worlds(), host.hosting(), host.joining())
     }
 
-    /// Takes the user out of the worlds they play in with others.
+    /// Takes the user out of the worlds they play in with others, and waits for
+    /// the server to hear of it: what a quit only starts ends with the process.
     #[cfg(feature = "launcher")]
-    pub fn stop_playing_together(&self) -> impl Future<Output = ()> + use<> {
-        let host = self.host.clone();
-        let stops = self
-            .runtime
-            .spawn(async move { host.stop_playing_together().await });
-        async {
-            let _ = stops.await;
-        }
+    pub fn stop_playing_together(&self) {
+        self.runtime.block_on(self.host.stop_playing_together());
+    }
+
+    /// Names the sign-in, which is another one for the next account.
+    pub fn last_login(&self) -> Option<String> {
+        self.host.last_login()
     }
 
     /// Has the host stop copying instances.

@@ -38,10 +38,17 @@ pub fn is_shown(cx: &App) -> bool {
 }
 
 /// Whether the user can let friends into a world and go into theirs.
-#[cfg(feature = "launcher")]
 pub fn can_play_together(cx: &App) -> bool {
-    cx.try_global::<Shown>()
-        .is_some_and(|shown| shown.play_together)
+    #[cfg(feature = "launcher")]
+    let can = cx
+        .try_global::<Shown>()
+        .is_some_and(|shown| shown.play_together);
+    #[cfg(not(feature = "launcher"))]
+    let can = {
+        let _ = cx;
+        false
+    };
+    can
 }
 
 /// Runs `hidden` when `is_shown` doesn't hold anymore, as long as the

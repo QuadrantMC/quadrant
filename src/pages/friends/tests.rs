@@ -70,12 +70,12 @@ fn everybody_is_listed_with_what_can_be_done(cx: &mut TestAppContext) {
     assert!(!is_there("no-friends", &mut cx));
     // Only with the privilege to play together, which this account lacks.
     assert!(!is_there("join-f-sam", &mut cx));
-    // Who plays comes first, and who asks above them.
+    // Nor does it see who plays, who would come first.
     let mut top = |part: &'static str| cx.debug_bounds(part).unwrap().top();
-    assert!(top("request-r-ada") < top("friend-f-sam"));
-    assert!(top("friend-f-sam") < top("friend-f-dana"));
+    assert!(top("request-r-ada") < top("friend-f-dana"));
     assert!(top("friend-f-dana") < top("friend-f-olena"));
-    assert!(top("friend-f-olena") < top("sent-r-kim"));
+    assert!(top("friend-f-olena") < top("friend-f-sam"));
+    assert!(top("friend-f-sam") < top("sent-r-kim"));
 }
 
 #[gpui::test]
@@ -143,6 +143,47 @@ fn a_username_is_added_and_a_wrong_one_stays_to_be_corrected(cx: &mut TestAppCon
     });
     assert_eq!(added.calls(), 1);
     assert_eq!(typed(&mut cx), "");
+
+    // The next name is typed before the answer comes.
+    let type_in = |name: &'static str, cx: &mut VisualTestContext| {
+        page.update_in(cx, |page, window, cx| {
+            let input = page.username.clone();
+            input.update(cx, |input, cx| input.set_value(name, window, cx));
+        });
+    };
+    type_in("sam", &mut cx);
+    page.update(&mut cx, |page, cx| page.add(cx));
+    type_in("dana", &mut cx);
+    wait_for(&mut cx, "the answer", |cx| {
+        added.calls() == 2 && test_app::has_answers(cx)
+    });
+    assert_eq!(typed(&mut cx), "dana");
+}
+
+/// A refreshed token is no other account.
+#[gpui::test]
+fn the_next_account_sees_none_of_the_last_ones_friends(cx: &mut TestAppContext) {
+    use quadrant_core::events::HostEvent;
+
+    let dir = tempfile::tempdir().unwrap();
+    let _friends = serve_friends("first", &samples::friends());
+    let (_, mut cx) = page("first", &["social"], "friend-f-sam", dir.path(), cx);
+    let mut next = serve("second", GET, "/social/friends", 400, json!({}));
+    let changes = |login: Option<&str>, cx: &mut VisualTestContext| {
+        let host = cx.update(|_, cx| Backend::global(cx).host());
+        test_support::sign_in(&host, "second").unwrap();
+        if let Some(login) = login {
+            host.set_config_value("lastLogin", login.into()).unwrap();
+        }
+        crate::events::report(HostEvent::AccountChanged, cx);
+        wait_for(cx, "the answer", test_app::has_answers);
+    };
+    changes(None, &mut cx);
+    assert!(is_there("friend-f-sam", &mut cx));
+    changes(Some("another"), &mut cx);
+    assert!(!is_there("friend-f-sam", &mut cx));
+    wait_for(&mut cx, "the failure", |cx| is_there("friends-again", cx));
+    next.delete();
 }
 
 #[gpui::test]
@@ -273,7 +314,7 @@ fn the_page_fits_every_window() {
 
 #[cfg(feature = "launcher")]
 mod playing {
-    use quadrant_core::error::ErrorCode;
+    use quadrant_core::{account::play::JoinBy, error::ErrorCode};
     use quadrant_host::play_together::{hosting::HostStep, joining::JoinStep};
 
     use super::*;
@@ -287,6 +328,8 @@ mod playing {
         let _friends = serve_friends("worlds", &samples::friends());
         let (_, mut cx) = page("worlds", ALL, "friend-f-sam", dir.path(), cx);
         assert!(is_there("join-f-sam", &mut cx));
+        let mut top = |part: &'static str| cx.debug_bounds(part).unwrap().top();
+        assert!(top("friend-f-sam") < top("friend-f-dana"), "Sam plays");
         assert!(!is_there("worlds", &mut cx));
         let show = |worlds, hosting, joining, cx: &mut VisualTestContext| {
             cx.update(|_, cx| {
@@ -314,5 +357,63 @@ mod playing {
         show(Vec::new(), None, Some(ended), &mut cx);
         assert!(!is_there("worlds", &mut cx));
         assert!(is_there("join-f-sam", &mut cx), "another try");
+    }
+
+    #[gpui::test]
+    fn a_code_or_a_link_leads_into_a_world(cx: &mut TestAppContext) {
+        use quadrant_core::links::PlayCode;
+
+        let dir = tempfile::tempdir().unwrap();
+        let _friends = serve_friends("code", &samples::no_friends());
+        let (page, mut cx) = page("code", ALL, "no-friends", dir.path(), cx);
+        let asks =
+            |cx: &mut VisualTestContext| cx.update(|window, cx| window.has_active_dialog(cx));
+        let typed = |cx: &mut VisualTestContext| {
+            page.read_with(cx, |page, cx| page.code.read(cx).value().to_string())
+        };
+        click(&mut cx, "play-code-field");
+        cx.simulate_input("K7QM2");
+        press_keys("enter", &mut cx);
+        let said = cx.update(|_, cx| snackbar::text(cx));
+        assert_eq!(said, Some(t("errorPlayCodeUnknown")));
+        assert_eq!(typed(&mut cx), "K7QM2");
+        assert!(!asks(&mut cx));
+
+        let code = PlayCode::parse("K7QM2XW9RT").unwrap();
+        let link = code.link();
+        for (typed_in, button) in [("k7qm2-xw9rt", false), (link.as_str(), true)] {
+            page.update_in(&mut cx, |page, window, cx| {
+                let input = page.code.clone();
+                let text = typed_in.to_string();
+                input.update(cx, |input, cx| input.set_value(text, window, cx));
+            });
+            if button {
+                click(&mut cx, "join-by-code");
+            } else {
+                click(&mut cx, "play-code-field");
+                press_keys("enter", &mut cx);
+            }
+            wait_for(&mut cx, "the dialog", asks);
+            let ways = cx.update(|_, cx| Together::global(cx).read(cx).way());
+            assert_eq!(ways, Some(JoinBy::Code(code.clone())));
+            assert_eq!(typed(&mut cx), "");
+            cx.update(|window, cx| window.close_all_dialogs(cx));
+            test_app::at_rest(&mut cx);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_code_fits_every_window() {
+        test_app::at_every_size(|locale, width| {
+            let mut cx = test_app::with_real_text();
+            let dir = tempfile::tempdir().unwrap();
+            let (_, mut cx) = test_app::open_showing(ALL, dir.path(), &mut cx, FriendsPage::new);
+            cx.simulate_resize(gpui::size(width, gpui::px(2000.)));
+            test_app::at_rest(&mut cx);
+            let friends = cx.debug_bounds("friends").unwrap();
+            let join = cx.debug_bounds("join-by-code").unwrap();
+            assert!(join.right() <= friends.right(), "{locale:?} at {width}");
+        });
     }
 }

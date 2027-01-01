@@ -15,7 +15,7 @@ use crate::{
     ops::InFlight,
     pages::{EntryTab, ModpacksPage},
     social::{friends::FriendList, samples},
-    test_app::{self, at_rest, click, click_meanwhile, wait_for},
+    test_app::{self, at_rest, click, click_meanwhile, press_at, press_keys, wait_for},
 };
 
 const ALL: &[&str] = &["launcher", "social", "p2p"];
@@ -53,8 +53,12 @@ fn said(cx: &mut VisualTestContext) -> Option<SharedString> {
     cx.update(|_, cx| snackbar::text(cx))
 }
 
-/// The ops that `press` starts, as they are printed.
+/// The ops that a press of the button `press` starts, as they are printed.
 fn runs(press: &'static str, cx: &mut VisualTestContext) -> Vec<String> {
+    runs_after(|cx| click(cx, press), cx)
+}
+
+fn runs_after(press: impl Fn(&mut VisualTestContext), cx: &mut VisualTestContext) -> Vec<String> {
     use std::{cell::RefCell, rc::Rc};
     let ran = Rc::new(RefCell::new(Vec::new()));
     let heard = ran.clone();
@@ -64,7 +68,7 @@ fn runs(press: &'static str, cx: &mut VisualTestContext) -> Vec<String> {
             heard.borrow_mut().push(format!("{:?}", ended.op));
         })
     });
-    click(cx, press);
+    press(cx);
     wait_for(cx, "what it started", test_app::has_answers);
     drop(following);
     ran.take()
@@ -164,6 +168,56 @@ fn the_host_sees_everybody_and_answers_them(cx: &mut TestAppContext) {
     assert_eq!(runs("host-again", &mut cx), ["Host(\"isles\")"]);
 }
 
+/// Enter closes the dialog, whatever it has in it.
+#[gpui::test]
+fn no_stray_enter_stops_hosting(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cx = open(dir.path(), cx);
+    cx.update(|window, _| window.activate_window());
+    has_friends(samples::friends(), &mut cx);
+    let session = HostStep::Open(samples::open_session());
+    show(Some(session), None, &mut cx);
+    cx.update(|window, cx| host::show(samples::world(INSTANCE), window, cx));
+    at_rest(&mut cx);
+    assert!(runs_after(|cx| press_keys("enter", cx), &mut cx).is_empty());
+    wait_for(&mut cx, "the dialog to go", |cx| !asks(cx));
+}
+
+#[gpui::test]
+fn what_ends_unseen_is_told(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cx = open(dir.path(), cx);
+    let ends = |change, before: (Option<HostStep>, Option<Joining>), cx: &mut _| {
+        let (hosting, joining) = before;
+        let was = (hosting.is_some(), joining.is_some());
+        show(hosting, joining, cx);
+        let before = cx.update(|_, cx| Together::global(cx).read(cx).untold());
+        let lost = ErrorCode::RelayUnreachable;
+        let hosting = was.0.then_some(HostStep::Ended(lost));
+        let joining = was.1.then(|| samples::joining(JoinStep::Ended(lost)));
+        show(hosting, joining, cx);
+        cx.update(|_, cx| {
+            snackbar::show(cx, SnackbarKind::Neutral, "before");
+            tell(&change, before, cx)
+        });
+        said(cx) == Some(describe(ErrorCode::RelayUnreachable.into()))
+    };
+    let (hosts, joins) = (PlayTogetherChange::Hosting, PlayTogetherChange::Joining);
+    let mut elsewhere = samples::joining(JoinStep::Ready(samples::plan(PackHere::Same)));
+    elsewhere.address = Some("127.0.0.1:50123".into());
+    let opening = || (Some(HostStep::Opening), None);
+    assert!(ends(hosts.clone(), opening(), &mut cx));
+    assert!(ends(joins.clone(), (None, Some(elsewhere)), &mut cx));
+    let asking = samples::joining(JoinStep::Asking);
+    assert!(!ends(joins, (None, Some(asking)), &mut cx));
+
+    // Its dialog says so.
+    show(Some(HostStep::Opening), None, &mut cx);
+    cx.update(|window, cx| host::show(samples::world(INSTANCE), window, cx));
+    at_rest(&mut cx);
+    assert!(!ends(hosts, opening(), &mut cx));
+}
+
 /// The button a guest has for each step, if it can be pressed, and what it does.
 #[gpui::test]
 fn the_guest_has_one_button_for_what_comes_next(cx: &mut TestAppContext) {
@@ -236,11 +290,88 @@ fn whoever_cancels_leaves_and_whoever_has_the_address_stays(cx: &mut TestAppCont
     assert!(!is_there("cancel", &mut cx));
     assert!(runs("confirm", &mut cx).is_empty());
     wait_for(&mut cx, "the dialog to go", |cx| !asks(cx));
-
-    show(None, Some(elsewhere), &mut cx);
     cx.update(guest::show);
     at_rest(&mut cx);
-    assert_eq!(runs("leave-world", &mut cx), ["Leave"]);
+    assert!(runs_after(|cx| press_keys("escape", cx), &mut cx).is_empty());
+    wait_for(&mut cx, "the dialog to go", |cx| !asks(cx));
+
+    // The address is no dead end.
+    for (press, op) in [
+        ("play-here", "Play("),
+        ("copy-address", "CopyAddress"),
+        ("leave-world", "Leave"),
+    ] {
+        show(None, Some(elsewhere.clone()), &mut cx);
+        cx.update(guest::show);
+        at_rest(&mut cx);
+        assert!(runs(press, &mut cx)[0].starts_with(op), "{press}");
+        cx.update(|window, cx| window.close_all_dialogs(cx));
+        at_rest(&mut cx);
+    }
+}
+
+/// The second press of a double click on Join is one outside the dialog.
+#[gpui::test]
+fn a_press_outside_keeps_the_way_into_a_world(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cx = open(dir.path(), cx);
+    show(None, Some(samples::joining(JoinStep::Asking)), &mut cx);
+    cx.update(guest::show);
+    at_rest(&mut cx);
+    let corner = gpui::point(gpui::px(5.), gpui::px(5.));
+    assert!(runs_after(|cx| press_at(corner, cx), &mut cx).is_empty());
+    assert!(asks(&mut cx));
+}
+
+#[gpui::test]
+fn enter_goes_on_once_there_is_something_to_confirm(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cx = open(dir.path(), cx);
+    cx.update(|window, _| window.activate_window());
+    let enter = |cx: &mut VisualTestContext| runs_after(|cx| press_keys("enter", cx), cx);
+    let ready = || samples::joining(JoinStep::Ready(samples::plan(PackHere::Missing)));
+
+    // It opens while there is nothing to do yet.
+    show(None, Some(samples::joining(JoinStep::Asking)), &mut cx);
+    cx.update(guest::show);
+    at_rest(&mut cx);
+    assert!(enter(&mut cx).is_empty());
+    assert!(asks(&mut cx), "it took a wait for a no");
+    show(None, Some(ready()), &mut cx);
+    assert!(enter(&mut cx)[0].starts_with("Play("));
+
+    // And when all is known.
+    cx.update(|window, cx| window.close_all_dialogs(cx));
+    show(None, Some(ready()), &mut cx);
+    cx.update(guest::show);
+    at_rest(&mut cx);
+    assert!(enter(&mut cx)[0].starts_with("Play("));
+}
+
+/// What is left of the dialog beside its notes can be reached.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_guests_dialog_fits_the_smallest_window() {
+    for locale in crate::i18n::Locale::ALL {
+        crate::i18n::tests::in_locale(locale, || {
+            let mut cx = test_app::with_real_text();
+            let dir = tempfile::tempdir().unwrap();
+            let mut cx = open(dir.path(), &mut cx);
+            let height = gpui::px(500.);
+            cx.simulate_resize(gpui::size(gpui::px(800.), height));
+            let mut plan = samples::plan(PackHere::Changed);
+            plan.only_on_host = (0..40).map(|n| format!("my-own-mod-{n}.jar")).collect();
+            show(None, Some(samples::joining(JoinStep::Ready(plan))), &mut cx);
+            cx.update(guest::show);
+            at_rest(&mut cx);
+            let part =
+                |part: &'static str, cx: &mut VisualTestContext| cx.debug_bounds(part).expect(part);
+            let parts = part("guest-dialog", &mut cx);
+            assert!(part("confirm", &mut cx).bottom() <= height, "{locale:?}");
+            assert!(parts.top() >= gpui::px(0.), "{locale:?}");
+            assert!(parts.bottom() <= part("dialog-notes", &mut cx).top());
+        });
+    }
 }
 
 /// A dialog about playing together goes with the privilege.
@@ -274,6 +405,61 @@ fn an_opened_world_offers_to_invite_friends(cx: &mut TestAppContext) {
         said(cx) == Some(t("errorWorldNotOpen"))
     });
     assert!(!asks(&mut cx));
+
+    // The offer goes with the world, and nothing else does.
+    let closes = |cx: &mut VisualTestContext| {
+        let instance = INSTANCE.to_string();
+        cx.update(|_, cx| heard(&PlayTogetherChange::WorldClosed { instance }, cx));
+    };
+    cx.update(|_, cx| offer(samples::world(INSTANCE), cx));
+    closes(&mut cx);
+    assert_eq!(said(&mut cx), None);
+    cx.update(|_, cx| {
+        offer(samples::world(INSTANCE), cx);
+        snackbar::show(cx, SnackbarKind::Neutral, "another");
+    });
+    closes(&mut cx);
+    assert_eq!(said(&mut cx), Some("another".into()));
+}
+
+/// The way ends at the server before the app does.
+#[gpui::test]
+fn quitting_waits_for_the_server_to_hear_of_it(cx: &mut TestAppContext) {
+    use httpmock::Method::{DELETE, POST};
+
+    const SLOW: Duration = Duration::from_millis(600);
+    let dir = tempfile::tempdir().unwrap();
+    let token = "quits-in-a-world";
+    let mut vcx = open(dir.path(), cx);
+    let bearer = format!("Bearer {token}");
+    let server = test_app::stand_in();
+    let _joins = server.mock(|when, then| {
+        when.method(POST)
+            .path("/play/joins")
+            .header("authorization", &bearer);
+        then.status(200).json_body(serde_json::json!({
+            "id": "j-quit", "session_id": "s-quit", "state": "asking",
+            "host": { "username": "sam", "display_name": "Sam" }, "world_name": "Isles",
+            "minecraft_version": "1.21.1", "loader": "Fabric", "pack_name": null, "mod_count": 0,
+        }));
+    });
+    let leaves = server.mock(|when, then| {
+        when.method(DELETE)
+            .path("/play/joins/j-quit")
+            .header("authorization", &bearer);
+        then.status(204).delay(SLOW);
+    });
+    let host = vcx.update(|_, cx| Backend::global(cx).host());
+    quadrant_host::test_support::sign_in(&host, token).unwrap();
+    vcx.update(|_, cx| InFlight::start(Op::Join(JoinBy::Session("s-quit".into())), cx));
+    wait_for(&mut vcx, "the question", |_| {
+        let joining = host.joining();
+        joining.is_some_and(|it| matches!(it.step, JoinStep::Asking))
+    });
+    let begun = std::time::Instant::now();
+    cx.quit();
+    assert!(begun.elapsed() >= SLOW, "it didn't wait");
+    assert_eq!(leaves.calls(), 1);
 }
 
 #[gpui::test]
