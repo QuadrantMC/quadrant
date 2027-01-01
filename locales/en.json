@@ -1818,5 +1818,21 @@
   "kindMod": "Mod",
   "errorBackupNames": "This backup has files with names that this system can't have. Import its zip as a world to get the rest.",
   "exportServerHint": "Anyone with the file sees the address. If the server runs at your home, that is the address of your connection.",
-  "exportGameOptionsHint": "With the addresses in the game's list of servers"
+  "exportGameOptionsHint": "With the addresses in the game's list of servers",
+  "errorModpackChanged": "The modpack was changed in the meantime. Look again at what there is for it.",
+  "moveCopyName": "Name of the copy",
+  "moveNoCurseForge": "This build can't ask CurseForge",
+  "moveNameless": "Its website doesn't know it any more",
+  "moveAbsent": "File missing",
+  "moveElsewhereAs": "{{site}} as {{name}} · {{version}}",
+  "moveNeededOff_one": "{{names}} needs {{name}}, which is off.",
+  "moveNeededOff_other": "{{names}} need {{name}}, which is off.",
+  "moveMissingWhy": "{{name}} is needed too, but doesn't come along: {{reason}}",
+  "moveBeyond_one": "{{count}} more is needed and doesn't come along.",
+  "moveBeyond_other": "{{count}} more are needed and don't come along.",
+  "moveNotThere_one": "This modpack still misses {{count}} file. The copy won't ask for it.",
+  "moveNotThere_other": "This modpack still misses {{count}} files. The copy won't ask for them.",
+  "moveFileFailed": "{{name}} couldn't be downloaded. {{reason}}",
+  "compareChange": "Change",
+  "compareTurnsOn": "Will be turned on, because it's needed: {{names}}"
 }

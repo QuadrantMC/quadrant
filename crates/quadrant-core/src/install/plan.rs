@@ -22,6 +22,7 @@ mod rest;
 
 pub(super) use around::plan_around;
 pub use carry_out::install_with_needed;
+pub(super) use planner::Answers;
 use rest::Rest;
 
 /// A mod someone asked for.

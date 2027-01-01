@@ -45,6 +45,8 @@ error_codes! {
     ModpackMissing => "errorModpackMissing",
     ModpackRequired => "modpackRequired",
     ModpackExists => "errorModpackExists",
+    /// It isn't any more what was planned for.
+    ModpackChanged => "errorModpackChanged",
     InvalidModpackName => "errorInvalidModpackName",
     ModAlreadyRegistered => "errorModAlreadyRegistered",
     ModMissing => "errorModMissing",

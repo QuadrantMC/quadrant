@@ -10,9 +10,16 @@ use quadrant_core::{
 use crate::{QuadrantHost, entries};
 
 impl QuadrantHost {
-    /// What there is for `target` of everything in the modpack. Changes nothing.
-    pub async fn plan_move(&self, modpack: &str, target: &MoveTarget) -> Result<MovePlan> {
-        moving::plan_move(&self.pack_dir(modpack)?, target, &self.inner.config_store).await
+    /// What there is for `target` of everything in the modpack. Changes nothing,
+    /// and asks only for what a plan from `before` doesn't know.
+    pub async fn plan_move(
+        &self,
+        modpack: &str,
+        target: &MoveTarget,
+        before: Option<&MovePlan>,
+    ) -> Result<MovePlan> {
+        let settings = &self.inner.config_store;
+        moving::plan_move(&self.pack_dir(modpack)?, target, before, settings).await
     }
 
     /// Makes the copy that `plan` is about, in the same group and with the same
@@ -92,7 +99,7 @@ mod tests {
         entries::give(config, &EntryKey::pack(PACK), &kept);
 
         runtime.block_on(async {
-            let plan = host.plan_move(PACK, &to("1.21.4")).await.unwrap();
+            let plan = host.plan_move(PACK, &to("1.21.4"), None).await.unwrap();
             assert!(matches!(plan.mods[0].fate, Fate::Unknown { .. }));
             let old = fixture.folders.pack(PACK).await;
             let name = host.name_for_moved(&old, &to("1.21.4")).unwrap();

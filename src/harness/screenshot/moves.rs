@@ -71,6 +71,9 @@ async fn pictures(stage: &Stage, camera: &Camera, look: &str) -> Result<()> {
     camera.take(stage, &name("move-found")).await?;
     stage.update(|_, cx| form.update(cx, |form, cx| form.preview_lines(cx)))?;
     camera.take(stage, &name("move")).await?;
+    stage.update(|_, cx| form.update(cx, |form, cx| form.preview_notes(cx)))?;
+    camera.take(stage, &name("move-notes")).await?;
+    stage.update(|_, cx| form.update(cx, |form, cx| form.preview_lines(cx)))?;
     stage.update(|_, cx| form.update(cx, |form, cx| form.preview_making(cx)))?;
     camera.take(stage, &name("move-runs")).await?;
     stage.close_dialogs().await?;

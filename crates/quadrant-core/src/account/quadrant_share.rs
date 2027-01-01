@@ -85,7 +85,8 @@ impl<S: SecretStore> AccountClient<S> {
         if only_looks {
             request = request.header(PREVIEW_HEADER, "1");
         }
-        let response = request.send().await?;
+        // The error would say the address, which has the code in it.
+        let response = request.send().await.map_err(reqwest::Error::without_url)?;
         let shared: QuadrantShareResponse = json(response).await?;
         serde_json::from_str(&shared.mod_config)
             .with_context(|| format!("the shared modpack is {}", preview(&shared.mod_config)))
@@ -189,6 +190,26 @@ mod tests {
         assert_eq!(pack.name, "Test Pack");
         assert_eq!(looks.calls(), 1);
         assert!(client.get_quadrant_share_modpack("1234567").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_share_code_is_in_no_error() {
+        let _server = Api::start();
+        // Nobody listens there.
+        unsafe { std::env::set_var("QUADRANT_API_BASE_URL", "http://127.0.0.1:1") };
+        let secrets = MemorySecrets::default();
+        let client = client(&secrets);
+        for error in [
+            client.preview_shared_modpack("7654321").await.unwrap_err(),
+            client
+                .get_quadrant_share_modpack("7654321")
+                .await
+                .unwrap_err(),
+        ] {
+            let text = format!("{error:#} {error:?}");
+            assert!(!text.contains("7654321"), "{text}");
+            assert_eq!(ErrorCode::classify(&error), Some(ErrorCode::Network));
+        }
     }
 
     #[tokio::test]

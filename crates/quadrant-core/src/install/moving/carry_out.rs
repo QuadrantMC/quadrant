@@ -2,13 +2,15 @@
 
 use std::{
     collections::HashSet,
+    fmt,
     path::{Path, PathBuf},
 };
 
+use anyhow::Context as _;
 use futures::{StreamExt as _, stream};
 use serde::Serialize;
 
-use super::MovePlan;
+use super::{AsPlanned, MovePlan, MoveTarget};
 use crate::{
     Result,
     download::{get_file, safe_download_file_name},
@@ -35,6 +37,18 @@ pub enum WithoutFile {
     LeftOut,
 }
 
+/// The file of a mod that couldn't be downloaded, as the context of why.
+#[derive(Debug)]
+pub struct FileFailed {
+    pub name: String,
+}
+
+impl fmt::Display for FileFailed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "couldn't download {}", self.name)
+    }
+}
+
 /// What came of it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -46,7 +60,8 @@ pub struct Moved {
     /// The names of those that were on and are off in it, without a file for the
     /// target.
     pub off: Vec<String>,
-    /// The names of those without one that it doesn't have.
+    /// The names of those without one that it doesn't have. What the pack only
+    /// lists can't be there and off.
     pub left_out: Vec<String>,
 }
 
@@ -54,6 +69,8 @@ pub struct Moved {
 /// `pack`. What is off there stays off, and what was decided about single mods
 /// goes along. All files are downloaded before the copy is made, and nothing is
 /// there under its name until all of it is. Dropping the future gives it up.
+/// Fails with [`ErrorCode::ModpackChanged`] when the pack isn't any more what
+/// was planned.
 ///
 /// Progress is emitted through [`HostEvent::ModpackDownloadProgress`] under the
 /// new name.
@@ -93,6 +110,7 @@ pub async fn move_modpack(
         pack: pack.clone(),
         copy,
         target: plan.target.clone(),
+        of: plan.of.clone(),
         moved,
         needed,
         without_file,
@@ -128,7 +146,12 @@ async fn download(plan: &MovePlan, name: &str, events: &impl EventSink) -> Resul
     let needed = plan.needed.iter().map(|file| (None, file));
     let downloads: Vec<_> = moved
         .chain(needed)
-        .map(|(item, file)| async move { fetch(file).await.map(|it| (item.cloned(), it)) })
+        .map(|(item, file)| async move {
+            let fetched = fetch(file).await.with_context(|| FileFailed {
+                name: file.details.name.clone(),
+            })?;
+            Ok::<_, crate::Error>((item.cloned(), fetched))
+        })
         .collect();
     let total = downloads.len() as u64;
     let mut downloads = stream::iter(downloads).buffered(DOWNLOAD_CONCURRENCY);
@@ -172,7 +195,8 @@ async fn fetch(file: &PlannedFile) -> Result<Fetched> {
 struct Build {
     pack: PackDir,
     copy: PackDir,
-    target: super::MoveTarget,
+    target: MoveTarget,
+    of: AsPlanned,
     moved: Vec<(PackItem, Fetched)>,
     needed: Vec<Fetched>,
     without_file: WithoutFile,
@@ -197,8 +221,11 @@ struct Kept {
 impl Build {
     fn make(self) -> Result<Moved> {
         let lock = self.pack.lock()?;
-        // As it is now: it may have changed during the downloads.
         let manifest = self.pack.manifest()?.ok_or(ErrorCode::ModpackMissing)?;
+        // The downloads take a while, and the dialog can be open for longer.
+        if AsPlanned::read(&self.pack, &manifest)? != self.of {
+            return Err(ErrorCode::ModpackChanged.into());
+        }
         let folder = self.pack.path();
 
         let mut new: Vec<New> = Vec::new();
@@ -280,10 +307,12 @@ impl Build {
             files: new.len(),
             ..Moved::default()
         };
+        // Held until the copy has its name: who gives it up now waits for that.
+        let mut finishing = None;
         make_copy(&lock, &self.pack, &self.copy, &skip, |partial| {
             self.give_up.check()?;
             let mods = self.fill(&lock, partial, &new, rest, &mut made)?;
-            self.give_up.check()?;
+            finishing = Some(self.give_up.writing()?);
             Ok(InstalledModpack {
                 version: self.target.minecraft.clone(),
                 mod_loader: self.target.loader,
@@ -291,6 +320,7 @@ impl Build {
                 ..manifest.clone()
             })
         })?;
+        drop(finishing);
         Ok(made)
     }
 
@@ -307,7 +337,7 @@ impl Build {
         let (from, to) = (self.pack.path(), partial.path());
         let mut mods = Vec::new();
         for Kept { entry, name, file } in rest {
-            if self.without_file == WithoutFile::LeftOut {
+            if self.without_file == WithoutFile::LeftOut || file.is_none() {
                 made.left_out.push(name);
                 continue;
             }

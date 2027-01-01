@@ -410,10 +410,15 @@ In the app `pages/content_words.rs` has the words for the three types: what they
 "Move to another version" in a modpack's menu makes a copy of it for that version or loader, and `quadrantmc modpack move` does the same. The modpack itself is never changed. `install::moving` in quadrant-core first plans and then carries it out.
 
 - The plan has one answer for each mod, resource pack and shader: there is a file, there is only a beta or alpha, only the other provider has one, there is nothing yet, or it can't be told. The last is for links, uploads and files from this computer, and for a provider that doesn't answer or that Quadrant may not use. So "nothing yet" always means that whoever could have it was asked and answered.
-- The other provider is only asked when the mod's own has nothing. What the new files need comes along, as with any other install.
+- The other provider is only asked when the mod's own has nothing. What the new files need comes along, as with any other install. A needed mod that is off in the modpack stays off, and the plan names it.
+- NeoForge 1.20.1 still runs the mods of Forge 1.20.1, so there both count.
+- A question that fails isn't asked again in the same plan. "Try again" only asks what wasn't answered. When a provider says that it is asked too much, all questions wait for 20 seconds, three times at most.
 - A mod that gets no updates keeps its file where that one is for the new version too. Otherwise it gets a new one like the rest.
 - What has no file for the new version is turned off in the copy or left out, as the user picks. A file that was off stays off, and the rules for updates, the group and the icon are kept.
 - All files are downloaded before anything is made. The copy is put together in a hidden folder and gets its name at the end, so a failure or Cancel leaves nothing of it.
+- When the modpack isn't what was planned any more, no copy is made and the dialog looks again.
+- Where the modpack's folder of resource packs or shaders is a link, the copy gets a folder of its own with the same files, as with Duplicate. Otherwise both would write in one folder.
+- A file that the modpack lists and doesn't have isn't in the copy, unless there is one for the new version. What an imported modpack still misses isn't asked for in the copy.
 - The copy isn't in Quadrant Sync, also when the modpack is.
 
 ### Comparing two modpacks
