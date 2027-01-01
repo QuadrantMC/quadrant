@@ -33,10 +33,24 @@ pub(crate) struct ApiBase {
 
 impl ApiBase {
     pub(crate) fn set(url: &str) -> Self {
+        let api = Self::wait();
+        api.point_to(url);
+        api
+    }
+
+    /// Waits for the address without changing it yet. httpmock has only so
+    /// many servers and waits for one to come back, so a test starts its server
+    /// after this: those that wait here with one would leave none for the
+    /// second server of the test they wait for.
+    fn wait() -> Self {
         static LOCK: Mutex<()> = Mutex::new(());
-        let lock = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        Self {
+            _lock: LOCK.lock().unwrap_or_else(PoisonError::into_inner),
+        }
+    }
+
+    fn point_to(&self, url: &str) {
         unsafe { std::env::set_var("QUADRANT_API_BASE_URL", url) };
-        Self { _lock: lock }
     }
 }
 
@@ -59,8 +73,9 @@ pub(crate) struct Fixture {
 impl Fixture {
     /// A signed-in host that syncs automatically, with one synced pack.
     pub(crate) fn new() -> Self {
+        let api = ApiBase::wait();
         let server = MockServer::start();
-        let api = ApiBase::set(&server.base_url());
+        api.point_to(&server.base_url());
         let folders = Folders::new();
         unsafe {
             std::env::set_var("QUADRANT_TEST_MODRINTH_API_BASE", server.base_url());

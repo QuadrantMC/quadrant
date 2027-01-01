@@ -61,7 +61,8 @@ esac
 "#;
 
 struct Games {
-    _server: MockServer,
+    /// None for [`Self::other`], which downloads nothing.
+    _server: Option<MockServer>,
     folders: Folders,
     minecraft: Arc<Minecraft>,
     launcher: Launcher,
@@ -92,7 +93,7 @@ impl Games {
             events: events.subscribe(),
             launcher: launcher(&folders, &server.base_url(), events, minecraft.clone()),
             minecraft,
-            _server: server,
+            _server: Some(server),
             folders,
         };
         games.launcher.create(games.instance("quick")).unwrap();
@@ -137,7 +138,7 @@ impl Games {
                 self.minecraft.clone(),
             ),
             minecraft: self.minecraft.clone(),
-            _server: MockServer::start(),
+            _server: None,
             folders: Folders::new(),
         }
     }
