@@ -137,6 +137,7 @@ impl Servers {
     }
 
     /// A Java 8 for Linux that is `script`.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     pub fn has_java(&self, script: &str) {
         let manifest = json!({"files": {"bin/java": {
             "type": "file",

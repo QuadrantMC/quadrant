@@ -3,8 +3,10 @@ use std::io::Read as _;
 use serde_json::json;
 use tempfile::tempdir;
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+use super::super::test_support::jar;
 use super::{
-    super::test_support::{Servers, jar, sha1},
+    super::test_support::{Servers, sha1},
     *,
 };
 use crate::error::user_facing;
