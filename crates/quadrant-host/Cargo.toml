@@ -8,7 +8,7 @@ default = []
 curseforge = ["quadrant-core/curseforge"]
 # Minecraft accounts, starting the game and playing together. Without it the
 # host neither offers them nor asks Quadrant ID for access to a Minecraft account.
-launcher = ["quadrant-core/launcher", "dep:libc", "dep:mjolnir", "dep:rustix", "dep:sysinfo", "dep:windows"]
+launcher = ["quadrant-core/launcher", "dep:base64", "dep:libc", "dep:mjolnir", "dep:rustix", "dep:sysinfo", "dep:windows"]
 # One running app per data folder, shared by Quadrant and Quadrant-Native.
 single-instance = ["dep:interprocess", "dep:windows-sys"]
 # Checking, verifying and installing releases. The CLI doesn't need it.

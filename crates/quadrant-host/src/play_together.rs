@@ -20,6 +20,11 @@
 //! [`HostEvent::PlayTogether`]: quadrant_core::events::HostEvent::PlayTogether
 
 mod before;
+#[cfg_attr(
+    not(all(test, unix)),
+    expect(dead_code, reason = "hosting and joining don't use it yet")
+)]
+mod direct;
 pub mod hosting;
 pub mod joining;
 mod pack;

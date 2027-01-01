@@ -44,6 +44,7 @@ use crate::{
     testing::{Fixture, Folders, PACK, next_event, notification, serve_version},
 };
 
+mod direct;
 mod live;
 
 const ALL: [&str; 3] = ["launcher", "social", "p2p"];

@@ -104,6 +104,29 @@ use {
 
 static LOGGER_INIT: Once = Once::new();
 
+/// What these say can name the IP addresses of the user and of who they play
+/// with, so they say nothing, whatever `RUST_LOG` is. Each stands for all that
+/// begins with it.
+const NAME_ADDRESSES: [&str; 8] = [
+    "hyper_util",
+    "iroh",
+    "n0_",
+    "netlink_",
+    "netwatch",
+    "noq",
+    "portmapper",
+    // The fields of spans, whoever has them.
+    "tracing",
+];
+
+fn start_logging() {
+    let mut logger = colog::default_builder();
+    for name in NAME_ADDRESSES {
+        logger.filter_module(name, log::LevelFilter::Off);
+    }
+    logger.init();
+}
+
 #[derive(Debug, Clone)]
 pub struct QuadrantHostOptions {
     pub data_dir: PathBuf,
@@ -208,9 +231,7 @@ impl QuadrantHost {
         options: QuadrantHostOptions,
         #[cfg(feature = "launcher")] shared: Shared,
     ) -> Result<Self> {
-        LOGGER_INIT.call_once(|| {
-            colog::init();
-        });
+        LOGGER_INIT.call_once(start_logging);
         fs::create_dir_all(&options.data_dir)?;
         quadrant_core::http::set_backend_base_url_override(options.api_base_url.as_deref())?;
 
