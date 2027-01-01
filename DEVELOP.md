@@ -477,16 +477,20 @@ They are kept with the Quadrant ID, each for itself and only for its owner. Core
 
 - An item goes by the same name everywhere: a favorite by its provider and project, a note by the modpack's id in Quadrant Sync and for a mod also by the mod. So the notes of a modpack that isn't synced stay on this computer, and follow once it is. Those about a mod from a plain link always do.
 - `library.json` in the data folder remembers what the account had after the last sync. With that, `item::resolve` decides about each item: what only one side changed is taken, two texts are kept one below the other, tags follow both changes, and an edit wins over a deletion.
+- Nothing goes to another account than the one synced last by itself. The setting `libraryOf` remembers which one that was, also when nobody is signed in. Such a sync only turns `syncLibrary` off and says why in `libraryOf` (`WhyOff`). Turning it on while signed in is the consent, which counts for that one sign-in (`asked`).
 - What is missing only counts as deleted if it was remembered of this very file. So a digest of what is remembered is also in `.quadrantNotes.json` (`synced`) and beside the favorites (`favoritesSynced`). After a modpack was deleted and installed again, or an old copy came back, it doesn't match, and both sides are put together instead. The same goes for a damaged `library.json`, a lost `config.json`, a first sync and another account.
 - Notes or a manifest that can't be read leave the notes of that modpack alone on both sides. So does an answer that isn't whole.
 - Nothing here changes before the account has answered everything. What the user does meanwhile is merged once more. When somebody else changed an item since it was read, or another process synced, the sync starts again.
 - A modpack that isn't in the account's list keeps its notes here. The list is only asked for when a note is to change, and after the library, so that leaving a modpack in between isn't taken for deleting its notes. `left` in the answer tells it for a modpack that was left and joined again.
-- A note about a mod that left the modpack stays in the account, and comes back with the mod.
-- `cleared` in the answer says that the user deleted everything from the account on another computer. Then this one turns `syncLibrary` off too and keeps what it has.
-- The account's revision only grows. One lower than the remembered one means that the server was brought back from a backup, so nothing counts as remembered, and the server gets back what it lost.
+- A note about a mod that left the modpack stays in the account, and comes back with the mod. Until the next sync the notes file names it in `gone`, so that a mod that comes back sooner, such as from the history, isn't taken for one whose note was deleted.
+- A favorite or a note that is there and can't be read isn't taken for deleted either. What another Quadrant wrote beside a text and its tags is sent back with a change.
+- When sending fails, what others changed still comes in. What the account refused as invalid is only sent again once it is another (`invalid` in `library.json`).
+- The note dialog merges what was typed with what a sync brought meanwhile (`save_note`).
+- `cleared` in the answer says when the user deleted everything from the account. Whatever is remembered from before that wasn't deleted by itself, so a computer that remembers any of it turns `syncLibrary` off and keeps what it has. So does one that remembers nothing while the account is empty.
+- `epoch` in the answer is another one after the server was brought back from a backup. An earlier revision than the remembered one says the same. Then nothing counts as remembered, not even for `cleared`, and the server gets back what it lost.
 - An account that is full keeps taking deletions and edits. What is new and has no room stays here, and isn't all tried again with every sync. Settings says so.
 - Signing out sends the last changes, for which it waits five seconds at most, and forgets `library.json`.
-- An API from before this answers 404 without `x-quadrant-error-code`. Then nothing about syncing shows (`LibraryState::is_unavailable`).
+- An API from before this answers 404 without `x-quadrant-error-code`. Nothing about syncing shows then, nor before the first answer (`LibraryState::is_there`). That is why the background work asks once also while `syncLibrary` is off.
 - No key and no value is in a log or an error.
 
 ### A modpack's server
