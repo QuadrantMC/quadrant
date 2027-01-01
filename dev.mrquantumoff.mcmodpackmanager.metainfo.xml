@@ -49,6 +49,20 @@
 
   <releases>
 
+    <release date="2027-01-01" version="27.1.1~preview.12" type="development">
+      <description>
+        <p>Move a modpack to another Minecraft version or mod loader: you get a copy, and see first which of its mods have a version for it</p>
+        <p>Every change to a modpack is kept in its history for up to 30 days, and you can go back to how it was</p>
+        <p>Mark mods, resource packs and shaders as favorites, and add several of them to a modpack at once</p>
+        <p>Compare two modpacks</p>
+        <p>Write notes and tags for your modpacks and their mods</p>
+        <p>Accounts with the launcher can find the mod that breaks a game when nothing says which one it is</p>
+        <p>Their worlds are backed up before a game starts with other mods or another version of Minecraft, and three backups of each world are kept</p>
+        <p>They can make a server out of a modpack, or tie a modpack to a server and play on it with one click</p>
+        <p>They can show the game they play in Discord, which is off at first</p>
+      </description>
+    </release>
+
     <release date="2027-01-01" version="27.1.1~preview.11" type="development">
       <description>
         <p>The sign-in page shows what a Quadrant ID is for, beside the buttons to sign in or create one</p>
