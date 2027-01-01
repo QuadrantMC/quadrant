@@ -1019,7 +1019,7 @@ mod tests {
 
     #[test]
     fn refused_and_already_in_pack_name_why() {
-        crate::i18n::tests::in_locale(crate::i18n::Locale::English, || {
+        crate::i18n::tests::in_locale(crate::i18n::Locale::ENGLISH, || {
             assert_eq!(
                 describe_not_added(&NotAdded::Refused(LimitReason::FileCount)),
                 "You've reached your file limit. Nobody else has uploaded this file."

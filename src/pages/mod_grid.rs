@@ -555,10 +555,10 @@ mod tests {
 
         // Changing the locale invalidates cached row heights so translated
         // text never clips inside a row measured for another language.
-        let en_key = crate::i18n::tests::in_locale(crate::i18n::Locale::English, || {
+        let en_key = crate::i18n::tests::in_locale(crate::i18n::Locale::ENGLISH, || {
             heights.key(3, [1, 2, 3], 0)
         });
-        let uk_key = crate::i18n::tests::in_locale(crate::i18n::Locale::Ukrainian, || {
+        let uk_key = crate::i18n::tests::in_locale(crate::i18n::Locale::named("uk"), || {
             heights.key(3, [1, 2, 3], 0)
         });
         assert_ne!(en_key, uk_key);

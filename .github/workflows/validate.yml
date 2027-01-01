@@ -8,6 +8,7 @@ on:
       - "crates/**"
       - "assets/**"
       - "locales/**"
+      - "crowdin.yml"
       - "packaging/**"
       - "scripts/**"
       - "Screenshots/**"
@@ -25,6 +26,7 @@ on:
       - "crates/**"
       - "assets/**"
       - "locales/**"
+      - "crowdin.yml"
       - "packaging/**"
       - "scripts/**"
       - "Screenshots/**"
@@ -81,6 +83,12 @@ jobs:
         run: |
           python3 packaging/msstore/listing.py check
           python3 packaging/msstore/test_listing.py
+
+      - name: Check locales and Crowdin config
+        if: runner.os == 'Linux'
+        run: |
+          python3 scripts/check-locales.py --summary
+          python3 scripts/test_check_locales.py
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 

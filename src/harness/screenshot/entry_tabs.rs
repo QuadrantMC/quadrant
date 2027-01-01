@@ -287,8 +287,8 @@ fn looks(base: &Prefs) -> Vec<(&'static str, Prefs)> {
         .into_iter()
         .filter_map(theme)
         .collect();
-    looks.push(("uk", locale(Locale::Ukrainian)));
-    looks.push(("tr", locale(Locale::Turkish)));
+    looks.push(("uk", locale(Locale::named("uk"))));
+    looks.push(("tr", locale(Locale::named("tr"))));
     looks
 }
 

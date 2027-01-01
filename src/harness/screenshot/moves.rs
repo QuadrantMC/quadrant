@@ -36,8 +36,8 @@ pub async fn dialogs(stage: &Stage, camera: &Camera) -> Result<()> {
     for (name, prefs) in [
         ("-light", in_theme("light")),
         ("-launcher", in_theme("launcher")),
-        ("-uk", in_locale(Locale::Ukrainian)),
-        ("-tr", in_locale(Locale::Turkish)),
+        ("-uk", in_locale(Locale::named("uk"))),
+        ("-tr", in_locale(Locale::named("tr"))),
     ] {
         apply(stage, prefs)?;
         stage.resize(size(px(800.), px(500.)))?;

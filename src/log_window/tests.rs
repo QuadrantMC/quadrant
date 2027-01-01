@@ -213,7 +213,7 @@ fn the_window_goes_with_its_game(cx: &mut TestAppContext) {
         title(cx) == "Isles · Log"
     });
     // Choosing the language would change it in every other test too.
-    in_locale(Locale::Turkish, || {
+    in_locale(Locale::named("tr"), || {
         desk.main.update(|_, cx| {
             let prefs = Prefs::global(cx).clone();
             cx.set_global(prefs);

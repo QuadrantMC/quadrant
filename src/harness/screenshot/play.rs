@@ -169,7 +169,7 @@ async fn backup(stage: &Stage, camera: &Camera, made: &InstanceInfos, suffix: &s
 async fn looks(stage: &Stage, camera: &Camera, made: &InstanceInfos) -> Result<()> {
     let base = stage.update(|_, cx| Prefs::global(cx).clone())?;
     let ukrainian = Prefs {
-        locale: Locale::Ukrainian,
+        locale: Locale::named("uk"),
         ..base.clone()
     };
     let themes = color_theme::built_in()

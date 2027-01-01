@@ -516,7 +516,7 @@ fn enter_goes_on_once_there_is_something_to_confirm(cx: &mut TestAppContext) {
 #[cfg(target_os = "linux")]
 #[test]
 fn the_guests_dialog_fits_the_smallest_window() {
-    for locale in crate::i18n::Locale::ALL {
+    for &locale in crate::i18n::Locale::all() {
         crate::i18n::tests::in_locale(locale, || {
             let mut cx = test_app::with_real_text();
             let dir = tempfile::tempdir().unwrap();

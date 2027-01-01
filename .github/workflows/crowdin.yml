@@ -1,0 +1,80 @@
+name: Crowdin
+
+# Syncs `locales/en.json` to Crowdin on push to `next`, and opens a pull
+# request with updated translations daily (or on manual dispatch).
+#
+# Repository setup required once by a maintainer:
+#   1. Settings -> Secrets and variables -> Actions: add `CROWDIN_PERSONAL_TOKEN`
+#      (and optionally `CROWDIN_PROJECT_ID`, defaulting to `project_id` in crowdin.yml).
+#   2. Settings -> Actions -> General -> Workflow permissions: enable
+#      "Allow GitHub Actions to create and approve pull requests".
+on:
+  push:
+    branches:
+      - next
+    paths:
+      - "locales/en.json"
+      - "crowdin.yml"
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+    inputs:
+      dryrun:
+        description: "Preview files without uploading or opening a PR"
+        type: boolean
+        default: false
+      upload_translations:
+        description: "Also upload existing local translations (one-time initial import)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: crowdin
+  cancel-in-progress: false
+
+jobs:
+  upload-sources:
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Upload source strings to Crowdin
+        uses: crowdin/github-action@v3
+        with:
+          upload_sources: true
+          upload_translations: ${{ inputs.upload_translations == true }}
+          download_translations: false
+          dryrun_action: ${{ inputs.dryrun == true }}
+        env:
+          CROWDIN_PROJECT_ID: ${{ secrets.CROWDIN_PROJECT_ID }}
+          CROWDIN_PERSONAL_TOKEN: ${{ secrets.CROWDIN_PERSONAL_TOKEN }}
+
+  download-translations:
+    if: ${{ !failure() && !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    needs: upload-sources
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download translations and open PR
+        uses: crowdin/github-action@v3
+        with:
+          upload_sources: false
+          upload_translations: false
+          download_translations: true
+          dryrun_action: ${{ inputs.dryrun == true }}
+          localization_branch_name: l10n_next
+          create_pull_request: true
+          pull_request_title: "New Crowdin translations"
+          pull_request_base_branch_name: next
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CROWDIN_PROJECT_ID: ${{ secrets.CROWDIN_PROJECT_ID }}
+          CROWDIN_PERSONAL_TOKEN: ${{ secrets.CROWDIN_PERSONAL_TOKEN }}

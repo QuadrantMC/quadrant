@@ -1,0 +1,442 @@
+[
+  {
+    "code": "en",
+    "nativeName": "English",
+    "plural": "one_other",
+    "europeanScript": true,
+    "compact": {
+      "decimal": ".",
+      "units": ["K", "M", "B", "T"]
+    }
+  },
+  {
+    "code": "uk",
+    "nativeName": "Українська",
+    "plural": "east_slavic",
+    "europeanScript": true,
+    "sampleLetters": "АаБбВвГгҐґЄєЖжИиІіЇїЙйЩщЬьЮюЯя",
+    "compact": {
+      "decimal": ",",
+      "units": ["\u00a0тис.", "\u00a0млн", "\u00a0млрд", "\u00a0трлн"]
+    }
+  },
+  {
+    "code": "tr",
+    "nativeName": "Türkçe",
+    "plural": "one_other",
+    "dottedI": true,
+    "europeanScript": true,
+    "sampleLetters": "ÇçĞğIıİiÖöŞşÜü",
+    "compact": {
+      "decimal": ",",
+      "units": ["\u00a0B", "\u00a0Mn", "\u00a0Mr", "\u00a0Tn"]
+    }
+  },
+  {
+    "code": "az",
+    "nativeName": "Azərbaycanca",
+    "plural": "one_other",
+    "dottedI": true,
+    "europeanScript": true,
+    "sampleLetters": "ÇçƏəĞğIıİiÖöŞşÜü",
+    "compact": {
+      "decimal": ",",
+      "units": ["\u00a0min", "\u00a0mln", "\u00a0mlrd", "\u00a0trln"]
+    }
+  },
+  {
+    "code": "be",
+    "nativeName": "Беларуская",
+    "plural": "east_slavic",
+    "europeanScript": true,
+    "sampleLetters": "АаБбВвГгДдЁёЖжІіЙйЎўШшЫыЬьЮюЯя",
+    "compact": {
+      "decimal": ",",
+      "units": ["\u00a0тыс.", "\u00a0млн", "\u00a0млрд", "\u00a0трлн"]
+    }
+  },
+  {
+    "code": "bg",
+    "nativeName": "Български",
+    "plural": "one_other",
+    "europeanScript": true,
+    "sampleLetters": "АаБбВвГгДдЖжИиЙйЩщЪъЬьЮюЯя",
+    "compact": {
+      "decimal": ",",
+      "units": ["\u00a0хил.", "\u00a0млн.", "\u00a0млрд.", "\u00a0трлн."]
+    }
+  },
+  {
+    "code": "ca",
+    "nativeName": "Català",
+    "plural": "one_other",
+    "europeanScript": true,
+    "sampleLetters": "ÀàÇçÈèÉéÍíÏïÒòÓóÚúÜü",
+    "compact": {
+      "decimal": ",",
+      "units": ["\u00a0k", "\u00a0M", "\u00a0kM", "\u00a0B"]
+    }
+  },
+  {
+    "code": "cs",
+    "nativeName": "Čeština",
+    "plural": "west_slavic",
+    "europeanScript": true,
+    "sampleLetters": "ÁáČčĎďÉéĚěÍíŇňÓóŘřŠšŤťÚúŮůÝýŽž",
+    "compact": {
+      "decimal": ",",
+      "units": ["\u00a0tis.", "\u00a0mil.", "\u00a0mld.", "\u00a0bil."]
+    }
+  },
+  {
+    "code": "da",
+    "nativeName": "Dansk",
+    "plural": "one_other",
+    "europeanScript": true,
+    "sampleLetters": "ÆæØøÅå",
+    "compact": {
+      "decimal": ",",
+      "units": ["\u00a0t", "\u00a0mio.", "\u00a0mia.", "\u00a0bio."]
+    }
+  },
+  {
+    "code": "de",
+    "nativeName": "Deutsch",
+    "plural": "one_other",
+    "europeanScript": true,
+    "sampleLetters": "ÄäÖöÜüß",
+    "compact": {
+      "decimal": ",",
+      "units": ["\u00a0Tsd.", "\u00a0Mio.", "\u00a0Mrd.", "\u00a0Bio."]
+    }
+  },
+  {
+    "code": "el",
+    "nativeName": "Ελληνικά",
+    "plural": "one_other",
+    "europeanScript": true,
+    "sampleLetters": "ΑαΒβΓγΔδΕεΖζΗηΘθΙιΚκΛλΜμΝνΞξΟοΠπΡρΣσςΤτΥυΦφΧχΨψΩω",
+    "compact": {
+      "decimal": ",",
+      "units": ["\u00a0χιλ.", "\u00a0εκ.", "\u00a0δισ.", "\u00a0τρισ."]
+    }
+  },
+  {
+    "code": "es",
+    "nativeName": "Español",
+    "plural": "one_other",
+    "europeanScript": true,
+    "sampleLetters": "ÁáÉéÍíÑñÓóÚúÜü¿¡",
+    "compact": {
+      "decimal": ",",
+      "units": ["\u00a0mil", "\u00a0M", "\u00a0mil\u00a0M", "\u00a0B"]
+    }
+  },
+  {
+    "code": "es-419",
+    "nativeName": "Español (Latinoamérica)",
+    "plural": "one_other",
+    "europeanScript": true,
+    "sampleLetters": "ÁáÉéÍíÑñÓóÚúÜü¿¡",
+    "compact": {
+      "decimal": ".",
+      "units": ["\u00a0k", "\u00a0M", "\u00a0kM", "\u00a0B"]
+    }
+  },
+  {
+    "code": "et",
+    "nativeName": "Eesti",
+    "plural": "one_other",
+    "europeanScript": true,
+    "sampleLetters": "ÄäÕõÖöÜüŠšŽž",
+    "compact": {
+      "decimal": ",",
+      "units": ["\u00a0tuh", "\u00a0mln", "\u00a0mld", "\u00a0trl"]
+    }
+  },
+  {
+    "code": "fi",
+    "nativeName": "Suomi",
+    "plural": "one_other",
+    "europeanScript": true,
+    "sampleLetters": "ÄäÖöÅå",
+    "compact": {
+      "decimal": ",",
+      "units": ["\u00a0t.", "\u00a0milj.", "\u00a0mrd.", "\u00a0bilj."]
+    }
+  },
+  {
+    "code": "fr",
+    "nativeName": "Français",
+    "plural": "one_zero_other",
+    "europeanScript": true,
+    "sampleLetters": "ÀàÂâÆæÇçÈèÉéÊêËëÎîÏïÔôŒœÙùÛûÜüŸÿ",
+    "compact": {
+      "decimal": ",",
+      "units": ["\u00a0k", "\u00a0M", "\u00a0Md", "\u00a0Bn"]
+    }
+  },
+  {
+    "code": "hr",
+    "nativeName": "Hrvatski",
+    "plural": "east_slavic",
+    "europeanScript": true,
+    "sampleLetters": "ČčĆćĐđŠšŽž",
+    "compact": {
+      "decimal": ",",
+      "units": ["\u00a0tis.", "\u00a0mil.", "\u00a0mlrd.", "\u00a0bil."]
+    }
+  },
+  {
+    "code": "hu",
+    "nativeName": "Magyar",
+    "plural": "one_other",
+    "europeanScript": true,
+    "sampleLetters": "ÁáÉéÍíÓóÖöŐőÚúÜüŰű",
+    "compact": {
+      "decimal": ",",
+      "units": ["\u00a0E", "\u00a0M", "\u00a0Mrd", "\u00a0B"]
+    }
+  },
+  {
+    "code": "id",
+    "nativeName": "Bahasa Indonesia",
+    "plural": "other",
+    "europeanScript": true,
+    "compact": {
+      "decimal": ",",
+      "units": ["\u00a0rb", "\u00a0jt", "\u00a0M", "\u00a0T"]
+    }
+  },
+  {
+    "code": "it",
+    "nativeName": "Italiano",
+    "plural": "one_other",
+    "europeanScript": true,
+    "sampleLetters": "ÀàÈèÉéÌìÒòÙù",
+    "compact": {
+      "decimal": ",",
+      "units": ["\u00a0K", "\u00a0Mln", "\u00a0Mld", "\u00a0Bln"]
+    }
+  },
+  {
+    "code": "ja",
+    "nativeName": "日本語",
+    "plural": "other",
+    "europeanScript": false,
+    "sampleLetters": "あいうえおアイウエオ漢字",
+    "compact": {
+      "decimal": ".",
+      "units": ["K", "M", "B", "T"]
+    }
+  },
+  {
+    "code": "ko",
+    "nativeName": "한국어",
+    "plural": "other",
+    "europeanScript": false,
+    "sampleLetters": "가나다라마바사아자차카타파하",
+    "compact": {
+      "decimal": ".",
+      "units": ["K", "M", "B", "T"]
+    }
+  },
+  {
+    "code": "lt",
+    "nativeName": "Lietuvių",
+    "plural": "lithuanian",
+    "europeanScript": true,
+    "sampleLetters": "ĄąČčĘęĖėĮįŠšŲųŪūŽž",
+    "compact": {
+      "decimal": ",",
+      "units": ["\u00a0tūkst.", "\u00a0mln.", "\u00a0mlrd.", "\u00a0trln."]
+    }
+  },
+  {
+    "code": "lv",
+    "nativeName": "Latviešu",
+    "plural": "latvian",
+    "europeanScript": true,
+    "sampleLetters": "ĀāČčĒēĢģĪīĶķĻļŅņŠšŪūŽž",
+    "compact": {
+      "decimal": ",",
+      "units": ["\u00a0tūkst.", "\u00a0mlj.", "\u00a0mljrd.", "\u00a0trilj."]
+    }
+  },
+  {
+    "code": "nb",
+    "nativeName": "Norsk bokmål",
+    "plural": "one_other",
+    "europeanScript": true,
+    "sampleLetters": "ÆæØøÅå",
+    "compact": {
+      "decimal": ",",
+      "units": ["\u00a0k", "\u00a0mill.", "\u00a0mrd.", "\u00a0bill."]
+    }
+  },
+  {
+    "code": "nl",
+    "nativeName": "Nederlands",
+    "plural": "one_other",
+    "europeanScript": true,
+    "sampleLetters": "ÄäËëÏïÖöÜüÉéÈè",
+    "compact": {
+      "decimal": ",",
+      "units": ["K", "\u00a0mln.", "\u00a0mld.", "\u00a0bln."]
+    }
+  },
+  {
+    "code": "pl",
+    "nativeName": "Polski",
+    "plural": "polish",
+    "europeanScript": true,
+    "sampleLetters": "ĄąĆćĘęŁłŃńÓóŚśŹźŻż",
+    "compact": {
+      "decimal": ",",
+      "units": ["\u00a0tys.", "\u00a0mln", "\u00a0mld", "\u00a0bln"]
+    }
+  },
+  {
+    "code": "pt-BR",
+    "nativeName": "Português (Brasil)",
+    "plural": "one_zero_other",
+    "europeanScript": true,
+    "sampleLetters": "ÁáÀàÂâÃãÇçÉéÊêÍíÓóÔôÕõÚú",
+    "compact": {
+      "decimal": ",",
+      "units": ["\u00a0mil", "\u00a0mi", "\u00a0bi", "\u00a0tri"]
+    }
+  },
+  {
+    "code": "pt-PT",
+    "nativeName": "Português (Portugal)",
+    "plural": "one_other",
+    "europeanScript": true,
+    "sampleLetters": "ÁáÀàÂâÃãÇçÉéÊêÍíÓóÔôÕõÚú",
+    "compact": {
+      "decimal": ",",
+      "units": ["\u00a0mil", "\u00a0M", "\u00a0MM", "\u00a0Bi"]
+    }
+  },
+  {
+    "code": "ro",
+    "nativeName": "Română",
+    "plural": "romanian",
+    "europeanScript": true,
+    "sampleLetters": "ĂăÂâÎîȘșȚț",
+    "compact": {
+      "decimal": ",",
+      "units": ["\u00a0K", "\u00a0mil.", "\u00a0mld.", "\u00a0tril."]
+    }
+  },
+  {
+    "code": "ru",
+    "nativeName": "Русский",
+    "plural": "east_slavic",
+    "europeanScript": true,
+    "sampleLetters": "АаБбВвГгДдЁёЖжИиЙйЩщЪъЫыЬьЭэЮюЯя",
+    "compact": {
+      "decimal": ",",
+      "units": ["\u00a0тыс.", "\u00a0млн", "\u00a0млрд", "\u00a0трлн"]
+    }
+  },
+  {
+    "code": "sk",
+    "nativeName": "Slovenčina",
+    "plural": "west_slavic",
+    "europeanScript": true,
+    "sampleLetters": "ÁáÄäČčĎďÉéÍíĹĺĽľŇňÓóÔôŔŕŠšŤťÚúÝýŽž",
+    "compact": {
+      "decimal": ",",
+      "units": ["\u00a0tis.", "\u00a0mil.", "\u00a0mld.", "\u00a0bil."]
+    }
+  },
+  {
+    "code": "sl",
+    "nativeName": "Slovenščina",
+    "plural": "slovenian",
+    "europeanScript": true,
+    "sampleLetters": "ČčŠšŽž",
+    "compact": {
+      "decimal": ",",
+      "units": ["\u00a0tis.", "\u00a0mio.", "\u00a0mrd.", "\u00a0bil."]
+    }
+  },
+  {
+    "code": "sr",
+    "nativeName": "Српски",
+    "plural": "east_slavic",
+    "europeanScript": true,
+    "sampleLetters": "АаБбВвГгДдЂђЖжЗзИиЈјЉљЊњЋћЏџШш",
+    "compact": {
+      "decimal": ",",
+      "units": ["\u00a0хиљ.", "\u00a0мил.", "\u00a0млрд.", "\u00a0бил."]
+    }
+  },
+  {
+    "code": "sr-Latn",
+    "nativeName": "Srpski (latinica)",
+    "plural": "east_slavic",
+    "europeanScript": true,
+    "sampleLetters": "ČčĆćĐđŠšŽž",
+    "compact": {
+      "decimal": ",",
+      "units": ["\u00a0hilj.", "\u00a0mil.", "\u00a0mlrd.", "\u00a0bil."]
+    }
+  },
+  {
+    "code": "sv",
+    "nativeName": "Svenska",
+    "plural": "one_other",
+    "europeanScript": true,
+    "sampleLetters": "ÄäÖöÅå",
+    "compact": {
+      "decimal": ",",
+      "units": ["\u00a0tn", "\u00a0mn", "\u00a0md", "\u00a0bn"]
+    }
+  },
+  {
+    "code": "th",
+    "nativeName": "ไทย",
+    "plural": "other",
+    "europeanScript": false,
+    "sampleLetters": "กขคงจชซดตบปผพฟมยรลวสหอฮ",
+    "compact": {
+      "decimal": ".",
+      "units": ["K", "M", "B", "T"]
+    }
+  },
+  {
+    "code": "vi",
+    "nativeName": "Tiếng Việt",
+    "plural": "other",
+    "europeanScript": false,
+    "sampleLetters": "ĂăÂâĐđÊêÔôƠơƯư",
+    "compact": {
+      "decimal": ",",
+      "units": ["\u00a0N", "\u00a0Tr", "\u00a0T", "\u00a0NT"]
+    }
+  },
+  {
+    "code": "zh-CN",
+    "nativeName": "简体中文",
+    "plural": "other",
+    "europeanScript": false,
+    "sampleLetters": "的一是在不了有和人这中大为上",
+    "compact": {
+      "decimal": ".",
+      "units": ["K", "M", "B", "T"]
+    }
+  },
+  {
+    "code": "zh-TW",
+    "nativeName": "繁體中文",
+    "plural": "other",
+    "europeanScript": false,
+    "sampleLetters": "的一是在不了有和人這中大為上",
+    "compact": {
+      "decimal": ".",
+      "units": ["K", "M", "B", "T"]
+    }
+  }
+]

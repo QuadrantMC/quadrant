@@ -263,7 +263,7 @@ pub fn with_real_text() -> TestAppContext {
 pub fn at_every_size(check: impl Fn(crate::i18n::Locale, gpui::Pixels)) {
     for theme in [None, Some("launcher")] {
         THEME.set(theme);
-        for locale in crate::i18n::Locale::ALL {
+        for &locale in crate::i18n::Locale::all() {
             for width in [732., 1082.] {
                 crate::i18n::tests::in_locale(locale, || check(locale, gpui::px(width)));
             }

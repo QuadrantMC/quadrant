@@ -80,9 +80,9 @@ mod tests {
     fn a_day_is_named_in_every_language() {
         let old = NaiveDate::from_ymd_opt(2024, 12, 5).unwrap();
         for (locale, named) in [
-            (Locale::English, ["Today", "Yesterday", "5 December 2024"]),
-            (Locale::Ukrainian, ["Сьогодні", "Учора", "5 грудня 2024"]),
-            (Locale::Turkish, ["Bugün", "Dün", "5 Aralık 2024"]),
+            (Locale::ENGLISH, ["Today", "Yesterday", "5 December 2024"]),
+            (Locale::named("uk"), ["Сьогодні", "Учора", "5 грудня 2024"]),
+            (Locale::named("tr"), ["Bugün", "Dün", "5 Aralık 2024"]),
         ] {
             in_locale(locale, || {
                 let yesterday = today() - Days::new(1);
@@ -94,7 +94,7 @@ mod tests {
     #[cfg(feature = "launcher")]
     #[test]
     fn a_game_was_played_so_many_days_ago() {
-        in_locale(Locale::English, || {
+        in_locale(Locale::ENGLISH, || {
             let ago = |days| played(Utc::now() - chrono::TimeDelta::days(days));
             assert_eq!(ago(0), "Played today");
             assert_eq!(ago(3), "Played 3 days ago");

@@ -6,6 +6,9 @@ edition = "2024"
 [features]
 default = []
 curseforge = []
+# Embeds the shipped `locales/*.json` files so the app and Linux CLI read them
+# from one build-generated table.
+locale-strings = []
 # Minecraft accounts and starting the game. Without it this crate has neither.
 launcher = [
     "dep:argon2",
@@ -80,6 +83,10 @@ windows-sys = { workspace = true }
 [target.'cfg(target_os = "linux")'.dependencies]
 # Asks for the graphics cards.
 zbus = { workspace = true, optional = true }
+
+[build-dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
 
 [dev-dependencies]
 httpmock = { workspace = true }

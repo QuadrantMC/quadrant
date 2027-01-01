@@ -425,11 +425,7 @@ fn is_own_name(family: &str) -> bool {
 /// Whether `family` lacks letters that `locale` is written with. Those are drawn
 /// in another font.
 pub fn lacks_letters(family: &str, locale: Locale, cx: &App) -> bool {
-    let of_locale = match locale {
-        Locale::English => "",
-        Locale::Ukrainian => "АаБбВвГгҐґЄєЖжИиІіЇїЙйЩщЬьЮюЯя",
-        Locale::Turkish => "ÇçĞğIıİiÖöŞşÜü",
-    };
+    let of_locale = locale.info().sample_letters;
     let text = cx.text_system();
     if !is_found(family, text) {
         return true;
@@ -860,10 +856,14 @@ mod tests {
                 .add_fonts(vec![Cow::Owned(ascii_sans())])
                 .unwrap();
             let odd = chosen("ASCII Sans", cx).unwrap().family();
-            for locale in Locale::ALL {
+            for &locale in Locale::all() {
                 assert!(!lacks_letters("Inter", locale, cx), "{locale:?}");
                 let lacks = lacks_letters(odd, locale, cx);
-                assert_eq!(lacks, locale != Locale::English, "{locale:?}");
+                assert_eq!(
+                    lacks,
+                    !locale.info().sample_letters.is_empty(),
+                    "{locale:?}"
+                );
                 // One of only symbols counts as none here.
                 assert!(lacks_letters("Only Symbols", locale, cx));
             }

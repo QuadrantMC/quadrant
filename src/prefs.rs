@@ -367,11 +367,12 @@ mod tests {
         host.set_config_value("font", "Comic Neue".into()).unwrap();
         #[cfg(feature = "launcher")]
         host.set_config_value("logFont", "Hack".into()).unwrap();
+        let uk = Locale::named("uk");
         assert_eq!(
             Prefs::read(&host),
             Prefs {
-                locale: Locale::Ukrainian,
-                chosen_locale: Some(Locale::Ukrainian),
+                locale: uk,
+                chosen_locale: Some(uk),
                 ui_scale: 130,
                 clip_icons: false,
                 native_decorations: true,

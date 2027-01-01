@@ -962,17 +962,20 @@ mod tests {
         let fonts = built_in_look("launcher").unwrap().fonts;
         assert_ne!(fonts.text, fonts.heading);
         assert!(fonts.uppercase);
-        for (locale, strings) in [
-            (Locale::English, include_str!("../locales/en.json")),
-            (Locale::Ukrainian, include_str!("../locales/uk.json")),
-            (Locale::Turkish, include_str!("../locales/tr.json")),
-        ] {
-            let strings: Map<String, Value> = serde_json::from_str(strings).unwrap();
+        for (index, &locale) in Locale::all().iter().enumerate() {
+            if !locale.info().european_script {
+                continue;
+            }
+            let raw = quadrant_core::language::raw_strings(index).unwrap();
+            let strings: Map<String, Value> = serde_json::from_str(raw).unwrap();
             for text in strings.values().filter_map(Value::as_str) {
                 let capitals = in_locale(locale, || i18n::uppercase(text));
-                assert!(fonts.text.covers(text), "text: {text}");
-                assert!(fonts.text.covers(&capitals), "text: {capitals}");
-                assert!(fonts.heading.covers(&capitals), "heading: {capitals}");
+                assert!(fonts.text.covers(text), "{locale:?} text: {text}");
+                assert!(fonts.text.covers(&capitals), "{locale:?} text: {capitals}");
+                assert!(
+                    fonts.heading.covers(&capitals),
+                    "{locale:?} heading: {capitals}"
+                );
             }
         }
     }

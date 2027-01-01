@@ -2,43 +2,60 @@ use std::sync::LazyLock;
 
 use serde_json::{Map, Value};
 
-type Strings = LazyLock<Map<String, Value>>;
+type Strings = Map<String, Value>;
 
-static ENGLISH: Strings = LazyLock::new(|| {
+static ENGLISH: LazyLock<Strings> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../../locales/en.json")).unwrap_or_default()
 });
+
 #[cfg(target_os = "linux")]
-static UKRAINIAN: Strings = LazyLock::new(|| {
-    serde_json::from_str(include_str!("../../../locales/uk.json")).unwrap_or_default()
-});
-#[cfg(target_os = "linux")]
-static TURKISH: Strings = LazyLock::new(|| {
-    serde_json::from_str(include_str!("../../../locales/tr.json")).unwrap_or_default()
+static SHIPPED: LazyLock<Vec<Strings>> = LazyLock::new(|| {
+    (0..quadrant_core::language::SHIPPED.len())
+        .map(|index| {
+            quadrant_core::language::raw_strings(index)
+                .and_then(|raw| serde_json::from_str(raw).ok())
+                .unwrap_or_default()
+        })
+        .collect()
 });
 
 /// A language the desktop app ships. A terminal gets English; what shows on
 /// the desktop gets the app's language.
 #[derive(Clone, Copy)]
-pub struct Language(&'static Strings);
+pub struct Language(
+    #[cfg(target_os = "linux")] Option<usize>,
+    #[cfg(not(target_os = "linux"))] (),
+);
 
 impl Language {
-    pub const ENGLISH: Self = Self(&ENGLISH);
+    #[cfg(target_os = "linux")]
+    pub const ENGLISH: Self = Self(None);
+
+    #[cfg(not(target_os = "linux"))]
+    pub const ENGLISH: Self = Self(());
 
     /// The language to use while `locale` is the setting.
     #[cfg(target_os = "linux")]
     pub fn of(locale: Option<&str>) -> Self {
-        match quadrant_core::language::for_setting(locale) {
-            "uk" => Self(&UKRAINIAN),
-            "tr" => Self(&TURKISH),
-            _ => Self::ENGLISH,
-        }
+        let code = quadrant_core::language::for_setting(locale);
+        let index = quadrant_core::language::SHIPPED
+            .iter()
+            .position(|lang| lang.code == code)
+            .filter(|&index| index != 0);
+        Self(index)
     }
 
     /// The text for an i18n key the desktop app ships, if it has one.
     pub fn translate(self, key: &str) -> Option<&'static str> {
-        [self.0, &ENGLISH]
-            .iter()
-            .find_map(|strings| strings.get(key)?.as_str())
+        #[cfg(target_os = "linux")]
+        if let Some(index) = self.0
+            && let Some(text) = SHIPPED
+                .get(index)
+                .and_then(|strings| strings.get(key)?.as_str())
+        {
+            return Some(text);
+        }
+        ENGLISH.get(key)?.as_str()
     }
 
     /// The text for `key`, or `key` itself when there is none.

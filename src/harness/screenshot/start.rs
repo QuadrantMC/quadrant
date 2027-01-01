@@ -101,7 +101,7 @@ async fn shots(stage: &Stage, camera: &Camera, made: &InstanceInfos) -> Result<(
         Some((name, prefs))
     });
     let mut looks: Vec<_> = looks.collect();
-    for (name, locale) in [("-uk", Locale::Ukrainian), ("-tr", Locale::Turkish)] {
+    for (name, locale) in [("-uk", Locale::named("uk")), ("-tr", Locale::named("tr"))] {
         let prefs = Prefs {
             locale,
             ..base.clone()

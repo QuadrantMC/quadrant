@@ -113,13 +113,14 @@ async fn shots(stage: &Stage, camera: &Camera, id: &str, base: Prefs) -> Result<
         };
         (theme.id.as_str(), prefs)
     });
-    let languages = [("uk", Locale::Ukrainian), ("tr", Locale::Turkish)].map(|(name, locale)| {
-        let prefs = Prefs {
-            locale,
-            ..base.clone()
-        };
-        (name, prefs)
-    });
+    let languages =
+        [("uk", Locale::named("uk")), ("tr", Locale::named("tr"))].map(|(name, locale)| {
+            let prefs = Prefs {
+                locale,
+                ..base.clone()
+            };
+            (name, prefs)
+        });
     stage.resize(size(px(800.), px(600.)))?;
     for (name, prefs) in themes.chain(languages) {
         apply(stage, prefs)?;

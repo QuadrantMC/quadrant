@@ -60,6 +60,7 @@ use index::{Index, Section};
 
 const PUBLIC_USAGE_URL: &str = "https://usequadrant.dev/usage";
 const PRIVACY_URL: &str = "https://usequadrant.dev/privacy";
+const TRANSLATE_URL: &str = "https://crowdin.com/project/quadrant-for-minecraft";
 const CONTACT_EMAIL: &str = "help@usequadrant.dev";
 /// The runtime the version line names, and its version.
 const RUNTIME: (&str, &str) = ("GPUI", "0.3.0");
@@ -295,7 +296,10 @@ pub struct SettingsPage {
 fn listed_languages() -> Vec<Choice<Option<Locale>>> {
     let system = Locale::parse(None).native_name();
     let system = Choice::new(t_with("systemLanguage", &[("language", system)]), None);
-    let named = Locale::ALL.map(|locale| Choice::new(locale.native_name(), Some(locale)));
+    let named = Locale::all()
+        .iter()
+        .copied()
+        .map(|locale| Choice::new(locale.native_name(), Some(locale)));
     std::iter::once(system).chain(named).collect()
 }
 
@@ -651,11 +655,7 @@ impl SettingsPage {
         let toggle = |toggle, cx: &mut Context<Self>| self.render_toggle(toggle, settings, cx);
         match section {
             Section::Appearance => {
-                let language = setting_rows::picker("language", &self.language);
-                let mut rows = vec![
-                    row(t("language"), None, language),
-                    self.render_color_theme(cx),
-                ];
+                let mut rows = vec![self.render_language(cx), self.render_color_theme(cx)];
                 rows.extend(self.fonts.read(cx).rows(cx));
                 rows.extend([
                     self.render_ui_scale(cx),
@@ -728,6 +728,24 @@ impl SettingsPage {
             }
             Section::Usage => self.render_usage(settings, cx),
         }
+    }
+
+    /// The language picker, with the button to help translate Quadrant beside
+    /// it.
+    fn render_language(&self, cx: &mut Context<Self>) -> Row {
+        let (label, help) = (t("language"), t("helpTranslate"));
+        let translate =
+            setting_rows::icon_button("help-translate", MdIcon::Public, help.clone(), cx)
+                .on_click(|_, _, cx| cx.open_url(TRANSLATE_URL));
+        let control = h_flex()
+            .max_w_full()
+            .gap_2()
+            .child(translate)
+            .child(setting_rows::picker("language", &self.language));
+        Row::new(
+            [label.clone(), help],
+            setting_rows::row(label, None, control),
+        )
     }
 
     /// The color theme picker, with the button to the user's themes beside it
@@ -929,6 +947,7 @@ impl SettingsPage {
         let about = [
             t("termsOfService"),
             t("privacyPolicy"),
+            t("helpTranslate"),
             CONTACT_EMAIL.into(),
         ];
         let about = Row::new(about, render_about());
@@ -1052,7 +1071,10 @@ fn render_about() -> Div {
         // Their words line up with the rest.
         .mx(rems(-0.5))
         .child(link("terms", t("termsOfService")).on_click(|_, _, cx| cx.open_url(TERMS_URL)))
-        .child(link("privacy", t("privacyPolicy")).on_click(|_, _, cx| cx.open_url(PRIVACY_URL)));
+        .child(link("privacy", t("privacyPolicy")).on_click(|_, _, cx| cx.open_url(PRIVACY_URL)))
+        .child(
+            link("translate", t("helpTranslate")).on_click(|_, _, cx| cx.open_url(TRANSLATE_URL)),
+        );
     v_flex()
         .debug_selector(|| "about".into())
         .px_5()
@@ -1689,15 +1711,16 @@ mod tests {
         );
 
         let mine = ThemeId::new("custom:mine");
+        let tr = Locale::named("tr");
         let prefs = Prefs {
-            locale: Locale::Turkish,
-            chosen_locale: Some(Locale::Turkish),
+            locale: tr,
+            chosen_locale: Some(tr),
             color_theme: mine.clone(),
             ..Prefs::default()
         };
         // Not `apply`, which would change the language of every test.
         cx.update(|_, cx| cx.set_global(prefs));
-        let turkish = Some(Some(Locale::Turkish));
+        let turkish = Some(Some(tr));
         assert_eq!(
             shown(&mut cx),
             (turkish, Some(quadrant)),

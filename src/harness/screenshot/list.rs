@@ -122,9 +122,9 @@ async fn pictures(stage: &Stage, camera: &Camera) -> Result<()> {
     }
     stage.resize(SMALLEST)?;
     for (locale, name) in [
-        (Locale::English, "en"),
-        (Locale::Turkish, "tr"),
-        (Locale::Ukrainian, "uk"),
+        (Locale::ENGLISH, "en"),
+        (Locale::named("tr"), "tr"),
+        (Locale::named("uk"), "uk"),
     ] {
         let prefs = Prefs {
             locale,

@@ -113,7 +113,7 @@ fn a_world_is_described_in_a_line() {
         size: 1 << 20,
         is_readable: true,
     };
-    in_locale(Locale::English, || {
+    in_locale(Locale::ENGLISH, || {
         let facts = |world: &World| world::facts(world, "1.21.1");
         let line = facts(&world);
         assert!(
@@ -141,7 +141,7 @@ fn a_world_is_described_in_a_line() {
 
 #[test]
 fn a_copy_warns_of_what_it_would_lose() {
-    in_locale(Locale::English, || {
+    in_locale(Locale::ENGLISH, || {
         let mods = |count: usize| WorldFit {
             newer_world: None,
             older_world: None,
