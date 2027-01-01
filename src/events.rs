@@ -12,10 +12,11 @@ use crate::{
     i18n::t_with,
     launcher,
     snackbar::{self, Message, Snack, SnackbarKind},
+    social,
     taskbar::{self, Job},
 };
 #[cfg(feature = "launcher")]
-use crate::{instances::Instances, while_playing};
+use crate::{instances::Instances, play_together, while_playing};
 
 /// Emits every event of the host, and [`SettingsChanged`]. Views subscribe to
 /// it, so that nothing else receives from the host.
@@ -52,7 +53,7 @@ pub fn install(cx: &mut App) {
         waiting,
     });
     cx.set_global(GlobalHostEvents(events.clone()));
-    launcher::follow_host(cx);
+    follow_host(cx);
     cx.spawn(async move |cx| {
         loop {
             let event = tokio::select! {
@@ -67,13 +68,21 @@ pub fn install(cx: &mut App) {
                 Ok(event) => events.update(cx, |events, cx| events.receive(event, cx)),
                 Err(RecvError::Lagged(missed)) => {
                     log::warn!("Missed {missed} host events");
-                    cx.update(launcher::follow_host);
+                    cx.update(follow_host);
                 }
                 Err(RecvError::Closed) => break,
             }
         }
     })
     .detach();
+}
+
+/// Takes over what the host says now, whatever it reported.
+fn follow_host(cx: &mut App) {
+    launcher::follow_host(cx);
+    social::follow_host(cx);
+    #[cfg(feature = "launcher")]
+    play_together::follow_host(cx);
 }
 
 impl HostEvents {
@@ -138,10 +147,12 @@ fn show(event: &HostEvent, cx: &mut App) {
         | HostEvent::NotificationsChanged(_)
         | HostEvent::AccountChanged
         | HostEvent::SyncedModpacksChanged { .. }
-        | HostEvent::SocialShown(_)
         | HostEvent::FriendsChanged => {}
+        HostEvent::SocialShown(_) => social::follow_host(cx),
         #[cfg(feature = "launcher")]
-        HostEvent::PlayTogetherShown(_) | HostEvent::PlayTogether(_) => {}
+        HostEvent::PlayTogetherShown(_) => social::follow_host(cx),
+        #[cfg(feature = "launcher")]
+        HostEvent::PlayTogether(change) => play_together::heard(change, cx),
         #[cfg(feature = "launcher")]
         HostEvent::Instance(event) => {
             Instances::heard(event, cx);

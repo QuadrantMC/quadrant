@@ -7,6 +7,7 @@ mod current_modpack;
 mod entry_icon;
 pub mod entry_tabs;
 pub mod export;
+mod friends;
 mod install_location;
 mod installed_content;
 #[cfg(feature = "launcher")]
@@ -31,6 +32,7 @@ pub use account::minecraft;
 #[cfg(all(feature = "launcher", feature = "screenshot"))]
 pub use account::minecraft::{MinecraftSection, Preview as MinecraftPreview, skins::SkinsPage};
 pub use current_modpack::{ChooseModpack, CurrentModpackPage};
+pub use friends::FriendsPage;
 pub use install_location::is_pack;
 pub use installed_content::InstalledContentPage;
 #[cfg(all(feature = "launcher", feature = "screenshot"))]
@@ -43,8 +45,9 @@ pub use mod_install::OpenedFrom;
 pub use modpacks::ListDialog;
 #[cfg(feature = "launcher")]
 pub use modpacks::Tab as EntryTab;
-pub use modpacks::{ModpacksPage, is_installing};
 #[cfg(feature = "launcher")]
+pub use modpacks::review as modpack_review;
+pub use modpacks::{ModpacksPage, is_installing};
 pub use pack_ui::muted;
 pub use search::SearchPage;
 pub use settings::SettingsPage;
@@ -60,6 +63,7 @@ pub enum Page {
     CurrentModpack(Entity<CurrentModpackPage>),
     Search(Entity<SearchPage>),
     InstalledContent(Entity<InstalledContentPage>),
+    Friends(Entity<FriendsPage>),
     /// Not `Account`: CodeQL takes that for account data, in every log line.
     QuadrantId(Entity<AccountPage>),
     Settings(Entity<SettingsPage>),
@@ -77,6 +81,7 @@ impl Page {
             Route::InstalledContent => {
                 Self::InstalledContent(cx.new(|cx| InstalledContentPage::new(window, cx)))
             }
+            Route::Friends => Self::Friends(cx.new(|cx| FriendsPage::new(window, cx))),
             Route::QuadrantId => Self::QuadrantId(cx.new(AccountPage::new)),
             Route::Settings => Self::Settings(cx.new(|cx| SettingsPage::new(window, cx))),
         }
@@ -88,6 +93,7 @@ impl Page {
             Self::CurrentModpack(page) => page.clone().into(),
             Self::Search(page) => page.clone().into(),
             Self::InstalledContent(page) => page.clone().into(),
+            Self::Friends(page) => page.clone().into(),
             Self::QuadrantId(page) => page.clone().into(),
             Self::Settings(page) => page.clone().into(),
         }
@@ -100,7 +106,10 @@ impl Page {
             Self::Modpacks(page) => page.read(cx).title(cx),
             Self::Search(page) => page.read(cx).title(cx),
             Self::QuadrantId(page) => page.read(cx).title(cx),
-            Self::CurrentModpack(_) | Self::InstalledContent(_) | Self::Settings(_) => None,
+            Self::CurrentModpack(_)
+            | Self::InstalledContent(_)
+            | Self::Friends(_)
+            | Self::Settings(_) => None,
         }
     }
 
@@ -111,6 +120,7 @@ impl Page {
             Self::CurrentModpack(_) => Target::applied(cx),
             Self::Search(_)
             | Self::InstalledContent(_)
+            | Self::Friends(_)
             | Self::QuadrantId(_)
             | Self::Settings(_) => None,
         }
@@ -125,7 +135,7 @@ impl Page {
             Self::QuadrantId(page) => page.update(cx, |page, cx| page.back(cx)),
             Self::InstalledContent(page) => page.update(cx, |page, cx| page.back(cx)),
             Self::CurrentModpack(page) => page.update(cx, |page, cx| page.back(cx)),
-            Self::Settings(_) => false,
+            Self::Friends(_) | Self::Settings(_) => false,
         }
     }
 
@@ -139,7 +149,7 @@ impl Page {
                 page.update(cx, |page, cx| page.focus_search(window, cx))
             }
             Self::Settings(page) => page.update(cx, |page, cx| page.focus_search(window, cx)),
-            Self::Search(_) | Self::QuadrantId(_) => {}
+            Self::Search(_) | Self::Friends(_) | Self::QuadrantId(_) => {}
         }
     }
 
@@ -152,6 +162,7 @@ impl Page {
             Self::CurrentModpack(page) => page.update(cx, |page, cx| page.revalidate(cx)),
             Self::Search(page) => page.update(cx, |page, cx| page.revalidate(window, cx)),
             Self::InstalledContent(page) => page.update(cx, |page, cx| page.revalidate(cx)),
+            Self::Friends(page) => page.update(cx, |page, cx| page.revalidate(cx)),
             Self::QuadrantId(page) => page.update(cx, |page, cx| page.revalidate(cx)),
             Self::Settings(page) => page.update(cx, |page, cx| page.revalidate(cx)),
         }
@@ -163,6 +174,7 @@ impl Page {
             Self::Modpacks(page) => page.update(cx, |page, cx| page.hidden(cx)),
             Self::CurrentModpack(page) => page.update(cx, |page, cx| page.hidden(cx)),
             Self::Search(page) => page.update(cx, |page, cx| page.hidden(cx)),
+            Self::Friends(page) => page.update(cx, |page, _| page.hidden()),
             Self::InstalledContent(_) | Self::QuadrantId(_) | Self::Settings(_) => {}
         }
     }

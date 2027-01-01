@@ -10,6 +10,8 @@ use quadrant_core::events::HostEvent;
 use quadrant_core::events::LauncherAccess;
 use quadrant_core::settings::Values;
 use quadrant_host::QuadrantHost;
+#[cfg(feature = "launcher")]
+use quadrant_host::play_together::{hosting::Hosting, joining::Joining, worlds::OpenWorld};
 
 use crate::remote_images::is_trusted;
 use tokio::{
@@ -162,6 +164,36 @@ impl Backend {
     pub fn launcher_access(&self) -> (LauncherAccess, bool) {
         let launcher = self.host.launcher();
         (launcher.access(), launcher.is_only())
+    }
+
+    /// For [`crate::social`]. The host has both in memory.
+    pub fn shows_social(&self) -> bool {
+        self.host.shows_social()
+    }
+
+    #[cfg(feature = "launcher")]
+    pub fn shows_play_together(&self) -> bool {
+        self.host.shows_play_together()
+    }
+
+    /// For [`crate::play_together`]: the worlds that are open here, the one that
+    /// friends are let into, and the one of somebody else.
+    #[cfg(feature = "launcher")]
+    pub fn play_together(&self) -> (Vec<OpenWorld>, Option<Hosting>, Option<Joining>) {
+        let host = &self.host;
+        (host.open_worlds(), host.hosting(), host.joining())
+    }
+
+    /// Takes the user out of the worlds they play in with others.
+    #[cfg(feature = "launcher")]
+    pub fn stop_playing_together(&self) -> impl Future<Output = ()> + use<> {
+        let host = self.host.clone();
+        let stops = self
+            .runtime
+            .spawn(async move { host.stop_playing_together().await });
+        async {
+            let _ = stops.await;
+        }
     }
 
     /// Has the host stop copying instances.

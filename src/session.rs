@@ -70,6 +70,11 @@ impl Session {
             host.follow_features_of_all().await;
             Ok(())
         });
+        #[cfg(feature = "launcher")]
+        Backend::global(cx).run_logged(cx, "follow the open worlds", |host| async move {
+            host.follow_worlds().await;
+            Ok(())
+        });
         let mut session = Self {
             account: Loadable::Idle,
             workers,

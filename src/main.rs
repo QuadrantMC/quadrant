@@ -38,6 +38,8 @@ mod only_offer;
 mod ops;
 mod pages;
 mod platform;
+#[cfg(feature = "launcher")]
+mod play_together;
 mod prefs;
 mod remote_images;
 mod report;
@@ -45,6 +47,7 @@ mod route;
 mod session;
 mod sign_in;
 mod snackbar;
+mod social;
 mod startup;
 mod taskbar;
 #[cfg(test)]

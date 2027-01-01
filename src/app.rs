@@ -13,7 +13,7 @@ use gpui::{
 };
 use gpui_component::{Root, WindowExt as _, h_flex, v_flex};
 #[cfg(feature = "launcher")]
-use quadrant_core::links::ModLink;
+use quadrant_core::{account::play::JoinBy, links::ModLink};
 use quadrant_core::{links::Link, settings};
 use quadrant_host::{QuadrantHost, single_instance::Message};
 
@@ -32,10 +32,10 @@ use crate::{
     route::{History, Route},
     sign_in,
     snackbar::{self, Snackbar, SnackbarKind},
-    theme, tray,
+    social, theme, tray,
 };
 #[cfg(feature = "launcher")]
-use crate::{log_window::LogWindow, pages::EntryTab};
+use crate::{log_window::LogWindow, pages::EntryTab, play_together};
 
 pub mod frame;
 mod rail;
@@ -93,7 +93,6 @@ pub fn add_to(modpack: String, content: ContentType, window: &mut Window, cx: &m
 }
 
 /// Opens `route`, once what is under way with the window is done.
-#[cfg(feature = "launcher")]
 pub fn go_to(route: Route, window: &mut Window, cx: &mut App) {
     in_app(window, cx, move |app, window, cx| {
         app.navigate(route, window, cx)
@@ -369,8 +368,12 @@ impl QuadrantApp {
             this.leave_what_is_gone(window, cx);
             cx.notify();
         });
+        social::observe_in(window, cx, |this, window, cx| {
+            this.leave_what_is_gone(window, cx);
+            cx.notify();
+        });
         snackbar::speak_in_main(window, cx);
-        let start = match Route::offered(cx).any(|route| route == start) {
+        let start = match start.is_offered(cx) {
             true => start,
             false => Route::Modpacks,
         };
@@ -398,13 +401,11 @@ impl QuadrantApp {
         }
     }
 
-    #[cfg(feature = "launcher")]
     fn leave_what_is_gone(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !crate::launcher::is_only(cx) {
-            return;
-        }
         let left = self.history.current();
-        self.history.replace(Route::CurrentModpack, Route::Modpacks);
+        for gone in Route::ALL.iter().filter(|route| !route.is_offered(cx)) {
+            self.history.replace(*gone, Route::Modpacks);
+        }
         if self.history.current() != left {
             self.entered(left, window, cx);
         }
@@ -449,7 +450,12 @@ impl QuadrantApp {
         for link in links {
             log::info!("Following a link to {}", deep_link::describe(&link));
             match link {
-                Link::Foreign | Link::Play(_) => {}
+                Link::Foreign => {}
+                #[cfg(feature = "launcher")]
+                Link::Play(code) if social::can_play_together(cx) => {
+                    play_together::guest::join(JoinBy::Code(code), window, cx)
+                }
+                Link::Play(_) => {}
                 Link::Unsupported => {
                     snackbar::show(cx, SnackbarKind::Error, t("unsupportedDownload"))
                 }

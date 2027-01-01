@@ -1286,7 +1286,8 @@ const INSTALL: OpenDialog = |_, window, cx| {
 };
 const SYNC: OpenDialog =
     |page, window, cx| page.confirm_sync_anyway(local("Pack", Some("one")), window, cx);
-const INVITE: OpenDialog = |_, window, cx| sync_panel::ask_invite("one".into(), window, cx);
+const INVITE: OpenDialog =
+    |_, window, cx| sync_panel::ask_invite(&cloud("Pack", "one", 0), window, cx);
 const CREATE: OpenDialog = |_, window, cx| form::create(window, cx);
 const EDIT: OpenDialog = |_, window, cx| form::edit(local("Pack", None), window, cx);
 

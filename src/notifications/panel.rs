@@ -8,17 +8,21 @@
 use std::f32::consts::PI;
 
 use gpui::{
-    App, Context, Entity, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
+    App, Context, Div, Entity, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
     anchored, deferred, div, prelude::FluentBuilder as _, radians, rems,
 };
 use gpui_component::{Icon, h_flex, v_flex};
+#[cfg(feature = "launcher")]
+use quadrant_core::account::play::JoinBy;
 use quadrant_core::{
-    account::notice::{Body, Notice},
+    account::notice::{Body, FriendNotice, Notice, PlayNotice},
     rss::Article,
 };
 
 use super::{Arrived, Notifications, Op};
+#[cfg(feature = "launcher")]
+use crate::play_together::guest;
 use crate::{
     assets::MdIcon,
     i18n::{t, t_with},
@@ -26,6 +30,7 @@ use crate::{
     ops::{InFlight, op_button},
     prefs::Prefs,
     snackbar::{self, HistoryEntry, Snackbar, SnackbarKind},
+    social::person,
     theme::{self, Tone},
     widgets::{self, Round},
 };
@@ -187,81 +192,107 @@ impl NotificationsPanel {
             )
     }
 
+    /// What can be done about an unread notification, two buttons to a row.
+    fn render_buttons(&self, notice: &Notice, cx: &mut Context<Self>) -> Div {
+        let id = &notice.id;
+        let button = |part: &str, tone, label, icon, cx: &App| {
+            let selector = format!("{part}-{id}");
+            widgets::panel_button(
+                SharedString::from(format!("notification-{selector}")),
+                tone,
+                t(label),
+                icon,
+                cx,
+            )
+            .flex_1()
+            .debug_selector(move || selector)
+        };
+        let accept = |cx: &App| button("accept", Tone::Positive, "accept", MdIcon::Check, cx);
+        let decline =
+            |label, cx: &App| button("decline", Tone::Destructive, label, MdIcon::Clear, cx);
+        let notification_id = id.clone();
+        let buttons = match &notice.body {
+            Body::Invite { modpack_id, .. } => {
+                let answer = |accept| Op::Answer {
+                    modpack_id: modpack_id.clone(),
+                    notification_id: notification_id.clone(),
+                    accept,
+                };
+                vec![
+                    op_button(accept(cx), answer(true), Self::start, cx),
+                    op_button(decline("decline", cx), answer(false), Self::start, cx),
+                ]
+            }
+            Body::Friend {
+                about: FriendNotice::Request { friend_id, .. },
+                ..
+            } => {
+                let answer = |accept| Op::Friend {
+                    friend_id: friend_id.clone(),
+                    notification_id: notification_id.clone(),
+                    accept,
+                };
+                vec![
+                    op_button(accept(cx), answer(true), Self::start, cx),
+                    op_button(decline("decline", cx), answer(false), Self::start, cx),
+                ]
+            }
+            #[cfg(feature = "launcher")]
+            Body::Play {
+                about: PlayNotice::Request { guest_id, .. },
+                ..
+            } => {
+                let answer = |accept| Op::Guest {
+                    guest_id: guest_id.clone(),
+                    notification_id: notification_id.clone(),
+                    accept,
+                };
+                vec![
+                    op_button(accept(cx), answer(true), Self::start, cx),
+                    op_button(decline("refuse", cx), answer(false), Self::start, cx),
+                ]
+            }
+            #[cfg(feature = "launcher")]
+            Body::Play {
+                about:
+                    PlayNotice::Invite {
+                        session_id,
+                        guest_id,
+                        ..
+                    },
+                ..
+            } => {
+                let session = session_id.clone();
+                let join = button("accept", Tone::Positive, "join", MdIcon::Check, cx);
+                let declines = Op::DeclineWorld {
+                    guest_id: guest_id.clone(),
+                    notification_id,
+                };
+                vec![
+                    join.on_click(cx.listener(move |this, _, window, cx| {
+                        this.close(cx);
+                        guest::join(JoinBy::Session(session.clone()), window, cx);
+                    })),
+                    op_button(decline("decline", cx), declines, Self::start, cx),
+                ]
+            }
+            _ => {
+                let read = button("read", Tone::Positive, "read", MdIcon::MarkEmailRead, cx);
+                vec![op_button(
+                    read,
+                    Op::Read { notification_id },
+                    Self::start,
+                    cx,
+                )]
+            }
+        };
+        h_flex().w_full().flex_wrap().gap_2().children(buttons)
+    }
+
     fn render_account(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let notices: Vec<Notice> = self.notifications.read(cx).listed(cx).cloned().collect();
         let cards = notices.into_iter().map(|notice| {
-            let id = notice.id;
-            let buttons = match &notice.body {
-                _ if notice.read => None,
-                Body::Text(_)
-                | Body::ModpackUpdate { .. }
-                | Body::Friend { .. }
-                | Body::Play { .. } => {
-                    let button = widgets::panel_button(
-                        SharedString::from(format!("notification-read-{id}")),
-                        Tone::Positive,
-                        t("read"),
-                        MdIcon::MarkEmailRead,
-                        cx,
-                    )
-                    .w_full()
-                    .debug_selector({
-                        let id = id.clone();
-                        move || format!("read-{id}")
-                    });
-                    let read = Op::Read {
-                        notification_id: id,
-                    };
-                    Some(op_button(button, read, Self::start, cx).into_any_element())
-                }
-                Body::Invite { modpack_id, .. } => {
-                    let mut button = |accept: bool| {
-                        let (key, tone, label, icon) = if accept {
-                            (
-                                "notification-accept",
-                                Tone::Positive,
-                                "accept",
-                                MdIcon::Check,
-                            )
-                        } else {
-                            (
-                                "notification-decline",
-                                Tone::Destructive,
-                                "decline",
-                                MdIcon::Clear,
-                            )
-                        };
-                        // Two buttons share the row, and each takes half.
-                        let button = widgets::panel_button(
-                            SharedString::from(format!("{key}-{id}")),
-                            tone,
-                            t(label),
-                            icon,
-                            cx,
-                        )
-                        .flex_1()
-                        .debug_selector({
-                            let id = id.clone();
-                            move || format!("{label}-{id}")
-                        });
-                        let answer = Op::Answer {
-                            modpack_id: modpack_id.clone(),
-                            notification_id: id.clone(),
-                            accept,
-                        };
-                        op_button(button, answer, Self::start, cx)
-                    };
-                    Some(
-                        h_flex()
-                            .w_full()
-                            .flex_wrap()
-                            .gap_2()
-                            .child(button(true))
-                            .child(button(false))
-                            .into_any_element(),
-                    )
-                }
-            };
+            let buttons = (!notice.read).then(|| self.render_buttons(&notice, cx));
             v_flex()
                 .my_2()
                 .p_2()
@@ -465,16 +496,30 @@ impl Render for NotificationsPanel {
 /// A notification as the panel words it. The server's own words may name
 /// anyone, so streamer mode shows none of them.
 fn text(body: &Body, cx: &App) -> SharedString {
+    let of = |key, person| t_with(key, &[("name", &person::name(person, cx))]);
     match body {
-        Body::Text(_) | Body::ModpackUpdate { .. } | Body::Friend { .. } | Body::Play { .. }
-            if Prefs::global(cx).streamer_mode =>
-        {
+        Body::Text(_) | Body::ModpackUpdate { .. } if Prefs::global(cx).streamer_mode => {
             t("hiddenNotification")
         }
-        Body::Text(text)
-        | Body::ModpackUpdate { text, .. }
-        | Body::Friend { text, .. }
-        | Body::Play { text, .. } => text.clone().into(),
+        Body::Text(text) | Body::ModpackUpdate { text, .. } => text.clone().into(),
+        Body::Friend { about, .. } => match about {
+            FriendNotice::Request { from, .. } => of("noticeFriendRequest", from),
+            FriendNotice::Accepted { by, .. } => of("noticeFriendAccepted", by),
+        },
+        Body::Play { about, .. } => match about {
+            PlayNotice::Invite {
+                from, world_name, ..
+            } => t_with(
+                "noticePlayInvite",
+                &[("name", &person::name(from, cx)), ("world", world_name)],
+            ),
+            PlayNotice::Request { from, .. } => of("noticePlayRequest", from),
+            PlayNotice::Joined { who, .. } => of("noticePlayJoined", who),
+            PlayNotice::Answer { accepted: true, .. } => t("noticePlayAccepted"),
+            PlayNotice::Answer {
+                accepted: false, ..
+            } => t("errorPlayRefused"),
+        },
         Body::Invite { inviter, .. } => t_with(
             "invited",
             &[(

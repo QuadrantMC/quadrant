@@ -29,6 +29,7 @@ use crate::{
     ops::{InFlight, op_button, opener},
     pages::pack_ui,
     prefs::Prefs,
+    social::{self, friends::FriendList, person},
     theme::{self, Colors, Tone},
     widgets::{self, Joins},
 };
@@ -182,11 +183,11 @@ impl SyncPanel {
                 cx,
             )
             .flex_1();
-            let pack = id.clone();
+            let record = pack.record.clone();
             opener(
                 button,
                 |op| matches!(op, Op::Invite { modpack_id, .. } if modpack_id == id),
-                move |_: &mut Self, window, cx| ask_invite(pack.clone(), window, cx),
+                move |_: &mut Self, window, cx| ask_invite(&record, window, cx),
                 cx,
             )
         };
@@ -300,12 +301,21 @@ pub fn ask_delete(record: &SyncedModpack, window: &mut Window, cx: &mut App) {
 }
 
 /// Asks who to invite to a Quadrant Sync pack, and whether as an admin.
-pub fn ask_invite(modpack_id: String, window: &mut Window, cx: &mut App) {
+/// Friends who aren't a member of it yet can be picked.
+pub fn ask_invite(record: &SyncedModpack, window: &mut Window, cx: &mut App) {
+    let modpack_id = record.modpack_id.clone();
+    let members = record.owners.iter();
+    let members: Vec<_> = members.map(|member| member.username.clone()).collect();
     let hides = Prefs::global(cx).streamer_mode;
     let username = cx.new(|cx| {
         InputState::new(window, cx)
             .placeholder(t("username"))
             .masked(hides)
+    });
+    let friends = social::is_shown(cx).then(|| {
+        let friends = FriendList::global(cx);
+        friends.update(cx, |friends, cx| friends.revalidate(cx));
+        friends
     });
     let admin: Entity<bool> = cx.new(|_| false);
     let body = {
@@ -316,6 +326,7 @@ pub fn ask_invite(modpack_id: String, window: &mut Window, cx: &mut App) {
             v_flex()
                 .gap_4()
                 .child(pill(Input::new(&username).appearance(false)))
+                .children(pick_friend(friends.as_ref(), &members, &username, cx))
                 .child(
                     h_flex()
                         .items_center()
@@ -347,6 +358,48 @@ pub fn ask_invite(modpack_id: String, window: &mut Window, cx: &mut App) {
         window,
         cx,
     );
+}
+
+/// The friends, each a button that puts them into the field `username`.
+fn pick_friend(
+    friends: Option<&Entity<FriendList>>,
+    members: &[String],
+    username: &Entity<InputState>,
+    cx: &App,
+) -> Option<Div> {
+    let typed = username.read(cx).value();
+    let friends = friends?.read(cx).ready()?.friends.iter();
+    let friends = friends.filter(|friend| !members.contains(&friend.person.username));
+    let buttons: Vec<_> = friends
+        .map(|friend| {
+            let (person, username) = (friend.person.clone(), username.clone());
+            let id = format!("pick-{}", friend.id);
+            let is_picked = typed.trim() == person.username;
+            let tone = match is_picked {
+                true => Tone::Primary,
+                false => Tone::Control,
+            };
+            let name = person::name(&person, cx);
+            widgets::small_pill_button(SharedString::from(id.clone()), tone, name, None, cx)
+                .debug_selector(move || id)
+                .toggled(is_picked)
+                .on_click(move |_, window, cx| {
+                    let name = person.username.clone();
+                    username.update(cx, |input, cx| input.set_value(name, window, cx));
+                    window.refresh();
+                })
+        })
+        .collect();
+    (!buttons.is_empty()).then(|| {
+        let buttons = h_flex()
+            .id("friends-to-pick")
+            .flex_wrap()
+            .gap_2()
+            .max_h(rems(11.))
+            .overflow_y_scroll()
+            .children(buttons);
+        pack_ui::field(t("friends"), buttons)
+    })
 }
 
 #[cfg(test)]

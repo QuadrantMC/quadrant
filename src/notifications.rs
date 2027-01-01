@@ -51,6 +51,25 @@ enum Op {
         notification_id: String,
         accept: bool,
     },
+    /// Answers somebody who would like to be a friend.
+    Friend {
+        friend_id: String,
+        notification_id: String,
+        accept: bool,
+    },
+    /// Answers somebody who asks to come into the user's world.
+    #[cfg(feature = "launcher")]
+    Guest {
+        guest_id: String,
+        notification_id: String,
+        accept: bool,
+    },
+    /// Says no to a friend's world.
+    #[cfg(feature = "launcher")]
+    DeclineWorld {
+        guest_id: String,
+        notification_id: String,
+    },
 }
 
 impl Op {
@@ -58,6 +77,16 @@ impl Op {
         match self {
             Op::Read { notification_id }
             | Op::Answer {
+                notification_id, ..
+            }
+            | Op::Friend {
+                notification_id, ..
+            } => notification_id,
+            #[cfg(feature = "launcher")]
+            Op::Guest {
+                notification_id, ..
+            }
+            | Op::DeclineWorld {
                 notification_id, ..
             } => notification_id,
         }
@@ -87,6 +116,19 @@ impl ops::Op for Op {
                 host.answer_invite(modpack_id, notification_id, accept)
                     .await
             }
+            // The host takes the notification of these out itself.
+            Op::Friend {
+                friend_id, accept, ..
+            } => match accept {
+                true => host.accept_friend(&friend_id).await,
+                false => host.remove_friend(&friend_id).await,
+            },
+            #[cfg(feature = "launcher")]
+            Op::Guest {
+                guest_id, accept, ..
+            } => host.answer_guest(&guest_id, accept).await,
+            #[cfg(feature = "launcher")]
+            Op::DeclineWorld { guest_id, .. } => host.decline_world(&guest_id).await,
         }
     }
 

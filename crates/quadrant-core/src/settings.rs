@@ -361,6 +361,9 @@ settings! {
     /// Whether the user was asked for that.
     #[cfg(feature = "launcher")]
     LAUNCHER_ONLY_OFFERED: bool = Setting::new("launcherOnlyOffered", || false).left_unset();
+    /// Whether the user knows what letting friends into a world means.
+    #[cfg(feature = "launcher")]
+    HOSTED_A_WORLD: bool = Setting::new("hostedAWorld", || false).left_unset();
     /// What the list of modpacks is ordered by, which `entries::order` reads.
     ENTRY_ORDER: Option<String> = Setting::new("entryOrder", || None);
     /// The groups in that list and what is in them, for `entries::groups`. This

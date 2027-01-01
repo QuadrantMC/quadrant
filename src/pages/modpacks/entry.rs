@@ -37,8 +37,10 @@ use crate::{
         pack_ui::{Back, back_button, header_bar, header_notes, unreadable_notice},
         search::controls::option_tab,
     },
+    play_together::{Together, host},
+    social,
     theme::Tone,
-    widgets,
+    widgets::{self, Button},
 };
 
 mod scroll;
@@ -142,6 +144,8 @@ impl EntryPage {
         let ops = InFlight::<Op>::follow(cx);
         cx.subscribe_in(&ops, window, Self::op_ended).detach();
         InFlight::<instances::Op>::follow(cx);
+        let together = Together::global(cx);
+        cx.observe(&together, |_, _, cx| cx.notify()).detach();
         // Its header is what the list has on a card.
         cx.observe(&list, |_, _, cx| cx.notify()).detach();
         let prism = list.read(cx).cards.prism.clone();
@@ -457,10 +461,19 @@ impl EntryPage {
     ) -> impl IntoElement + use<> {
         let back = back_button("backToList", cx);
         let is_busy = head.activity.is_some();
+        let invite = self.invite_button(cx);
         // It comes in as the game does something.
         let activity = div()
             .when(is_busy, |line| line.pt_3())
-            .children(head.activity);
+            .children(head.activity.map(|activity| {
+                h_flex()
+                    .w_full()
+                    .flex_wrap()
+                    .gap_3()
+                    .justify_between()
+                    .child(div().flex_1().min_w_0().child(activity))
+                    .children(invite)
+            }));
         header_bar(Some(back), head.about, head.buttons)
             .debug_selector(|| "entry-header".into())
             .child(motion::arriving(
@@ -470,6 +483,25 @@ impl EntryPage {
                 motion::PART,
             ))
             .children(header_notes(notes))
+    }
+
+    /// For a game with a world that friends can come into.
+    fn invite_button(&self, cx: &mut Context<Self>) -> Option<Button> {
+        let id = self.plays.clone()?;
+        let together = Together::global(cx);
+        let together = together.read(cx);
+        if !social::can_play_together(cx) || together.world_of(&id).is_none() {
+            return None;
+        }
+        let label = match together.hosts(&id) {
+            true => "manageWorld",
+            false => "inviteFriends",
+        };
+        let button =
+            widgets::small_pill_button("invite-friends", Tone::Positive, t(label), None, cx)
+                .debug_selector(|| "invite-friends".into())
+                .on_click(move |_, window, cx| host::open(&id, window, cx));
+        Some(button)
     }
 
     /// What is wrong with the modpack, or with the mods that the game would

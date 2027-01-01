@@ -59,7 +59,7 @@ mod places;
 #[cfg(any(feature = "screenshot", feature = "perf"))]
 mod preview;
 mod prism;
-mod review;
+pub mod review;
 #[cfg(feature = "launcher")]
 mod starts;
 mod sync_panel;

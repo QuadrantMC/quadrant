@@ -20,7 +20,7 @@ use crate::{
     prefs::Prefs,
     remote_images,
     route::Route,
-    snackbar, theme,
+    snackbar, social, theme,
 };
 
 /// The host with everything read from it before the window opens.
@@ -93,15 +93,18 @@ impl Services {
         }
         cx.set_global(self.themes);
         events::install(cx);
+        social::person::install(cx);
         self.prefs.install(cx);
         app::bind_zoom_keys(cx);
         snackbar::install(cx);
         notifications::install(cx);
-        // The process ends only once they do.
+        // The process ends only once the copies do, and a world of friends should
+        // hear of it at once.
         #[cfg(feature = "launcher")]
         cx.on_app_quit(|cx| {
-            Backend::global(cx).give_up_copies();
-            async {}
+            let backend = Backend::global(cx);
+            backend.give_up_copies();
+            backend.stop_playing_together()
         })
         .detach();
     }

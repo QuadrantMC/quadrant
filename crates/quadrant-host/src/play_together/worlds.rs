@@ -37,7 +37,7 @@ pub struct OpenWorld {
     /// The id of the instance that runs it.
     pub instance: String,
     pub name: String,
-    pub(super) port: u16,
+    pub port: u16,
 }
 
 /// What [`QuadrantHost::follow_worlds`] knows beside the worlds.

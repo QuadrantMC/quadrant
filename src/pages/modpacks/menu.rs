@@ -96,6 +96,16 @@ pub fn danger_entry(
     item(name, label, MdIcon::Delete, true, press)
 }
 
+/// [`danger_entry`] for what ends something else.
+pub fn danger_entry_with(
+    icon: MdIcon,
+    name: &'static str,
+    label: &'static str,
+    press: impl Fn(&mut Window, &mut App) + 'static,
+) -> PopupMenuItem {
+    item(name, label, icon, true, press)
+}
+
 /// [`danger_entry`], which looks like any other that can't be pressed while it
 /// is `off`.
 pub fn danger_entry_unless(
@@ -281,8 +291,8 @@ impl Cards {
                 }))
             })
             .item(entry("menu-invite", "invite", MdIcon::PersonAdd, {
-                let id = record.modpack_id.clone();
-                move |window, cx| sync_panel::ask_invite(id.clone(), window, cx)
+                let record = record.clone();
+                move |window, cx| sync_panel::ask_invite(&record, window, cx)
             }))
             .separator()
             .item(danger_entry(
