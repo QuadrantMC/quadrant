@@ -14,14 +14,16 @@ use crate::{
         folders::{free_path, numbered},
         write_file_atomically,
     },
-    models::{InstalledMod, ModNote, ModSource, Note, PackNotes},
+    models::{InstalledMod, ModNote, Note, PackNotes},
 };
 
 const NOTES: &str = ".quadrantNotes.json";
 /// In the file, [`NotesFile::synced`].
 const SYNCED: &str = "synced";
-/// In the file, [`NotesFile::gone`].
-const GONE: &str = "gone";
+/// In the file, [`NotesFile::owner`].
+const OWNER: &str = "syncedWith";
+/// How many notes stay about mods that the pack doesn't have.
+const MAX_WITHOUT_MOD: usize = 500;
 
 /// The file as it is, so that what this Quadrant can't read stays in it.
 pub(crate) struct NotesFile {
@@ -74,15 +76,19 @@ impl NotesFile {
         }
     }
 
-    /// The mods that took a synced note with them since the last sync. Nobody
-    /// deleted those notes: the mod can be back by now, such as from the history.
-    pub fn gone(&self) -> impl Iterator<Item = (ModSource, String)> {
-        let gone = self.root.get(GONE).and_then(Value::as_array);
-        gone.into_iter().flatten().filter_map(read_as)
+    /// The account that has them since the last sync.
+    pub fn owner(&self) -> Option<&str> {
+        self.root.get(OWNER).and_then(Value::as_str)
     }
 
-    pub fn forget_gone(&mut self) {
-        self.root.remove(GONE);
+    pub fn set_owner(&mut self, account: &str) {
+        self.root.insert(OWNER.into(), account.into());
+    }
+
+    /// The mods that somebody wrote a note about, in the pack or not.
+    pub fn noted(&self) -> impl Iterator<Item = InstalledMod> {
+        let notes = self.mods().filter(|it| !it.note.is_empty());
+        notes.map(|it| InstalledMod::minimal(it.id, it.source, String::new()))
     }
 
     /// Whether there is a note of the pack that this Quadrant can't read.
@@ -156,33 +162,28 @@ impl NotesFile {
         }
     }
 
-    /// Forgets the mods that aren't in `mods`.
+    /// Says that the pack has only `mods` now. The notes about others stay, out of
+    /// sight, and are there again with the mod: after it was deleted by mistake, or
+    /// from the history. Only the oldest go once they are too many.
     pub fn keep_only(&mut self, mods: &[InstalledMod]) {
         let Some(notes) = self.root.get_mut("mods").and_then(Value::as_array_mut) else {
             return;
         };
-        let mut gone = Vec::new();
-        notes.retain(|it| {
-            let Some(note) = read_as::<ModNote>(it) else {
-                return true;
-            };
-            let is_there = mods.iter().any(|entry| note.is_of(entry));
-            if !is_there {
-                gone.push(json!([note.source, note.id]));
-            }
-            is_there
-        });
-        if notes.is_empty() {
-            self.root.remove("mods");
-        }
-        if gone.is_empty() || self.synced().is_none() {
+        let is_without_mod = |it: &Value| {
+            read_as::<ModNote>(it).is_some_and(|it| !mods.iter().any(|entry| it.is_of(entry)))
+        };
+        let without = notes.iter().filter(|it| is_without_mod(it)).count();
+        let mut too_many = without.saturating_sub(MAX_WITHOUT_MOD);
+        if too_many == 0 {
             return;
         }
-        let all = self.root.entry(GONE).or_insert_with(|| json!([]));
-        if let Some(all) = all.as_array_mut() {
-            gone.retain(|it| !all.contains(it));
-            all.extend(gone);
-        }
+        notes.retain(|it| {
+            let goes = too_many > 0 && is_without_mod(it);
+            too_many -= usize::from(goes);
+            !goes
+        });
+        // Nobody deleted them, so nothing may follow from that they are missing.
+        self.set_synced(Some(String::new()));
     }
 }
 
@@ -256,12 +257,17 @@ impl PackDir {
     ) -> Result<()> {
         let mut notes = self.notes_to_change(lock)?;
         for entry in new {
-            if notes.of(entry).is_some() {
+            let was_there = old
+                .iter()
+                .any(|old| old.id == entry.id && old.source == entry.source);
+            if was_there && notes.of(entry).is_some() {
                 continue;
             }
-            let mut before = old.iter().filter(|old| old.is_same_mod(entry));
-            if let Some(note) = before.find_map(|old| notes.of(old)) {
-                notes.set(entry, &note);
+            let mut before = old.iter().filter(|old| old.is_same_mod(entry)).peekable();
+            // What is left from when the pack had it is older than that.
+            if before.peek().is_some() {
+                let note = before.find_map(|old| notes.of(old));
+                notes.set(entry, &note.unwrap_or_default());
             }
         }
         notes.keep_only(&[old, new].concat());

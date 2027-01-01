@@ -109,7 +109,6 @@ impl Session {
         let mut work = self.work.lock().await;
         end(&mut work).await;
         self.notifications.clear();
-        self.forget_library_once_signed_out();
         if self.forget_once_signed_out() {
             #[cfg(feature = "launcher")]
             self.signed_out.notify_one();
@@ -118,14 +117,6 @@ impl Session {
 
     fn is_signed_out(&self) -> bool {
         matches!(self.account.is_signed_in(), Ok(false))
-    }
-
-    fn forget_library_once_signed_out(&self) {
-        if self.is_signed_out()
-            && let Err(error) = self.library.forget()
-        {
-            log::warn!("Couldn't forget what the last account had: {error:#}");
-        }
     }
 
     /// Returns whether nobody is signed in. While someone is, a key here may be
@@ -281,7 +272,7 @@ impl Session {
             }
             signed_out.and(self.forget_account())
         };
-        let signed_out = signed_out.and(self.library.forget());
+        self.library.stopped();
         if was_working {
             *work = Some(self.spawn_work());
         }
@@ -302,10 +293,7 @@ impl Session {
         if let Err(error) = self.config.set(&LAST_LOGIN, Some(login)) {
             log::warn!("Couldn't tell other Quadrant processes about the sign-in: {error:#}");
         }
-        // This may be another account than the last one.
-        if let Err(error) = self.library.forget() {
-            log::warn!("Couldn't forget what the last account had: {error:#}");
-        }
+        self.library.stopped();
         #[cfg(feature = "launcher")]
         if let Err(error) = self.minecraft.forget() {
             log::warn!("Couldn't delete the last account's Minecraft key: {error:#}");
@@ -349,7 +337,6 @@ impl Session {
             }
             log::info!("The session has ended");
             self.notifications.forget();
-            self.forget_library_once_signed_out();
             self.forget_once_signed_out();
             self.events.publish(HostEvent::AccountChanged);
         }

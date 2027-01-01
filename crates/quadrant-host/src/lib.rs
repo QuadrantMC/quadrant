@@ -484,8 +484,7 @@ impl QuadrantHost {
             }
         })?;
         if is_off {
-            // What changes until it is on again isn't known to be new or deleted.
-            self.inner.library.forget()?;
+            self.inner.library.stopped();
         } else if is_library {
             self.inner.library.changed();
         }

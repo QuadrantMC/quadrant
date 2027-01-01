@@ -232,16 +232,9 @@ impl Library {
         }
         let of = sync_for.settings.get(&LIBRARY_OF)?;
         let why_off = why_off(&of, &memory, &there);
-        if why_off.is_some() && of.asked.as_ref() != Some(&sync_for.login) {
-            sync_for.settings.edit(|values| {
-                SYNC_LIBRARY.write(values, false);
-                LIBRARY_OF.write(values, LibraryOf { why_off, ..of });
-            })?;
-            self.forget()?;
-            return Ok(Some(Synced {
-                why_off,
-                ..Synced::default()
-            }));
+        let is_asked = of.asked.as_ref() == Some(&sync_for.login);
+        if let Some(why) = why_off.filter(|_| !is_asked) {
+            return self.turn_off(sync_for, of, why).map(Some);
         }
         let of_account = match memory.is_of(&there) {
             true => memory.clone(),
@@ -267,6 +260,11 @@ impl Library {
             not_ours = linked.cloned().collect();
             here.packs.retain(|id, _| joined.contains(id));
             plan = Plan::of(&here, &there, &of_account);
+            // The settings are others, or were lost, and the modpacks the same.
+            let owners = here.packs.values().filter_map(|pack| pack.owner.as_ref());
+            if !is_asked && { owners }.any(|owner| *owner != there.account_id) {
+                return self.turn_off(sync_for, of, WhyOff::OtherAccount).map(Some);
+            }
         }
 
         if of.account != there.account_id {
@@ -295,6 +293,26 @@ impl Library {
             unsent,
             failed: sent.failed,
         }))
+    }
+
+    fn turn_off<C: SettingsStore, F>(
+        &self,
+        sync_for: &SyncFor<C, F>,
+        of: LibraryOf,
+        why: WhyOff,
+    ) -> Result<Synced> {
+        let why_off = Some(why);
+        sync_for.settings.edit(|values| {
+            SYNC_LIBRARY.write(values, false);
+            LIBRARY_OF.write(values, LibraryOf { why_off, ..of });
+        })?;
+        if why == WhyOff::Cleared {
+            self.forget()?;
+        }
+        Ok(Synced {
+            why_off,
+            ..Synced::default()
+        })
     }
 
     /// The account's library, which isn't sent again while it is the same.
@@ -327,11 +345,10 @@ impl Library {
         let Plan {
             outcomes,
             mut known,
+            before: mut remembered,
             ..
         } = plan;
         let _lock = self.lock()?;
-        // Whoever signs out does that before they wait for the lock to forget
-        // this.
         if !(sync_for.is_current)() {
             return Err(ErrorCode::SignedOut.into());
         }
@@ -342,7 +359,16 @@ impl Library {
         let now = Here::read(&packs, &sync_for.mc_folder, &sync_for.settings.entries()?)?;
         let mut is_changed = false;
         for (id, pack) in &here.packs {
-            is_changed |= pack.settle(&packs, &now, id, &outcomes, &mut known)?;
+            let whose = (id.as_str(), after.account.as_str());
+            match pack.settle(&packs, &now, whose, &outcomes, &mut known) {
+                Ok(changed) => is_changed |= changed,
+                Err(error) => {
+                    log::warn!("Couldn't keep the synced notes of a modpack: {error:#}");
+                    let of_it = |key: &Key| key.modpack_id() == Some(id);
+                    known.retain(|key, _| !of_it(key));
+                    known.extend(remembered.extract_if(.., |key, _| of_it(key)));
+                }
+            }
         }
         drop(packs);
         sync_for.settings.edit(|values| {
@@ -369,7 +395,10 @@ impl Library {
 /// of the server was brought back, a deletion that it has is from before what
 /// the user synced since.
 fn why_off(of: &LibraryOf, memory: &Memory, there: &CloudLibrary) -> Option<WhyOff> {
-    if !of.account.is_empty() && of.account != there.account_id {
+    // The settings can have been lost.
+    let mut last = [&of.account, &memory.account].into_iter();
+    let last = last.find(|account| !account.is_empty());
+    if last.is_some_and(|last| *last != there.account_id) {
         return Some(WhyOff::OtherAccount);
     }
     let cleared = there.cleared?;

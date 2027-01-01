@@ -161,7 +161,7 @@ async fn a_mod_that_comes_back_before_the_sync_brings_its_note() {
     delete_mods(&one.open(), &[a]).unwrap();
     let point = history::history(&one.open()).unwrap()[0].point;
     history::go_back(&one.open(), point).unwrap();
-    assert_eq!(one.text(Some("a")), "");
+    assert_eq!(one.text(Some("a")), "Precious");
     one.sync().await;
     two.sync().await;
     for computer in [&one, &two] {
@@ -175,7 +175,6 @@ async fn a_mod_that_comes_back_before_the_sync_brings_its_note() {
     pack.carry_rules(&lock, &both, &only_b).unwrap();
     pack.carry_rules(&lock, &only_b, &only_b).unwrap();
     drop(lock);
-    assert_eq!(one.text(Some("a")), "");
     one.sync().await;
     two.sync().await;
     assert_eq!(two.text(Some("a")), "Precious");

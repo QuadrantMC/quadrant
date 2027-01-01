@@ -5,6 +5,7 @@ mod limits;
 mod lost;
 mod meanwhile;
 mod random;
+mod stayed;
 
 use chrono::{DateTime, TimeDelta};
 use serde_json::json;

@@ -91,7 +91,7 @@ async fn signing_out_sends_the_last_change_and_the_next_account_gets_nothing_by_
     host.change_settings(|values| like(values, "y")).unwrap();
     host.clear_account_token().await.unwrap();
     assert_eq!(fake.keys("access").len(), 3);
-    assert!(!memory.exists());
+    assert!(memory.exists(), "the same account can come back");
 
     host.oauth2_login("code".into(), "http://127.0.0.1:4000".into(), None)
         .await
@@ -267,4 +267,38 @@ async fn turning_it_on_while_signed_out_is_no_consent() {
     host.sync_library().await.unwrap();
     assert!(fake.keys("second-access").is_empty());
     assert!(!host.setting(&SYNC_LIBRARY).unwrap());
+}
+
+#[tokio::test]
+async fn the_same_account_goes_on_after_signing_out_or_turning_it_off() {
+    let fixture = Fixture::new();
+    let fake = FakeLibrary::on(&fixture.server);
+    fixture.accept_sign_in("access");
+    let host = &fixture.host;
+    let text = async || host.get_modpack(PACK).await.unwrap().notes.pack.text;
+    write(host, "Base");
+    host.change_settings(|values| like(values, "x")).unwrap();
+    host.sync_library().await.unwrap();
+
+    host.clear_account_token().await.unwrap();
+    write(host, "Base, edited");
+    host.change_settings(|values| Favorites::default().write(values))
+        .unwrap();
+    host.oauth2_login("code".into(), "http://127.0.0.1:4000".into(), None)
+        .await
+        .unwrap();
+    host.sync_library().await.unwrap();
+    assert!(host.setting(&SYNC_LIBRARY).unwrap());
+    assert_eq!(
+        (text().await.as_str(), favorites(host)),
+        ("Base, edited", 0)
+    );
+    assert_eq!(fake.keys("access").len(), 1);
+
+    let turn = |on| host.change_settings(|values| SYNC_LIBRARY.write(values, on));
+    turn(false).unwrap();
+    write(host, "Once more");
+    turn(true).unwrap();
+    host.sync_library().await.unwrap();
+    assert_eq!(text().await, "Once more");
 }

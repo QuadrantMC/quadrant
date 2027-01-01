@@ -9,7 +9,7 @@ use crate::{
         duplicate::duplicate_modpack,
         edit::{PackChange, create_modpack, delete_modpack, restore_modpack, update_modpack},
         export::{Extras, export_modpack_to},
-        get_modpack,
+        get_modpack, history,
         items::delete_mods,
     },
     recently_deleted::ModpackPlaces,
@@ -121,16 +121,86 @@ async fn nobody_else_gets_the_notes() {
     );
 }
 
-#[test]
-fn a_mod_takes_its_note_with_it_when_it_is_deleted() {
+#[tokio::test]
+async fn a_mod_takes_its_note_with_it_and_brings_it_back() {
     let dir = tempfile::tempdir().unwrap();
     let pack = pack_with_sodium(dir.path());
     let item = PackItem::of(&sodium());
     write(&pack, Some(&item), "why", "a").unwrap();
     delete_mods(&pack, std::slice::from_ref(&item)).unwrap();
-    assert!(pack.notes().is_empty());
+    assert!(listed_as(dir.path(), "Alpha").await.notes.is_empty());
     let gone = write(&pack, Some(&item), "why", "a").unwrap_err();
     assert_eq!(ErrorCode::classify(&gone), Some(ErrorCode::ModMissing));
+
+    let undo = || {
+        let point = history::history(&pack).unwrap()[0].point;
+        history::go_back(&pack, point).unwrap();
+    };
+    undo();
+    let notes = listed_as(dir.path(), "Alpha").await.notes;
+    assert_eq!(notes.of(&sodium()).unwrap().text, "why");
+    // Not what the user deleted.
+    change_note(&pack, Some(&item), |note| *note = Note::default()).unwrap();
+    delete_mods(&pack, std::slice::from_ref(&item)).unwrap();
+    undo();
+    assert!(listed_as(dir.path(), "Alpha").await.notes.is_empty());
+}
+
+#[test]
+fn only_so_many_notes_stay_about_mods_that_are_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let pack = pack_with_sodium(dir.path());
+    let note = |id: usize| serde_json::json!({ "source": "ModSource.modRinth", "id": id.to_string(), "text": "x" });
+    let notes: Vec<_> = (0..510).map(note).collect();
+    let file = serde_json::json!({ "synced": "digest", "mods": notes });
+    std::fs::write(pack.path().join(".quadrantNotes.json"), file.to_string()).unwrap();
+    write(&pack, Some(&PackItem::of(&sodium())), "why", "a").unwrap();
+    let mods = pack.notes().mods;
+    assert_eq!(mods.len(), 501);
+    assert_eq!(
+        (mods[0].id.as_str(), mods[500].id.as_str()),
+        ("10", "AANobbMI")
+    );
+    let lock = pack.lock().unwrap();
+    let synced = pack.notes_to_sync(&lock).unwrap().unwrap();
+    assert_ne!(
+        synced.synced(),
+        Some("digest"),
+        "they count as missing, not deleted"
+    );
+}
+
+#[test]
+fn a_note_goes_to_the_other_provider_and_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let pack = pack_with_sodium(dir.path());
+    let there = InstalledMod {
+        slug: "sodium".into(),
+        ..sodium()
+    };
+    let other = InstalledMod {
+        slug: "sodium".into(),
+        ..InstalledMod::minimal("394468".into(), ModSource::CurseForge, String::new())
+    };
+    let [one, two] = [std::slice::from_ref(&there), std::slice::from_ref(&other)];
+    let swap = |old: &[InstalledMod], new: &[InstalledMod], text: &str| {
+        let lock = pack.lock().unwrap();
+        pack.carry_rules(&lock, old, new).unwrap();
+        let mut notes = pack.notes_to_change(&lock).unwrap();
+        let note = notes.of(&new[0]).unwrap_or_default().text;
+        let after = Note {
+            text: text.into(),
+            tags: Vec::new(),
+        };
+        notes.set(&new[0], &after);
+        pack.write_notes(&lock, notes).unwrap();
+        note
+    };
+    write(&pack, Some(&PackItem::of(&sodium())), "first", "").unwrap();
+    assert_eq!(swap(one, two, "second"), "first");
+    assert_eq!(swap(two, one, "third"), "second");
+    assert_eq!(swap(one, two, ""), "third");
+    assert_eq!(swap(two, one, ""), "");
 }
 
 #[test]
@@ -169,6 +239,9 @@ fn what_is_in_the_file_is_only_lost_when_it_is_changed() {
     delete_mods(&pack, &[item]).unwrap();
     let mut expected = written;
     expected["pack"]["tags"] = serde_json::json!(["b"]);
+    // For when the mod comes back.
+    let of_sodium = serde_json::json!({ "source": sodium().source, "id": "AANobbMI", "text": "why", "tags": ["a"] });
+    expected["mods"].as_array_mut().unwrap().push(of_sodium);
     let now: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
     assert_eq!(now, expected);
 }

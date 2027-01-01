@@ -272,15 +272,16 @@ impl LibrarySync {
         }
     }
 
-    /// Forgets what the account had. Everything here stays.
-    pub(crate) fn forget(&self) -> Result<()> {
+    /// Forgets what the last sync found, for when nobody is signed in any more or
+    /// it is off. What the account had stays known: if the same one is synced
+    /// again, that tells what was changed and deleted meanwhile.
+    pub(crate) fn stopped(&self) {
         // What the API is doesn't depend on who is signed in.
         let is_there = self.state().is_there;
         self.set_state(LibraryState {
             is_there,
             ..LibraryState::default()
         });
-        self.library.forget()
     }
 
     async fn clear(&self) -> Result<()> {

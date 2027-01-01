@@ -23,6 +23,8 @@ const MAX_REQUESTS: usize = 40;
 pub struct Plan {
     pub outcomes: BTreeMap<Key, Outcome>,
     pub changes: Vec<Change>,
+    /// What was remembered of this account.
+    pub before: BTreeMap<Key, Known>,
     /// What to remember if no change is made.
     pub known: BTreeMap<Key, Known>,
     pub unsent: Unsent,
@@ -50,7 +52,7 @@ impl Plan {
         before.retain(|key, known| {
             let left = key.modpack_id().and_then(|id| there.left.get(id));
             let lost = left.copied().max(there.cleared);
-            lost.is_none_or(|lost| known.revision >= lost) && !here.is_gone(key)
+            lost.is_none_or(|lost| known.revision >= lost)
         });
         let values = there.items.iter().map(|it| (&it.key, &it.value));
         let values: BTreeMap<_, _> = values.collect();
@@ -107,6 +109,7 @@ impl Plan {
             plan.outcomes.insert(key.clone(), Outcome { seen, item });
         }
         plan.leave_out_too_many_favorites(there);
+        plan.before = of_account;
         plan
     }
 

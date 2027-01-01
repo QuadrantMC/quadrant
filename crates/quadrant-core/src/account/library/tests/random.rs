@@ -116,7 +116,6 @@ async fn step(
             it.have_mods(&["a", "b"]);
         }
         14 => {
-            it.sync().await;
             delete_mods(&it.open(), &[PackItem::of(&named_mod("a"))]).unwrap();
             if random.below(2) == 0 {
                 it.sync().await;

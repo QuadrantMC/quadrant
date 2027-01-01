@@ -31,14 +31,15 @@ pub struct Here {
     /// The same about single items.
     doubted: BTreeSet<Key>,
     are_favorites_unreadable: bool,
-    /// Notes that went with their mod, which nobody deleted.
-    gone: BTreeSet<Key>,
 }
 
 pub struct Pack {
     dir: PackDir,
     synced: Option<String>,
-    /// The mods in it that an account can have a note about.
+    /// Whose notes they are, if they were synced before.
+    pub owner: Option<String>,
+    /// The mods that an account can have a note about. One that isn't in the
+    /// modpack any more keeps its note, and that is synced like the others.
     mods: BTreeMap<Key, InstalledMod>,
 }
 
@@ -89,25 +90,27 @@ impl Here {
         if file.is_pack_unread() {
             self.doubted.insert(Key::modpack(id));
         }
-        let gone = file.gone();
-        self.gone
-            .extend(gone.filter_map(|(source, mod_id)| Key::of_mod(id, &source, &mod_id)));
         let note = Item::note(file.pack());
         self.items.extend(note.map(|note| (Key::modpack(id), note)));
         let mut mods = BTreeMap::new();
-        for entry in entries {
+        for entry in entries.into_iter().chain(file.noted()) {
             if let Some(key) = Key::of_mod(id, &entry.source, &entry.id) {
                 let note = file.of(&entry).and_then(Item::note);
                 if note.is_none() && unread.contains(&entry.id) {
                     self.doubted.insert(key.clone());
                 }
                 self.items.extend(note.map(|note| (key.clone(), note)));
-                mods.insert(key, entry);
+                mods.entry(key).or_insert(entry);
             }
         }
-        let synced = file.synced().map(str::to_string);
-        self.packs
-            .insert(id.to_string(), Pack { dir, synced, mods });
+        let [synced, owner] = [file.synced(), file.owner()].map(|it| it.map(str::to_string));
+        let pack = Pack {
+            dir,
+            synced,
+            owner,
+            mods,
+        };
+        self.packs.insert(id.to_string(), pack);
         Ok(true)
     }
 
@@ -151,11 +154,6 @@ impl Here {
         is_unreadable || self.doubted.contains(key)
     }
 
-    /// Whether its note went with the mod since the last sync.
-    pub fn is_gone(&self, key: &Key) -> bool {
-        self.gone.contains(key)
-    }
-
     /// Takes away what of `known` wasn't remembered of what is here now.
     pub fn keep_valid(&self, known: &mut BTreeMap<Key, Known>) {
         let is_valid = |modpack: Option<&str>| {
@@ -186,7 +184,7 @@ impl Pack {
         &self,
         lock: &PacksLock,
         now: &Here,
-        id: &str,
+        (id, account): (&str, &str),
         outcomes: &BTreeMap<Key, Outcome>,
         known: &mut BTreeMap<Key, Known>,
     ) -> Result<bool> {
@@ -207,9 +205,6 @@ impl Pack {
         for (key, outcome) in outcomes.iter().filter(|(key, _)| of_it(key)) {
             let now_it = now.items.get(key);
             let item = resolve(outcome.seen.as_ref(), now_it, outcome.item.as_ref());
-            if item.is_none() && now.is_gone(key) {
-                known.remove(key);
-            }
             if item.as_ref() == now_it {
                 continue;
             }
@@ -226,8 +221,10 @@ impl Pack {
             }
             is_changed = true;
         }
-        file.forget_gone();
         file.set_synced(digest(known, Some(id)));
+        if file.synced().is_some() {
+            file.set_owner(account);
+        }
         current.dir.write_notes(lock, file)?;
         Ok(is_changed)
     }

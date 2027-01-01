@@ -1,6 +1,7 @@
 //! What is synced, one by one, and what becomes of an item that was changed on
 //! more than one computer.
 
+use chrono::TimeDelta;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -160,7 +161,13 @@ impl Item {
                 Self::note(theirs.merged(&before, ours))
             }
             (Self::Favorite(ours), Self::Favorite(theirs)) => {
-                Some(Self::Favorite(Box::new(theirs.with_what_only(ours))))
+                let mut it = theirs.with_what_only(ours);
+                // Or the account would hear nothing of it, and somebody who
+                // removed it there meanwhile would win.
+                if before.is_none() && ours.added < it.added {
+                    it.added += TimeDelta::milliseconds(1);
+                }
+                Some(Self::Favorite(Box::new(it)))
             }
             (_, theirs) => Some(theirs.clone()),
         }

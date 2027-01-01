@@ -392,7 +392,9 @@ impl Computer {
     }
 
     pub fn text(&self, id: Option<&str>) -> String {
-        let notes = self.open().notes();
+        let pack = self.open();
+        let mut notes = pack.notes();
+        notes.keep_only(&pack.manifest().unwrap().unwrap().mods);
         match id {
             None => notes.pack.text,
             Some(id) => notes
