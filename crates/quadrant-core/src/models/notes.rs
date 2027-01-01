@@ -37,15 +37,17 @@ impl Note {
         self.cleaned_after(&Self::default())
     }
 
-    /// [`Self::cleaned`] of what is different from `before`.
+    /// [`Self::cleaned`] of what is different from `before`. One that two
+    /// computers wrote to can have more than somebody may write, and only has to
+    /// get no longer.
     pub fn cleaned_after(&self, before: &Self) -> Result<Self> {
         let text = match self.text == before.text {
             true => before.text.clone(),
-            false => self.cleaned_text(Self::MAX_TEXT)?,
+            false => self.cleaned_text(Self::MAX_TEXT.max(before.text.chars().count()))?,
         };
         let tags = match self.tags == before.tags {
             true => before.tags.clone(),
-            false => self.cleaned_tags(Self::MAX_TAGS)?,
+            false => self.cleaned_tags(Self::MAX_TAGS.max(before.tags.len()))?,
         };
         Ok(Self { text, tags })
     }
@@ -247,6 +249,25 @@ mod tests {
         );
         let kept = note("Two\nlines[31m", &["for friends", "a", "b"]);
         assert_eq!(typed.cleaned().unwrap(), kept);
+    }
+
+    #[test]
+    fn what_is_too_long_already_can_get_shorter_bit_by_bit() {
+        let tags: Vec<_> = (0..12).map(|tag| tag.to_string()).collect();
+        let before = Note {
+            text: "a".repeat(3000),
+            tags,
+        };
+        let mut after = before.clone();
+        after.text.pop();
+        after.tags.pop();
+        assert_eq!(after.cleaned_after(&before).unwrap(), after);
+        let mut longer = before.clone();
+        longer.text.push('a');
+        assert!(longer.cleaned_after(&before).is_err());
+        let mut more = before.clone();
+        more.tags.push("more".into());
+        assert!(more.cleaned_after(&before).is_err());
     }
 
     #[test]
