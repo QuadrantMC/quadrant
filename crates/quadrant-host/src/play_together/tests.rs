@@ -13,7 +13,9 @@ use std::{
 use httpmock::HttpMockResponse;
 use mjolnir::{
     PrivateKey,
-    tunnel::{Authorize, Permits, Question, ServerConfig, ServerHandle, TunnelServer},
+    tunnel::{
+        Authorize, Permits, Question, ServerConfig, ServerHandle, TunnelServer, iroh::SecretKey,
+    },
 };
 use quadrant_core::{
     account::play::{GuestState, JoinBy, Visibility},
@@ -23,7 +25,7 @@ use quadrant_core::{
     launcher::{instance::NewInstance, options::InstanceOptions},
     models::{InstalledMod, JavaChoice, Notification, PackServer, modpack_path},
     modpacks,
-    settings::LAUNCHER_JAVA,
+    settings::{LAUNCHER_JAVA, PLAY_DIRECTLY},
 };
 use serde_json::{Value, json};
 use tokio::{
@@ -33,6 +35,8 @@ use tokio::{
 };
 
 use super::{
+    WayTaken,
+    direct::{bound, tests::CERTIFICATE},
     hosting::{HostStep, OpenSession},
     joining::{JoinStep, PackHere, Plan},
     pack::Offer,
@@ -66,6 +70,13 @@ struct Session {
     visibility: String,
     /// By the access tokens of the guests: id, key and state.
     guests: HashMap<String, (String, Option<String>, String)>,
+    /// The ids for direct connections that came, by the access tokens of who
+    /// sent them.
+    endpoints: HashMap<String, String>,
+    /// Where two who agreed find each other.
+    direct: Value,
+    /// Answers with that whoever agreed, as no API may.
+    is_careless: bool,
     /// What came, without the keys.
     requests: Vec<String>,
     /// Refuses everything with this code.
@@ -90,6 +101,13 @@ impl FakeApi {
         self.session.lock().unwrap()
     }
 
+    fn direct(&self, now: &Session, is_agreed: bool) -> Value {
+        match is_agreed || now.is_careless {
+            true => now.direct.clone(),
+            false => Value::Null,
+        }
+    }
+
     fn session(&self, now: &Session) -> Value {
         let guests = now.guests.iter().map(|(token, (id, key, state))| {
             json!({ "id": id, "person": person(token), "guest_key": key, "state": state })
@@ -97,6 +115,7 @@ impl FakeApi {
         json!({
             "id": "s", "relay": self.relay, "relay_port": self.relay_port,
             "visibility": now.visibility, "max_guests": 8, "guests": guests.collect::<Vec<_>>(),
+            "direct": self.direct(now, now.endpoints.contains_key("access")),
         })
     }
 
@@ -105,13 +124,20 @@ impl FakeApi {
         let is_in = state == "accepted";
         let only_in = |value: Value| if is_in { value } else { Value::Null };
         let about = |key: &str| now.about[key].clone();
+        let hosts = now.endpoints.get("access");
+        let is_agreed = hosts.is_some() && now.endpoints.contains_key(token);
+        let mut direct = self.direct(now, is_agreed);
+        if direct.is_object() {
+            let other = || SecretKey::generate().public().to_string();
+            direct["endpoint_id"] = hosts.cloned().unwrap_or_else(other).into();
+        }
         json!({
             "id": id, "session_id": "s", "state": state, "host": person("access"),
             "world_name": about("world_name"), "minecraft_version": about("minecraft_version"),
             "loader": about("loader"), "pack_name": about("pack_name"),
             "mod_count": about("mod_count"), "relay": only_in(self.relay.clone()),
             "relay_port": only_in(self.relay_port.into()),
-            "host_key": only_in(now.host_key.clone().into()),
+            "host_key": only_in(now.host_key.clone().into()), "direct": only_in(direct),
         })
     }
 
@@ -125,6 +151,12 @@ impl FakeApi {
             return (403, code.into());
         }
         let over = (404, json!("play_session_not_found"));
+        if let ("POST", "/play/sessions" | "/play/joins") = (method, path) {
+            match body["endpoint_id"].as_str() {
+                Some(id) => now.endpoints.insert(token.into(), id.into()),
+                None => now.endpoints.remove(token),
+            };
+        }
         let parts: Vec<_> = path.trim_start_matches("/play/").split('/').collect();
         if (method, parts.as_slice()) == ("POST", &["sessions"]) {
             now.is_open = true;
@@ -666,6 +698,8 @@ async fn a_friend_gets_the_modpack_and_into_the_world() {
     let address = until("the game", || went_to(&guest.quadrant, &instance)).await;
     assert_ne!(address, format!("127.0.0.1:{}", world.port));
     assert_eq!(greeting(&address).await, "welcome");
+    let way = || guest.quadrant.joining().unwrap().way;
+    assert_eq!(way(), Some(WayTaken::Relay));
 
     // The relay starts anew in between.
     let relay_keys = [party.api.now().host_key.clone()];
@@ -690,8 +724,10 @@ async fn a_friend_gets_the_modpack_and_into_the_world() {
     assert_eq!(plan.modpack.unwrap().here, PackHere::Same);
     assert_eq!(plan.instance, Some(instance.clone()));
     assert_eq!(greeting(&address).await, "nobody");
+    assert_eq!(way(), None);
     // Somebody who plays elsewhere gets the address alone.
     let address = guest.quadrant.joined_address().await.unwrap();
+    assert_eq!(way(), Some(WayTaken::Relay));
     assert_eq!(
         guest.quadrant.joining().unwrap().address,
         Some(address.clone())
@@ -716,6 +752,150 @@ async fn a_friend_gets_the_modpack_and_into_the_world() {
         .await;
     assert_eq!(guest.until_out().await, ErrorCode::PlayOver);
     assert!(host.worlds().is_empty());
+}
+
+impl Computer {
+    fn connects_directly(&self, answer: bool) {
+        let change = |values: &mut _| PLAY_DIRECTLY.write(values, answer);
+        self.quadrant.change_settings(change).unwrap();
+    }
+}
+
+impl Party {
+    /// Where nobody helps to find each other, and the URL of it.
+    fn meets_nowhere(&self, certificate: &str) -> String {
+        let url = format!("https://127.0.0.1:{}", free_port());
+        self.api.now().direct = json!({ "relay_url": url, "relay_cert": certificate });
+        url
+    }
+
+    /// The host lets friends in, and the guest comes as one who was invited.
+    async fn meet(&self) {
+        let host = &self.host.quadrant;
+        host.host_world(&self.instance, Visibility::Invited)
+            .unwrap();
+        until("the session", || self.host.open()).await;
+        self.invite_guest();
+        let by = JoinBy::Session("s".to_string());
+        self.guest.quadrant.join_world(by).unwrap();
+        self.announce(&self.guest).await;
+        self.guest.until_ready().await;
+    }
+
+    async fn part(&self) {
+        let (host, guest) = (&self.host.quadrant, &self.guest.quadrant);
+        tokio::join!(host.stop_playing_together(), guest.stop_playing_together());
+        assert!(!self.api.now().is_open);
+    }
+}
+
+/// Two endpoints that meet tell each other their addresses, so nobody may have
+/// one without two who agreed. An app from before that is like one without an
+/// answer: it sends no id.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_direct_way_takes_two_who_agreed() {
+    let fixture = Fixture::new();
+    let folders = Folders::new();
+    let party = Party::new(&fixture, &folders).await;
+    let (host, guest) = (&party.host, &party.guest);
+    let _world = party.open_world().await;
+    until("the world", || (!host.worlds().is_empty()).then_some(())).await;
+
+    let mut ids = Vec::new();
+    for (case, hosts, guests, certificate, is_careless, bound_by) in [
+        ("nobody was asked", None, None, CERTIFICATE, false, 0),
+        ("a careless API", None, None, CERTIFICATE, true, 0),
+        ("the guest", None, Some(true), CERTIFICATE, false, 0),
+        ("the host", Some(true), Some(false), CERTIFICATE, false, 1),
+        (
+            "the host again",
+            Some(true),
+            Some(false),
+            CERTIFICATE,
+            true,
+            1,
+        ),
+        ("no", Some(false), Some(false), CERTIFICATE, true, 0),
+        ("unreadable", Some(true), Some(true), "?", false, 0),
+        ("both", Some(true), Some(true), CERTIFICATE, false, 2),
+        ("an API without it", Some(true), Some(true), "", false, 0),
+    ] {
+        for (who, answer) in [(host, hosts), (guest, guests)] {
+            if let Some(answer) = answer {
+                who.connects_directly(answer);
+            }
+        }
+        let url = party.meets_nowhere(certificate);
+        party.api.now().is_careless = is_careless;
+        if certificate.is_empty() {
+            party.api.now().direct = Value::Null;
+        }
+
+        party.meet().await;
+        let sent = party.api.now().endpoints.clone();
+        for (who, answer) in [("access", hosts), ("guest", guests)] {
+            let id = sent.get(who);
+            assert_eq!(id.is_some(), answer == Some(true), "{case}: {who}");
+            ids.extend(id.cloned());
+        }
+        assert_eq!(guest.quadrant.joining().unwrap().way, None, "{case}");
+        let begun = Instant::now();
+        let address = guest.quadrant.joined_address().await.unwrap();
+        let waited = begun.elapsed();
+        assert_eq!(greeting(&address).await, "welcome", "{case}");
+        let way = guest.quadrant.joining().unwrap().way;
+        assert_eq!(way, Some(WayTaken::Relay), "{case}");
+        let at_most = if bound_by == 2 { 10 } else { 4 };
+        assert!(waited < Duration::from_secs(at_most), "{case}: {waited:?}");
+        let bound = until("the host's endpoint", || {
+            let bound = bound::at(&url);
+            (bound.len() >= bound_by).then_some(bound)
+        })
+        .await;
+        assert_eq!(bound.len(), bound_by, "{case}");
+
+        party.part().await;
+        bound::are_free(bound.concat()).await;
+        assert_eq!(bound::at(&url).len(), bound_by, "{case}");
+    }
+    // None came twice.
+    let count = ids.len();
+    ids.sort();
+    ids.dedup();
+    assert_eq!(ids.len(), count);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_quits_leaves_no_endpoint() {
+    let fixture = Fixture::new();
+    let folders = Folders::new();
+    let party = Party::new(&fixture, &folders).await;
+    let (host, guest) = (&party.host, &party.guest);
+    let _world = party.open_world().await;
+    until("the world", || (!host.worlds().is_empty()).then_some(())).await;
+    host.connects_directly(true);
+    guest.connects_directly(true);
+    let url = party.meets_nowhere(CERTIFICATE);
+    party.meet().await;
+    // The guest still looks for the host.
+    let bound = until("both endpoints", || {
+        let bound = bound::at(&url);
+        (bound.len() == 2).then_some(bound)
+    })
+    .await;
+    let socket = bound[1][0];
+    assert!(UdpSocket::bind(socket).is_err());
+    party.requests();
+    party.part().await;
+    let mut requests = party.requests();
+    requests.retain(|it| it.contains(" DELETE "));
+    requests.sort();
+    let all = [
+        "access DELETE /play/sessions/s",
+        "guest DELETE /play/joins/g-guest",
+    ];
+    assert_eq!(requests, all);
+    bound::are_free(bound.concat()).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
