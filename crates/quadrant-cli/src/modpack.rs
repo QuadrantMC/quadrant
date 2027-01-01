@@ -21,6 +21,7 @@ use crate::{
     deleted::way_back,
     output::{Report, confirm, date, table},
     pack_files::{self, AddFileArgs, ExportArgs, FileOptions, InstallPackArgs, MissingArgs},
+    pack_history,
     prism::require_others,
     updates::updates,
 };
@@ -66,6 +67,20 @@ pub enum ModpackCommand {
         version: Option<String>,
         #[arg(long, value_parser = args::loader)]
         loader: Option<ModLoader>,
+    },
+    /// List what was changed in a modpack, the latest first, with the number
+    /// that `modpack go-back` takes.
+    History {
+        name: String,
+        /// Show what going back to before this change would change now.
+        point: Option<u32>,
+    },
+    /// Make a modpack what it was before a change, which undoes the later ones
+    /// too. This can be undone the same way.
+    GoBack {
+        name: String,
+        /// The number of the change, from `modpack history`.
+        point: u32,
     },
     /// Delete a modpack and its files.
     Delete {
@@ -210,6 +225,8 @@ pub async fn run(command: ModpackCommand, ctx: &Ctx) -> Result<Report> {
             host.update_modpack(name, rename, version, loader).await?;
             Ok(Report::message(format!("Updated {new_name}.")))
         }
+        ModpackCommand::History { name, point } => pack_history::history(ctx, &name, point).await,
+        ModpackCommand::GoBack { name, point } => pack_history::go_back(ctx, &name, point).await,
         ModpackCommand::Delete { name, yes } => {
             find_modpack(host, &name).await?;
             confirm(&format!("Delete the modpack {name} and its files?"), yes)?;
