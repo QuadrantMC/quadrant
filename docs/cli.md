@@ -56,6 +56,8 @@ quadrantmc modpack edit NAME [--rename NEW] [--version V] [--loader L]
 quadrantmc modpack delete NAME [--yes]
 quadrantmc modpack apply NAME
 quadrantmc modpack clear
+quadrantmc modpack move NAME --version V [--loader L] [--name NEW] [--leave-out] [--plan]
+quadrantmc modpack compare NAME OTHER | --code CODE | --file FILE | --synced ID
 quadrantmc modpack export NAME [--format quadrant|modrinth|curseforge] [-o PATH] [--with-off] [--yes]
                       [--plan] [--pack-version V] [--no-settings] [--no-content] [--with-blocked]
 quadrantmc modpack updates NAME [--apply]
@@ -72,6 +74,12 @@ quadrantmc modpack folder [--open]
 `list` orders modpacks as the app does: the applied one first, then the most recently synced, then by name. `create` defaults to the latest release. `clear` applies the empty `free` modpack, as the app's "Stop using" button does. `export` writes `./NAME.quadrantExport.zip` unless `-o` says otherwise, and asks before overwriting a file that is already there. `export` and `share` leave out what is turned off unless `--with-off` is passed. It stays off in an archive, while a share code has it turned on. `updates` lists the mods, resource packs and shaders with a newer file for the modpack's version and loader, and beside them the links and the uploaded files, which nobody can check. With the setting `showUnupgradeableMods` on it lists all of them, also the locked ones. A file older than the installed one is never an update, and neither is anything while the provider no longer knows the installed file. `--apply` installs all of them, with the mods the new files need. `updates` names every mod it couldn't check, and exits with status 1 when there was one, after `--apply` has installed the updates it did find. `show` says of each mod whether it is off, locked, or has its own choice about prereleases. `identify` matches files the modpack doesn't track and prints a `register` command for each candidate. `delete` asks first, and without a terminal to ask on it needs `--yes`. What it deletes can be [put back](#what-was-deleted). So does `import` when a local modpack already has the name it installs under, since installing over it deletes the files that the imported copy lacks.
 
 A modpack has resource packs and shaders beside its mods. `show` lists them apart, and every command that takes a mod's `ID` takes theirs. Applying a modpack puts them among the game's own ones, one by one, and applying another one or `clear` takes only those back. A file of yours with the same name stays, and the command names it on stderr. It names what couldn't be put there too, which comes when the modpack is applied again.
+
+#### Another Minecraft version, and comparing
+
+`move` makes a copy of a modpack for another Minecraft version, another loader or both, and leaves the modpack itself as it is. The copy is called what the modpack is, with the new version in it, or what `--name` says. `--plan` changes nothing and lists everything in the modpack by what there is of it: a file that is ready, only a beta or an alpha, only one on the website it isn't from, nothing yet, or something that can't be told, as for a link, an uploaded file, a file only this computer has, or a website that didn't answer. What the new files need comes along. What has no file for the target is in the copy but off, with the file it has now; `--leave-out` leaves it out. What is off stays off, and locks and choices about prereleases are kept. The other website is only asked while it is on in the settings. All of the copy is made or, when it fails or is stopped with Ctrl+C, nothing.
+
+`compare` shows what another modpack has that yours doesn't, what only yours has, and what both have as another file, or on in one and off in the other. The other one is a modpack on this computer, one behind a share code, which spends no use of it, one in a file, or one in Sync, by the id `sync list` shows. What is off is only compared where both say it, which a share code and Sync don't. `mod install` adds what you miss.
 
 #### Modpacks as files
 

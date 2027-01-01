@@ -17,10 +17,12 @@ use serde::Serialize;
 
 use crate::{
     Ctx, args,
+    compare::{self, CompareArgs},
     content::note_absent,
     deleted::way_back,
     output::{Report, confirm, date, table},
     pack_files::{self, AddFileArgs, ExportArgs, FileOptions, InstallPackArgs, MissingArgs},
+    pack_moves::{self, MoveArgs},
     prism::require_others,
     updates::updates,
 };
@@ -78,6 +80,11 @@ pub enum ModpackCommand {
     Apply { name: String },
     /// Apply an empty modpack so Minecraft loads no mods.
     Clear,
+    /// Make a copy of a modpack for another Minecraft version or loader. The
+    /// modpack itself stays as it is.
+    Move(MoveArgs),
+    /// Show what another modpack has that one of yours doesn't.
+    Compare(CompareArgs),
     /// Export a modpack as a file, for Quadrant or for other launchers.
     Export(ExportArgs),
     /// List what has a newer file for the modpack's version and loader.
@@ -233,6 +240,8 @@ pub async fn run(command: ModpackCommand, ctx: &Ctx) -> Result<Report> {
             explain_apply(ctx, host.clear_applied_modpack().await)?;
             Ok(Report::message("Cleared the mods folder."))
         }
+        ModpackCommand::Move(request) => pack_moves::move_modpack(ctx, request).await,
+        ModpackCommand::Compare(request) => compare::compare(ctx, request).await,
         ModpackCommand::Export(request) => pack_files::export(ctx, request).await,
         ModpackCommand::Updates { name, apply } => {
             let modpack = find_modpack(host, &name).await?;

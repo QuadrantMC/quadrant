@@ -1,6 +1,7 @@
 mod account;
 mod args;
 mod changelog;
+mod compare;
 mod config;
 mod content;
 #[cfg(feature = "launcher")]
@@ -24,6 +25,7 @@ mod notifications;
 mod output;
 mod pack_files;
 mod pack_mods;
+mod pack_moves;
 mod prism;
 mod proxy;
 #[cfg(feature = "launcher")]
