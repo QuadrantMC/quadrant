@@ -18,6 +18,8 @@ use super::{
 };
 use crate::{
     Result,
+    config::home_dir,
+    error::ErrorCode,
     fs::is_portable_file_name,
     game_dir::GameDir,
     launcher::options::{InstanceOptions, megabytes, split_arguments},
@@ -71,6 +73,12 @@ struct Resolution {
 }
 
 impl Profile {
+    /// The one that the user chose for it.
+    fn own_folder(&self) -> Option<&Path> {
+        let folder = self.game_dir.as_deref();
+        folder.filter(|folder| folder.is_absolute())
+    }
+
     fn last_used(&self) -> Option<DateTime<Utc>> {
         // The launcher writes 1970 for never.
         self.last_used.filter(|at| at.timestamp() > 0)
@@ -121,40 +129,54 @@ impl OtherGame {
         let mut profiles: Vec<_> = profiles(mc_folder)?.into_iter().collect();
         profiles.retain(|(_, profile)| !profile.is_built_in() || profile.last_used().is_some());
         profiles.sort_by_key(|(_, profile)| std::cmp::Reverse(profile.last_used()));
-        let roots = profiles.iter().filter_map(|(_, profile)| {
-            let folder = profile.game_dir.as_ref()?;
-            folder.is_absolute().then(|| folder.clone())
-        });
-        let others: Vec<_> = roots.chain([instances.to_path_buf()]).collect();
+        let places = Places {
+            mc_folder: real(mc_folder),
+            instances: real(instances),
+            profiles: profiles
+                .iter()
+                .filter_map(|(_, profile)| profile.own_folder())
+                .map(real)
+                .collect(),
+        };
 
         let versions = Versions::of(mc_folder);
         let mut played_in: HashMap<PathBuf, String> = HashMap::new();
         let games = profiles.into_iter().map(|(key, profile)| {
-            let root = profile.game_dir.as_ref();
-            let root = root.filter(|folder| folder.is_absolute());
-            let root = root.map_or(mc_folder, |folder| folder);
+            let root = profile.own_folder().unwrap_or(mc_folder);
             let game = versions.read(&profile.last_version_id);
             let name = profile.name();
-            let real = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
-            let sharing_with = played_in.get(&real).cloned();
-            played_in.entry(real).or_insert_with(|| name.clone());
-            Self {
+            let folder = real(root);
+            let was_played = profile.last_used().is_some();
+            let refused = if places.is_too_wide(&folder) {
+                Some(ErrorCode::GameFolderTooWide)
+            } else {
+                // Before the first time it isn't there yet.
+                (was_played && !folder.is_dir()).then_some(ErrorCode::GameFolderMissing)
+            };
+            let mut game = Self {
                 source: Some(GameId::Minecraft(key)),
                 name,
                 minecraft_version: game.minecraft,
                 loader: game.loader,
                 modpack: GameDir::minecraft(root).applied_pack(mc_folder),
                 loses_parts: game.has_others,
-                sharing_with,
+                sharing_with: None,
                 files: GameFiles {
-                    left_out: left_out(root, mc_folder, &others),
+                    left_out: places.left_out(&folder),
                     without: root.to_path_buf(),
                     root: root.to_path_buf(),
+                    refused,
                 },
                 options: profile.options(),
                 last_played: profile.last_used(),
                 seconds_played: 0,
+            };
+            // The worlds of one that can't be copied come with another.
+            if game.obstacle().is_none() {
+                game.sharing_with = played_in.get(&folder).cloned();
+                played_in.entry(folder).or_insert_with(|| game.name.clone());
             }
+            game
         });
         let mut games: Vec<_> = games.collect();
         games.sort_by_cached_key(|game| game.name.to_lowercase());
@@ -162,22 +184,53 @@ impl OtherGame {
     }
 }
 
-/// What of `root` a copy goes without. Other profiles can have their folders in
-/// there, which are in `others`.
-fn left_out(root: &Path, mc_folder: &Path, others: &[PathBuf]) -> Vec<PathBuf> {
-    let inside = others.iter().filter_map(|other| {
-        let path = other.strip_prefix(root).ok()?;
-        (!path.as_os_str().is_empty()).then(|| path.to_path_buf())
-    });
-    let mut left_out: Vec<_> = inside.collect();
-    if root == mc_folder {
-        left_out.extend(NOT_THE_GAMES.map(PathBuf::from));
-        // Who is signed in is in some of these.
-        let names = std::fs::read_dir(root).into_iter().flatten().flatten();
-        let names = names.map(|entry| PathBuf::from(entry.file_name()));
-        left_out.extend(names.filter(|name| name.to_string_lossy().starts_with("launcher_")));
+/// `folder` without links in it, as the same one can be named in many ways.
+fn real(folder: &Path) -> PathBuf {
+    let real = folder.canonicalize();
+    real.unwrap_or_else(|_| folder.to_path_buf())
+}
+
+/// The folders that a profile's can be around, each without links in it.
+struct Places {
+    mc_folder: PathBuf,
+    /// Quadrant's own, which no copy has.
+    instances: PathBuf,
+    /// Those that the user chose for profiles.
+    profiles: Vec<PathBuf>,
+}
+
+impl Places {
+    /// Whether `root` is no game's own folder, but one around others. A copy
+    /// would have the user's files, and who is signed in.
+    fn is_too_wide(&self, root: &Path) -> bool {
+        let home = home_dir().map(|home| real(&home));
+        root.parent().is_none()
+            || home.is_some_and(|home| home.starts_with(root))
+            || root != self.mc_folder
+                && [&self.mc_folder, &self.instances]
+                    .iter()
+                    .any(|folder| folder.starts_with(root))
+            || root == self.instances
     }
-    left_out
+
+    /// What of `root` a copy goes without.
+    fn left_out(&self, root: &Path) -> Vec<PathBuf> {
+        let others = self.profiles.iter().chain([&self.instances]);
+        let inside = others.filter_map(|other| {
+            let path = other.strip_prefix(root).ok()?;
+            (!path.as_os_str().is_empty()).then(|| path.to_path_buf())
+        });
+        let mut left_out: Vec<_> = inside.collect();
+        // There can be another one's than the one whose profiles these are.
+        if root == self.mc_folder || FILES.iter().any(|name| root.join(name).exists()) {
+            left_out.extend(NOT_THE_GAMES.map(PathBuf::from));
+            // Who is signed in is in some of these.
+            let names = std::fs::read_dir(root).into_iter().flatten().flatten();
+            let names = names.map(|entry| PathBuf::from(entry.file_name()));
+            left_out.extend(names.filter(|name| name.to_string_lossy().starts_with("launcher_")));
+        }
+        left_out
+    }
 }
 
 /// By their keys. A profile that can't be read doesn't hide the others.
@@ -530,6 +583,96 @@ mod tests {
         assert_eq!(shared, expected);
         let sizes = games.iter().map(|game| game.size(&mut |_| Ok(())).unwrap());
         assert_eq!(sizes.collect::<Vec<_>>(), [1, 1, 3]);
+    }
+
+    #[test]
+    fn a_folder_around_others_is_never_copied() {
+        let folders = Folders::new(json!({}));
+        folders.write("launcher_accounts.json", "secret");
+        let dir = folders.dir.path();
+        let instances = dir.join("data/instances");
+        std::fs::create_dir_all(&instances).unwrap();
+        for folder in [dir, &dir.join("data"), &instances, Path::new("/")] {
+            let mut wide = profile("Wide", "1.21.1", "2026-05-01");
+            wide["gameDir"] = json!(folder);
+            folders.write(FILES[0], &json!({"profiles": {"a": wide}}).to_string());
+            let game = &folders.list()[0];
+            let refused = Some(ErrorCode::GameFolderTooWide);
+            assert_eq!(game.obstacle(), refused, "{}", folder.display());
+            assert!(game.size(&mut |_| Ok(())).is_err());
+            assert!(folders.instances.import(game, &mut |_| Ok(())).is_err());
+        }
+    }
+
+    #[test]
+    fn one_whose_folder_is_gone_waits_for_it() {
+        let folders = Folders::new(json!({}));
+        let drive = folders.dir.path().join("drive");
+        let mut mine = profile("Mine", "1.21.1", "2026-05-01");
+        mine["gameDir"] = json!(drive);
+        folders.write(FILES[0], &json!({"profiles": {"a": mine}}).to_string());
+        let gone = Some(ErrorCode::GameFolderMissing);
+        assert_eq!(folders.list()[0].obstacle(), gone);
+        std::fs::create_dir(drive).unwrap();
+        assert_eq!(folders.list()[0].obstacle(), None);
+    }
+
+    #[test]
+    fn one_that_cant_be_copied_doesnt_stand_for_its_folder() {
+        let folders = Folders::new(json!({
+            "a": profile("Older", "1.20.1", "2026-01-01"),
+            "b": profile("Newer", "gone", "2026-05-01"),
+        }));
+        let games = folders.list();
+        assert!(games.iter().all(|game| game.sharing_with.is_none()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_change_nothing_about_what_is_left_out() {
+        use std::os::unix::fs::symlink;
+        let folders = Folders::new(json!({}));
+        let alias = folders.dir.path().join("alias");
+        symlink(folders.mc(), &alias).unwrap();
+        let own = folders.mc().join("profiles/own");
+        let mut mine = profile("Mine", "1.21.1", "2026-05-01");
+        mine["gameDir"] = json!(alias);
+        let mut other = profile("Own", "1.21.1", "2026-03-01");
+        other["gameDir"] = json!(own);
+        let profiles = json!({"profiles": {"a": mine, "b": other}});
+        folders.write(FILES[0], &profiles.to_string());
+        folders.write("launcher_accounts.json", "secret");
+        folders.write("libraries/a.jar", "x");
+        folders.write("profiles/own/saves/World/level.dat", "world");
+        symlink(own.join("saves"), folders.mc().join("saves")).unwrap();
+
+        let games = folders.list();
+        let mine = games.iter().find(|game| game.name == "Mine").unwrap();
+        let (made, names) = folders.copy(mine);
+        assert_eq!(names, ["profiles", "saves"]);
+        let copy = folders.instances.game_dir(made.id()).unwrap();
+        // The worlds are in the copy, which would else miss them.
+        assert!(!copy.root().join("saves").is_symlink());
+        assert!(copy.root().join("saves/World/level.dat").is_file());
+        assert!(!copy.root().join("profiles/own").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_never_has_itself() {
+        use std::os::unix::fs::symlink;
+        let folders = Folders::new(json!({
+            "a": profile("Mine", "1.21.1", "2026-05-01"),
+        }));
+        folders.write("options.txt", "x");
+        let instances = folders.mc().join("instances");
+        std::fs::create_dir_all(&instances).unwrap();
+        std::fs::create_dir_all(folders.dir.path().join("data")).unwrap();
+        symlink(&instances, folders.dir.path().join("data/instances")).unwrap();
+        symlink(&instances, folders.mc().join("around")).unwrap();
+        let (_, names) = folders.copy(&folders.list()[0]);
+        assert!(names.contains(&"options.txt".to_string()), "{names:?}");
+        assert!(!names.contains(&"instances".to_string()), "{names:?}");
     }
 
     #[test]

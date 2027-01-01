@@ -91,6 +91,8 @@ pub(super) struct GameFiles {
     pub left_out: Vec<PathBuf>,
     /// The copy shall do without this folder, so links to there are followed.
     pub without: PathBuf,
+    /// Why nothing of it may be copied.
+    pub refused: Option<ErrorCode>,
 }
 
 impl OtherGame {
@@ -106,6 +108,13 @@ impl OtherGame {
         self.source.as_ref()
     }
 
+    /// Why it can't be copied, if it can't.
+    pub fn obstacle(&self) -> Option<ErrorCode> {
+        let has_version = self.minecraft_version.is_some();
+        let version = (!has_version).then_some(ErrorCode::GameVersionMissing);
+        version.or(self.files.refused)
+    }
+
     /// How many bytes a copy takes. `counted` hears of each file, and ends it by
     /// failing. This can take a while.
     pub fn size(&self, counted: &mut dyn FnMut(u64) -> Result<()>) -> Result<u64> {
@@ -116,6 +125,9 @@ impl OtherGame {
     fn with_tree<T>(&self, then: impl FnOnce(Option<&Tree>) -> Result<T>) -> Result<T> {
         let is_elsewhere = self.source.is_none();
         let files = &self.files;
+        if let Some(refused) = files.refused {
+            return Err(refused.into());
+        }
         // What was unpacked could have anything of the user's copied.
         if is_elsewhere && files.root.is_symlink() {
             return Err(ErrorCode::PrismInstanceUnreadable.into());

@@ -53,15 +53,20 @@ impl Launcher {
     pub fn other_games(&self) -> Result<Vec<GameChoice>> {
         let made = self.inner.instances.list()?.instances;
         let made: HashSet<_> = made.iter().filter_map(Instance::copy_of).collect();
-        let mut games = match self.prisms_folder()? {
-            Some(folder) => {
-                OtherGame::all_of_prism(&folder, &self.inner.config.minecraft_folder()?)?
+        let mut games = Vec::new();
+        let mut failed = None;
+        for read in [self.prisms_instances(), self.minecrafts_profiles()] {
+            match read {
+                Ok(found) => games.extend(found),
+                Err(error) => {
+                    log::warn!("Couldn't read the games of a launcher: {error:#}");
+                    failed = failed.or(Some(error));
+                }
             }
-            None => Vec::new(),
-        };
-        match self.minecrafts_profiles() {
-            Ok(profiles) => games.extend(profiles),
-            Err(error) => log::warn!("Couldn't read Minecraft Launcher's profiles: {error:#}"),
+        }
+        // One that can't be read doesn't hide what the other one has.
+        if let Some(error) = failed.filter(|_| games.is_empty()) {
+            return Err(error);
         }
         let choices = games.into_iter().filter_map(|game| {
             let id = game.source()?.clone();
@@ -72,6 +77,13 @@ impl Launcher {
             })
         });
         Ok(choices.collect())
+    }
+
+    fn prisms_instances(&self) -> Result<Vec<OtherGame>> {
+        let Some(folder) = self.prisms_folder()? else {
+            return Ok(Vec::new());
+        };
+        OtherGame::all_of_prism(&folder, &self.inner.config.minecraft_folder()?)
     }
 
     fn minecrafts_profiles(&self) -> Result<Vec<OtherGame>> {
@@ -411,6 +423,13 @@ mod tests {
         let profile = json!({"name": "Mine", "type": "custom", "lastVersionId": "1.21.1"});
         let profiles = json!({"profiles": {"a": profile}}).to_string();
         fs::write(mc_folder.join("launcher_profiles.json"), profiles).unwrap();
+        let prisms = folders.prism_dir.join("instances");
+        let away = folders.prism_dir.join("away");
+        fs::rename(&prisms, &away).unwrap();
+        fs::write(&prisms, "no folder").unwrap();
+        assert_eq!(listed(launcher), [("a".to_string(), false)], "only Mine");
+        fs::remove_file(&prisms).unwrap();
+        fs::rename(&away, &prisms).unwrap();
         fs::create_dir_all(mc_folder.join("saves/World")).unwrap();
         fs::write(mc_folder.join("saves/World/level.dat"), "world").unwrap();
         // The same name in both launchers is two games.

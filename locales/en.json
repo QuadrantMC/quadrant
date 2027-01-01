@@ -272,6 +272,8 @@
   "errorPrismLoaderVersionRequired": "This instance needs a mod loader version. Set the modpack's mod loader and try again.",
   "errorPrismInstanceMissing": "That Prism Launcher instance no longer exists.",
   "errorMinecraftProfileMissing": "That Minecraft Launcher profile no longer exists.",
+  "errorGameFolderMissing": "The folder it was played in isn't there. If it's on another drive, connect that first.",
+  "errorGameFolderTooWide": "Its folder has much more in it than the game, so Quadrant doesn't copy it.",
   "errorPrismInstanceUnreadable": "Quadrant can't read that Prism Launcher instance's configuration.",
   "installedContent": "Resource packs and shaders",
   "installedContentMinecraft": "Minecraft folder",

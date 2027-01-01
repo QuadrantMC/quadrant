@@ -272,6 +272,8 @@
   "errorPrismLoaderVersionRequired": "Bu instance bir mod loader sürümü gerektiriyor. Modpack'in mod loader'ını belirtip tekrar deneyin.",
   "errorPrismInstanceMissing": "O Prism Launcher instance'ı artık mevcut değil.",
   "errorMinecraftProfileMissing": "O Minecraft Launcher profili artık mevcut değil.",
+  "errorGameFolderMissing": "Oynandığı klasör yerinde değil. Başka bir sürücüdeyse önce onu bağlayın.",
+  "errorGameFolderTooWide": "Klasöründe oyundan çok daha fazlası var, bu yüzden Quadrant onu kopyalamaz.",
   "errorPrismInstanceUnreadable": "Quadrant o Prism Launcher instance'ının yapılandırmasını okuyamıyor.",
   "installedContent": "Kaynak paketleri ve gölgelendiriciler",
   "installedContentMinecraft": "Minecraft klasörü",

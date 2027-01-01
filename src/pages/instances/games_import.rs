@@ -13,6 +13,7 @@ use gpui::{
 };
 use gpui_component::{WindowExt as _, h_flex, v_flex};
 use quadrant_core::{
+    error::ErrorCode,
     events::{HostEvent, ImportProgress},
     launcher::instance::{GameId, Instance},
 };
@@ -277,9 +278,12 @@ impl GamesImport {
                     .child(game.name.clone()),
             )
             .child(facts)
-            .when(!can, |this| {
-                this.child(widgets::hint(t("gamesImportNoVersion")))
-            })
+            .children(game.obstacle().map(|obstacle| {
+                widgets::hint(match obstacle {
+                    ErrorCode::GameVersionMissing => t("gamesImportNoVersion"),
+                    other => t(other.key()),
+                })
+            }))
             .children(
                 game.sharing_with
                     .as_ref()
@@ -446,9 +450,8 @@ impl GamesImport {
     }
 }
 
-/// Quadrant can't make an instance without a Minecraft version.
 fn can_import(choice: &GameChoice) -> bool {
-    choice.game.minecraft_version.is_some()
+    choice.game.obstacle().is_none()
 }
 
 fn is_usual(choice: &GameChoice) -> bool {

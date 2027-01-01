@@ -71,6 +71,7 @@ impl OtherGame {
                 // Prism can make instances whose files are links to another
                 // one's, and a copy has to outlive both.
                 without: folder.parent().unwrap_or(folder).to_path_buf(),
+                refused: None,
             },
         })
     }

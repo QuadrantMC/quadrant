@@ -76,10 +76,20 @@ impl Tree<'_> {
     /// Copies it to `to`. `copied` hears of the size of each file that was, and
     /// ends it by failing.
     pub fn copy(&self, to: &Path, copied: &mut dyn FnMut(u64) -> Result<()>) -> Result<()> {
+        let mut copy = None;
         self.walk(&mut |path, source, item| {
+            // It can be in there, and would have itself without an end.
+            if copy.as_deref() == Some(source) {
+                return Ok(false);
+            }
             let to = to.join(path);
             match item {
-                Item::Folder => std::fs::create_dir_all(to)?,
+                Item::Folder => {
+                    std::fs::create_dir_all(&to)?;
+                    if copy.is_none() {
+                        copy = Some(to.canonicalize()?);
+                    }
+                }
                 Item::Link(target) => match copy_link(source, &target, &to) {
                     Err(error) if may_not_link(&error) => return Ok(false),
                     linked => linked?,
@@ -95,7 +105,8 @@ impl Tree<'_> {
 
     /// Hands `each` the path of everything in it, a folder before what is in
     /// that, and where it is now. A link for which `each` answers `false` is
-    /// followed, or left out if it leads nowhere or around.
+    /// followed, or left out if it leads nowhere or around. A folder for which
+    /// it does is left out.
     pub fn walk(&self, each: &mut dyn FnMut(&Path, &Path, Item) -> Result<bool>) -> Result<()> {
         let root = self.root.canonicalize()?;
         let without = match self.links {
@@ -108,7 +119,9 @@ impl Tree<'_> {
             through: Vec::new(),
         }];
         while let Some(folder) = folders.pop() {
-            each(&folder.path, &folder.source, Item::Folder)?;
+            if !each(&folder.path, &folder.source, Item::Folder)? {
+                continue;
+            }
             let entries = std::fs::read_dir(&folder.source).and_then(Iterator::collect);
             let entries: Option<Vec<_>> = self.read(&folder.source, entries)?;
             for entry in entries.into_iter().flatten() {
@@ -129,10 +142,10 @@ impl Tree<'_> {
                     }
                     let target = match &without {
                         None if matches!(self.links, Links::Inside) => {
-                            target(&source, &folder, &root, &root)?
+                            self.target(&source, &folder, &root, &root)?
                         }
                         Some((without, but)) if *but != Some(&path) => {
-                            target(&source, &folder, &root, without)?
+                            self.target(&source, &folder, &root, without)?
                         }
                         _ => Some(source.read_link()?),
                     };
@@ -178,30 +191,35 @@ impl Tree<'_> {
             Err(error) => Err(anyhow::Error::from(error).context(path.display().to_string())),
         }
     }
-}
 
-/// What a copy of `link`, which is in `folder`, has to lead to so that it does
-/// without the folder `without`. `None` for a link to follow.
-fn target(
-    link: &Path,
-    folder: &Folder,
-    root: &Path,
-    without: &Path,
-) -> std::io::Result<Option<PathBuf>> {
-    let target = link.read_link()?;
-    let Ok(real) = link.canonicalize() else {
-        // It leads nowhere, which is for the copy to show too.
-        return Ok(Some(target));
-    };
-    if let Ok(inside) = real.strip_prefix(root) {
-        let up = folder.path.components().map(|_| "..");
-        let up: PathBuf = std::iter::once(".").chain(up).collect();
-        return Ok(Some(up.join(inside)));
+    /// What a copy of `link`, which is in `folder`, has to lead to so that it does
+    /// without the folder `without`. `None` for a link to follow.
+    fn target(
+        &self,
+        link: &Path,
+        folder: &Folder,
+        root: &Path,
+        without: &Path,
+    ) -> std::io::Result<Option<PathBuf>> {
+        let target = link.read_link()?;
+        let Ok(real) = link.canonicalize() else {
+            // It leads nowhere, which is for the copy to show too.
+            return Ok(Some(target));
+        };
+        if let Ok(inside) = real.strip_prefix(root) {
+            // The copy won't have what it leads to.
+            if inside.ancestors().any(|path| (self.skip)(path)) && !folder.is_within(&real) {
+                return Ok(None);
+            }
+            let up = folder.path.components().map(|_| "..");
+            let up: PathBuf = std::iter::once(".").chain(up).collect();
+            return Ok(Some(up.join(inside)));
+        }
+        if real.starts_with(without) && !folder.is_within(&real) {
+            return Ok(None);
+        }
+        Ok(Some(if target.is_absolute() { target } else { real }))
     }
-    if real.starts_with(without) && !folder.is_within(&real) {
-        return Ok(None);
-    }
-    Ok(Some(if target.is_absolute() { target } else { real }))
 }
 
 /// Whether Windows doesn't let this user make links. Other programs make

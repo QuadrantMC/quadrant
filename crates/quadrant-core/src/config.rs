@@ -11,7 +11,7 @@ use ::dirs as user;
 use nobody as user;
 
 pub(crate) use user::data_dir;
-#[cfg(not(target_os = "macos"))]
+#[cfg(any(not(target_os = "macos"), feature = "launcher"))]
 pub(crate) use user::home_dir;
 
 /// A user without Minecraft, for tests. A test's settings go with its folder,

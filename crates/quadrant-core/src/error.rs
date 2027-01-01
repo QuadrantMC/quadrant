@@ -71,6 +71,11 @@ error_codes! {
     Busy => "errorBusy",
     PrismInstanceMissing => "errorPrismInstanceMissing",
     MinecraftProfileMissing => "errorMinecraftProfileMissing",
+    /// Where another launcher's game ran isn't there, such as a drive that is
+    /// not connected.
+    GameFolderMissing => "errorGameFolderMissing",
+    /// It runs in a folder that has more than the game, such as the user's own.
+    GameFolderTooWide => "errorGameFolderTooWide",
     PrismInstanceUnreadable => "errorPrismInstanceUnreadable",
     PrismLoaderVersionRequired => "errorPrismLoaderVersionRequired",
     PrismLoaderVersionNotFound => "errorPrismLoaderVersionNotFound",
