@@ -173,11 +173,9 @@ fn changed_line(entry: &ChangedMod, cx: &App) -> Div {
         false => vec![facts(&entry.to)],
     };
     let switched = entry.is_off.as_ref().map(|it| {
-        let key = match it.to {
-            true => "diffNowOff",
-            false => "diffNowOn",
-        };
-        widgets::badge(t(key), None, p.control, p.text).flex_none()
+        let word = |is_off| t(if is_off { "diffOff" } else { "diffOn" });
+        let change = format!("{} → {}", word(it.from), word(it.to));
+        widgets::badge(change, None, p.control, p.text).flex_none()
     });
     line(&entry.to, says, cx).children(switched)
 }
