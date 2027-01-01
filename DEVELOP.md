@@ -391,6 +391,23 @@ Minecraft Launcher's and Prism Launcher's games only get the files. In Quadrant'
 
 In the app `pages/content_words.rs` has the words for the three types: what they are called, how they are counted and which comes first. The Mods tab, and the page of a shared modpack, list the mods first, then the resource packs, then the shaders. The headings, the counts and the words that say "files" only come up where a modpack has more than mods. The install page offers every modpack beside the games to a resource pack or shader, and starts on the one that Search is for, or else on the first game. The scene `pack-content` takes the pictures of all this.
 
+### Another Minecraft version or loader
+
+"Move to another version" in a modpack's menu makes a copy of it for that version or loader, and `quadrantmc modpack move` does the same. The modpack itself is never changed. `install::moving` in quadrant-core first plans and then carries it out.
+
+- The plan has one answer for each mod, resource pack and shader: there is a file, there is only a beta or alpha, only the other provider has one, there is nothing yet, or it can't be told. The last is for links, uploads and files from this computer, and for a provider that doesn't answer or that Quadrant may not use. So "nothing yet" always means that whoever could have it was asked and answered.
+- The other provider is only asked when the mod's own has nothing. What the new files need comes along, as with any other install.
+- A mod that gets no updates keeps its file where that one is for the new version too. Otherwise it gets a new one like the rest.
+- What has no file for the new version is turned off in the copy or left out, as the user picks. A file that was off stays off, and the rules for updates, the group and the icon are kept.
+- All files are downloaded before anything is made. The copy is put together in a hidden folder and gets its name at the end, so a failure or Cancel leaves nothing of it.
+- The copy isn't in Quadrant Sync, also when the modpack is.
+
+### Comparing two modpacks
+
+"Compare" shows what one modpack has and the other doesn't, what both have in another version, and what is on in only one of them. The other one can be on this computer, in Quadrant Sync, behind a share code or in a file (`compare` in quadrant-core, `quadrantmc modpack compare`). A share code is asked for with `X-Quadrant-Share-Preview: 1`, so looking at it isn't a use of it.
+
+Mods, resource packs and shaders can be taken over one at a time, through the same plan as every install. What a share or a file calls a mod is only what somebody wrote there, so the dialog shows the provider's own name before anything is installed.
+
 ### Files from this computer
 
 Files can be dropped anywhere on the window or picked with `Ctrl+O` (`Cmd+O` on a Mac). They go to the modpack or instance whose page is open, and where none is, the user picks one. `src/pages/add_files.rs` asks and `local_files` in quadrant-core adds.
