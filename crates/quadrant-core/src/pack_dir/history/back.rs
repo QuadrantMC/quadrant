@@ -19,7 +19,7 @@ use crate::{
     Result,
     error::ErrorCode,
     fs::write_file_atomically,
-    models::{InstalledModpack, SyncInfo},
+    models::InstalledModpack,
     pack_dir::{PackDir, PacksLock, lock_packs},
 };
 

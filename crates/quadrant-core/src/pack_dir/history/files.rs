@@ -145,29 +145,6 @@ pub(super) fn copy(from: &Path, to: &Path, spare: u64) -> std::io::Result<()> {
     copied
 }
 
-/// A drive that knows no links, or is full.
-#[cfg(test)]
-pub(super) mod drive {
-    use std::{cell::Cell, io, path::Path};
-
-    thread_local! {
-        pub static HAS_LINKS: Cell<bool> = const { Cell::new(true) };
-        pub static FREE: Cell<Option<u64>> = const { Cell::new(None) };
-    }
-
-    pub fn hard_link(from: &Path, to: &Path) -> io::Result<()> {
-        match HAS_LINKS.get() {
-            true => std::fs::hard_link(from, to),
-            false => Err(io::ErrorKind::Unsupported.into()),
-        }
-    }
-
-    pub fn free_space(file: &Path) -> io::Result<u64> {
-        FREE.get()
-            .map_or_else(|| super::free_space(file.parent().unwrap()), Ok)
-    }
-}
-
 impl History<'_> {
     pub(super) fn files(&self) -> PathBuf {
         self.folder().join(FILES)
@@ -284,4 +261,27 @@ fn hashes_of(manifest: &InstalledModpack) -> HashMap<String, String> {
     let mods = manifest.mods.iter();
     mods.filter_map(|entry| Some((file_of(entry)?.key(), entry.sha512.clone()?)))
         .collect()
+}
+
+/// A drive that knows no links, or is full.
+#[cfg(test)]
+pub(super) mod drive {
+    use std::{cell::Cell, io, path::Path};
+
+    thread_local! {
+        pub static HAS_LINKS: Cell<bool> = const { Cell::new(true) };
+        pub static FREE: Cell<Option<u64>> = const { Cell::new(None) };
+    }
+
+    pub fn hard_link(from: &Path, to: &Path) -> io::Result<()> {
+        match HAS_LINKS.get() {
+            true => std::fs::hard_link(from, to),
+            false => Err(io::ErrorKind::Unsupported.into()),
+        }
+    }
+
+    pub fn free_space(file: &Path) -> io::Result<u64> {
+        FREE.get()
+            .map_or_else(|| super::free_space(file.parent().unwrap()), Ok)
+    }
 }
