@@ -267,22 +267,26 @@ impl QuadrantHost {
     ) {
         let PlayTogether { joining, place, .. } = &self.inner.play_together;
         let mut place = place.lock().await;
+        let live = OnceLock::new();
+        let mut why = None;
         if let Err(TryRecvError::Empty) = stopped.try_recv() {
             if place.as_ref().is_some_and(|place| !place.is_reached(&by)) {
                 self.give_up(&mut place).await;
             }
-            let live = OnceLock::new();
-            let why = self
+            why = self
                 .go_in(turn, by, direct, &mut place, &mut stopped, &live)
                 .await;
-            // The host hears of it while the server does.
-            let shuts = OptionFuture::from(live.get().map(|live| live.shut()));
-            tokio::join!(shuts, self.go_out(turn, why, &mut place, stopped));
         }
-        // Whoever goes on has the place now.
-        if joining.look(|_| ()).is_none() {
-            self.give_up(&mut place).await;
-        }
+        let out = async move {
+            self.go_out(turn, why, &mut place, stopped).await;
+            // Whoever goes on has the place now.
+            if joining.look(|_| ()).is_none() {
+                self.give_up(&mut place).await;
+            }
+        };
+        // The host hears of it while the server does.
+        let shuts = OptionFuture::from(live.get().map(|live| live.shut()));
+        tokio::join!(shuts, out);
     }
 
     /// Asks for a place and stays there. Returns why it is over, unless the user
