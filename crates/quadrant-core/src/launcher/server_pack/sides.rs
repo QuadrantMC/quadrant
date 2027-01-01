@@ -41,6 +41,8 @@ impl Verdict {
 pub(super) struct Known {
     pub name: String,
     pub jar: Option<Side>,
+    /// Whether its jar lets one guess that only players need it.
+    pub seems_client: bool,
     pub site: Option<(Provider, Side)>,
     /// For each thing it needs, the places of those that bring it.
     pub needs: Vec<Vec<usize>>,
@@ -49,9 +51,9 @@ pub(super) struct Known {
 /// The verdict on each of `mods`.
 pub(super) fn decide(mods: &[Known]) -> Vec<Verdict> {
     let mut verdicts: Vec<_> = mods.iter().map(alone).collect();
-    let by_jar = |verdict: &Verdict| *verdict == Verdict::ClientOnly(Reason::Jar);
     // No loader starts these on a server, so nothing there can build on them.
-    let mut lost: Vec<_> = verdicts.iter().map(by_jar).collect();
+    let is_lost = |it: &Known| it.jar == Some(Side::Client);
+    let mut lost: Vec<_> = mods.iter().map(is_lost).collect();
     while let Some((place, name)) = mods.iter().enumerate().find_map(|(place, it)| {
         let is_asked = !lost[place] && it.jar != Some(Side::Server);
         let mut needs = it.needs.iter().filter(|_| is_asked);
@@ -84,6 +86,7 @@ fn alone(it: &Known) -> Verdict {
         (_, Some((site, _))) => Verdict::Runs(Reason::Site(site)),
         // Templates for mods have this, so authors may never have thought of it.
         (Some(Side::Both), None) => Verdict::Runs(Reason::Jar),
+        (None, None) if it.seems_client => Verdict::ClientOnly(Reason::Jar),
         (None, None) => Verdict::NobodySays,
     }
 }
@@ -98,6 +101,7 @@ mod tests {
         Known {
             name: name.into(),
             jar,
+            seems_client: false,
             site: site.map(|side| (MODRINTH, side)),
             needs: needs.iter().map(|it| it.to_vec()).collect(),
         }
@@ -127,6 +131,25 @@ mod tests {
             let found = decide(&[known("a", jar, site, &[])]);
             assert_eq!(found, [verdict], "{jar:?} {site:?}");
         }
+    }
+
+    #[test]
+    fn what_a_jar_only_hints_at_gives_way_to_the_others() {
+        let hinting = |site, needs: &[&[usize]]| Known {
+            seems_client: true,
+            ..known("Library", None, site, needs)
+        };
+        let found = |site| decide(&[hinting(site, &[])]).remove(0);
+        assert_eq!(found(None), Verdict::ClientOnly(Reason::Jar));
+        let by_site = Verdict::Runs(Reason::Site(MODRINTH));
+        assert_eq!(found(Some(Side::Both)), by_site);
+
+        let content = known("Content", None, Some(Side::Both), &[&[0]]);
+        let found = decide(&[hinting(None, &[]), content]);
+        assert_eq!(
+            found,
+            [Verdict::Runs(Reason::Mod("Content".into())), by_site]
+        );
     }
 
     #[test]

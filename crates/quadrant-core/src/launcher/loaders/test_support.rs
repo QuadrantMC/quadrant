@@ -3,7 +3,7 @@
 use std::{io::Write as _, path::PathBuf};
 
 use httpmock::prelude::*;
-use serde_json::json;
+use serde_json::{Value, json};
 use sha1::{Digest as _, Sha1};
 use tempfile::{TempDir, tempdir};
 use zip::write::SimpleFileOptions;
@@ -26,6 +26,17 @@ pub(in crate::launcher) fn jar(entries: &[(&str, &[u8])]) -> Vec<u8> {
         archive.write_all(contents).unwrap();
     }
     archive.finish().unwrap().into_inner()
+}
+
+/// An installer of Forge for Minecraft 1.12.2 or older with these libraries.
+pub(in crate::launcher) fn old_installer(libraries: Value) -> Vec<u8> {
+    let profile = json!({
+        "install": {
+            "path": "net.minecraftforge:forge:1", "filePath": "forge.jar", "minecraft": "1.12.2",
+        },
+        "versionInfo": {"libraries": libraries},
+    });
+    jar(&[("install_profile.json", profile.to_string().as_bytes())])
 }
 
 /// Everybody a loader is installed from, with two Minecraft versions.

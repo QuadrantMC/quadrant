@@ -4,7 +4,7 @@ use serde_json::json;
 use tempfile::tempdir;
 
 use super::{
-    super::test_support::{Servers, jar, sha1},
+    super::test_support::{Servers, jar, old_installer, sha1},
     *,
 };
 use crate::error::user_facing;
@@ -163,18 +163,12 @@ async fn forges_old_installer_runs_beside_what_it_needs_too() {
         }
     }
     let installer = |sum: &str| {
-        let profile = json!({
-            "install": {
-                "path": "net.minecraftforge:forge:1", "filePath": "forge.jar", "minecraft": "1.12.2",
-            },
-            "versionInfo": {"libraries": [
-                {"name": "net.minecraftforge:forge:1", "url": maven},
-                {"name": "a:client:1", "url": maven, "clientreq": true},
-                {"name": "a:sum:1", "url": maven, "serverreq": true, "checksums": [sum, "other"]},
-                {"name": "a:sidecar:1", "url": maven, "serverreq": true},
-            ]},
-        });
-        jar(&[("install_profile.json", profile.to_string().as_bytes())])
+        old_installer(json!([
+            {"name": "net.minecraftforge:forge:1", "url": maven},
+            {"name": "a:client:1", "url": maven, "clientreq": true},
+            {"name": "a:sum:1", "url": maven, "serverreq": true, "checksums": [sum, "other"]},
+            {"name": "a:sidecar:1", "url": maven, "serverreq": true},
+        ]))
     };
     let (right, wrong) = (installer(&sha1("sum")), installer(&sha1("another")));
     servers.has_forges(
@@ -204,11 +198,7 @@ async fn forges_old_installer_runs_beside_what_it_needs_too() {
 #[tokio::test]
 async fn an_installer_that_fails_or_says_nothing_is_told() {
     let servers = Servers::new();
-    let profile = json!({
-        "install": {"path": "a:forge:1", "filePath": "forge.jar", "minecraft": "1.12.2"},
-        "versionInfo": {"libraries": []},
-    });
-    let fails = jar(&[("install_profile.json", profile.to_string().as_bytes())]);
+    let fails = old_installer(json!([]));
     let silent = jar(&[("install_profile.json", b"{}")]);
     servers.has_forges(
         "1.12.2",

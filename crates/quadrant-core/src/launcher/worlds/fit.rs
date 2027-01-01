@@ -96,7 +96,8 @@ fn about(jar: &Path) -> Option<Vec<(String, String)>> {
         .unwrap_or_default();
     let mods = about.mods.iter();
     let names = mods.map(|it| (it.id.clone(), it.name().to_string()));
-    (about.side != Some(Side::Client)).then(|| names.collect())
+    let is_client = about.side == Some(Side::Client) || about.seems_client;
+    (!is_client).then(|| names.collect())
 }
 
 #[cfg(test)]
