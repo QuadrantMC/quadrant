@@ -22,7 +22,7 @@ cargo build --release
 cargo test
 ```
 
-The default build needs `ETERNAL_API_TOKEN`, the CurseForge API token, at compile time. Without one, build with `--no-default-features --features launcher`, which leaves CurseForge out. Quadrant ID, Quadrant Share and telemetry pick up `QUADRANT_OAUTH2_CLIENT_ID`, `QUADRANT_OAUTH2_CLIENT_SECRET` and `QUADRANT_API_KEY` at compile time when they are set, as the Quadrant CLI does. `QUADRANT_DISCORD_APP_ID` is the ID of Quadrant's application in Discord's developer portal, whose name Discord shows as what is played. Without it the setting to show games in Discord isn't there.
+The default build needs `ETERNAL_API_TOKEN`, the CurseForge API token, at compile time. Without one, build with `--no-default-features --features launcher`, which leaves CurseForge out. Quadrant ID, Quadrant Share and telemetry pick up `QUADRANT_OAUTH2_CLIENT_ID`, `QUADRANT_OAUTH2_CLIENT_SECRET` and `QUADRANT_API_KEY` at compile time when they are set, as the Quadrant CLI does. Games are shown in Discord under the name of Quadrant's own application there, whose ID is public and in the source (`DISCORD_APPLICATION_ID` in quadrant-host). `QUADRANT_DISCORD_APP_ID` at compile time puts another in its place.
 
 At startup the app refreshes the Minecraft version list in the background and, when data collection is on in Settings, sends the usage report. Only an interactive run on the user's own data folder with `QUADRANT_API_KEY` built in reports usage: a `--data-dir` sandbox, screenshot, perf and `QUADRANT_NATIVE_BACKGROUND` runs never do.
 
@@ -291,7 +291,7 @@ A world has three automatic backups, in `backups/automatic`. Quadrant deletes on
 
 ### Discord
 
-While a game runs, `launcher/discord.rs` in quadrant-host tells the Discord on this computer what is played, over the socket that it has for that (a pipe on Windows). It is off until the user turns it on. It sends the name of the modpack or else of the instance, Minecraft's version, the loader and when the game started, and nothing else may be added there. If Discord isn't there, it is looked for once a minute, and only while a game runs. The app also shows games that `quadrantmc` started with `--detach`. Tests make a Discord of their own (`launcher/tests/discord.rs`) and never reach the one on the computer, since only an application ID makes it talk at all.
+While a game runs, `launcher/discord.rs` in quadrant-host tells the Discord on this computer what is played, over the socket that it has for that (a pipe on Windows). It is off until the user turns it on. It sends the name of the modpack or else of the instance, Minecraft's version, the loader and when the game started, and nothing else may be added there. If Discord isn't there, it is looked for once a minute, and only while a game runs. The app also shows games that `quadrantmc` started with `--detach`. Tests make a Discord of their own (`launcher/tests/discord.rs`) and never reach the one on the computer, since the host says nothing without the application ID, which only the app and `quadrantmc` give it.
 
 ### Worlds, servers and screenshots
 
@@ -488,7 +488,6 @@ Secrets:
 | `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | the updater key, whose public half both apps check |
 | `VERSION_UPDATE_TRIGGER_TOKEN` | the `Authorization` header of `add_updates` |
 | `QUADRANT_OAUTH2_CLIENT_ID`, `QUADRANT_OAUTH2_CLIENT_SECRET`, `QUADRANT_API_KEY` | Quadrant ID, Share and telemetry, baked in at compile time |
-| `QUADRANT_DISCORD_APP_ID` | showing games in Discord, baked in at compile time; without it there is no such setting |
 | `ETERNAL_API_TOKEN` | CurseForge; without it the build passes `--no-default-features --features launcher` |
 | `FLATHUB_GH_TOKEN`, `AUR_SSH_PRIVATE_KEY`, `WINGET_TOKEN`, `MSSTORE_*` | the stores, for stable releases |
 | `QDRNT_WORKFLOW_TOKEN` | starting qdrnt-linux's `repo.yml`: a fine-grained token for that repository with write access to Actions; without it the release skips that step |

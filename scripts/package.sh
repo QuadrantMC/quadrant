@@ -29,7 +29,7 @@ set --
 cargo build --release --locked --features updater "$@"
 bash scripts/stage-sidecars.sh "$@"
 # Nothing below needs them: they are in the binaries now.
-unset QUADRANT_API_KEY QUADRANT_OAUTH2_CLIENT_ID QUADRANT_OAUTH2_CLIENT_SECRET QUADRANT_DISCORD_APP_ID ETERNAL_API_TOKEN
+unset QUADRANT_API_KEY QUADRANT_OAUTH2_CLIENT_ID QUADRANT_OAUTH2_CLIENT_SECRET ETERNAL_API_TOKEN
 
 # From crates.io rather than a GitHub release download, which 504s now and
 # then. cargo leaves a version it finds installed alone.

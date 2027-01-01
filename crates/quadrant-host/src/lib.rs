@@ -102,11 +102,19 @@ pub struct QuadrantHostOptions {
     pub app_version: String,
     pub os_name: String,
     pub user_agent: String,
-    /// What Quadrant is to Discord, without which games are never shown there.
+    /// What Quadrant is to Discord ([`DISCORD_APPLICATION_ID`]), without which
+    /// games are never shown there.
     pub discord_application_id: Option<String>,
     /// Features to show whatever the server says, by their names.
     pub features: Vec<String>,
 }
+
+/// Quadrant's application in Discord's developer portal, which is public. Its
+/// name is what Discord says is played.
+pub const DISCORD_APPLICATION_ID: &str = match option_env!("QUADRANT_DISCORD_APP_ID") {
+    Some(id) if !id.is_empty() => id,
+    _ => "1581589058851708991",
+};
 
 impl QuadrantHostOptions {
     pub fn new(

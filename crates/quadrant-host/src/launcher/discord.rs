@@ -98,7 +98,7 @@ impl Discord {
 
     pub(super) fn in_folders(application: Option<String>, folders: Vec<PathBuf>) -> Self {
         Self {
-            application: application.filter(|id| !id.is_empty()),
+            application,
             folders,
             games: Mutex::default(),
             changed: Arc::default(),
@@ -145,12 +145,6 @@ impl Discord {
 }
 
 impl Launcher {
-    /// Whether Discord can show the games. A build without an application of its
-    /// own there can't.
-    pub fn knows_discord(&self) -> bool {
-        self.inner.discord.application.is_some()
-    }
-
     /// Shows a game in Discord until [`Discord::ended`], as long as the user
     /// wants it.
     pub(super) fn show_in_discord(&self, id: &str, game: &RunningGame) {

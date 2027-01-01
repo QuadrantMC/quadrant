@@ -688,15 +688,12 @@ impl SettingsPage {
 
     /// Whether the page has `toggle`. The one for the only launcher is there
     /// while it has an effect, Prism Launcher's while that is a launcher, and
-    /// Discord's in a build that Discord knows.
+    /// Discord's with the launcher, whose games it is about.
     fn offers(toggle: Toggle, cx: &App) -> bool {
         match toggle {
             Toggle::LauncherOnly => launcher::can_play(cx),
             Toggle::PrismLauncher => !launcher::is_only(cx),
-            #[cfg(feature = "launcher")]
-            Toggle::Discord => launcher::is_shown(cx) && Backend::global(cx).knows_discord(),
-            #[cfg(not(feature = "launcher"))]
-            Toggle::Discord => false,
+            Toggle::Discord => launcher::is_shown(cx),
             _ => true,
         }
     }
@@ -1126,22 +1123,10 @@ mod tests {
 
     #[cfg(feature = "launcher")]
     #[gpui::test]
-    fn discord_is_offered_in_a_build_that_it_knows(cx: &mut gpui::TestAppContext) {
-        for (features, application, is_shown) in [
-            (["launcher"], None, false),
-            (["launcher"], Some("1"), true),
-            (["none"], Some("1"), false),
-        ] {
+    fn discord_is_offered_with_the_launcher(cx: &mut gpui::TestAppContext) {
+        for (feature, is_shown) in [("launcher", true), ("none", false)] {
             let dir = tempfile::tempdir().unwrap();
-            let choose = |options: &mut QuadrantHostOptions| {
-                options.features = features.map(str::to_string).into();
-                options.discord_application_id = application.map(str::to_string);
-            };
-            let (page, mut cx) =
-                crate::test_app::open_with(choose, dir.path(), cx, SettingsPage::new);
-            crate::test_app::wait_for(&mut cx, "the settings", |cx| {
-                page.read_with(cx, |page, _| matches!(page.settings, Loadable::Ready(_)))
-            });
+            let (page, mut cx) = open_showing(&[feature], dir.path(), cx);
             type_in_search("discord", &page, &mut cx);
             assert_eq!(cx.debug_bounds("discord").is_some(), is_shown);
             if is_shown {
