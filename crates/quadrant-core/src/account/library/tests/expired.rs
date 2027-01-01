@@ -222,6 +222,7 @@ async fn nobody_brings_back_what_went() {
     let both = [&one, &two];
     have_mods(&both, &["b"]);
     one.sync().await;
+    two.sync().await;
     // It was off for long, and then forgot what the account had.
     pass(&cloud, 31, &[&one], &[&one]).await;
     assert!(cloud.note(&mod_key("a")).is_none());

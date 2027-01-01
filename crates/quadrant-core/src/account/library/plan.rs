@@ -107,12 +107,12 @@ impl Plan {
                 item = item.filter(|_| !is_as_it_was);
             }
             let is_gone = matches!(of_mod, Some(OfMod::Gone { .. }));
-            if is_gone && before.is_none() && their_item.is_none() {
-                // It may have been deleted there once its time was over. Here it
-                // stays for when the mod comes back.
+            let is_told = of_mod == Some(OfMod::Gone { is_told: true });
+            if is_told && before.is_none() && their_item.is_none() {
+                // The account had it, and it went there once its time was over. Here
+                // it stays for when the mod comes back.
                 let seen = ours.cloned();
                 let item = seen.clone();
-                plan.told.insert(key.clone());
                 plan.outcomes.insert(key.clone(), Outcome { seen, item });
                 continue;
             }

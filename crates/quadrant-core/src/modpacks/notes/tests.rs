@@ -269,3 +269,45 @@ fn a_damaged_file_is_set_aside_and_one_that_cant_be_read_stops_the_change() {
     assert!(delete_mods(&pack, &[PackItem::of(&sodium())]).is_err());
     assert!(file.exists() && pack.path().join("sodium.jar").exists());
 }
+
+#[test]
+fn a_mod_that_was_back_unseen_leaves_its_note_for_the_whole_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let pack = pack_with_sodium(dir.path());
+    let item = PackItem::of(&sodium());
+    write(&pack, Some(&item), "why", "a").unwrap();
+    let file = pack.path().join(".quadrantNotes.json");
+    // As it was before the mod came back from the history.
+    let was_away = || {
+        let days_ago = |days| Utc::now() - chrono::TimeDelta::days(days);
+        let mut notes: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        notes["mods"][0]["gone"] =
+            serde_json::json!({ "since": days_ago(40), "due": days_ago(5), "told": true });
+        std::fs::write(&file, notes.to_string()).unwrap();
+    };
+    let is_there = || {
+        let lock = pack.lock().unwrap();
+        pack.tidy_notes(&lock, Utc::now()).unwrap();
+        let is_told = std::fs::read_to_string(&file).unwrap().contains("told");
+        pack.notes().mods.len() == 1 && !is_told
+    };
+    was_away();
+    delete_mods(&pack, &[item]).unwrap();
+    assert!(is_there());
+    let go_back = || {
+        let point = history::history(&pack).unwrap()[0].point;
+        history::go_back(&pack, point).unwrap();
+    };
+    go_back();
+    was_away();
+    go_back();
+    assert!(pack.manifest().unwrap().unwrap().mods.is_empty());
+    assert!(is_there());
+
+    let lock = pack.lock().unwrap();
+    was_away();
+    pack.carry_rules(&lock, &[sodium()], &[]).unwrap();
+    drop(lock);
+    assert!(is_there());
+}
