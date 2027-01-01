@@ -102,6 +102,26 @@ async fn a_world_from_elsewhere_is_backed_up_too() {
     assert_eq!(games.backed_up().await, ["Elsewhere"]);
 }
 
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn mods_that_the_command_before_the_game_changes_count() {
+    let mut games = Games::new();
+    games.has_mod("one.jar");
+    games.plays_demo().await;
+    games.plays_world("Home", games.last_game());
+    let add = |instance: &mut Instance| {
+        instance.options.pre_launch = Some("sh -c 'echo jar >mods/two.jar'".to_string());
+    };
+    games.launcher.edit("a", add).unwrap();
+    games.plays_demo().await;
+    assert_eq!(games.backed_up().await, ["Home"]);
+    assert!(printed(&games.launcher).contains("The world Home was last played"));
+
+    games.plays_world("Home", games.last_game());
+    games.plays_demo().await;
+    assert_eq!(games.backed_up().await.len(), 1, "nothing changed");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_instance_or_one_start_can_go_without_backups() {
     let mut games = Games::new();

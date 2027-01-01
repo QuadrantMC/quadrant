@@ -37,6 +37,7 @@ const EVERY: Duration = Duration::from_millis(50);
 pub(super) struct BackedUp {
     /// What the worlds are played with from now on.
     setup: Option<Setup>,
+    was_skipped: bool,
     /// What the game's log says of it.
     pub(super) notes: Vec<(LogLevel, String)>,
 }
@@ -87,19 +88,23 @@ impl Meter<'_> {
 impl Launcher {
     /// Backs up the worlds that the game would open with other mods than they
     /// were last played with, if that is `wanted`. Its progress is an install's.
+    /// Nothing is left to do if the mods are as they were at the last call,
+    /// which came to `before`.
     pub(super) async fn back_up_changed(
         &self,
         slot: &Slot,
         instance: &Instance,
         wanted: bool,
+        before: BackedUp,
     ) -> BackedUp {
+        let wanted = wanted && !before.was_skipped;
         let give_up = GiveUp::default();
         *lock(&slot.job.backups) = Some(give_up.clone());
         // Also while the start is given up, which nobody waits for.
         let _ends = give_up.when_dropped();
         let (launcher, job) = (self.clone(), slot.job.clone());
         let instance = instance.clone();
-        let work = move || launcher.back_up_now(&instance, &job, wanted, &give_up);
+        let work = move || launcher.back_up_now(&instance, &job, wanted, before, &give_up);
         let done = tokio::task::spawn_blocking(work).await;
         *lock(&slot.job.backups) = None;
         done.map_err(anyhow::Error::from)
@@ -115,12 +120,16 @@ impl Launcher {
         instance: &Instance,
         job: &Arc<Job>,
         wanted: bool,
+        before: BackedUp,
         give_up: &GiveUp,
     ) -> Result<BackedUp> {
         let id = instance.id();
         let game = self.game_folder(id)?;
         let loader = instance.loader.as_ref().map(|loader| loader.kind);
         let setup = Setup::now(&game, &instance.minecraft_version, loader);
+        if before.setup.as_ref() == Some(&setup) {
+            return Ok(before);
+        }
         let mut notes = Vec::new();
         let due = match wanted {
             true => due(&self.inner.instances.folder(id)?, &game, &setup),
@@ -175,6 +184,7 @@ impl Launcher {
         }
         Ok(BackedUp {
             setup: Some(setup),
+            was_skipped: before.was_skipped || give_up.is_asked(),
             notes,
         })
     }

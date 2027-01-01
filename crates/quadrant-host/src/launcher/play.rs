@@ -37,7 +37,9 @@ use quadrant_core::{
 use tokio::process::{Child, Command};
 
 use super::{
-    InstanceInfo, InstanceState, Launcher, gate,
+    InstanceInfo, InstanceState, Launcher,
+    backups::BackedUp,
+    gate,
     hooks::Hooks,
     lock,
     output::{Lines, Output},
@@ -240,7 +242,9 @@ impl Launcher {
             .await?;
         graphics_cards::choose(options.graphics_card, &mut prepared.graphics.env).await;
         let wanted = options.back_up_worlds && !play.skip_backups;
-        let mut backed_up = self.back_up_changed(slot, &instance, wanted).await;
+        let mut backed_up = self
+            .back_up_changed(slot, &instance, wanted, BackedUp::default())
+            .await;
         // A download or a backup can outlast a session.
         if let Some(Player::Online(session)) = &player
             && !session.is_fresh()
@@ -309,6 +313,15 @@ impl Launcher {
         let ended = hooks.run(&options.pre_launch, Vec::new(), &lines).await?;
         if ended != Some(0) {
             return Err(PlayError::PreLaunch(ended));
+        }
+        if !options.pre_launch.is_empty() {
+            // It can be what updates the mods.
+            backed_up = self
+                .back_up_changed(slot, &instance, wanted, backed_up)
+                .await;
+            for (level, text) in std::mem::take(&mut backed_up.notes) {
+                lines.note(level, text).await;
+            }
         }
 
         log::info!("Starting {id:?}: {command:?}");
