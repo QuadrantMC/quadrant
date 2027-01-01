@@ -1331,6 +1331,37 @@ fn the_section_fits_every_window() {
     });
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn the_card_stands_beside_the_account_where_both_fit() {
+    test_app::at_every_size(|locale, width| {
+        let mut cx = test_app::with_real_text();
+        let account = on(connection("server", Some("Notch")));
+        let (mut app, _) = App::open("beside", (200, account), &mut cx);
+        app.cx.simulate_resize(gpui::size(width, gpui::px(900.)));
+        app.wait_shown("minecraft-account-0");
+        test_app::at_rest(&mut app.cx);
+        let mut bounds = |part| app.cx.debug_bounds(part).unwrap();
+        let (id, minecraft) = (bounds("account-card"), bounds("minecraft-section"));
+        let place = format!("{locale:?} {width}: {id:?} {minecraft:?}");
+        if width > gpui::px(1000.) {
+            assert!(id.right() < minecraft.left(), "{place}");
+            assert_eq!(id.top(), minecraft.top(), "{place}");
+        } else {
+            assert!(id.bottom() < minecraft.top(), "{place}");
+            assert_eq!(id.size.width, minecraft.size.width, "{place}");
+        }
+        assert!(minecraft.right() <= width, "{place}");
+        for (part, card) in [
+            ("sign-out", id),
+            ("minecraft-connect", minecraft),
+            ("minecraft-menu-0", minecraft),
+        ] {
+            assert!(bounds(part).right() <= card.right(), "{part} {place}");
+        }
+    });
+}
+
 #[gpui::test]
 fn whoever_owns_the_game_adds_a_name_to_play_offline_with(cx: &mut TestAppContext) {
     let (mut app, _) = App::open("no-names", (200, on(Value::Null)), cx);

@@ -353,15 +353,17 @@ impl AccountPage {
                         .on_click(cx.listener(|this, _, _, cx| this.manage_uploads(cx))),
                     )
                 });
-        let page = v_flex()
-            .w_full()
-            .max_w(rems(56.))
-            .px_4()
-            .gap_3()
-            .child(card);
+        let page = h_flex().w_full().flex_wrap().items_start().px_4().gap_3();
         #[cfg(feature = "launcher")]
-        let page = page.children(self.minecraft.as_ref().map(|(_, section)| section.clone()));
-        page
+        if let Some((_, minecraft)) = &self.minecraft
+            && minecraft.read(cx).has_card()
+        {
+            return page
+                .max_w(rems(76.))
+                .child(column(2., 20.).child(card))
+                .child(column(3., 29.).child(minecraft.clone()));
+        }
+        page.max_w(rems(56.)).child(card)
     }
 
     fn render_signed_out(&self, warning: Option<SharedString>, cx: &mut Context<Self>) -> Div {
@@ -450,6 +452,15 @@ impl Render for AccountPage {
         let play = PAGE.from_above_if(matches!(self.part, Part::Account));
         entering(content, ("account-entrance", self.entrances), play).into_any_element()
     }
+}
+
+/// A column with `share` of the page's width. The columns stand below each
+/// other where one would get less than its `least`, in rems.
+#[cfg(feature = "launcher")]
+fn column(share: f32, least: f32) -> Div {
+    let mut column = div().flex_basis(rems(0.)).min_w(rems(least));
+    column.style().flex_grow = Some(share);
+    column
 }
 
 impl AccountPage {

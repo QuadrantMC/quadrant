@@ -520,6 +520,12 @@ fn buttons() -> Div {
 }
 
 impl MinecraftSection {
+    /// Whether the section draws its card, or will most likely once it was
+    /// read: the page keeps its place until then.
+    pub fn has_card(&self) -> bool {
+        !matches!(&self.accounts, Loadable::Ready(Accounts::Off(accounts)) if accounts.is_empty())
+    }
+
     fn render_connecting(&self, connecting: &Connecting, cx: &mut Context<Self>) -> Div {
         let text = if connecting.waiting {
             "minecraftWaiting"
@@ -621,7 +627,7 @@ impl Render for MinecraftSection {
             Loadable::Idle | Loadable::Loading => {
                 return motion::arriving(v_flex(), CARD, false, motion::PART);
             }
-            Loadable::Ready(Accounts::Off(accounts)) if accounts.is_empty() => {
+            Loadable::Ready(_) if !self.has_card() => {
                 return motion::arriving(v_flex(), CARD, false, motion::PART);
             }
             Loadable::Failed(error) => v_flex().child(line(error.clone())),
