@@ -241,7 +241,7 @@ impl NoteForm {
             text: self.text.read(cx).value().to_string(),
             tags: vec![self.tags.read(cx).value().to_string()],
         };
-        self.written = note.cleaned().map_err(|error| describe(error.into()));
+        self.written = note.cleaned().map_err(describe);
         cx.notify();
     }
 
