@@ -30,10 +30,31 @@ impl Note {
     /// As it is kept: without what can't be seen, and with every tag once,
     /// however it is written. An error says what is too long or too much.
     pub fn cleaned(&self) -> Result<Self> {
+        self.cleaned_after(&Self::default())
+    }
+
+    /// [`Self::cleaned`] of what is different from `before`.
+    pub fn cleaned_after(&self, before: &Self) -> Result<Self> {
+        let text = match self.text == before.text {
+            true => before.text.clone(),
+            false => self.cleaned_text()?,
+        };
+        let tags = match self.tags == before.tags {
+            true => before.tags.clone(),
+            false => self.cleaned_tags()?,
+        };
+        Ok(Self { text, tags })
+    }
+
+    fn cleaned_text(&self) -> Result<String> {
         let text = clean_text(&self.text);
         if text.chars().count() > Self::MAX_TEXT {
             return Err(ErrorCode::NoteTooLong.into());
         }
+        Ok(text)
+    }
+
+    fn cleaned_tags(&self) -> Result<Vec<String>> {
         let mut tags: Vec<String> = Vec::new();
         for tag in self.tags.iter().flat_map(|tag| tag.split(',')) {
             let tag = clean_tag(tag);
@@ -47,7 +68,7 @@ impl Note {
         if tags.len() > Self::MAX_TAGS {
             return Err(ErrorCode::TooManyTags.into());
         }
-        Ok(Self { text, tags })
+        Ok(tags)
     }
 
     /// Puts `tags` after those it has.
@@ -57,7 +78,8 @@ impl Note {
 
     /// Takes `tags` away, however they are written.
     pub fn remove_tags(&mut self, tags: &[String]) {
-        let tags: Vec<_> = tags.iter().map(|tag| clean_tag(tag)).collect();
+        let tags = tags.iter().flat_map(|tag| tag.split(','));
+        let tags: Vec<_> = tags.map(clean_tag).collect();
         self.tags
             .retain(|known| !tags.iter().any(|tag| is_same_tag(known, tag)));
     }
@@ -112,6 +134,12 @@ pub struct ModNote {
     pub note: Note,
 }
 
+impl ModNote {
+    pub(crate) fn is_of(&self, entry: &InstalledMod) -> bool {
+        self.id == entry.id && self.source == entry.source
+    }
+}
+
 impl PackNotes {
     pub fn is_empty(&self) -> bool {
         self.pack.is_empty() && self.mods.is_empty()
@@ -120,29 +148,14 @@ impl PackNotes {
     /// That of one of the modpack's mods, if it has one.
     pub fn of(&self, entry: &InstalledMod) -> Option<&Note> {
         let mut mods = self.mods.iter();
-        let found = mods.find(|it| it.id == entry.id && it.source == entry.source);
+        let found = mods.find(|it| it.is_of(entry));
         found.map(|it| &it.note)
-    }
-
-    pub(crate) fn set(&mut self, entry: &InstalledMod, note: Note) {
-        self.mods
-            .retain(|it| it.id != entry.id || it.source != entry.source);
-        if !note.is_empty() {
-            self.mods.push(ModNote {
-                source: entry.source.clone(),
-                id: entry.id.clone(),
-                note,
-            });
-        }
     }
 
     /// Forgets the mods that aren't in `mods`.
     pub(crate) fn keep_only(&mut self, mods: &[InstalledMod]) {
-        let is_there = |it: &ModNote| {
-            let mut mods = mods.iter();
-            mods.any(|entry| entry.id == it.id && entry.source == it.source)
-        };
-        self.mods.retain(is_there);
+        self.mods
+            .retain(|it| mods.iter().any(|entry| it.is_of(entry)));
     }
 }
 

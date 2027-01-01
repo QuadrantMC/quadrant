@@ -815,5 +815,24 @@ mod tests {
             .await
             .unwrap();
         assert!(none.wishes.is_empty() && none.plan.files.is_empty());
+
+        // Nor is one that the other provider may have.
+        #[cfg(feature = "curseforge")]
+        for first in ["modrinth", "curseforge"] {
+            let _down = server.mock(|when, then| {
+                when.path_prefix("/v1/mods");
+                then.status(503);
+            });
+            settings
+                .edit(|values| drop(values.insert("preferredProvider".into(), json!(first))))
+                .unwrap();
+            let old = Project {
+                slug: "old".into(),
+                ..liked(&["old"]).remove(0)
+            };
+            let error = plan_several(vec![old], &pack, &settings).await;
+            let error = error.err().expect(first);
+            assert!(crate::error::is_temporary(&error), "{first}: {error:#}");
+        }
     }
 }

@@ -6,9 +6,11 @@
 //! on another computer meanwhile, and a Quadrant that doesn't know the setting
 //! drops it from the cloud.
 
+use std::collections::HashMap;
+
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::{
     Result,
@@ -32,6 +34,9 @@ pub struct Favorite {
     #[serde(default)]
     pub icon: String,
     pub added: DateTime<Utc>,
+    /// What another version of Quadrant says of it.
+    #[serde(flatten)]
+    other: Map<String, Value>,
 }
 
 impl Favorite {
@@ -46,6 +51,7 @@ impl Favorite {
             mod_type: project.mod_type,
             icon: project.mod_icon_url.clone(),
             added,
+            other: Map::new(),
         })
     }
 
@@ -82,38 +88,56 @@ impl From<&Favorite> for Project {
 
 /// All of them, what was added last first.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Favorites(Vec<Favorite>);
+pub struct Favorites {
+    all: Vec<Favorite>,
+    /// What another version of Quadrant wrote and this one can't read. It is
+    /// written again as it was.
+    unread: Vec<Value>,
+    /// The places in `all` by id and by slug, since every card on the screen
+    /// asks in every frame.
+    places: HashMap<String, Vec<usize>>,
+}
 
 impl Favorites {
     pub const MAX: usize = 500;
 
-    /// What can't be read is left out.
     pub fn read(values: &Values) -> Self {
-        let stored = FAVORITES.read(values).into_iter();
-        let mut all: Vec<Favorite> = stored
-            .filter_map(|value| serde_json::from_value(value).ok())
-            .filter(|it: &Favorite| it.source.site().is_some())
-            .take(Self::MAX)
-            .collect();
+        let mut all = Vec::new();
+        let mut unread = Vec::new();
+        for value in FAVORITES.read(values) {
+            match Favorite::deserialize(&value) {
+                Ok(favorite) if favorite.source.site().is_some() => all.push(favorite),
+                _ => unread.push(value),
+            }
+        }
         all.sort_by_key(|favorite| std::cmp::Reverse(favorite.added));
-        Self(all)
+        let mut favorites = Self {
+            all,
+            unread,
+            places: HashMap::new(),
+        };
+        favorites.find_places();
+        favorites
     }
 
     pub fn write(&self, values: &mut Values) {
-        let all = self.0.iter().filter_map(|it| serde_json::to_value(it).ok());
-        FAVORITES.write(values, all.collect::<Vec<Value>>());
+        let all = self.all.iter();
+        let all = all.filter_map(|it| serde_json::to_value(it).ok());
+        FAVORITES.write(values, all.chain(self.unread.iter().cloned()).collect());
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Favorite> {
-        self.0.iter()
+        self.all.iter()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.all.is_empty()
     }
 
     pub fn has(&self, project: &Project) -> bool {
-        self.0.iter().any(|favorite| favorite.is(project))
+        let places = [&project.id, &project.slug].into_iter();
+        let places = places.filter_map(|name| self.places.get(&place_key(name)));
+        places.flatten().any(|place| self.all[*place].is(project))
     }
 
     /// Adds it, unless it is one from either provider.
@@ -121,18 +145,34 @@ impl Favorites {
         if self.has(&Project::from(&favorite)) {
             return Ok(());
         }
-        if self.0.len() >= Self::MAX {
+        if self.all.len() >= Self::MAX {
             return Err(ErrorCode::TooManyFavorites.into());
         }
-        let place = self.0.partition_point(|it| it.added > favorite.added);
-        self.0.insert(place, favorite);
+        let place = self.all.partition_point(|it| it.added > favorite.added);
+        self.all.insert(place, favorite);
+        self.find_places();
         Ok(())
     }
 
     /// Removes what is `project`, from whichever provider.
     pub fn remove(&mut self, project: &Project) {
-        self.0.retain(|favorite| !favorite.is(project));
+        self.all.retain(|favorite| !favorite.is(project));
+        self.find_places();
     }
+
+    fn find_places(&mut self) {
+        self.places.clear();
+        for (place, favorite) in self.all.iter().enumerate() {
+            for name in [&favorite.id, &favorite.slug] {
+                self.places.entry(place_key(name)).or_default().push(place);
+            }
+        }
+    }
+}
+
+/// As [`Favorite::is`] compares names, or coarser.
+fn place_key(name: &str) -> String {
+    name.trim().to_lowercase()
 }
 
 #[cfg(test)]
@@ -181,12 +221,16 @@ mod tests {
         let mut values = Values::new();
         favorites.write(&mut values);
         let stored = values["favorites"].as_array_mut().unwrap();
-        stored.insert(0, serde_json::json!({ "id": 5 }));
-        let read = Favorites::read(&values);
-        assert_eq!(read, favorites);
+        stored[0]["folder"] = "later".into();
+        stored.push(serde_json::json!({ "id": 5 }));
+        let written = values.clone();
+        let mut read = Favorites::read(&values);
         let ids: Vec<_> = read.iter().map(|it| it.id.as_str()).collect();
         assert_eq!(ids, ["b", "a"]);
         assert_eq!(Project::from(read.iter().next().unwrap()), b);
+        read.add(favorite(&a, 3)).unwrap();
+        read.write(&mut values);
+        assert_eq!(values, written);
     }
 
     #[test]

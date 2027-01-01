@@ -58,9 +58,13 @@ impl ExportPart {
             return None;
         }
         Some(match (&*top, inner) {
-            // A link to this user's cloud, and what an interrupted write or
-            // install left.
-            ("mods", Some(name)) if name == SYNC_INFO || is_unfinished(&name) => return None,
+            // What only this computer knows of an applied modpack: a link to the
+            // user's cloud, rules, notes. And what an interrupted write left.
+            ("mods", Some(name))
+                if name == SYNC_INFO || name.starts_with(".quadrant") || is_unfinished(&name) =>
+            {
+                return None;
+            }
             // An applied modpack's are in the game's own folders too.
             ("mods", Some(name)) if ContentKind::ALL.iter().any(|kind| kind.folder() == name) => {
                 return None;

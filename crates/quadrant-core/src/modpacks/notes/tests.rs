@@ -141,14 +141,52 @@ fn a_note_that_is_refused_leaves_the_one_there_was() {
     std::fs::write(pack.path().join("modConfigV2.json"), "{").unwrap();
     write(&pack, None, "broken since the update", "b").unwrap();
     assert_eq!(pack.notes().pack.tags, ["a", "b"]);
+}
 
+#[test]
+fn what_is_in_the_file_is_only_lost_when_it_is_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let pack = pack_with_sodium(dir.path());
     let file = pack.path().join(".quadrantNotes.json");
-    let long = serde_json::json!({ "pack": { "text": "a".repeat(5000) } });
-    std::fs::write(&file, long.to_string()).unwrap();
-    assert!(pack.notes().is_empty());
-    std::fs::write(&file, "{").unwrap();
+    let item = PackItem::of(&sodium());
+    let long = "a".repeat(5000);
+    let written = serde_json::json!({
+        "since": 2030,
+        "pack": { "text": long, "color": "red" },
+        "mods": [{ "source": "somewhere new", "id": 5, "text": "later" }],
+    });
+    std::fs::write(&file, written.to_string()).unwrap();
+    let as_written = std::fs::read(&file).unwrap();
+    assert_eq!(pack.notes().pack.text, long);
+
+    change_note(&pack, None, |_| {}).unwrap();
+    assert_eq!(std::fs::read(&file).unwrap(), as_written, "nothing changed");
+    write(&pack, Some(&item), "why", "a").unwrap();
+    change_note(&pack, None, |note| note.add_tags(&["b".into()])).unwrap();
+    delete_mods(&pack, &[item]).unwrap();
+    let mut expected = written;
+    expected["pack"]["tags"] = serde_json::json!(["b"]);
+    let now: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(now, expected);
+}
+
+#[test]
+fn a_damaged_file_is_set_aside_and_one_that_cant_be_read_stops_the_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let pack = pack_with_sodium(dir.path());
+    let file = pack.path().join(".quadrantNotes.json");
+    std::fs::write(&file, "{ \"pack\": { \"text\": \"cut o").unwrap();
     assert!(pack.notes().is_empty());
     change_note(&pack, None, |note| note.text = "again".into()).unwrap();
+    assert_eq!(pack.notes().pack.text, "again");
+    let aside = pack.path().join(".quadrantNotes-damaged.json");
+    assert!(std::fs::read_to_string(aside).unwrap().contains("cut o"));
     change_note(&pack, None, |note| *note = Note::default()).unwrap();
     assert!(!file.exists());
+
+    // A folder can't be read as a file.
+    std::fs::create_dir(&file).unwrap();
+    assert!(change_note(&pack, None, |note| note.text = "more".into()).is_err());
+    assert!(delete_mods(&pack, &[PackItem::of(&sodium())]).is_err());
+    assert!(file.exists() && pack.path().join("sodium.jar").exists());
 }
