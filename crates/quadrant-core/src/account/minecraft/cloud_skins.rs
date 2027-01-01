@@ -8,13 +8,10 @@ use reqwest::{Method, RequestBuilder, Response, StatusCode, header::CONTENT_TYPE
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use super::{
-    ERROR_CODE_HEADER,
-    skin_image::{MAX_FILE, SkinImage, SkinModel},
-};
+use super::skin_image::{MAX_FILE, SkinImage, SkinModel};
 use crate::{
     Result,
-    account::client::{AccountClient, json, refusal},
+    account::client::{AccountClient, ERROR_CODE_HEADER, json, refusal},
     error::ErrorCode,
     ports::SecretStore,
 };

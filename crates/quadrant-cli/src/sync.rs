@@ -5,7 +5,9 @@ use quadrant_core::{
     error::is_cloud_sync_conflict,
     links::share_link,
     modpacks::listing_order,
+    settings::SYNC_LIBRARY,
 };
+use quadrant_host::{ErrorCode, LibraryState};
 use serde::Serialize;
 
 use crate::{
@@ -57,6 +59,16 @@ pub enum SyncCommand {
         modpack_id: String,
         /// Don't ask for confirmation.
         #[arg(long, short)]
+        yes: bool,
+    },
+    /// Sync favorites, notes and tags with your Quadrant ID now.
+    Library {
+        /// Delete all of them from your Quadrant ID instead and stop syncing
+        /// them. Every computer keeps its own.
+        #[arg(long)]
+        delete: bool,
+        /// Don't ask for confirmation.
+        #[arg(long, short, requires = "delete")]
         yes: bool,
     },
     /// Share the cloud copy of a synced modpack through Quadrant Share.
@@ -192,6 +204,49 @@ pub async fn run(command: SyncCommand, ctx: &Ctx) -> Result<Report> {
             host.delete_synced_modpack(modpack_id.clone()).await?;
             Ok(Report::message(format!("Deleted {modpack_id}.")))
         }
+        SyncCommand::Library { delete: true, yes } => {
+            confirm(
+                "Delete all favorites, notes and tags from your Quadrant ID?",
+                yes,
+            )?;
+            host.clear_library().await?;
+            Ok(Report::message(
+                "Deleted them from your Quadrant ID. This computer keeps its own.",
+            ))
+        }
+        SyncCommand::Library { .. } => {
+            if !host.setting(&SYNC_LIBRARY)? {
+                bail!(
+                    "Syncing them is off; turn it on with `quadrantmc settings set {} true`.",
+                    SYNC_LIBRARY.key
+                );
+            }
+            host.sync_library().await?;
+            let LibraryState {
+                is_unavailable,
+                unsent,
+            } = host.library_state();
+            if is_unavailable {
+                return Err(ErrorCode::LibraryUnavailable.into());
+            }
+            if unsent.is_full {
+                let full = "Your Quadrant ID is full, so some are only on this computer.";
+                ctx.out.warn(full.to_string());
+            }
+            if unsent.too_long > 0 {
+                ctx.out.warn(format!(
+                    "Too long for your Quadrant ID and only on this computer: {} of your notes.",
+                    unsent.too_long
+                ));
+            }
+            // Another computer may have deleted them.
+            Ok(Report::message(match host.setting(&SYNC_LIBRARY)? {
+                true => "Synced your favorites, notes and tags.",
+                false => {
+                    "They were deleted from your Quadrant ID, so syncing them is off here now too."
+                }
+            }))
+        }
         SyncCommand::Share { modpack_id } => {
             ctx.require_api_key()?;
             let synced = synced_modpack(ctx, &modpack_id, false).await?;
@@ -215,4 +270,40 @@ async fn synced_modpack(ctx: &Ctx, modpack_id: &str, show_owners: bool) -> Resul
         .ok_or_else(|| {
             anyhow!("no synced modpack {modpack_id}; `quadrantmc sync list` shows yours")
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser as _;
+
+    use super::*;
+    use crate::{Cli, dispatch};
+
+    #[tokio::test]
+    async fn the_library_is_only_synced_when_it_can_be() {
+        let parsed = |words: &str| {
+            let command = ["quadrantmc", "sync", "library"].into_iter();
+            Cli::try_parse_from(command.chain(words.split_whitespace()))
+        };
+        assert!(parsed("").is_ok() && parsed("--delete -y").is_ok());
+        assert!(parsed("-y").is_err());
+
+        let dir = tempfile::tempdir().unwrap();
+        let host = Ctx::in_dir(dir.path()).host;
+        let mut options = host.options().clone();
+        (options.oauth_client_id, options.oauth_client_secret) = ("id".into(), "secret".into());
+        let ctx = Ctx {
+            host: quadrant_host::QuadrantHost::new(options).unwrap(),
+            out: crate::output::Output {
+                json: false,
+                quiet: true,
+            },
+        };
+        let error = dispatch(parsed("").unwrap().command, &ctx).await;
+        assert!(quadrant_core::error::is_signed_out(&error.err().unwrap()));
+        let off = |values: &mut _| SYNC_LIBRARY.write(values, false);
+        ctx.host.change_settings(off).unwrap();
+        let error = dispatch(parsed("").unwrap().command, &ctx).await;
+        assert!(error.err().unwrap().to_string().contains("syncLibrary"));
+    }
 }

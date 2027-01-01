@@ -2019,5 +2019,19 @@
   "moveNotThere_other": "Цьому модпаку досі бракує {{count}} файлу. Копія про них не нагадуватиме.",
   "moveFileFailed": "Не вдалося завантажити {{name}}. {{reason}}",
   "compareChange": "Змінити",
-  "compareTurnsOn": "Буде ввімкнено, бо це потрібно: {{names}}"
+  "compareTurnsOn": "Буде ввімкнено, бо це потрібно: {{names}}",
+  "errorLibraryUnavailable": "Цей сервер поки не вміє зберігати улюблене й нотатки.",
+  "syncLibrary": "Синхронізувати улюблене, нотатки й теги",
+  "libraryFull": "Ваш Quadrant ID заповнений, тож дещо є лише на цьому комп'ютері.",
+  "deleteLibrary": "Видалити улюблене, нотатки й теги з Quadrant ID",
+  "deleteLibraryTitle": "Видалити їх із Quadrant ID?",
+  "deleteLibraryText": "Улюблене, нотатки й теги лишаться на кожному вашому комп'ютері, але більше не синхронізуватимуться між ними.",
+  "libraryDeleted": "Видалено з вашого Quadrant ID.",
+  "notesStayUntilSynced": "Вони лишаються на цьому комп'ютері, доки цього модпака немає у вашому Quadrant Sync. Більше ніхто їх не бачить.",
+  "notesSynced": "Вони є на всіх ваших комп'ютерах із вашим Quadrant ID. Більше ніхто їх не бачить, навіть інші учасники цього модпака.",
+  "noteTooLongToSync": "Ця нотатка задовга для вашого Quadrant ID, тож вона є лише на цьому комп'ютері. Скоротіть її, щоб мати її всюди.",
+  "notesTooLongToSync_one": "{{count}} нотатка задовга для вашого Quadrant ID і є лише на цьому комп'ютері.",
+  "notesTooLongToSync_few": "{{count}} нотатки задовгі для вашого Quadrant ID і є лише на цьому комп'ютері.",
+  "notesTooLongToSync_many": "{{count}} нотаток задовгі для вашого Quadrant ID і є лише на цьому комп'ютері.",
+  "notesTooLongToSync_other": "{{count}} нотатки задовгі для вашого Quadrant ID і є лише на цьому комп'ютері."
 }

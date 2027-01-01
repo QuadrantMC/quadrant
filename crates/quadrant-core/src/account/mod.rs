@@ -2,6 +2,7 @@
 
 pub mod client;
 pub mod id;
+pub mod library;
 #[cfg(feature = "launcher")]
 pub mod minecraft;
 pub mod mod_uploads;

@@ -172,3 +172,33 @@ fn what_is_too_long_cant_be_saved(cx: &mut TestAppContext) {
     click(cx, "confirm");
     wait_for(cx, "the tag", |cx| shows("tag-short", cx));
 }
+
+#[gpui::test]
+fn the_dialog_says_where_the_note_is(cx: &mut TestAppContext) {
+    quadrant_host::test_support::use_memory_keyring();
+    let dir = tempfile::tempdir().unwrap();
+    let (_, mut cx) = open(&[], dir.path(), cx);
+    let cx = &mut cx;
+    let host = cx.update(|_, cx| Backend::global(cx).host());
+    let says = |text: &'static str, cx: &mut VisualTestContext| {
+        click(cx, "more-0");
+        click(cx, "menu-note");
+        wait_for(cx, text, |cx| shows(text, cx));
+    };
+    says("notesStayHere", cx);
+    click(cx, "cancel");
+    quadrant_host::test_support::sign_in(&host, "notes-place").unwrap();
+    says("notesStayUntilSynced", cx);
+    click(cx, "cancel");
+
+    let link = r#"{ "last_synced": 1, "modpack_id": "modpack-7" }"#;
+    let folder = dir.path().join("mc/modpacks/Alpha");
+    std::fs::write(folder.join("quadrantSync.json"), link).unwrap();
+    let long = "a".repeat(4101);
+    let notes = format!(r#"{{ "pack": {{ "text": "{long}" }} }}"#);
+    std::fs::write(folder.join(".quadrantNotes.json"), notes).unwrap();
+    cx.update(|_, cx| LocalPacks::changed(cx));
+    wait_for(cx, "the note", |cx| note_of("Alpha", cx).0 == long);
+    says("notesSynced", cx);
+    wait_for(cx, "the warning", |cx| shows("note-too-long-to-sync", cx));
+}

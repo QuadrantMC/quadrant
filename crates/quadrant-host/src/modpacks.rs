@@ -226,6 +226,8 @@ impl QuadrantHost {
         if installed == CloudInstall::Mended {
             self.inner.pushes.push_change(&name).await;
         }
+        // The account may have notes about it.
+        self.inner.library.changed();
         Ok(())
     }
 

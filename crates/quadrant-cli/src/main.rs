@@ -300,7 +300,10 @@ async fn run(cli: Cli) -> Result<()> {
         out,
     };
     let report = dispatch(cli.command, &ctx).await?;
-    out.print(report)
+    out.print(report)?;
+    // It may have changed a favorite or a note.
+    ctx.host.sync_changed_library().await;
+    Ok(())
 }
 
 async fn dispatch(command: Command, ctx: &Ctx) -> Result<Report> {

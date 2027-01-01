@@ -1,6 +1,6 @@
 //! A modpack's folder, and the only code that reads or writes the four files
 //! Quadrant keeps in it: the manifest, the link to its cloud copy, and the
-//! [`rules`] for single mods and the [`notes`], which stay on this computer.
+//! [`rules`] for single mods and the [`notes`], which aren't in what it shares.
 //! Beside them is its [`history`], which every change to the modpack passes
 //! first.
 

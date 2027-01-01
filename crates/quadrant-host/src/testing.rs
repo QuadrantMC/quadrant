@@ -33,12 +33,14 @@ use crate::{
 };
 
 mod cloud;
+mod library;
 #[cfg(feature = "launcher")]
 mod minecraft;
 #[cfg(feature = "launcher")]
 mod skins;
 
 pub(crate) use cloud::{ApiBase, Fixture};
+pub(crate) use library::FakeLibrary;
 #[cfg(feature = "launcher")]
 pub(crate) use minecraft::{FakeMinecraft, JEB, Looks, NOTCH, skin, uuid};
 #[cfg(feature = "launcher")]

@@ -1834,5 +1834,17 @@
   "moveNotThere_other": "This modpack still misses {{count}} files. The copy won't ask for them.",
   "moveFileFailed": "{{name}} couldn't be downloaded. {{reason}}",
   "compareChange": "Change",
-  "compareTurnsOn": "Will be turned on, because it's needed: {{names}}"
+  "compareTurnsOn": "Will be turned on, because it's needed: {{names}}",
+  "errorLibraryUnavailable": "This server can't keep favorites and notes yet.",
+  "syncLibrary": "Sync favorites, notes and tags",
+  "libraryFull": "Your Quadrant ID is full, so some are only on this computer.",
+  "deleteLibrary": "Delete favorites, notes and tags from Quadrant ID",
+  "deleteLibraryTitle": "Delete them from Quadrant ID?",
+  "deleteLibraryText": "Your favorites, notes and tags stay on each of your computers, but they no longer sync between them.",
+  "libraryDeleted": "Deleted from your Quadrant ID.",
+  "notesStayUntilSynced": "They stay on this computer until this modpack is in your Quadrant Sync. Nobody else sees them.",
+  "notesSynced": "They're on all your computers with your Quadrant ID. Nobody else sees them, also no other member of this modpack.",
+  "noteTooLongToSync": "This note is too long for your Quadrant ID, so it's only on this computer. Shorten it to have it everywhere.",
+  "notesTooLongToSync_one": "{{count}} note is too long for your Quadrant ID and only on this computer.",
+  "notesTooLongToSync_other": "{{count}} notes are too long for your Quadrant ID and only on this computer."
 }

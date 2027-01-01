@@ -125,6 +125,9 @@ pub enum HostEvent {
     SyncedModpacksChanged {
         modpack_id: Option<String>,
     },
+    /// Syncing with the Quadrant ID changed favorites or notes here, or there is
+    /// something new to say about it.
+    LibraryChanged,
     /// Something about one of Quadrant's own instances.
     #[cfg(feature = "launcher")]
     Instance(InstanceEvent),

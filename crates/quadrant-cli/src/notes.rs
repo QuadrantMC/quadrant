@@ -1,5 +1,4 @@
-//! The notes and tags of modpacks and of the mods in them, which stay on this
-//! computer.
+//! The notes and tags of modpacks and of the mods in them.
 
 use std::cell::{Cell, RefCell};
 

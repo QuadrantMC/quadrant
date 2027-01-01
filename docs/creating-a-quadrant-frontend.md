@@ -279,6 +279,7 @@ Important keys:
 - `modPrereleases`
 - `autoQuadrantSync`
 - `syncSettings`
+- `syncLibrary`
 - `collectUserData`
 - `cacheKeepAlive`
 - `lastSettingsUpdated`

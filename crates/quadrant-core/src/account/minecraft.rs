@@ -35,7 +35,7 @@ use serde_json::{Value, json};
 use url::Url;
 use uuid::Uuid;
 
-use super::client::{AccountClient, refusal};
+use super::client::{AccountClient, ERROR_CODE_HEADER, refusal};
 use crate::{error::ErrorCode, ports::SecretStore};
 use envelope::Envelope;
 pub use failure::MinecraftError;
@@ -43,7 +43,6 @@ use secret::Secret;
 use xbox::Profile;
 
 const PATH: &str = "account/minecraft";
-const ERROR_CODE_HEADER: &str = "x-quadrant-error-code";
 /// The API's words where the operator didn't set the feature up.
 const NOT_AVAILABLE: &str = "Minecraft accounts are not available";
 

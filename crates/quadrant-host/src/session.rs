@@ -19,6 +19,7 @@ use crate::{
     config_store::ConfigStore,
     events::Events,
     keyring::{Account, LAST_LOGIN},
+    library::LibrarySync,
     notifications::Notifications,
 };
 #[cfg(feature = "launcher")]
@@ -49,6 +50,7 @@ pub(crate) struct Session {
     config: ConfigStore,
     events: Events,
     notifications: Arc<Notifications>,
+    library: Arc<LibrarySync>,
     #[cfg(feature = "launcher")]
     minecraft: Arc<Minecraft>,
     #[cfg(feature = "launcher")]
@@ -67,6 +69,7 @@ impl Session {
         config: ConfigStore,
         events: Events,
         notifications: Arc<Notifications>,
+        library: Arc<LibrarySync>,
         #[cfg(feature = "launcher")] minecraft: Arc<Minecraft>,
         #[cfg(feature = "launcher")] launcher: Launcher,
     ) -> Self {
@@ -75,6 +78,7 @@ impl Session {
             config,
             events,
             notifications,
+            library,
             #[cfg(feature = "launcher")]
             minecraft,
             #[cfg(feature = "launcher")]
@@ -98,15 +102,23 @@ impl Session {
         let mut work = self.work.lock().await;
         end(&mut work).await;
         self.notifications.clear();
+        self.forget_library_once_signed_out();
         #[cfg(feature = "launcher")]
         if self.forget_once_signed_out() {
             self.signed_out.notify_one();
         }
     }
 
-    #[cfg(feature = "launcher")]
     fn is_signed_out(&self) -> bool {
         matches!(self.account.is_signed_in(), Ok(false))
+    }
+
+    fn forget_library_once_signed_out(&self) {
+        if self.is_signed_out()
+            && let Err(error) = self.library.forget()
+        {
+            log::warn!("Couldn't forget what the last account had: {error:#}");
+        }
     }
 
     /// Returns whether nobody is signed in. While someone is, a key here may be
@@ -239,6 +251,7 @@ impl Session {
         let mut work = self.work.lock().await;
         let was_working = end(&mut work).await;
         self.notifications.forget();
+        self.library.sync_in_time().await;
         #[cfg(not(feature = "launcher"))]
         let signed_out = self.account.sign_out().await;
         #[cfg(feature = "launcher")]
@@ -262,6 +275,7 @@ impl Session {
                 .and(self.minecraft.forget())
                 .and(self.forget_features())
         };
+        let signed_out = signed_out.and(self.library.forget());
         if was_working {
             *work = Some(self.spawn_work());
         }
@@ -283,6 +297,9 @@ impl Session {
             log::warn!("Couldn't tell other Quadrant processes about the sign-in: {error:#}");
         }
         // This may be another account than the last one.
+        if let Err(error) = self.library.forget() {
+            log::warn!("Couldn't forget what the last account had: {error:#}");
+        }
         #[cfg(feature = "launcher")]
         if let Err(error) = self.minecraft.forget() {
             log::warn!("Couldn't delete the last account's Minecraft key: {error:#}");
@@ -321,11 +338,13 @@ impl Session {
             tokio::select! {
                 () = self.notifications.watch() => {}
                 () = self.keep_settings_synced() => {}
+                () = self.library.keep_synced() => {}
                 () = self.keep_token_fresh() => {}
                 () = self.keep_features_fresh() => {}
             }
             log::info!("The session has ended");
             self.notifications.forget();
+            self.forget_library_once_signed_out();
             #[cfg(feature = "launcher")]
             self.forget_once_signed_out();
             self.events.publish(HostEvent::AccountChanged);

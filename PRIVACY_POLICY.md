@@ -10,7 +10,7 @@ This policy explains what information Quadrant collects, why, how long it is kep
 
 - the **Quadrant** desktop app and **Quadrant-Native**, together with the `quadrantmc` command-line tool (the "app");
 - **Quadrant ID** accounts and the account pages at [mrquantumoff.dev/account](https://mrquantumoff.dev/account);
-- the Quadrant API at `api.usequadrant.dev`, including Quadrant Share, Quadrant Sync, settings sync, synced skins and mod uploads;
+- the Quadrant API at `api.usequadrant.dev`, including Quadrant Share, Quadrant Sync, settings sync, synced skins, synced favorites and notes, and mod uploads;
 - the website [usequadrant.dev](https://usequadrant.dev).
 
 Quadrant is developed and operated by MrQuantumOFF ("we", "us"). For any privacy question or request, email [help@usequadrant.dev](mailto:help@usequadrant.dev).
@@ -151,7 +151,7 @@ For the same round trip, and also when you connect a provider from your account 
 
 In the app, your sign-in tokens are stored in your operating system's secure credential store (Windows Credential Manager, macOS Keychain or the Linux Secret Service). They are removed and revoked when you sign out. The key for a Minecraft password, if you use one, is stored there too (see "Connecting a Minecraft account").
 
-## 5. Quadrant Sync, settings sync, synced skins and mod uploads
+## 5. Quadrant Sync, settings sync, synced skins, favorites and notes, and mod uploads
 
 These features require a Quadrant ID.
 
@@ -172,6 +172,16 @@ You can keep some of your Minecraft skins with your Quadrant ID, so that they ar
 - **Who can see it:** only you, in the app, on your account page at mrquantumoff.dev, and in other apps you give access to your synced data. The pictures aren't encrypted in a way that keeps us from reading them: we, or someone who took over our server, could look at them. Our administrator tools don't show them.
 - **On your computers:** when you open the skins in the app, it gets the synced ones and keeps them as described in section 10.
 - **How long:** until you stop syncing a skin, delete it in the app or on your account page, or delete your account. If you delete a synced skin in the app while it can't reach our server, it is deleted from our database the next time the app syncs your skins, or as you sign out. If the app can't reach our server then either, or your sign-in ends in another way before that, the skin stays with your Quadrant ID, and the app gets it again after your next sign-in. You can then delete it again in the app or on your account page. Your computers keep their copies until you delete them there. A browser in which you opened your skins can keep their pictures in its cache for up to a year, even after you delete a skin or sign out, unless you clear the cache.
+
+### Synced favorites, notes and tags
+
+The app keeps your favorites with your Quadrant ID, and the notes and tags you write about synced modpacks and the mods in them, so that they are on all your computers. This is on by default when you are signed in. You can turn it off in Settings.
+
+- **What is stored:** for each favorite, where the project is (Modrinth or CurseForge), its ID, name, type and icon address, and when you added it. For each note, its text and tags, the ID of the synced modpack and, for a note about a mod, where that mod is from and its ID. Don't write passwords or other secrets in a note.
+- **What isn't:** notes about a modpack that isn't in your Quadrant Sync, and about a mod that was added from a plain link or a file on your computer. They stay on your computer. If you put the modpack in Quadrant Sync later, its notes follow.
+- **Who can see it:** only you, in the app and in other apps you give access to your synced data (see section 6). The other members of a synced modpack don't see your notes, tags or favorites, and they are never in a share code or an exported modpack. They aren't encrypted in a way that keeps us from reading them: we, or someone who took over our server, could. Our administrator tools don't show them.
+- **How long:** until you delete them in the app or delete your account. The notes about a modpack are also deleted from our database when you leave it, are removed from it, or it is deleted from Quadrant Sync. What you delete while the app can't reach our server is deleted there with the next sync. A note about a mod that you take out of a modpack stays with your Quadrant ID, in case the mod comes back. If you turn syncing off or sign out before that, it stays.
+- **How to delete all of it:** with "Delete favorites, notes and tags from Quadrant ID" in Settings. That turns syncing off on that computer, and on the others when they next sync. Turning syncing off alone deletes nothing from your Quadrant ID. Your computers keep their copies until you delete them there.
 
 ### Mod uploads
 
@@ -196,7 +206,7 @@ Other applications can let you sign in with Quadrant ID. Before an app gets acce
 - your account ID;
 - your display name and username, your account's limits, which features are turned on for it, and whether email notifications and two-factor authentication are on;
 - your email address;
-- your Quadrant Sync modpacks, synced skins, shares, uploaded mods, synced settings and notifications. An app that may read or change your synced modpacks may do the same with your synced skins. An app that may change your synced modpacks or shares may also upload and delete mod files on your behalf. An app that may read your synced modpacks can also see the list of mods you uploaded. An app that may read and change both your synced modpacks and your shares may also read and change your synced settings.
+- your Quadrant Sync modpacks, synced skins, synced favorites, notes and tags, shares, uploaded mods, synced settings and notifications. An app that may read or change your synced modpacks may do the same with your synced skins, favorites, notes and tags. An app that may change your synced modpacks or shares may also upload and delete mod files on your behalf. An app that may read your synced modpacks can also see the list of mods you uploaded. An app that may read and change both your synced modpacks and your shares may also read and change your synced settings.
 - access to the Minecraft accounts you connected: to play as you, to change your skin, cape and Minecraft name, and to connect or disconnect accounts. We allow this only for our own Quadrant app.
 
 Resetting or changing your password, or changing your email address, revokes access for every app at once. To revoke a single app, sign out of it if it offers that option, or ask us to revoke it. An app has to renew its access every hour, and loses it if it doesn't do so for 30 days. Once an app has received your data, its use of that data is governed by that app's own privacy policy.
@@ -208,9 +218,9 @@ From your account page you can:
 - **view and edit** your username, display name, email address and notification preferences;
 - **connect or disconnect** a GitHub, Discord or Microsoft account;
 - **disconnect** the Minecraft accounts you connected;
-- **delete your account:** this permanently deletes your account and everything linked to it, including passkeys, connected GitHub, Discord and Microsoft accounts, your connected Minecraft accounts and their saved sign-ins, two-factor settings, notifications, app grants, synced settings, synced skins, account shares, your mod uploads, your Quadrant Sync memberships, and synced modpacks that would be left without an administrator. If you have an active subscription, cancel it before deleting your account. Our database backups still have the data for about six days after that (see section 13).
+- **delete your account:** this permanently deletes your account and everything linked to it, including passkeys, connected GitHub, Discord and Microsoft accounts, your connected Minecraft accounts and their saved sign-ins, two-factor settings, notifications, app grants, synced settings, synced skins, synced favorites, notes and tags, account shares, your mod uploads, your Quadrant Sync memberships, and synced modpacks that would be left without an administrator. If you have an active subscription, cancel it before deleting your account. Our database backups still have the data for about six days after that (see section 13).
 
-**Download a copy of your data** from the account page, as a JSON file. If you can't sign in, email [help@usequadrant.dev](mailto:help@usequadrant.dev). The copy has your account, its groups and limits, synced modpacks, synced skins with their pictures, synced settings, notifications, passkeys (without key material), connected GitHub, Discord and Microsoft accounts (provider, username and date, without the provider's account ID), your connected Minecraft accounts (name, ID, date, which one is the default and whether it has a password, without the saved sign-ins), app grants, shares with the installation ID they came from, and the list of mods you uploaded.
+**Download a copy of your data** from the account page, as a JSON file. If you can't sign in, email [help@usequadrant.dev](mailto:help@usequadrant.dev). The copy has your account, its groups and limits, synced modpacks, synced skins with their pictures, synced favorites, notes and tags, synced settings, notifications, passkeys (without key material), connected GitHub, Discord and Microsoft accounts (provider, username and date, without the provider's account ID), your connected Minecraft accounts (name, ID, date, which one is the default and whether it has a password, without the saved sign-ins), app grants, shares with the installation ID they came from, and the list of mods you uploaded.
 
 Usage statistics are tied to an installation, not to an account. Deleting your account does not delete them; turn them off in the app as described in section 2. Notifications that other members already received about your activity in a shared modpack remain in their accounts. A mod file you uploaded stays available if another account uploaded the same file.
 
@@ -228,7 +238,7 @@ We share data only as described in this policy:
 - **Vercel:** hosts mrquantumoff.dev and runs Vercel Web Analytics and Speed Insights on it. These collect aggregated page-view and performance data without cookies.
 - **Apps you authorize:** receive only the information you approve (see section 6).
 - **Other Quadrant users:** can see your username, the display name used in shared modpacks, and the content of modpacks you sync with them or share codes for. Anyone with the link can download the mod files you upload.
-- **Quadrant administrators:** can view and manage account details (email address, username, display name, whether email notifications and two-factor authentication are on, your passkeys' labels and dates, group membership, limits, how many modpacks you sync, how many app sign-ins are active, and the mod files you uploaded) to provide support and enforce the [Terms of Service](https://usequadrant.dev/terms). They can also set a new password, turn off two-factor authentication, remove passkeys, sign you out everywhere and delete the account. The administrator tools do not show your connected GitHub, Discord, Microsoft or Minecraft accounts, your synced skins, or the contents of your synced modpacks or settings.
+- **Quadrant administrators:** can view and manage account details (email address, username, display name, whether email notifications and two-factor authentication are on, your passkeys' labels and dates, group membership, limits, how many modpacks you sync, how many app sign-ins are active, and the mod files you uploaded) to provide support and enforce the [Terms of Service](https://usequadrant.dev/terms). They can also set a new password, turn off two-factor authentication, remove passkeys, sign you out everywhere and delete the account. The administrator tools do not show your connected GitHub, Discord, Microsoft or Minecraft accounts, your synced skins, your favorites and notes, or the contents of your synced modpacks or settings.
 - **Legal requirements:** we may disclose information if the law requires it.
 
 ## 9. Third-party services the app connects to
@@ -282,7 +292,9 @@ If you choose a picture of your own as an icon, the app keeps a small copy in th
 
 If you set a proxy in Settings, the app keeps its address and your name for it in its settings, and the password in your operating system's secure credential store. None of them is uploaded, not even with settings sync. The proxy gets the name and the password when the app connects through it. Not everything uses the proxy. The app asks the Minecraft servers in a game's list directly, and the programs it starts, such as Minecraft and the installers of Forge and NeoForge, connect on their own. The other side then sees your own IP address.
 
-While you are signed in, the app stays connected to our API for as long as it runs, also in the tray, to get new notifications and changes to your synced modpacks. It syncs your settings every two minutes unless you turned that off, and asks about once an hour which features are turned on for your account. It keeps that answer until you sign out. While nobody is signed in, it asks our API when it starts and then about once an hour which features are turned on for everybody, and keeps the answer. That request says nothing about you or your installation. As with any request, our server receives your IP address and the app's version.
+While you are signed in, the app stays connected to our API for as long as it runs, also in the tray, to get new notifications and changes to your synced modpacks. It syncs your settings, and your favorites, notes and tags, every two minutes unless you turned that off, and asks about once an hour which features are turned on for your account. It keeps that answer until you sign out. While nobody is signed in, it asks our API when it starts and then about once an hour which features are turned on for everybody, and keeps the answer. That request says nothing about you or your installation. As with any request, our server receives your IP address and the app's version.
+
+Your favorites are in the app's settings, and your notes and tags in a hidden file in the folder of each modpack. While you sync them, the file `library.json` in the data folder also has your account ID and the favorites, notes and tags your Quadrant ID had at the last sync. It goes when you sign out or turn syncing off.
 
 If you connected Minecraft accounts, the app keeps this on your computer as well. We don't receive any of it, except the skins you choose to sync.
 
@@ -325,6 +337,7 @@ No system is perfectly secure. If you find a vulnerability, please report it as 
 - **Account data, synced settings and notifications:** kept until you delete your account. Notifications can include the country and the sign-in method (for example password, passkey, GitHub, Discord or Microsoft) of a past sign-in.
 - **Synced modpacks:** kept until you delete them, or until you delete your account and no administrator is left.
 - **Synced skins:** kept until you stop syncing or delete them, or you delete your account.
+- **Synced favorites, notes and tags:** kept until you delete them or your account. Notes about a modpack also go when you leave it or it is deleted from Quadrant Sync.
 - **Usage statistics:** one record per installation, kept until you turn data collection off or delete it.
 - **Share codes:** kept until all uses are spent, the share is replaced, or the data it is linked to is deleted.
 - **Uploaded mod files:** kept until you delete them, an administrator removes them, or you delete your account. The file itself is deleted once no account has it uploaded, usually straight away and otherwise within hours.

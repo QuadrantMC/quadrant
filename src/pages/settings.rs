@@ -24,18 +24,20 @@ use gpui::{
 };
 use gpui_component::{h_flex, v_flex};
 use quadrant_core::{
+    events::HostEvent,
     providers::Provider,
     settings::{self, Setting},
 };
-use quadrant_host::QuadrantHost;
+use quadrant_host::{LibraryState, QuadrantHost};
 
 use crate::{
     assets::MdIcon,
     autostart::Autostart,
     backend::Backend,
     color_theme::{self, ThemeId, Themes},
+    dialog::{self, Ask},
     events::{HostEvents, SettingsChanged},
-    i18n::{Locale, describe, t, t_with},
+    i18n::{Locale, describe, t, t_count, t_with},
     launcher,
     loadable::Loadable,
     local_packs::LocalPacks,
@@ -97,6 +99,7 @@ toggles! {
         label: t("showModpackUpdateNotifications")
     },
     SyncSettings { setting: SYNC_SETTINGS, label: t("quadrantSettingsSync") },
+    SyncLibrary { setting: SYNC_LIBRARY, label: t("syncLibrary") },
     StreamerMode { setting: STREAMER_MODE, label: t("streamerMode") },
     ShowUnupgradeableMods { setting: SHOW_UNUPGRADEABLE_MODS, label: t("showUnupgradeableMods") },
     ModPrereleases { setting: MOD_PRERELEASES, label: t("modPrereleases") },
@@ -130,6 +133,9 @@ pub struct Settings {
     /// `None` while Quadrant finds the Prism Launcher folder itself.
     pub prism_folder: Option<String>,
     pub preferred_provider: Provider,
+    /// What the last sync of favorites and notes found.
+    pub library: LibraryState,
+    pub is_signed_in: bool,
     /// By `toggle as usize`.
     pub toggles: [bool; Toggle::ALL.len()],
 }
@@ -144,6 +150,8 @@ impl Settings {
             mc_folder,
             prism_folder: settings::PRISM_LAUNCHER_FOLDER.read(&values),
             preferred_provider: settings::PREFERRED_PROVIDER.read(&values),
+            library: host.library_state(),
+            is_signed_in: host.account().is_signed_in().unwrap_or(false),
             toggles: Toggle::ALL.map(|toggle| toggle.setting().read(&values)),
         })
     }
@@ -157,6 +165,7 @@ impl Settings {
         match op {
             Op::Set(toggle, on) => self.toggles[*toggle as usize] = *on,
             Op::Prefer(provider) => self.preferred_provider = *provider,
+            Op::DeleteLibrary => self.toggles[Toggle::SyncLibrary as usize] = false,
             Op::MinecraftFolder(_) | Op::PrismFolder(_) => {}
         }
     }
@@ -172,6 +181,9 @@ pub enum Op {
     MinecraftFolder(Option<PathBuf>),
     /// A folder to use, or `None` to find it automatically.
     PrismFolder(Option<PathBuf>),
+    /// Deletes favorites, notes and tags from the Quadrant ID, which turns
+    /// syncing them off.
+    DeleteLibrary,
 }
 
 impl Op {
@@ -182,6 +194,7 @@ impl Op {
             Op::Prefer(_) => settings::PREFERRED_PROVIDER.key,
             Op::MinecraftFolder(_) => settings::MC_FOLDER.key,
             Op::PrismFolder(_) => settings::PRISM_LAUNCHER_FOLDER.key,
+            Op::DeleteLibrary => Toggle::SyncLibrary.setting().key,
         }
     }
 }
@@ -223,12 +236,17 @@ impl ops::Op for Op {
                 let folder = folder.map(|folder| folder.to_string_lossy().into_owned());
                 host.change_settings(|values| settings::PRISM_LAUNCHER_FOLDER.write(values, folder))
             }
+            Op::DeleteLibrary => host.clear_library().await,
         }
     }
 
     fn ended(&self, result: &Result<(), SharedString>, cx: &mut App) {
-        if let Err(error) = result {
-            snackbar::show(cx, SnackbarKind::Error, error.clone());
+        match result {
+            Err(error) => snackbar::show(cx, SnackbarKind::Error, error.clone()),
+            Ok(()) if *self == Op::DeleteLibrary => {
+                snackbar::show(cx, SnackbarKind::Success, t("libraryDeleted"));
+            }
+            Ok(()) => {}
         }
         // Some settings change more than this page.
         Prefs::reload(cx);
@@ -292,6 +310,18 @@ fn rescanned(themes: Themes, cx: &mut App) {
     Prefs::global(cx).clone().show_look(cx);
 }
 
+fn ask_to_delete_library(window: &mut Window, cx: &mut Context<SettingsPage>) {
+    let page = cx.weak_entity();
+    Ask::destructive(t("deleteLibraryTitle"), t("delete")).open(
+        dialog::text(t("deleteLibraryText")),
+        move |_, cx| {
+            let _ = page.update(cx, |page, cx| page.run(Op::DeleteLibrary, cx));
+        },
+        window,
+        cx,
+    );
+}
+
 impl SettingsPage {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         // Settings sync can change keys behind the page's back.
@@ -302,6 +332,15 @@ impl SettingsPage {
                 #[cfg(feature = "launcher")]
                 this.games_import
                     .update(cx, |import, cx| import.refresh(cx));
+            },
+        )
+        .detach();
+        cx.subscribe(
+            &HostEvents::global(cx),
+            |this: &mut Self, _, event: &HostEvent, cx| {
+                if matches!(event, HostEvent::AccountChanged | HostEvent::LibraryChanged) {
+                    this.reload(false, cx);
+                }
             },
         )
         .detach();
@@ -600,14 +639,18 @@ impl SettingsPage {
                 rows.push(toggle(Toggle::ShowUnupgradeableMods, cx));
                 rows
             }
-            Section::QuadrantId => [
-                Toggle::AutoQuadrantSync,
-                Toggle::SyncSettings,
-                Toggle::ModpackUpdateNotifications,
-                Toggle::StreamerMode,
-            ]
-            .map(|each| toggle(each, cx))
-            .into(),
+            Section::QuadrantId => {
+                let mut rows = vec![
+                    toggle(Toggle::AutoQuadrantSync, cx),
+                    toggle(Toggle::SyncSettings, cx),
+                ];
+                rows.extend(self.render_library(settings, cx));
+                rows.extend([
+                    toggle(Toggle::ModpackUpdateNotifications, cx),
+                    toggle(Toggle::StreamerMode, cx),
+                ]);
+                rows
+            }
             Section::Launchers => self.render_launchers(settings, cx),
             Section::Start => {
                 let mut rows = self.launcher_defaults(window, cx);
@@ -699,10 +742,51 @@ impl SettingsPage {
     }
 
     fn render_toggle(&self, toggle: Toggle, settings: &Settings, cx: &mut Context<Self>) -> Row {
+        row(
+            toggle.label(),
+            toggle.hint(),
+            self.render_switch(toggle, settings, cx),
+        )
+    }
+
+    fn render_switch(
+        &self,
+        toggle: Toggle,
+        settings: &Settings,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let on = settings.get(toggle);
-        let switch = setting_rows::switch(toggle.setting().key, toggle.label(), on)
-            .on_click(cx.listener(move |this, _, _, cx| this.run(Op::Set(toggle, !on), cx)));
-        row(toggle.label(), toggle.hint(), switch)
+        setting_rows::switch(toggle.setting().key, toggle.label(), on)
+            .on_click(cx.listener(move |this, _, _, cx| this.run(Op::Set(toggle, !on), cx)))
+    }
+
+    /// Whether favorites and notes are synced, and what was. Nothing at an API
+    /// from before that.
+    fn render_library(&self, settings: &Settings, cx: &mut Context<Self>) -> Vec<Row> {
+        let LibraryState {
+            is_unavailable,
+            unsent,
+        } = settings.library;
+        if is_unavailable {
+            return Vec::new();
+        }
+        let hint = if unsent.is_full {
+            Some(t("libraryFull"))
+        } else {
+            let too_long = unsent.too_long;
+            (too_long > 0).then(|| t_count("notesTooLongToSync", too_long, &[]))
+        };
+        let toggle = Toggle::SyncLibrary;
+        let switch = self.render_switch(toggle, settings, cx);
+        let mut rows = vec![row(toggle.label(), hint, switch)];
+        if settings.is_signed_in {
+            let delete =
+                setting_rows::button("delete-library", Tone::DestructiveControl, t("delete"), cx)
+                    .debug_selector(|| "delete-library".into())
+                    .on_click(cx.listener(|_, _, window, cx| ask_to_delete_library(window, cx)));
+            rows.push(row(t("deleteLibrary"), None, delete));
+        }
+        rows
     }
 
     /// The folders of the launchers and which of those there are.
@@ -804,6 +888,22 @@ impl SettingsPage {
     #[cfg(feature = "screenshot")]
     pub fn fonts_view(&self) -> Entity<fonts::Fonts> {
         self.fonts.clone()
+    }
+
+    /// Shows `library` as if a Quadrant ID were signed in.
+    #[cfg(feature = "screenshot")]
+    pub fn preview_library(&mut self, library: LibraryState, cx: &mut Context<Self>) {
+        if let Loadable::Ready(settings) = &mut self.settings {
+            settings.library = library;
+            settings.is_signed_in = true;
+        }
+        cx.notify();
+    }
+
+    /// Asks whether to delete what the Quadrant ID has of it.
+    #[cfg(feature = "screenshot")]
+    pub fn preview_delete_library(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        ask_to_delete_library(window, cx);
     }
 
     /// Folds the launcher's defaults out, or back in.
@@ -1028,6 +1128,7 @@ mod tests {
                 Toggle::AutoQuadrantSync,
                 Toggle::ModpackUpdateNotifications,
                 Toggle::SyncSettings,
+                Toggle::SyncLibrary,
                 Toggle::PrismLauncher
             ]
         );
@@ -1183,6 +1284,7 @@ mod tests {
     fn the_only_launcher_leaves_prism_launcher_out(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let (_, mut cx) = open_showing(&["launcher"], dir.path(), cx);
+        cx.simulate_resize(gpui::size(gpui::px(1082.), gpui::px(3000.)));
         crate::test_app::at_rest(&mut cx);
         assert!(cx.debug_bounds("prismLauncher").is_some());
         crate::test_app::click(&mut cx, "launcherOnly");
@@ -1190,6 +1292,67 @@ mod tests {
             cx.debug_bounds("prismLauncher").is_none()
         });
         assert!(cx.debug_bounds("launcherOnly").is_some());
+    }
+
+    #[gpui::test]
+    fn favorites_and_notes_are_deleted_from_the_quadrant_id(cx: &mut gpui::TestAppContext) {
+        use crate::{events, test_app};
+        quadrant_host::test_support::use_memory_keyring();
+        let of_this = "Bearer settings-library";
+        let deleted = test_app::stand_in().mock(|when, then| {
+            when.method(httpmock::Method::DELETE)
+                .path("/quadrant/library")
+                .header("authorization", of_this);
+            then.status(204);
+        });
+        let mut library = test_app::stand_in().mock(|when, then| {
+            when.method(httpmock::Method::GET)
+                .path("/quadrant/library")
+                .header("authorization", of_this);
+            then.status(200).json_body(serde_json::json!({
+                "account_id": "1", "revision": 0, "cleared": null, "left": {}, "items": [],
+            }));
+        });
+        test_app::stand_in().mock(|when, then| {
+            when.method(httpmock::Method::GET)
+                .path("/account/info/get")
+                .header("authorization", of_this);
+            then.status(200).json_body(serde_json::json!({
+                "id": "1", "name": "Alex", "email": "", "login": "alex",
+                "quadrant_sync_limit": 1, "quadrant_share_limit": 1, "features": [],
+            }));
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx) = open(dir.path(), cx);
+        let cx = &mut cx;
+        cx.simulate_resize(gpui::size(gpui::px(1082.), gpui::px(3000.)));
+        test_app::at_rest(cx);
+        assert!(cx.debug_bounds("syncLibrary").is_some());
+        assert!(cx.debug_bounds("delete-library").is_none(), "signed out");
+
+        let host = cx.update(|_, cx| Backend::global(cx).host());
+        quadrant_host::test_support::sign_in(&host, "settings-library").unwrap();
+        events::report(HostEvent::AccountChanged, cx);
+        test_app::wait_for(cx, "the button", |cx| {
+            cx.debug_bounds("delete-library").is_some()
+        });
+        test_app::click(cx, "delete-library");
+        assert_eq!(deleted.calls(), 0, "it asks first");
+        test_app::click(cx, "confirm");
+        wait_until_saved(&page, dir.path(), &[("syncLibrary", false.into())], cx);
+        deleted.assert();
+
+        // A server from before that has nothing to say about it.
+        library.delete();
+        cx.update(|_, cx| {
+            Backend::global(cx).run_logged(cx, "sync", |host| async move {
+                host.change_settings(|values| settings::SYNC_LIBRARY.write(values, true))?;
+                host.sync_library().await
+            });
+        });
+        test_app::wait_for(cx, "the switch to go", |cx| {
+            cx.debug_bounds("syncLibrary").is_none() && cx.debug_bounds("delete-library").is_none()
+        });
     }
 
     #[gpui::test]

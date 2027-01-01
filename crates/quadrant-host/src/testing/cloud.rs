@@ -90,9 +90,13 @@ impl Fixture {
                     return HttpMockResponse::builder().status(503).build();
                 };
                 let asked = request.query_params();
+                let is_asked = |id: &str| {
+                    let mut named = asked.iter().filter(|(name, _)| name == "modpack_id");
+                    named.all(|(_, asked)| asked == id)
+                };
                 let packs: Vec<_> = reachable
                     .into_iter()
-                    .filter(|id| asked.contains(&("modpack_id".to_string(), id.to_string())))
+                    .filter(|id| is_asked(id))
                     .map(|id| SyncedModpack {
                         name: PACK.to_string(),
                         minecraft_version: "1.21.1".to_string(),
