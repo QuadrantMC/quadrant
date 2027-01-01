@@ -241,7 +241,7 @@ pub(super) async fn fetch(way: &Way, key: &PrivateKey, patience: Duration) -> Re
         offer = timeout(TRANSFER, ask) => offer.context(ErrorCode::HostUnreachable)?,
         ended = client.run() => Err(match ended {
             Ok(()) => ErrorCode::HostUnreachable.into(),
-            Err(error) => error.context(ErrorCode::HostUnreachable),
+            Err(error) => anyhow::Error::from(error).context(ErrorCode::HostUnreachable),
         }),
     }
 }

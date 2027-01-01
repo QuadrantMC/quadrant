@@ -12,8 +12,8 @@ use std::{
 
 use httpmock::HttpMockResponse;
 use mjolnir::{
-    PrivateKey, PublicKey,
-    tunnel::{Authorize, Limits, Permits, ServerConfig, ServerHandle, TunnelServer},
+    PrivateKey,
+    tunnel::{Authorize, Permits, Question, ServerConfig, ServerHandle, TunnelServer},
 };
 use quadrant_core::{
     account::play::{GuestState, JoinBy, Visibility},
@@ -216,25 +216,22 @@ impl FakeApi {
 
 /// What the API tells its relay.
 impl Authorize for FakeApi {
-    async fn permits(&self, key: PublicKey) -> anyhow::Result<Option<Permits>> {
+    async fn permits(&self, question: Question) -> anyhow::Result<Option<Permits>> {
         let now = self.now();
-        let key = key.to_string();
+        let key = question.key.to_string();
+        let mut permits = Permits::default();
         let port = || vec![super::tunnel::local(self.relay_port).parse().unwrap()];
         if !now.is_open {
             return Ok(None);
         }
         if key == now.host_key {
-            return Ok(Some(Permits {
-                listen: port(),
-                ..Permits::default()
-            }));
+            permits.listen = port();
+            return Ok(Some(permits));
         }
         let mut guests = now.guests.values();
         let is_in = guests.any(|(_, its, state)| its.as_ref() == Some(&key) && state == "accepted");
-        Ok(is_in.then(|| Permits {
-            open: port(),
-            ..Permits::default()
-        }))
+        permits.open = port();
+        Ok(is_in.then_some(permits))
     }
 }
 
@@ -383,20 +380,10 @@ async fn relay(api: &Arc<Mutex<Session>>) -> (FakeApi, ServerHandle, JoinHandle<
         }),
         relay_port: 20_000 + port % 10_000,
     };
-    let limits = Limits {
-        sessions_per_key: 2,
-        ..Limits::default()
-    };
-    let server = TunnelServer::bind(ServerConfig {
-        limits,
-        ..ServerConfig::new(
-            format!("127.0.0.1:{port}").parse().unwrap(),
-            key,
-            api.clone(),
-        )
-    })
-    .await
-    .unwrap();
+    let mut config = ServerConfig::new(key, api.clone());
+    config.limits.sessions_per_key = 2;
+    let listen = format!("127.0.0.1:{port}").parse().unwrap();
+    let server = TunnelServer::bind(listen, config).await.unwrap();
     let handle = server.handle();
     let task = tokio::spawn(async move { drop(server.run().await) });
     (api, handle, task)

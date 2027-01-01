@@ -7,11 +7,12 @@ use std::{
     time::Duration,
 };
 
+use anyhow::Context as _;
 use mjolnir::{
     PrivateKey, PublicKey,
     tunnel::{
-        Authorize, ClientConfig, Event, Events, Pattern, Permits, ServerConfig, ServerHandle,
-        TunnelServer,
+        Authorize, ClientConfig, Event, Events, Pattern, Permits, Question, ServerConfig,
+        ServerHandle, TunnelServer,
     },
 };
 use quadrant_core::{
@@ -110,11 +111,12 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 impl Authorize for Door {
-    async fn permits(&self, key: PublicKey) -> Result<Option<Permits>> {
-        let is_in = lock(&self.keys).contains(&key);
-        Ok(is_in.then(|| Permits {
-            open: self.targets.clone(),
-            ..Permits::default()
+    async fn permits(&self, question: Question) -> Result<Option<Permits>> {
+        let is_in = lock(&self.keys).contains(&question.key);
+        Ok(is_in.then(|| {
+            let mut permits = Permits::default();
+            permits.open = self.targets.clone();
+            permits
         }))
     }
 }
@@ -376,9 +378,9 @@ impl QuadrantHost {
             keys: Mutex::default(),
             out: Mutex::default(),
         });
-        let config = ServerConfig::new(local(0).parse()?, key.clone(), door.clone());
-        let server = TunnelServer::bind(config).await?;
-        let port = server.local_addr().port();
+        let config = ServerConfig::new(key.clone(), door.clone());
+        let server = TunnelServer::bind(local(0).parse()?, config).await?;
+        let port = server.local_addr().context(ErrorCode::NotHosting)?.port();
         let relay = tunnel::to_relay(&session.relay, session.relay_port, key, port)?;
         let live = Arc::new(Live {
             id: session.id.clone(),
@@ -402,7 +404,10 @@ impl QuadrantHost {
             });
         };
         tokio::select! {
-            ended = server.run() => Err(ended.err().unwrap_or_else(|| ErrorCode::NotHosting.into())),
+            ended = server.run() => Err(match ended {
+                Ok(()) => ErrorCode::NotHosting.into(),
+                Err(error) => error.into(),
+            }),
             () = counter.serve() => unreachable!(),
             error = self.keep_connected(turn, relay, open) => Err(error),
             error = self.keep_alive(turn, &live) => Err(error),
@@ -414,21 +419,18 @@ impl QuadrantHost {
     async fn keep_connected(
         &self,
         turn: u64,
-        config: ClientConfig,
+        mut config: ClientConfig,
         open: impl FnOnce(),
     ) -> anyhow::Error {
         let lost = Arc::new(Notify::new());
-        let config = ClientConfig {
-            events: Events::new({
-                let lost = lost.clone();
-                move |event| {
-                    if matches!(event, Event::ListenerEnded { .. }) {
-                        lost.notify_one();
-                    }
+        config.events = Events::new({
+            let lost = lost.clone();
+            move |event| {
+                if matches!(event, Event::ListenerEnded { .. }) {
+                    lost.notify_one();
                 }
-            }),
-            ..config
-        };
+            }
+        });
         let mut client = match tunnel::connect(&config, PATIENCE).await {
             Ok(client) => client,
             Err(error) => return error,

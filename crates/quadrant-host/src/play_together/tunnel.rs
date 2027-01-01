@@ -6,17 +6,14 @@ use std::time::Duration;
 use anyhow::Context as _;
 use mjolnir::{
     PrivateKey, PublicKey,
-    tunnel::{ClientConfig, Jump, TunnelClient},
+    tunnel::{self, ClientConfig, Jump, TunnelClient},
 };
 use quadrant_core::{
     Result,
     account::play::{Relay, Way},
     error::ErrorCode,
 };
-use tokio::{
-    net::lookup_host,
-    time::{Instant, sleep, timeout},
-};
+use tokio::time::{Instant, sleep, timeout};
 
 /// One attempt to connect has its own limits for each step.
 const ATTEMPT: Duration = Duration::from_secs(25);
@@ -37,10 +34,9 @@ pub(super) fn to_relay(
     port: u16,
 ) -> Result<ClientConfig> {
     let peer = public_key(&relay.public_key)?;
-    Ok(ClientConfig {
-        remote: vec![format!("{}:{}", local(relay_port), local(port)).parse()?],
-        ..ClientConfig::new(&relay.address, key, peer)
-    })
+    let mut config = ClientConfig::new(&relay.address, key, peer);
+    config.remote = vec![format!("{}:{}", local(relay_port), local(port)).parse()?];
+    Ok(config)
 }
 
 /// The guest's way: through the relay to the host, whose `ports` are then ports
@@ -49,14 +45,14 @@ pub(super) fn to_host(way: &Way, key: PrivateKey, ports: &[u16]) -> Result<Clien
     let specs = ports
         .iter()
         .map(|port| format!("127.0.0.1:0:{}", local(*port)).parse());
-    Ok(ClientConfig {
-        jumps: vec![Jump {
-            addr: way.relay.address.parse().context(ErrorCode::BadResponse)?,
-            peer: public_key(&way.relay.public_key)?,
-        }],
-        local: specs.collect::<Result<_>>()?,
-        ..ClientConfig::new(local(way.relay_port), key, public_key(&way.host_key)?)
-    })
+    let host = public_key(&way.host_key)?;
+    let mut config = ClientConfig::new(local(way.relay_port), key, host);
+    config.jumps = vec![Jump {
+        addr: way.relay.address.parse().context(ErrorCode::BadResponse)?,
+        peer: public_key(&way.relay.public_key)?,
+    }];
+    config.local = specs.collect::<Result<_>>()?;
+    Ok(config)
 }
 
 /// Connects, trying again for as long as `patience`: who just got a key can be
@@ -79,35 +75,21 @@ pub(super) async fn connect(config: &ClientConfig, patience: Duration) -> Result
 }
 
 async fn attempt(config: &ClientConfig, at_most: Duration) -> Result<TunnelClient> {
-    let attempt = async {
-        let relay = match config.jumps.first() {
-            Some(relay) => relay.addr.to_string(),
-            None => config.addr.clone(),
-        };
-        let _ = lookup_host(relay)
-            .await
-            .context(ErrorCode::RelayUnreachable)?;
-        TunnelClient::connect(config.clone())
-            .await
-            .map_err(|error| {
-                let code = blame(config, &error);
-                error.context(code)
-            })
+    let (error, code) = match timeout(at_most, TunnelClient::connect(config.clone())).await {
+        Ok(Ok(client)) => return Ok(client),
+        Ok(Err(error)) => {
+            let code = blame(config, Some(&error));
+            (error.into(), code)
+        }
+        Err(late) => (late.into(), blame(config, None)),
     };
-    timeout(at_most, attempt).await.unwrap_or_else(|late| {
-        let late = anyhow::Error::from(late);
-        let code = blame(config, &late);
-        Err(late.context(code))
-    })
+    Err(anyhow::Error::context(error, code))
 }
 
-/// Which of the two can't be reached. mjolnir names the relay in what went wrong
-/// before the host came into play.
-fn blame(config: &ClientConfig, error: &anyhow::Error) -> ErrorCode {
-    let at_the_relay = config.jumps.is_empty()
-        || error
-            .chain()
-            .any(|cause| cause.to_string().starts_with("jump host "));
+/// Which of the two can't be reached. An attempt that ran out of time has no
+/// error of the tunnel's.
+fn blame(config: &ClientConfig, error: Option<&tunnel::Error>) -> ErrorCode {
+    let at_the_relay = config.jumps.is_empty() || error.is_some_and(|it| it.jump().is_some());
     match at_the_relay {
         true => ErrorCode::RelayUnreachable,
         false => ErrorCode::HostUnreachable,
@@ -116,6 +98,7 @@ fn blame(config: &ClientConfig, error: &anyhow::Error) -> ErrorCode {
 
 #[cfg(test)]
 mod tests {
+    use mjolnir::tunnel::{Authorize, Permits, Question, ServerConfig, TunnelServer};
     use tokio::net::TcpListener;
 
     use super::*;
@@ -143,5 +126,48 @@ mod tests {
         };
         let guest = to_host(&way, PrivateKey::generate(), &[1]).unwrap();
         assert_eq!(code(guest).await, Some(ErrorCode::HostUnreachable));
+    }
+
+    /// Lets one key in, to a port that nobody listens on.
+    struct Only(PublicKey);
+
+    impl Authorize for Only {
+        async fn permits(&self, question: Question) -> Result<Option<Permits>> {
+            let mut permits = Permits::default();
+            permits.open = vec![local(1).parse()?];
+            Ok((question.key == self.0).then_some(permits))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_guest_is_told_whether_the_relay_or_the_host_is_missing() {
+        let (relay, guest) = (PrivateKey::generate(), PrivateKey::generate());
+        let config = ServerConfig::new(relay.clone(), Only(guest.public_key()));
+        let server = TunnelServer::bind(local(0).parse().unwrap(), config);
+        let server = server.await.unwrap();
+        let address = server.local_addr().unwrap().to_string();
+        let serves = tokio::spawn(server.run());
+
+        let code = async |address: &str, key: &PrivateKey| {
+            let way = Way {
+                relay: Relay {
+                    address: address.to_string(),
+                    public_key: relay.public_key().to_string(),
+                },
+                relay_port: 1,
+                host_key: PrivateKey::generate().public_key().to_string(),
+            };
+            let config = to_host(&way, key.clone(), &[1]).unwrap();
+            let failed = attempt(&config, ATTEMPT).await.err().unwrap();
+            ErrorCode::classify(&failed)
+        };
+        let (at_relay, at_host) = (ErrorCode::RelayUnreachable, ErrorCode::HostUnreachable);
+        assert_eq!(code(&address, &guest).await, Some(at_host));
+        let unknown = PrivateKey::generate();
+        assert_eq!(code(&address, &unknown).await, Some(at_relay));
+        assert_eq!(code("relay.invalid:1", &guest).await, Some(at_relay));
+        serves.abort();
+        let _ = serves.await;
+        assert_eq!(code(&address, &guest).await, Some(at_relay));
     }
 }

@@ -4886,8 +4886,8 @@ dependencies = [
 
 [[package]]
 name = "mjolnir"
-version = "0.6.0"
-source = "git+https://github.com/mrquantumoff/mjolnir?rev=4f3383efc250e8f89bb0354c261731d7004e41f0#4f3383efc250e8f89bb0354c261731d7004e41f0"
+version = "1.0.0"
+source = "git+https://github.com/mrquantumoff/mjolnir?tag=v1.0.0#d9c8489663cec103b18243582aae788a33495318"
 dependencies = [
  "aes 0.8.4",
  "aes-gcm",
@@ -4896,7 +4896,6 @@ dependencies = [
  "blake3",
  "chacha20 0.9.1",
  "chacha20poly1305 0.10.1",
- "clap",
  "curve25519-dalek",
  "filetime",
  "getrandom 0.3.4",
@@ -4909,14 +4908,12 @@ dependencies = [
  "postcard",
  "serde",
  "serde_bytes",
- "serde_json",
  "sha2 0.10.9",
  "snow",
  "socket2",
  "tokio",
  "unicode-normalization",
  "walkdir",
- "windows-service",
  "windows-sys 0.61.2",
  "zeroize",
 ]
@@ -9743,17 +9740,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a02baed928b12dbc90e3a37d1504af179d275e13427510f6bcded0607c9251a7"
 dependencies = [
  "windows-link 0.101.0",
-]
-
-[[package]]
-name = "windows-service"
-version = "0.8.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "857224b3b211c6f3616921f081ee54721ee3ad2ace2fac6a6337e032f7b4dcf2"
-dependencies = [
- "bitflags 2.13.2",
- "widestring",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
