@@ -138,7 +138,7 @@ A shortcut to a game starts the app with `--play <instance>`, and one to a modpa
 
 quadrant-core's `proxy` decides for the whole process how each connection goes out, and `http::client_builder` is the only place a client is made, the image client and the updater's included; the notifications' socket asks `proxy::route` too. `system`, the default, takes the proxy of the system's settings on Windows and macOS and the usual variables (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY`) everywhere; GNOME's and KDE's own settings aren't read. A change counts for new connections, and one that is open serves to its end. Addresses of this computer are always reached directly, which the browser sign-in needs. If the proxy can't be reached, nothing goes past it.
 
-The setting `proxy` has no password: that is in the keyring, together with the proxy and the name it is for, and no other proxy gets it. Neither is ever synced. Minecraft doesn't use the proxy, since Java and the game's own network code each have ideas of their own about it.
+The setting `proxy` has no password: that is in the keyring, together with the proxy and the name it is for, and no other proxy gets it. Neither is ever synced. The tunnels for playing together don't use the proxy. Neither does Minecraft, since Java and the game's own network code each have ideas of their own about it.
 
 ## KRunner
 
@@ -178,19 +178,19 @@ Whoever signed in with a version up to 27.1.1-preview.6 may have a token without
 
 ## Playing together
 
-Only while it is shown (see "Rollouts"). Somebody opens a world to LAN, lets friends in, and they get the same modpack and start straight into the world, without an open port. `quadrant-host`'s `play_together` does all of it, and its module docs say how:
+Only while it is shown (see "Rollouts"). Somebody opens a world to LAN, lets friends in, and they get the same modpack and start straight into the world, without anybody setting up their router. `quadrant-host`'s `play_together` does all of it, and its module docs say how:
 
 1. `follow_worlds` hears the announcements that Minecraft sends to `224.0.2.60:4445` and keeps those from this computer. A world is a running instance's if its `latest.log` says that it opened that port. A firewall such as ufw keeps a computer from hearing its own games, so a port in the game's log that nobody was heard of on for 3 seconds counts as well, and the world has the instance's name then. Nothing leaves the computer until the user hosts one.
 2. `host_world` opens a session at the API (`/api/v3/play`), and with the key made for it a tunnel at the relay (`play-relay` in quadrant_api). The relay's port leads to a tunnel server of Quadrant's own on `127.0.0.1`. That one lets in the keys of accepted guests alone, and only to two ports: the world's and the modpack's.
-3. `join_world` sends a new key and waits until the host says yes. The guest's tunnel goes through the relay to the host's key, so the relay can't read it or pass for the host. Through it comes the modpack (`play_together/pack.rs`), which is as untrusted as a shared one.
+3. `join_world` sends a new key and waits until the host says yes. The guest's tunnel goes through the relay to the host's key, unless both agreed to connect directly (see below), and either way the relay can't read it or pass for the host. The modpack (`play_together/pack.rs`) always comes through the relay, and is as untrusted as a shared one.
 4. `play_joined_world` installs the modpack, or finds the one from the last time with that host (`playedTogether` in config.json), and starts the game into a port on `127.0.0.1` that leads to the world. If the user changed that copy since or turned a mod off, the plan says so first (`PackHere::Changed`), because the change is lost. An instance that the user made something else of isn't used again. The tunnel lives as long as the game.
 
-The host's Quadrant says every 20 seconds that it is there; without that the API ends the session after 90. Notifications only make both sides ask sooner, and nothing depends on one. While the API says nothing, the last list of guests holds for 10 minutes, as it does at the relay; after that nobody is let in until it answers. A guest whose way failed keeps their place at the API while the dialog offers another try, since an invitation works once. One way follows the other, so that no late goodbye ends the next. Without the relay, games that run lose their connection, and the host tries it again until it is back. The tunnels are [mjolnir](https://github.com/mrquantumoff/mjolnir)'s. Quadrant and the relay don't have to use the same version of it: those within 1.x they work with each other, and with 0.6.
+The host's Quadrant says every 20 seconds that it is there; without that the API ends the session after 90. Notifications only make both sides ask sooner, and nothing depends on one. While the API says nothing, the last list of guests holds for 10 minutes, as it does at the relay; after that nobody is let in until it answers. A guest whose way failed keeps their place at the API while the dialog offers another try, since an invitation works once. One way follows the other, so that no late goodbye ends the next. Without the relay, games that go through it lose their connection, and both sides try it again until it is back, at least every 15 seconds. Each deploy of the API does that when the relay runs in its process, as it does by default. The tunnels are [mjolnir](https://github.com/mrquantumoff/mjolnir)'s. Quadrant and the relay don't have to use the same version of it: those within 1.x they work with each other, and with 0.6.
 
 In the app, `src/social.rs` knows whether friends and playing together are shown, and everything that is about them asks it. Once they are hidden, their page, their dialogs and what was loaded go at once, and nothing asks the API for them.
 
 - The page Friends (`src/pages/friends.rs`) has the requests, the friends with what they play, and who is blocked. It asks again every 30 seconds while it is open, since nothing tells what friends play. The user's own open worlds and the friend's world they are in are above that, so that there is always a way back to them, and so is a field that takes a code or a link.
-- A world that opens is offered to friends by a snackbar, for a minute because the game is in front of it at that moment, and by a button on the page of its modpack or Minecraft. The snackbar goes with the world. The host's dialog is `src/play_together/host.rs`. The first time, it says what it means to let others in, before anything is sent (`hostedAWorld` in config.json, which isn't synced).
+- A world that opens is offered to friends by a snackbar, for a minute because the game is in front of it at that moment, and by a button on the page of its modpack or Minecraft. The snackbar goes with the world. The host's dialog is `src/play_together/host.rs`. Before the first world somebody hosts or joins, a question asks how they want to connect, and nothing about it is sent until they answered.
 - The guest's dialog (`src/play_together/guest.rs`) opens from a notification, the Friends page or a link. A link asks first, since anybody can make one and the host learns who the user is. Nothing is installed before its one button is pressed. To cancel it is to leave the world, except once the address was copied for another launcher: then the way in stays until the user leaves.
 - Streamer mode shows people as "Person 1" and hides the code (`src/social/person.rs`).
 - The scene `friends` takes the pictures, with made-up friends and worlds: `QUADRANT_FEATURES=launcher,social,p2p QUADRANT_NATIVE_SCREENSHOT_ONLY=friends scripts/screenshots-linux.sh <dir>`.
@@ -202,6 +202,31 @@ scripts/play-together-linux.sh ../quadrant_api <server.jar of 1.21.1> <java 21> 
 ```
 
 Run it after a change to what the app, the API and the relay say to each other.
+
+### Direct connections
+
+A host and a guest who both agreed connect without the relay between them, and then see each other's IP addresses. Nobody else may learn one through Quadrant, so check every change here against that.
+
+- **The agreement** is the setting `playDirectly`. It is unset until the user answers the question, and unset counts as no. It isn't synced, since it is about this computer's network. It is read once, when the user hosts or joins, so a change counts from the next world.
+- **Who agreed sends an ID**, `endpoint_id`, with the session or the join. It is the public half of an [iroh](https://docs.rs/iroh) key made anew for each world and each join, and no IP address. A guest's new mjolnir key needs a new ID too, or the API takes it for no agreement. The API answers with `direct`, and gives the guest the host's ID only if both sent one and the guest is accepted. Nobody binds an iroh endpoint without `direct`. It is also null when the server has direct connections turned off.
+- **The relay helps them find each other**, on the port it has anyway: 7780, over TCP for iroh's relay protocol and over UDP to tell each side what its address looks like from outside. It is the same program on the same server, and `direct` has its URL and its certificate, the only one the app trusts there. Everything else that iroh would ask for by itself is off: n0's public relays, looking up addresses, and public DNS servers.
+- **The guest looks for the way** in the background, as soon as they are in and the modpack's offer is there. Who starts the game waits for it until 8 seconds after that began. Then the game goes directly if iroh's selected path is an IP address, and through mjolnir's way at the relay if not. A game stays on the way it began on, with one exception: when the direct connection ends, the same local port leads through the relay, so joining again in Minecraft works. A path that only breaks is moved to iroh's relay protocol after up to 15 seconds, and back once a direct one is found.
+- **The host** has one endpoint that mjolnir serves beside the relay's tunnel. If it can't be bound, hosting goes on without it. The host isn't told which guest is connected directly. The guest's dialog says which way the game goes.
+- **Both ways end at the same tunnel server** with the same keys, so a guest who is taken out is cut off at once on either.
+- **Older versions** know nothing of this. An app without it, or an API without it, leaves everybody on the relay.
+
+Two endpoints that are connected tell each other their addresses, before mjolnir knows who it is. That is why `play_together/direct.rs` is the only place that binds one. Nothing made of `Endpoint::addr` may leave the process, and the lines that iroh and its parts log are left out of the log whatever `RUST_LOG` says (`WithoutAddresses` in quadrant-host's `lib.rs`), because they name addresses.
+
+Known and accepted:
+
+- Whoever finds the host's UDP port by scanning can connect to the endpoint without its ID and be told the addresses in the home network. Only a host who agreed has that port, only while they let others in, and nobody gets into the world that way.
+- iroh doesn't give the router's port back, so it can stay open for up to two hours after the world is closed. Quadrant no longer listens there.
+- A guest who blocks the host no longer agrees, but a direct game that runs goes on until they leave. Losing their place would tell the host.
+- Who was taken out keeps the address they saw.
+- The relay asks the API once for each connection of an endpoint. Who loses a privilege keeps that connection until they leave, at up to 1 MB/s, and the host's tunnel server still decides about the world.
+- Only iroh's newest minor version gets security fixes, so follow its releases, here and in quadrant_api.
+
+`scripts/play-direct-linux.sh <new folder> [case]` tests it between two homes that are only in this computer, behind routers that drop packets, block UDP or lose the way. Run it after a change to `direct.rs`, `tunnel.rs`, or the version of mjolnir or iroh. It can't show how real routers, mobile networks and the Windows firewall behave.
 
 ## Minecraft accounts
 
