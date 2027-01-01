@@ -1,11 +1,11 @@
 //! The sections of the Settings page, the index of them at its side, and the
 //! search through what they have.
 
-use std::cell::Cell;
+use std::{cell::RefCell, rc::Rc};
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Div, Entity, InteractiveElement as _,
-    IntoElement as _, ParentElement as _, Pixels, Point, ScrollHandle, SharedString,
+    AnyElement, App, AppContext as _, Bounds, Context, Div, Entity, InteractiveElement as _,
+    IntoElement, ParentElement as _, Pixels, Point, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, accesskit::Role, div,
     prelude::FluentBuilder as _, px, rems,
 };
@@ -20,6 +20,7 @@ use super::SettingsPage;
 use crate::{
     assets::MdIcon,
     i18n::t,
+    motion::{self, Ramp, SCROLL},
     pages::{
         mod_grid,
         setting_rows::{self, Query, Row},
@@ -101,10 +102,29 @@ const ROWS: f32 = 60.;
 pub struct Index {
     search: Entity<InputState>,
     scroll: ScrollHandle,
-    /// The section gone to last, and how far the page was scrolled then. The
-    /// last ones can't reach the top, where the page would tell which it is at.
-    /// It counts until the page is scrolled or searched.
-    gone_to: Cell<Option<(Section, Pixels)>>,
+    /// The section gone to last. The last ones can't reach the top, where the
+    /// page would tell which it is at. It counts until the page is scrolled or
+    /// searched.
+    gone_to: RefCell<Option<GoneTo>>,
+    /// Where the places in the index were drawn last.
+    places: Places,
+}
+
+type Places = Rc<RefCell<Vec<Bounds<Pixels>>>>;
+
+struct GoneTo {
+    section: Section,
+    /// How far the page was last scrolled for it. Anywhere else, the user has
+    /// scrolled since.
+    at: Pixels,
+    /// Where the page set out from, until it is there.
+    way: Option<(Pixels, Ramp)>,
+}
+
+impl GoneTo {
+    fn is_at(&self, at: Pixels) -> bool {
+        (at - self.at).abs() < px(1.)
+    }
 }
 
 impl Index {
@@ -129,7 +149,8 @@ impl Index {
         Self {
             search,
             scroll: ScrollHandle::new(),
-            gone_to: Cell::default(),
+            gone_to: RefCell::default(),
+            places: Places::default(),
         }
     }
 
@@ -146,26 +167,50 @@ impl Index {
         self.scroll.set_offset(Point { x: px(0.), y });
     }
 
-    /// Has `section`, which is drawn in this `place`, at the top, or as close
-    /// to it as the page can be scrolled.
-    fn go_to(&self, section: Section, place: usize) {
-        let Some(bounds) = self.scroll.bounds_for_item(place) else {
+    /// Sends the page to `section`, from wherever it is.
+    fn go_to(&self, section: Section) {
+        let at = self.scroll.offset().y;
+        self.gone_to.replace(Some(GoneTo {
+            section,
+            at,
+            way: Some((at, Ramp::resting(false))),
+        }));
+    }
+
+    /// Scrolls the page on toward the section it was sent to: until that is at
+    /// the top, or as close to it as the page can be scrolled.
+    fn go_on(&self, shown: &[Section], window: &Window, cx: &App) {
+        let mut gone_to = self.gone_to.borrow_mut();
+        let Some(gone) = gone_to.as_mut() else {
+            return;
+        };
+        let is_followed = gone.is_at(self.scroll.offset().y);
+        let Some((from, ramp)) = &mut gone.way else {
+            return;
+        };
+        let place = shown.iter().position(|section| *section == gone.section);
+        let bounds = place.and_then(|place| self.scroll.bounds_for_item(place));
+        let Some(bounds) = bounds.filter(|_| is_followed) else {
+            gone_to.take();
             return;
         };
         let to = self.scroll.bounds().top() - bounds.top();
         let to = to.clamp(-self.scroll.max_offset().y, px(0.));
-        self.scroll_to(to);
-        self.gone_to.set(Some((section, to)));
+        let share = ramp.toward(true, SCROLL, window, cx);
+        gone.at = *from + (to - *from) * share;
+        if !ramp.moving() {
+            gone.way = None;
+        }
+        self.scroll_to(gone.at);
     }
 
     /// Which of the `shown` sections the page is at.
     pub fn current(&self, shown: &[Section], window: &Window) -> Option<Section> {
         let at = self.scroll.offset().y;
-        if let Some((section, there)) = self.gone_to.get() {
-            if (at - there).abs() < px(1.) && shown.contains(&section) {
-                return Some(section);
-            }
-            self.gone_to.take();
+        let mut gone_to = self.gone_to.borrow_mut();
+        gone_to.take_if(|gone| !gone.is_at(at) || !shown.contains(&gone.section));
+        if let Some(gone) = &*gone_to {
+            return Some(gone.section);
         }
         let end = self.scroll.max_offset().y;
         if end > px(0.) && at <= px(1.) - end {
@@ -201,18 +246,14 @@ impl Index {
             .collect();
         let shown: Vec<_> = found.iter().map(|(section, _)| *section).collect();
         let is_wide = mod_grid::at_least(window.viewport_size().width, WIDE);
+        self.go_on(&shown, window, cx);
         let current = self.current(&shown, window);
         let about = about.is_found(&query).then_some(about.element);
         let nothing = (shown.is_empty() && about.is_none()).then(|| {
             widgets::empty_state(MdIcon::Search, t("settingsNotFound"), "".into())
                 .debug_selector(|| "settings-not-found".into())
         });
-        let places = is_wide.then(|| {
-            let places = shown.iter().enumerate();
-            places
-                .map(|(place, section)| place_button(*section, place, current, cx))
-                .collect::<Vec<_>>()
-        });
+        let places = is_wide.then(|| self.render_places(&shown, current, cx));
         let side = v_flex()
             .id("settings-index")
             .flex_none()
@@ -223,7 +264,7 @@ impl Index {
                 this.w(rems(14.5)).h_full().pb_4().overflow_y_scroll()
             })
             .child(self.render_search())
-            .children(places.into_iter().flatten());
+            .children(places);
         let page = div()
             .id("settings-rows")
             .size_full()
@@ -251,6 +292,32 @@ impl Index {
             )
     }
 
+    /// A button per section in `shown`. The tile of the `current` one glides to
+    /// the next, and at rest lies under no other.
+    fn render_places(
+        &self,
+        shown: &[Section],
+        current: Option<Section>,
+        cx: &mut Context<SettingsPage>,
+    ) -> impl IntoElement + use<> {
+        let buttons: Vec<_> = shown
+            .iter()
+            .map(|section| place_button(*section, current, cx))
+            .collect();
+        let place = shown.iter().position(|section| Some(*section) == current);
+        // A search changes which section has which place, and nothing glides then.
+        let sections = shown
+            .iter()
+            .fold(0_usize, |all, section| all | 1 << *section as usize);
+        let places = self.places.clone();
+        motion::gliding(
+            div().relative(),
+            ("places", sections),
+            place.unwrap_or(0) as f32,
+            move |column, at| draw_places(column, buttons, places, at),
+        )
+    }
+
     fn render_search(&self) -> Div {
         let icon = Icon::new(MdIcon::Search)
             .size_4()
@@ -270,16 +337,57 @@ impl Index {
     }
 }
 
+/// The `buttons` in `column`, with the current one's tile `at` this place among
+/// them. A long name can make one higher than the others, so the tile goes by
+/// where they were drawn last.
+fn draw_places(column: Div, buttons: Vec<AnyElement>, places: Places, at: f32) -> Div {
+    let fill = theme::palette().rail_button_active;
+    let tile = || div().rounded(theme::radius(1.25));
+    let is_gliding = at.fract() != 0.;
+    let riding = is_gliding.then(|| {
+        let places = places.borrow();
+        // It may pass the first and the last one a little.
+        let index = (at.max(0.) as usize).min(places.len().saturating_sub(2));
+        let (here, next) = (places.get(index)?, places.get(index + 1)?);
+        let share = at - index as f32;
+        let between = |here: Pixels, next: Pixels| here + (next - here) * share;
+        Some(
+            tile()
+                .debug_selector(|| "settings-place".into())
+                .absolute()
+                .left_0()
+                .w_full()
+                .top(between(here.top(), next.top()) - places[0].top())
+                .h(between(here.size.height, next.size.height))
+                .bg(fill),
+        )
+    });
+    let buttons = buttons.into_iter().enumerate().map(|(index, button)| {
+        let is_open = !is_gliding && at == index as f32;
+        tile()
+            .flex_none()
+            .when(is_open, |this| this.bg(fill))
+            .child(button)
+    });
+    let buttons = v_flex()
+        .gap_0p5()
+        .on_children_prepainted(move |drawn, _, _| {
+            places.replace(drawn);
+        })
+        .children(buttons);
+    column.children(riding.flatten()).child(buttons)
+}
+
 fn place_button(
     section: Section,
-    place: usize,
     current: Option<Section>,
     cx: &mut Context<SettingsPage>,
 ) -> AnyElement {
     let p = theme::palette();
     let is_current = current == Some(section);
     let colors = match is_current {
-        true => Colors::new(p.rail_button_active, p.rail_button_active, p.text),
+        // Its tile is behind it.
+        true => Colors::new(p.surface.alpha(0.), p.surface.alpha(0.), p.text),
         false => Colors::new(p.surface.alpha(0.), p.surface, p.text_soft),
     };
     let button = h_flex()
@@ -301,7 +409,7 @@ fn place_button(
         .text_sm()
         .font_weight(gpui::FontWeight::MEDIUM)
         .on_click(cx.listener(move |this, _, _, cx| {
-            this.index.go_to(section, place);
+            this.index.go_to(section);
             cx.notify();
         }));
     let icon = Icon::new(section.icon()).size(rems(1.125));
