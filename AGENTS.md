@@ -19,7 +19,8 @@ docs/                    The CLI and the backend, for people who build on them
 Screenshots/, public/    Pictures and logos that released versions, the API and the websites
                          load from the next branch: don't move or rename them
 .github/workflows/       release.yml and the stores' flatpak.yml, aur.yml, winget.yml and msstore.yml;
-                         validate.yml lints and tests, takeover.yml checks that the packages
+                         validate.yml lints and tests, screenshots.yml takes the published pictures,
+                         takeover.yml checks that the packages
                          install over the Tauri app
 ```
 
@@ -51,7 +52,7 @@ along, and `install::several` which of several a modpack can have), >>>>>>> /tmp
 | Fixture folders | `scripts/sandbox.sh <new folder>`, on Windows `scripts\sandbox.ps1` (writes `%TEMP%\quadrant-gpui-sandbox`) |
 | Visual check | `cargo run --features screenshot -- --data-dir <sandbox>\data --mc-folder <sandbox>\mc --screenshot <dir>` |
 | Visual check on Linux | `scripts/screenshots-linux.sh <dir>` (its own folders, compositor and session; about nine minutes) |
-| Published pictures (`Screenshots/`) | `scripts/store-screenshots.sh` on Linux. It needs `bwrap`, `kwin_wayland`, `spectacle` and a real `ETERNAL_API_TOKEN`. Copy the pictures to the website's `public/screenshots` too |
+| Published pictures (`Screenshots/`) | The workflow `screenshots.yml`, started by hand, takes and publishes them (DEVELOP.md, "Releasing"). Here `scripts\store-screenshots.ps1` on Windows, or `scripts/store-screenshots.sh` on Linux, which needs `bwrap`, `kwin_wayland` and `spectacle`. Both need a real `ETERNAL_API_TOKEN`. Copy the pictures to the website's `public/screenshots` too |
 | Frame times | `scripts/perf.sh [-s <scenario>] [-n <runs>] [-b large\|small]` on Linux, `scripts\perf.ps1 [-Scenario <name>] [-Runs <n>] [-Sandbox large\|small]` on Windows (release build with `perf`, window out of sight; see DEVELOP.md) |
 | Refresh icons | `node scripts/extract-icons.mjs <folder with react-icons>` (its header says how) |
 | Package | `bash scripts/package.sh` builds this system's release packages into `dist/` (DEVELOP.md, "Packaging") |

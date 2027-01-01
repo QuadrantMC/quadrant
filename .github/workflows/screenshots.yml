@@ -1,0 +1,84 @@
+name: Take the store screenshots
+
+# Takes the pictures in Screenshots/ again, commits them, and sends them to the
+# Microsoft Store. The README and Flathub show the ones in the branch `next`.
+# Only ever started by hand.
+on:
+  workflow_dispatch:
+    inputs:
+      store:
+        description: Send them to the Microsoft Store now, not only with the next stable release
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+
+jobs:
+  take:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install the toolchain of rust-toolchain.toml
+        run: rustup toolchain install --no-self-update
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Take the pictures
+        shell: pwsh
+        env:
+          ETERNAL_API_TOKEN: ${{ secrets.ETERNAL_API_TOKEN }}
+        run: scripts/store-screenshots.ps1
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: screenshots
+          path: Screenshots/*.png
+          if-no-files-found: error
+
+  publish:
+    needs: take
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.ref }}
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: screenshots
+          path: Screenshots
+
+      - name: Check them
+        run: python3 packaging/msstore/listing.py check
+
+      - name: Commit them
+        env:
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Screenshots
+          if git diff --cached --quiet; then
+            echo "The pictures are the same as before."
+            exit 0
+          fi
+          git commit -m "Take the screenshots again"
+          git push origin "HEAD:refs/heads/$BRANCH"
+
+      - name: Send them to the Microsoft Store
+        if: inputs.store
+        env:
+          AZURE_AD_TENANT_ID: ${{ secrets.MSSTORE_TENANT_ID }}
+          AZURE_AD_APPLICATION_CLIENT_ID: ${{ secrets.MSSTORE_CLIENT_ID }}
+          AZURE_AD_APPLICATION_SECRET: ${{ secrets.MSSTORE_CLIENT_SECRET }}
+          MSSTORE_PRODUCT_ID: ${{ secrets.MSSTORE_APP_ID }}
+        run: python3 packaging/msstore/listing.py pictures

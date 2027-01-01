@@ -548,9 +548,11 @@ A stable release also brings the Microsoft Store page up to date, through the St
 
 - **What's new** is the version's entry in the metainfo file. It is English in every language unless the entry has a translation of each point, as `<p xml:lang="uk">` or `<p xml:lang="tr">`. The Store takes 1,500 characters, so the last points of a longer entry give way to a link to the release.
 - **The description, the short description and the features** come from `packaging/msstore/listing.toml`, in English, Ukrainian and Turkish.
-- **The screenshots** are those in `Screenshots/`, with the captions from `listing.toml`. Nothing takes them by itself: run `scripts/store-screenshots.sh` before a stable release that changed how the app looks.
+- **The screenshots** are those in `Screenshots/`, with the captions from `listing.toml`. Take them again after a change to how the app looks (see below).
 
-The price, logos, keywords, license and age rating stay as they are in Partner Center. What someone changes there in one of the texts above is gone with the next stable release. `python3 packaging/msstore/listing.py check` says whether everything fits the Store's limits. `validate.yml` runs it, and so does a stable release before it builds anything.
+The price, logos, keywords, license and age rating stay as they are in Partner Center. What someone changes there in one of the texts above is gone with the next stable release. To take the screenshots again, run the workflow "Take the store screenshots": `gh workflow run screenshots.yml`, or its button on GitHub's Actions page. A Windows runner takes them with `scripts\store-screenshots.ps1`, and they are committed to the branch it ran on. The Microsoft Store gets them at once with their captions and nothing else, unless `store` is off. It takes one submission at a time, so that part fails while it still reviews another. The next stable release brings them anyway. The pictures show what is in the branch, which the Store may not have yet. The website has copies of its own, in `public/screenshots`.
+
+`python3 packaging/msstore/listing.py check` says whether everything fits the Store's limits. `validate.yml` runs it, and so does a stable release before it builds anything.
 
 Secrets:
 
