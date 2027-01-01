@@ -5,6 +5,7 @@ use quadrant_core::{
     install::plan::InstallPlan,
     launcher::repair::{self, Game, Lack, Remedy, Repair},
     modpacks::items::PackItem,
+    pack_dir::{PackDir, history::Reason},
     settings,
 };
 
@@ -26,18 +27,21 @@ pub enum Repaired {
 }
 
 impl QuadrantHost {
-    /// [`Self::repair_mod`] for each of `repairs`, with how it went.
+    /// Does `repairs` in the pack, whose game is `runs_on`, without the files
+    /// with the ids in `tried`, and says how each went. [`repair::find`] says
+    /// where it takes mods from. For going back it is one change.
     pub async fn repair_mods(
         &self,
         modpack: &str,
         repairs: &[Repair],
         runs_on: &Game,
         tried: &[String],
-    ) -> Vec<Result<Repaired>> {
+    ) -> Result<Vec<Result<Repaired>>> {
+        let pack = self.pack_dir(modpack)?.as_one(Reason::Repaired);
         let mut done = Vec::new();
         // One after the other: what one brings along may be the next.
         for repair in repairs {
-            done.push(self.repair_mod(modpack, repair, runs_on, tried).await);
+            done.push(self.repair_mod(&pack, repair, runs_on, tried).await);
         }
         // The version that one of them had until now may have been what no
         // version of another worked with.
@@ -47,35 +51,46 @@ impl QuadrantHost {
             goes_on = false;
             for (repair, done) in repairs.iter().zip(&mut done) {
                 if matches!(done, Ok(Repaired::Lacks(Lack::NoneFits))) {
-                    *done = self.repair_mod(modpack, repair, runs_on, tried).await;
+                    *done = self.repair_mod(&pack, repair, runs_on, tried).await;
                     goes_on |= is_installed(done);
                 }
             }
         }
-        done
+        Ok(done)
     }
 
-    /// Does `repair` in the pack, whose game is `runs_on`, without the
-    /// files with the ids in `tried`.
-    /// [`repair::find`] says where it takes mods from.
-    pub async fn repair_mod(
+    /// Deletes one of the pack's mods and turns off those that need it, which is
+    /// one change for going back.
+    pub async fn delete_needed_mod(
         &self,
         modpack: &str,
+        item: PackItem,
+        needing: Vec<PackItem>,
+    ) -> Result<()> {
+        self.require_stopped(modpack)?;
+        let pack = self.pack_dir(modpack)?.as_one(Reason::Deleted);
+        // It goes last, so that nothing is left without it.
+        self.switch_mods_in(&pack, needing, false).await?;
+        self.delete_mods_in(&pack, vec![item]).await
+    }
+
+    async fn repair_mod(
+        &self,
+        pack: &PackDir,
         repair: &Repair,
         runs_on: &Game,
         tried: &[String],
     ) -> Result<Repaired> {
-        self.require_stopped(modpack)?;
-        let pack = self.pack_dir(modpack)?;
+        self.require_stopped(pack.name())?;
         let prereleases = self.setting(&settings::MOD_PRERELEASES)?;
         Ok(
-            match repair::find(repair, runs_on, tried, &pack, prereleases).await? {
+            match repair::find(repair, runs_on, tried, pack, prereleases).await? {
                 Remedy::Install {
                     wish,
                     version,
                     replaces,
                 } => {
-                    let plan = self.install_with_needed(modpack, &[wish]).await?;
+                    let plan = self.install_with_needed_in(pack, &[wish]).await?;
                     Repaired::Installed {
                         plan: Box::new(plan),
                         version,
@@ -83,7 +98,7 @@ impl QuadrantHost {
                     }
                 }
                 Remedy::TurnOn(items) => {
-                    self.switch_mods(modpack, items.clone(), true).await?;
+                    self.switch_mods_in(pack, items.clone(), true).await?;
                     Repaired::TurnedOn(items)
                 }
                 Remedy::Nothing => Repaired::Already,
@@ -156,6 +171,12 @@ mod tests {
         }
     }
 
+    async fn repair_one(host: &QuadrantHost, repair: &Repair, tried: &[String]) -> Repaired {
+        let repairs = std::slice::from_ref(repair);
+        let done = host.repair_mods(PACK, repairs, &game(), tried).await;
+        done.unwrap().remove(0).unwrap()
+    }
+
     fn change(file: &str) -> Repair {
         Repair::Change { file: file.into() }
     }
@@ -172,12 +193,10 @@ mod tests {
 
         let mut all_tried: Vec<String> = Vec::new();
         for (now, next) in [("a.jar", "a2"), ("a2.jar", "a1")] {
-            let repaired = host
-                .repair_mod(PACK, &change(now), &game(), &all_tried)
-                .await;
+            let repaired = repair_one(host, &change(now), &all_tried).await;
             let Repaired::Installed {
                 version, replaced, ..
-            } = repaired.unwrap()
+            } = repaired
             else {
                 panic!("nothing took the place of {now}");
             };
@@ -187,9 +206,7 @@ mod tests {
             all_tried.extend(replaced);
         }
         let repair = change("a1.jar");
-        let game = game();
-        let last = host.repair_mod(PACK, &repair, &game, &all_tried);
-        let last = last.await.unwrap();
+        let last = repair_one(host, &repair, &all_tried).await;
         assert!(matches!(last, Repaired::Lacks(Lack::NoneFits)));
         assert!(folders.pack_file("a1.jar").is_file(), "it stays as it was");
     }
@@ -214,11 +231,17 @@ mod tests {
                 project(&fixture, id, &[(&format!("{id}2"), new)]).await;
             }
             let repairs = order.map(|id| change(&format!("{id}.jar")));
-            let done = host.repair_mods(PACK, &repairs, &game(), &[]).await;
+            let done = host
+                .repair_mods(PACK, &repairs, &game(), &[])
+                .await
+                .unwrap();
             for (id, done) in order.iter().zip(done) {
                 assert!(matches!(done, Ok(Repaired::Installed { .. })), "{order:?}");
                 assert!(folders.pack_file(&format!("{id}2.jar")).is_file());
             }
+            let history = host.modpack_history(PACK).await.unwrap();
+            let reasons: Vec<_> = history.iter().map(|change| change.reason).collect();
+            assert_eq!(reasons, [Reason::Repaired]);
         }
     }
 }

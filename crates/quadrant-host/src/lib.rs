@@ -20,6 +20,7 @@ mod mods;
 mod network;
 mod notifications;
 mod pack_files;
+mod pack_history;
 mod pack_mods;
 mod pack_pushes;
 #[cfg(feature = "launcher")]
@@ -51,6 +52,7 @@ use quadrant_core::{
     http::get_user_agent,
     install::modpack::delete_unfinished_modpacks,
     models::ModType,
+    modpacks::history::tidy_histories,
     ports::SettingsStore as _,
     prism::{PrismInstance, PrismSyncPlan},
     proxy::ProxyChoice,
@@ -411,7 +413,8 @@ impl QuadrantHost {
     }
 
     /// Prunes the shared mod cache by the `cacheKeepAlive` setting (days), and
-    /// deletes for good what was deleted long ago or never got finished.
+    /// deletes for good what was deleted long ago or never got finished, and
+    /// the points of modpacks' histories that are old.
     /// Hosts run it once in the background at launch; lookups never prune.
     pub async fn prune_mod_cache(&self) -> Result<()> {
         if let Err(error) = self.empty_recently_deleted().await {
@@ -420,6 +423,10 @@ impl QuadrantHost {
         let mc_folder = self.get_minecraft_folder();
         if let Err(error) = mc_folder.and_then(|it| delete_unfinished_modpacks(&it)) {
             log::warn!("Couldn't delete what is left of imports: {error:#}");
+        }
+        let mc_folder = self.get_minecraft_folder();
+        if let Err(error) = mc_folder.and_then(|it| tidy_histories(&it)) {
+            log::warn!("Couldn't tidy the histories of the modpacks: {error:#}");
         }
         settle_games(&self.inner.config_store);
         if let Err(error) = self.prune_pictures() {

@@ -421,6 +421,8 @@ async fn the_mods_of_a_modpack_that_is_played_stay_as_they_are() {
     games.until_printed("ready").await;
     assert_eq!(code(launcher.require_stopped(PACK)), "errorInstanceRunning");
     launcher.require_stopped("another").unwrap();
+    let went = games.folders.host().go_back(PACK, 1).await;
+    assert_eq!(code(went), "errorInstanceRunning");
 
     launcher.stop("a", Stop::Politely).await.unwrap();
     games.end().await;
