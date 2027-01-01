@@ -101,6 +101,21 @@ fn the_version_the_search_was_for_is_picked(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_form_stays_where_it_is_when_the_versions_arrive(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (view, mut cx) = open(dir.path(), &[], None, cx);
+    let cx = &mut cx;
+    cx.run_until_parked();
+    let ready = cx.debug_bounds("install-pack").unwrap();
+    view.update(cx, |view, cx| {
+        view.versions = Loadable::Loading;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.debug_bounds("install-pack").unwrap(), ready);
+}
+
+#[gpui::test]
 fn a_name_that_is_taken_can_not_be_installed_under(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (view, mut cx) = open(dir.path(), &[], None, cx);

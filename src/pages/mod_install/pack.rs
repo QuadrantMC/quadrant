@@ -357,9 +357,10 @@ impl PackInstallView {
         let running = self.running(cx);
         let can_install = running.is_none() && self.op(window, cx).is_some();
         let version = match &self.versions {
-            Loadable::Idle | Loadable::Loading => h_flex()
-                .h_10()
-                .child(widgets::circular_progress("pack-versions")),
+            // As high as the picker, so that what is under it stays.
+            Loadable::Idle | Loadable::Loading => {
+                h_flex().min_h_10().px_2().child(widgets::spinner())
+            }
             Loadable::Failed(error) => div().child(error.clone()),
             Loadable::Ready(Versions { files, .. }) if files.is_empty() => {
                 div().child(t("packNoVersions"))
