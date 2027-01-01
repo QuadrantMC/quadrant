@@ -441,6 +441,14 @@ impl Drop for Party {
 }
 
 impl Party {
+    /// The server hears it after the app shows it.
+    async fn until_closed(&self) {
+        until("the server to hear it", || {
+            (!self.api.now().is_open).then_some(())
+        })
+        .await;
+    }
+
     /// A game runs at the host's with a modpack, and nobody hosts yet.
     async fn new(fixture: &Fixture, guest: &Folders) -> Self {
         serve_version(&fixture.server);
@@ -656,7 +664,7 @@ async fn a_friend_gets_the_modpack_and_into_the_world() {
         }
     });
     assert_eq!(why.await, ErrorCode::WorldNotOpen);
-    assert!(!party.api.now().is_open);
+    party.until_closed().await;
     assert_eq!(greeting(&address).await, "nobody");
     guest
         .notify(
@@ -764,7 +772,7 @@ async fn what_goes_wrong_is_told_by_its_code() {
         .host_world(&party.instance, Visibility::Friends)
         .unwrap();
     until("the end", ended(ErrorCode::RelayUnreachable)).await;
-    assert!(!party.api.now().is_open);
+    party.until_closed().await;
 
     world.close();
     until("the world to close", || {
