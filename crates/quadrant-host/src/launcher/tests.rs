@@ -2,6 +2,7 @@
 
 mod files;
 mod logs;
+mod mod_search;
 
 use std::{fs, os::unix::fs::PermissionsExt as _, time::Duration};
 
@@ -47,6 +48,11 @@ case "$PLAY" in
   crash) mkdir -p crash-reports; echo why >crash-reports/crash-1.txt; exit 255;;
   wait) trap 'echo saved; exit 0' TERM; echo ready; while [ -e "$0" ]; do sleep 0.05; done;;
   java-crash) echo "java_command: Main --accessToken secret --x token:secret:id" >hs_err_pid1.log; exit 134;;
+  bad-mod) if [ -e mods/bad.jar ]; then
+    mkdir -p crash-reports
+    printf -- '---- Minecraft Crash Report ----\nDescription: Ticking\n\njava.lang.IllegalStateException: Bad at %s\n\tat a.Mod.tick(Mod.java:1)\n' $$ >crash-reports/crash-$$.txt
+    exit 255
+  fi;;
   stubborn) trap '' TERM; echo ready; while [ -e "$0" ]; do sleep 0.05; done;;
 esac
 "#;

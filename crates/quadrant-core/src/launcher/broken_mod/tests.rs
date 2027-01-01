@@ -254,6 +254,8 @@ fn only_the_same_crash_answers_by_itself() {
     assert_eq!(search.answer_of(&again), Some(Answer::StillThere));
     let another = crash("java.lang.NoClassDefFoundError: a/B");
     assert_eq!(search.answer_of(&another), None);
+    let of_another = crash("java.lang.NullPointerException: in another mod");
+    assert_eq!(search.answer_of(&of_another), None);
     assert_eq!(search.answer_of(&Crash::default()), None);
 
     // A problem that the user saw is another than any crash.

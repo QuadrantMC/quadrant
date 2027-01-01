@@ -250,6 +250,7 @@ impl Launcher {
         let Prepared { game, graphics, .. } = &prepared;
         game.game.assets.place(&game_folder).await?;
         let absent = self.give_content(&instance, game).await?;
+        self.prepare_round(&instance).await?;
         let run_folder = instances.run_folder(id)?;
         let recording = play.record.then(|| {
             let name = Local::now().format("%Y-%m-%d_%H-%M-%S").to_string();
@@ -470,7 +471,7 @@ impl Launcher {
         {
             return Ok(());
         }
-        let instances = list.instances.iter();
+        let instances = list.instances.iter().chain(&list.stand_ins);
         let used: Vec<_> = instances
             .filter_map(|instance| {
                 let loader = instance.loader.as_ref()?;
@@ -479,7 +480,7 @@ impl Launcher {
             .collect();
         let shared = self.shared();
         let loaders = loaders::delete_replaced(shared, &used);
-        let chosen = list.instances.iter();
+        let chosen = list.instances.iter().chain(&list.stand_ins);
         let mut chosen: Vec<_> = chosen
             .filter_map(|instance| instance.options.java.clone())
             .collect();

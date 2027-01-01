@@ -46,14 +46,17 @@ pub struct Crash {
 }
 
 impl Crash {
-    /// Whether both most likely are the same crash. The message can have another
-    /// number or place each time.
+    /// Whether both most likely are the same crash. What has a digit in it, such
+    /// as an address or a place in the world, is another each time. The rest
+    /// counts, since a loader says of many mods that they failed, each time with
+    /// the same exception.
     fn is_like(&self, other: &Self) -> bool {
-        let kind = |crash: &Self| {
-            let error = crash.error.as_deref()?;
-            Some(error.split(':').next().unwrap_or(error).trim().to_string())
+        let words = |crash: &Self| {
+            let words = crash.error.as_deref()?.split_whitespace();
+            let same = words.filter(|word| !word.contains(|it: char| it.is_ascii_digit()));
+            Some(same.map(str::to_string).collect::<Vec<_>>())
         };
-        kind(self) == kind(other)
+        words(self) == words(other)
     }
 }
 

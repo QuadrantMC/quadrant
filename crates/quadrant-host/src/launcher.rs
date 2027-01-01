@@ -24,6 +24,7 @@ pub(crate) mod gate;
 mod hooks;
 mod importing;
 mod logs;
+mod mod_search;
 mod moving;
 mod other_games;
 mod others;
@@ -79,6 +80,7 @@ use crate::{
 };
 
 pub use logs::LAST_RUN;
+pub use mod_search::SearchInfo;
 pub(crate) use moving::instances;
 pub use other_games::{GameChoice, Imported};
 pub use performance::Profiler;
@@ -147,6 +149,9 @@ pub struct InstanceInfos {
     pub instances: Vec<InstanceInfo>,
     /// The ids of those whose file can't be read.
     pub unreadable: Vec<String>,
+    /// The searches for a broken mod that aren't over, each of one of
+    /// [`Self::instances`].
+    pub searches: Vec<SearchInfo>,
 }
 
 /// All copies are the same launcher.
@@ -233,14 +238,17 @@ impl Launcher {
         self.inner.cleaned.call_once(|| {
             let instances = self.inner.instances.clone();
             std::thread::spawn(move || {
+                mod_search::erase_lost(&instances);
                 if let Err(error) = instances.delete_leftovers() {
                     log::warn!("Couldn't delete what is left of instances: {error:#}");
                 }
             });
         });
         let list = self.inner.instances.list()?;
+        let searches = self.searches(&list);
         let instances = list.instances.into_iter();
         Ok(InstanceInfos {
+            searches,
             instances: instances
                 .map(|instance| self.describe(instance))
                 .collect::<Result<_>>()?,
@@ -297,12 +305,14 @@ impl Launcher {
         slot.unlock_file();
         lock(&self.inner.outputs).remove(id);
         let instances = self.inner.instances.clone();
-        let id = id.to_string();
+        let (of, id) = (id.to_string(), id.to_string());
         let erased = tokio::task::spawn_blocking(move || {
             let _slot = slot;
             instances.erase(&id)
         });
-        erased.await?
+        erased.await??;
+        self.try_to_end_search(&of).await;
+        Ok(())
     }
 
     /// Moves the instance with its worlds to what was recently deleted, and
@@ -315,12 +325,14 @@ impl Launcher {
         slot.unlock_file();
         lock(&self.inner.outputs).remove(id);
         let instances = self.inner.instances.clone();
-        let id = id.to_string();
+        let (of, id) = (id.to_string(), id.to_string());
         let deleted = tokio::task::spawn_blocking(move || {
             let _slot = slot;
             instances.delete(&id)
         });
-        deleted.await?
+        let deleted = deleted.await??;
+        self.try_to_end_search(&of).await;
+        Ok(deleted)
     }
 
     pub(crate) fn restore(&self, deleted: &str) -> Result<String> {

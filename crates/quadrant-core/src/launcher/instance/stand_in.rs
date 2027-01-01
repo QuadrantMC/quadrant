@@ -234,10 +234,28 @@ impl Instances {
         id: &str,
         change: impl FnOnce(&mut Rounds) -> Result<()>,
     ) -> Result<ModSearch> {
+        let _lock = self.lock()?;
         let mut search = self.search_in(id)?;
         change(&mut search.rounds)?;
         write(&self.folder(id)?, &search)?;
         Ok(search)
+    }
+
+    /// Has the searches among the mods of `modpack` know that it is called `to`
+    /// now.
+    pub fn follow_searches(&self, modpack: &str, to: &str) -> Result<()> {
+        if !self.root()?.is_dir() {
+            return Ok(());
+        }
+        for stand_in in self.list()?.stand_ins {
+            let _lock = self.lock()?;
+            let mut search = self.search_in(stand_in.id())?;
+            if search.modpack.as_deref() == Some(modpack) {
+                search.modpack = Some(to.to_string());
+                write(&self.folder(stand_in.id())?, &search)?;
+            }
+        }
+        Ok(())
     }
 
     /// Gives the game of a search the mods of the next round, and its world as it
