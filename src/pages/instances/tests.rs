@@ -890,6 +890,30 @@ fn own_memory_is_a_number(cx: &mut TestAppContext) {
     });
 }
 
+#[gpui::test]
+fn memory_can_be_typed(cx: &mut TestAppContext) {
+    let (mut app, id) = App::details(InstanceOptions::default(), Tab::GameSettings, cx);
+    app.click("follow-memory");
+    let saved = |app: &mut App<_>| {
+        let options = app.instance(&id).options;
+        (options.min_memory, options.max_memory)
+    };
+    app.wait("the memory", |app| saved(app).1.is_some());
+    app.write("memory-max-typed", "1500");
+    app.cx.simulate_keystrokes("enter");
+    app.wait("1500 MB", |app| saved(app) == (None, Some(1500)));
+    // Leaving the field is enough, and the other one gives way.
+    app.write("memory-min-typed", "1700");
+    app.click("memory-max-typed");
+    app.wait("both", |app| saved(app) == (Some(1700), Some(1700)));
+    // An instance with memory of its own has to have a number.
+    app.write("memory-max-typed", "");
+    app.cx.simulate_keystrokes("enter");
+    app.write("memory-min-typed", "");
+    app.cx.simulate_keystrokes("enter");
+    app.wait("only the most", |app| saved(app) == (None, Some(1700)));
+}
+
 /// The notice of a crash gives the game more memory, for example.
 #[gpui::test]
 fn options_changed_elsewhere_show_on_the_page(cx: &mut TestAppContext) {
@@ -1032,6 +1056,7 @@ fn everything_fits_the_page() {
             "snapshots",
             "java-choice",
             "memory-max",
+            "memory-max-typed",
             "window-height",
             "remove-variable-0",
             "quick-play",

@@ -156,7 +156,9 @@ impl OptionsForm {
     fn fill(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.fill_lines(window, cx);
         self.fill_environment(window, cx);
-        self.fill_memory(window, cx);
+        if !self.memory.is_typed_in(window, cx) {
+            self.fill_memory(window, cx);
+        }
         self.fill_window(window, cx);
         self.fill_java(window, cx);
         self.fill_graphics(window, cx);
