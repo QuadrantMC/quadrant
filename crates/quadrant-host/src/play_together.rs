@@ -21,7 +21,7 @@
 
 mod before;
 #[cfg_attr(
-    not(all(test, unix)),
+    not(test),
     expect(dead_code, reason = "hosting and joining don't use it yet")
 )]
 mod direct;
