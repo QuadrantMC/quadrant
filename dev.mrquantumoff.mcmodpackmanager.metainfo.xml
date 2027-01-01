@@ -49,6 +49,19 @@
 
   <releases>
 
+    <release date="2027-01-01" version="27.1.1~preview.10" type="development">
+      <description>
+        <p>The settings glide to the section you choose, and so does the highlight in the list of sections</p>
+        <p>The search over a modpack's mods scrolls with the page and then stays at the top of the screen</p>
+        <p>The Account page shows your limits and what you can do with your account in one card</p>
+        <p>The menu of a button opens beside it where there is no room above or below</p>
+        <p>For those who have the launcher: once your Minecraft account is connected, Quadrant asks whether you only want to play in it, and then offers to copy your games from Prism Launcher and Minecraft Launcher with their worlds, mods and settings. Settings has the same under “Import from other launchers”</p>
+        <p>For those who have the launcher: you can choose one release of a Java, which Quadrant then doesn't update, and add folders with Javas of your own</p>
+        <p>For those who have the launcher: the memory of a game can be typed in MB, and the game settings have a search</p>
+        <p>For those who have the launcher: Minecraft accounts and offline names are one list of players, beside your Quadrant ID</p>
+      </description>
+    </release>
+
     <release date="2027-01-01" version="27.1.1~preview.9" type="development">
       <description>
         <p>The settings are easier to find your way in: they are one page of compact rows, with a search and a list of the sections at the side. Ctrl+F (Cmd+F on macOS) searches them</p>
