@@ -19,14 +19,15 @@ use crate::{
     ops::{self, InFlight},
     prefs::Prefs,
     session::Session,
-    sign_in::{self, SignIn},
+    sign_in::SignIn,
     snackbar::{self, SnackbarKind},
-    theme::{self, Colors, Tone},
-    widgets::{self, Glow, Inside},
+    theme::{self, Colors},
+    widgets::{self, Glow},
 };
 
 #[cfg(feature = "launcher")]
 pub mod minecraft;
+mod signed_out;
 mod uploads;
 
 #[cfg(feature = "launcher")]
@@ -377,81 +378,6 @@ impl AccountPage {
         }
         page.max_w(rems(56.)).child(card)
     }
-
-    fn render_signed_out(&self, warning: Option<SharedString>, cx: &mut Context<Self>) -> Div {
-        let starting = self.sign_in.read(cx).is_starting();
-        v_flex()
-            .w_full()
-            .max_w(rems(42.))
-            .px_4()
-            .child(
-                v_flex()
-                    .my_4()
-                    .px_4()
-                    .pt_2()
-                    .pb_2()
-                    .gap_2()
-                    .rounded(theme::radius_card())
-                    .bg(theme::palette().surface)
-                    .child(
-                        widgets::heading(t("signIn"))
-                            .text_2xl()
-                            .font_weight(FontWeight::EXTRA_BOLD),
-                    )
-                    .children(widgets::strip_below(
-                        warning.map(widgets::note),
-                        Inside {
-                            bottom: 0.5,
-                            ..Inside::all(1.)
-                        },
-                        theme::radius_card(),
-                    )),
-            )
-            .child(
-                h_flex()
-                    .w_full()
-                    .flex_wrap()
-                    .gap_4()
-                    .child(
-                        widgets::pill_button(
-                            "sign-in",
-                            Tone::Primary,
-                            t("signInWithOAuth"),
-                            None,
-                            cx,
-                        )
-                        .flex_1()
-                        .loading(starting)
-                        .map(widgets::disabled_when(starting))
-                        .on_click(|_, _, cx| SignIn::start(cx)),
-                    )
-                    .child(
-                        widgets::block_button(
-                            "register",
-                            Tone::Neutral,
-                            t("dontHaveAccount"),
-                            None,
-                        )
-                        .flex_1()
-                        .min_w(rems(16.))
-                        .min_h_10()
-                        .px_4()
-                        .on_click(|_, _, cx| sign_in::register(cx)),
-                    ),
-            )
-            .child(
-                div().mt_4().w_full().child(
-                    widgets::block_button(
-                        "privacy",
-                        Tone::Neutral,
-                        t("acceptQuadrantIDTOS"),
-                        Some(MdIcon::OpenInBrowser),
-                    )
-                    .text_lg()
-                    .on_click(|_, _, cx| cx.open_url(TERMS_URL)),
-                ),
-            )
-    }
 }
 
 impl Render for AccountPage {
@@ -510,7 +436,6 @@ fn action(id: &'static str, label: &str, icon: MdIcon, end: impl IntoElement) ->
 
 /// A column with `share` of the page's width. The columns stand below each
 /// other where one would get less than its `least`, in rems.
-#[cfg(feature = "launcher")]
 fn column(share: f32, least: f32) -> Div {
     let mut column = v_flex().flex_basis(rems(0.)).min_w(rems(least));
     column.style().flex_grow = Some(share);
@@ -563,7 +488,7 @@ impl AccountPage {
             Some(Ok(info)) => self.render_signed_in(&info, cx),
             Some(Err(unreadable)) => {
                 let failure = self.sign_in.read(cx).failure().cloned();
-                self.render_signed_out(failure.or(unreadable), cx)
+                signed_out::card(failure.or(unreadable), cx)
             }
         };
         div().size_full().child(

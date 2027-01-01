@@ -1,0 +1,106 @@
+# What the Microsoft Store shows about Quadrant, one table per language. Every
+# stable release replaces the Store's texts with these (listing.py), so edit
+# them here and not in Partner Center. "What's new" comes from the metainfo
+# file. Each picture in Screenshots/ needs a caption in every language.
+
+[en-us]
+short_description = "Keep your Minecraft: Java Edition mods, modpacks, resource packs and shaders in order, and share them with friends."
+description = """
+Quadrant manages your mods, modpacks, resource packs and shaders for Minecraft: Java Edition.
+
+Find them on Modrinth and CurseForge in one search, install them with everything they depend on, and keep them up to date. Make a modpack for every way you play, and switch between them with one click.
+
+With a free Quadrant ID you can share a modpack with friends as a short code, keep your modpacks the same on all your computers, and work on them together.
+
+Quadrant is open source: https://github.com/QuadrantMC/quadrant
+Help and more about it: https://usequadrant.dev
+
+NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.
+"""
+features = [
+  "Create, apply, import and export modpacks",
+  "Install mods, resource packs and shaders from Modrinth and CurseForge",
+  "Dependencies of a mod are installed with it",
+  "Update the mods of a modpack one by one or all at once",
+  "See the resource packs and shaders of all your games in one list",
+  "Share modpacks with friends",
+  "Sync modpacks and settings between your computers",
+  "Work on a modpack together with others",
+  "Use your modpacks in Prism Launcher",
+  "Do all of it from a terminal with the quadrantmc command",
+  "Available in English, Ukrainian and Turkish",
+]
+
+[en-us.screenshots]
+"1.png" = "All your modpacks in one place"
+"2.png" = "Search Modrinth and CurseForge together"
+"3.png" = "Manage your resource packs and shaders"
+"4.png" = "Install a mod into a modpack"
+
+[uk-ua]
+short_description = "Тримайте в порядку моди, модпаки, набори ресурсів і шейдери для Minecraft: Java Edition та діліться ними з друзями."
+description = """
+Quadrant керує вашими модами, модпаками, наборами ресурсів і шейдерами для Minecraft: Java Edition.
+
+Шукайте їх на Modrinth і CurseForge одним пошуком, встановлюйте разом з усіма залежностями та вчасно оновлюйте. Створіть окремий модпак для кожного стилю гри й перемикайтеся між ними одним натисканням.
+
+З безкоштовним Quadrant ID можна поділитися модпаком з друзями за допомогою короткого коду, мати однакові модпаки на всіх своїх комп'ютерах і працювати над ними разом.
+
+Quadrant має відкритий код: https://github.com/QuadrantMC/quadrant
+Допомога та докладніша інформація: https://usequadrant.dev
+
+ЦЕ НЕ ОФІЦІЙНИЙ ПРОДУКТ MINECRAFT. ВІН НЕ СХВАЛЕНИЙ КОМПАНІЯМИ MOJANG ЧИ MICROSOFT І НЕ ПОВ'ЯЗАНИЙ З НИМИ.
+"""
+features = [
+  "Створення, застосування, імпорт та експорт модпаків",
+  "Встановлення модів, наборів ресурсів і шейдерів з Modrinth і CurseForge",
+  "Залежності мода встановлюються разом з ним",
+  "Оновлення модів у модпаку по одному або всіх одразу",
+  "Набори ресурсів і шейдери всіх ваших ігор в одному списку",
+  "Поширення модпаків серед друзів",
+  "Синхронізація модпаків і налаштувань між вашими комп'ютерами",
+  "Спільна робота над модпаком",
+  "Використання ваших модпаків у Prism Launcher",
+  "Усе це доступне і з термінала за допомогою команди quadrantmc",
+  "Доступно англійською, українською та турецькою мовами",
+]
+
+[uk-ua.screenshots]
+"1.png" = "Усі ваші модпаки в одному місці"
+"2.png" = "Спільний пошук на Modrinth і CurseForge"
+"3.png" = "Керування наборами ресурсів і шейдерами"
+"4.png" = "Встановлення мода в модпак"
+
+[tr-tr]
+short_description = "Minecraft: Java Edition modlarınızı, modpack'lerinizi, kaynak paketlerinizi ve gölgelendiricilerinizi düzenli tutun, arkadaşlarınızla paylaşın."
+description = """
+Quadrant; Minecraft: Java Edition için modlarınızı, modpack'lerinizi, kaynak paketlerinizi ve gölgelendiricilerinizi yönetir.
+
+Modrinth ve CurseForge'da tek bir aramayla bulun, bağımlılıklarıyla birlikte yükleyin ve güncel tutun. Her oyun tarzınız için bir modpack oluşturun, aralarında tek tıkla geçiş yapın.
+
+Ücretsiz bir Quadrant ID ile modpack'lerinizi arkadaşlarınızla kısa bir kodla paylaşabilir, tüm bilgisayarlarınızda aynı tutabilir ve üzerlerinde birlikte çalışabilirsiniz.
+
+Quadrant açık kaynaklıdır: https://github.com/QuadrantMC/quadrant
+Yardım ve daha fazla bilgi: https://usequadrant.dev
+
+RESMİ BİR MINECRAFT ÜRÜNÜ DEĞİLDİR. MOJANG VEYA MICROSOFT TARAFINDAN ONAYLANMAMIŞTIR VE ONLARLA BAĞLANTILI DEĞİLDİR.
+"""
+features = [
+  "Modpack oluşturun, uygulayın, içe ve dışa aktarın",
+  "Modrinth ve CurseForge'dan mod, kaynak paketi ve gölgelendirici yükleyin",
+  "Modların bağımlılıkları da birlikte yüklenir",
+  "Bir modpack'teki modları tek tek veya hepsini birden güncelleyin",
+  "Tüm oyunlarınızın kaynak paketlerini ve gölgelendiricilerini tek listede görün",
+  "Modpack'lerinizi arkadaşlarınızla paylaşın",
+  "Modpack'lerinizi ve ayarlarınızı bilgisayarlarınız arasında senkronize edin",
+  "Bir modpack üzerinde başkalarıyla birlikte çalışın",
+  "Modpack'lerinizi Prism Launcher'da kullanın",
+  "Hepsini quadrantmc komutuyla terminalden de yapın",
+  "İngilizce, Ukraynaca ve Türkçe kullanılabilir",
+]
+
+[tr-tr.screenshots]
+"1.png" = "Tüm modpack'leriniz tek bir yerde"
+"2.png" = "Modrinth ve CurseForge'da birlikte arama"
+"3.png" = "Kaynak paketlerinizi ve gölgelendiricilerinizi yönetin"
+"4.png" = "Bir modpack'e mod yükleme"

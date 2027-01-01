@@ -54,7 +54,7 @@ pub(super) fn ask(
                 });
             let (id, how, wrong) = (id.clone(), how.clone(), wrong.clone());
             let remembers = remembers.clone();
-            let anyway = widgets::block_button("any-java", Tone::Control, t("playAnyway"), None)
+            let anyway = widgets::block_button("any-java", Tone::Control, t("playAnyway"))
                 .w_auto()
                 .px_4()
                 .min_h_10()
