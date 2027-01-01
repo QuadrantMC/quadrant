@@ -23,7 +23,7 @@ fn delete_and_undo(pack: &PackDir) {
 fn of_another(kept: &mut Kept) {
     kept.account = "user-2".into();
     kept.items.clear();
-    kept.revision = 0;
+    kept.revision += 100;
 }
 
 #[tokio::test]
@@ -136,6 +136,21 @@ async fn one_modpack_that_cant_be_written_keeps_no_other_from_syncing() {
 async fn another_account_is_noticed_without_the_settings() {
     let cloud = Cloud::start();
     let mut one = Computer::new();
+    one.like("x", 1);
+    one.sync().await;
+    // No notes yet that could tell.
+    cloud.with(of_another);
+    one.login = "second".into();
+    one.settings.edit(Values::clear).unwrap();
+    one.like("y", 2);
+    assert_eq!(one.sync().await.why_off, Some(WhyOff::OtherAccount));
+    assert!(cloud.favorites().is_empty());
+
+    cloud.with(|kept| {
+        of_another(kept);
+        kept.account = "user-1".into();
+    });
+    one.turn_on();
     one.write(None, "Of the first", &[]);
     one.sync().await;
     cloud.with(of_another);
