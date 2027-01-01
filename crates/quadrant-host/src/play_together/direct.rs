@@ -98,6 +98,12 @@ pub(super) async fn bind(key: SecretKey, at: &Meeting) -> Result<Endpoint> {
         .ca_tls_config(CaTlsConfig::custom_roots([at.certificate.clone().into()]))
         .net_report_config(probes)
         .dns_resolver(names);
+    // Not the router of whoever runs the other tests.
+    #[cfg(test)]
+    let endpoint = match std::env::var_os("QUADRANT_TEST_DIRECT_ROLE") {
+        Some(_) => endpoint,
+        None => endpoint.portmapper_config(iroh::iroh::endpoint::PortmapperConfig::Disabled),
+    };
     // Without what caused it, which may name an address.
     endpoint.bind().await.map_err(|error| anyhow!("{error}"))
 }
@@ -374,5 +380,190 @@ fn port_of(client: &TunnelClient) -> u16 {
 fn answer(ask: Option<Ask>, port: u16) {
     if let Some(ask) = ask {
         let _ = ask.send(Ok(local(port)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use mjolnir::{
+        PrivateKey,
+        tunnel::{Authorize, Permits, Question, ServerConfig, ServerHandle, TunnelServer},
+    };
+    use quadrant_core::account::play::{Relay, Way};
+    use tokio::{
+        io::{AsyncReadExt as _, AsyncWriteExt as _},
+        net::{TcpListener, TcpStream},
+    };
+
+    use super::*;
+
+    /// Lets everybody do everything.
+    struct Anybody;
+
+    impl Authorize for Anybody {
+        async fn permits(&self, _: Question) -> Result<Option<Permits>> {
+            let mut permits = Permits::default();
+            permits.open = vec!["*".parse()?];
+            Ok(Some(permits))
+        }
+    }
+
+    struct Server {
+        address: String,
+        key: PrivateKey,
+        handle: ServerHandle,
+    }
+
+    async fn server() -> Server {
+        let key = PrivateKey::generate();
+        let config = ServerConfig::new(key.clone(), Anybody);
+        let server = TunnelServer::bind(local(0).parse().unwrap(), config);
+        let server = server.await.unwrap();
+        let address = server.local_addr().unwrap().to_string();
+        let handle = server.handle();
+        tokio::spawn(server.run());
+        Server {
+            address,
+            key,
+            handle,
+        }
+    }
+
+    /// Greets, and then waits for who came to leave.
+    async fn world() -> u16 {
+        let listener = TcpListener::bind(local(0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((mut player, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    player.write_all(b"welcome").await.unwrap();
+                    let _ = player.read(&mut [0]).await;
+                });
+            }
+        });
+        port
+    }
+
+    /// The way through a relay to a host's world, and the host.
+    async fn relayed() -> (ClientConfig, Server) {
+        let (relay, host) = (server().await, server().await);
+        let port = host.address.rsplit_once(':').unwrap().1;
+        let way = Way {
+            relay: Relay {
+                address: relay.address.clone(),
+                public_key: relay.key.public_key().to_string(),
+            },
+            relay_port: port.parse().unwrap(),
+            host_key: host.key.public_key().to_string(),
+        };
+        let ports = [world().await];
+        let config = tunnel::to_host(&way, PrivateKey::generate(), &ports);
+        (config.unwrap(), host)
+    }
+
+    async fn enters(address: &str) -> std::io::Result<TcpStream> {
+        let mut world = TcpStream::connect(address).await?;
+        let mut said = [0; 7];
+        world.read_exact(&mut said).await?;
+        assert_eq!(&said, b"welcome");
+        Ok(world)
+    }
+
+    /// A relay's own, for the name `relay.test`.
+    const CERTIFICATE: &str = "\
+        MIIBcTCCARigAwIBAgIUXpqW4QWCGkPgMK8xpkoxpg7DqIgwCgYIKoZIzj0EAwIwFTETMBEGA1UE\
+        AwwKcmVsYXkudGVzdDAeFw0yNzAxMDExNjM5MjJaFw0zNjEyMjkxNjM5MjJaMBUxEzARBgNVBAMM\
+        CnJlbGF5LnRlc3QwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAATW0EMtgnz24VZhsmAYcqGHf22o\
+        FzhKZfo/Gb2v4Yz0FMBwwDCLgpcES0orZcssQkm2cplSPECS1WelIYfoSlu+o0YwRDAdBgNVHQ4E\
+        FgQUVtoxDBAAvSqURAtfbirxObZhGfkwFQYDVR0RBA4wDIIKcmVsYXkudGVzdDAMBgNVHRMBAf8E\
+        AjAAMAoGCCqGSM49BAMCA0cAMEQCIDok7VWdG4vYRW5SylKOUANz9Aer+WJZW3Fofn3rFFKyAiBM\
+        h8Yt2OjDpYQXNUFegjQQFkEc71kUSfLKLKkycaJG/g==";
+
+    fn direct(certificate: &str) -> Direct {
+        Direct {
+            key: SecretKey::generate(),
+            host: SecretKey::generate().public(),
+            // Nobody listens there.
+            meeting: Meeting::read("https://127.0.0.1:1", certificate).unwrap(),
+        }
+    }
+
+    #[test]
+    fn only_a_server_with_tls_and_a_port_helps() {
+        let meeting = Meeting::read("https://relay.test:7781", CERTIFICATE).unwrap();
+        assert_eq!(meeting.port, 7781);
+        let meeting = Meeting::read("https://relay.test:443", CERTIFICATE).unwrap();
+        assert_eq!(meeting.port, 443);
+        for (url, certificate) in [
+            ("http://relay.test:7781", CERTIFICATE),
+            ("relay.test:7781", CERTIFICATE),
+            ("", CERTIFICATE),
+            ("https://relay.test:7781", "not base64"),
+        ] {
+            let error = Meeting::read(url, certificate).unwrap_err();
+            let code = ErrorCode::classify(&error);
+            assert_eq!(code, Some(ErrorCode::BadResponse), "{url}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_certificate_that_is_none_isnt_waited_for() {
+        let (relayed, _) = relayed().await;
+        let begun = Instant::now();
+        let door = Door::new(relayed, Some(direct("bm90IGEgY2VydGlmaWNhdGU=")));
+        enters(&door.address().await.unwrap()).await.unwrap();
+        assert!(begun.elapsed() < PATIENCE / 2, "{:?}", begun.elapsed());
+        assert_eq!(door.way(), Some(WayTaken::Relay));
+        door.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_direct_way_that_leads_nowhere_is_given_up() {
+        let (relayed, _) = relayed().await;
+        let door = Door::new(relayed, Some(direct(CERTIFICATE)));
+        assert_eq!(door.way(), None);
+        let begun = Instant::now();
+        enters(&door.address().await.unwrap()).await.unwrap();
+        let waited = begun.elapsed();
+        // The search began a moment before.
+        let least = PATIENCE - Duration::from_secs(1);
+        assert!((least..PATIENCE * 2).contains(&waited), "{waited:?}");
+        assert_eq!(door.way(), Some(WayTaken::Relay));
+        door.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_closed_door_leads_nowhere() {
+        let (relayed, _) = relayed().await;
+        let door = Door::new(relayed, None);
+        let address = door.address().await.unwrap();
+        let mut world = enters(&address).await.unwrap();
+        door.close().await;
+        assert!(!matches!(world.read(&mut [0]).await, Ok(1..)));
+        assert!(enters(&address).await.is_err());
+    }
+
+    /// As after a direct way that broke, in the middle of a game.
+    #[tokio::test]
+    async fn the_door_opens_again_on_its_port_with_a_connection_still_there() {
+        let (relayed, host) = relayed().await;
+        let client = TunnelClient::connect(relayed.clone()).await.unwrap();
+        let port = port_of(&client);
+        let runs = tokio::spawn(client.run());
+        let _world = enters(&local(port)).await.unwrap();
+        host.handle.end(&relayed.key.public_key());
+        let _ = runs.await.unwrap();
+
+        let (_asks, mut asked) = mpsc::channel(1);
+        let (opened, mut open) = watch::channel(None);
+        let opens = go_through_relay(relayed, port, None, &mut asked, &opened);
+        let plays = async {
+            open.wait_for(Option::is_some).await.unwrap();
+            enters(&local(port)).await.unwrap();
+        };
+        tokio::select! {
+            never = opens => match never {},
+            () = plays => {}
+        }
     }
 }

@@ -282,8 +282,12 @@ async fn until(otherwise: &str, at_most: Duration, is_so: impl Fn() -> bool) -> 
     begun.elapsed()
 }
 
-/// A game of ten seconds that only the two homes carry. The relays go on hearing
-/// that somebody is there, which is far less than the game.
+/// Bytes that iroh's relay may see in ten seconds without a game: that somebody
+/// is there, and from each side the question how the outside sees it, which is
+/// 10 KB every 20 seconds or so. Relayed, the game is 7 MB.
+const WITHOUT_GAME: u64 = 30_000;
+
+/// A game of ten seconds that only the two homes carry.
 async fn is_between_homes(game: &Game) {
     // What was on its way.
     tokio::time::sleep(Duration::from_secs(1)).await;
@@ -293,8 +297,8 @@ async fn is_between_homes(game: &Game) {
     println!("== {came} bytes back in 10 s, at most {waited:?} apart: {seen:?}");
     assert!(came > 500_000, "{came}");
     assert!(seen.between_homes > 500, "{seen:?}");
-    assert!(seen.play_relay < came / 100, "{seen:?}");
-    assert!(seen.iroh_relay < came / 100, "{seen:?}");
+    assert!(seen.play_relay < 1_000, "{seen:?}");
+    assert!(seen.iroh_relay < WITHOUT_GAME, "{seen:?}");
 }
 
 /// The same through Quadrant's relay.
@@ -306,7 +310,7 @@ async fn is_relayed(game: &Game) {
     println!("== {came} bytes back in 10 s, at most {waited:?} apart: {seen:?}");
     assert!(came > 500_000, "{came}");
     assert!(seen.play_relay > came * 2, "{seen:?}");
-    assert!(seen.iroh_relay < came / 100, "{seen:?}");
+    assert!(seen.iroh_relay < WITHOUT_GAME, "{seen:?}");
 }
 
 /// Sockets for UDP in this home, whoever has them.

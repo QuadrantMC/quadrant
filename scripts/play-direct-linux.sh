@@ -136,8 +136,9 @@ while True:
     in_net wan env -i "$work/iroh-relay" --config-path "$work/iroh-relay.toml" >"$files/iroh.log" 2>&1 &
     started+=($!)
     echo $! >"$files/iroh.pid"
+    disown # or bash tells when a case kills it
     until in_net wan ss -Hltn sport = :7781 | grep -q .; do
-      kill -0 $! || { cat "$files/iroh.log" >&2; exit 1; }
+      kill -0 "$(cat "$files/iroh.pid")" || { cat "$files/iroh.log" >&2; exit 1; }
       sleep 0.05
     done
 
