@@ -49,7 +49,7 @@ impl QuadrantHost {
         let blocks = account.block(who);
         match who {
             ToBlock::FriendId(id) => self.answered(id, blocks).await,
-            ToBlock::Username(_) => self.changing(blocks).await,
+            ToBlock::Named(_) => self.changing(blocks).await,
         }
     }
 
@@ -206,7 +206,7 @@ mod tests {
         let news = vec![request("sam"), notification("other")];
         host.inner.notifications.take_in(news).await.unwrap();
         assert_eq!(told(&mut events).0, [["other"]]);
-        let who = ToBlock::Username("sam".to_string());
+        let who = ToBlock::Named("sam".to_string());
         for refused in [
             host.friends().await.map(drop),
             host.add_friend("sam").await.map(drop),
