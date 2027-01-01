@@ -328,7 +328,7 @@ GPUI puts only text on the clipboard of Linux, so `src/platform/clipboard.rs` co
 - Prism Launcher's server can lack the newest Forge or NeoForge, and an instance with a version that isn't there doesn't start. So an instance on the latest or the recommended version gets the newest that is there. An exact version stays, and the user is told to choose another one in Prism Launcher.
 - The settings are those the instance starts with, its own and those it follows. A game that starts in fullscreen gets a maximized window, and arguments for the game and the version of a Java that Quadrant installs stay behind: Prism Launcher has nothing closer. Memory among the arguments for Java moves to the memory settings, since Prism Launcher refuses to start with it there.
 - The path of Java, variables and commands are a part of their own that isn't ticked at first, since people keep secrets in them. Screenshots, the history of commands, hidden folders and mods that were set aside aren't either.
-- Links are followed, so the mods of an applied modpack are in the archive.
+- Links are followed, so the mods of an applied modpack are in the archive. Its manifest is among them, but without the address of [the modpack's server](#a-modpacks-server) unless the user ticks that.
 - `logs`, `crash-reports`, what Java leaves when it crashes and the files in which mods keep accounts are never in it. The last two let somebody else sign in as the player.
 - A file that can't be read doesn't keep its part from being listed. An export with that part fails and names the file.
 
@@ -411,9 +411,9 @@ There is one export at a time. What was at the place it writes to stays until th
 
 A modpack can be for one server (`models::server` in quadrant-core), which its manifest has as `server` with a `name` and an `address`. Versions of Quadrant that don't know the field ignore it, and so does the website. It isn't part of what Quadrant Sync compares, and Sync doesn't carry it: a pulled modpack keeps the one this computer has.
 
-- An address is checked by `servers::check_address` wherever one comes in. A modpack whose server has a wrong one is a modpack without a server.
-- It goes along in share codes and in Quadrant's own export, and the user is told and can leave it out, since it can be the address of somebody's home.
-- Who receives it sees the address before anything is installed. The instance that plays the modpack gets it in its list of servers once (`launcher::instance::given` remembers that), so deleting it there lasts.
+- `models::Address` reads an address wherever one comes in and writes it as the game connects to it, so a ping asks the server that the game joins. A host that isn't ASCII is shown in Punycode, and one with anything but letters, digits, `-`, `_` and `.` is refused. A modpack whose server has a wrong address is a modpack without a server.
+- It goes along in share codes and in Quadrant's own export, and the user is told and can leave it out. An export for Prism Launcher only has it if the user ticks it, since it can be the address of somebody's home.
+- Who receives it sees the address before anything is installed. The instance that plays the modpack gets it in its list of servers once (`launcher::instance::given` remembers that), so deleting it there lasts, also when the modpack gets another name. When the modpack's server moves, the one in the list follows if Quadrant added it. One that the player had there before stays as it is.
 - While the launcher is hidden it is neither shown, given away nor taken, and a modpack that has one keeps it.
 - Only "Play on <name>" and `instance play --join` connect to it.
 
@@ -421,11 +421,11 @@ A modpack can be for one server (`models::server` in quadrant-core), which its m
 
 "Make a server" in a modpack's menu and `quadrantmc modpack export-server` make a folder or a zip that runs the modpack (`launcher::server_pack` in quadrant-core, `src/pages/export/server.rs`). `loaders::WITH_SERVER` has the loaders it works for.
 
-- Where a mod runs is asked of its jar first, then of the websites (`providers::sides`). A Fabric jar that says "*" says nothing, since templates have that; it only counts when no website knows better. What needs a mod that is only for players is only for players too, and what a mod on the server needs goes along. A mod of which nobody says anything goes in, at the top of the list, for the user to decide.
+- Where a mod runs is asked of its jar first, then of the websites (`providers::sides`). A Fabric jar that says "*" says nothing, since templates have that; it only counts when no website knows better. Neither does a Forge jar that asks for the game only where a player is: servers load it, and a mod that needs it brings it back. What needs a mod that is only for players is only for players too, and what a mod on the server needs goes along. A mod of which nobody says anything goes in, at the top of the list, for the user to decide.
 - Fabric's and Quilt's servers are put together from the libraries that their metadata names. For Forge and NeoForge, the jars that their installer would download are fetched first, with the hash that the installer lists or the one of their repository. Then the installer runs with the Java of that Minecraft version. All of these files pass `launcher::sources`. The installer itself only gets text files over HTTPS, without a hash: Forge's list of mirrors, and for Forge since Minecraft 1.17 Mojang's names for the game's classes. `servers_are_set_up` in `tests/launcher_loaders.rs` sets up real servers of every kind.
 - Servers of Minecraft 1.7 to 1.16 get the log settings that Mojang published against Log4Shell, whatever their loader (`log_config::for_server`). Forge's own log what a player says as it is. Later ones get the switch `log4j2.formatMsgNoLookups`, which older versions of Log4j don't know.
 - There is never an `eula.txt` in it, also not one from the game's folder. The user agrees to the EULA at the first start.
-- It is made beside where it goes and gets its name once it is whole.
+- It is made beside where it goes and gets its name once it is whole. What a crash left there is deleted a day later, when the next server is made in that folder.
 
 To see that a server starts, make one in a sandbox, set `server-ip=127.0.0.1` and a free `server-port` in its `server.properties`, and run `start.sh`.
 

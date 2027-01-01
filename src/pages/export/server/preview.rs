@@ -38,7 +38,7 @@ pub fn plan() -> ServerPlan {
     let mut plan: ServerPlan = serde_json::from_value(plan).expect("a plan");
     let parts = [
         (ExportPart::Config, 120_000),
-        (ExportPart::World("Home".into()), 48_000_000),
+        (ExportPart::Other("kubejs".into()), 48_000),
     ];
     let parts = parts.map(|(part, bytes)| ExportChoice { part, bytes });
     plan.parts = parts.into();

@@ -450,8 +450,7 @@ impl Render for ServerForm {
                 failed(error, cx.listener(|this, _, _, cx| this.look(cx)), cx)
             }
             Loadable::Ready(plan) => {
-                let plan = plan.clone();
-                let (parts, places) = self.render_plan(&plan, cx);
+                let (parts, places) = self.render_plan(plan, cx);
                 // Tab goes on to rows that are out of view.
                 let reached = self.rows.iter().position(|row| row.is_focused(window));
                 if std::mem::replace(&mut self.reached, reached) != reached
