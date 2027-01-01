@@ -99,7 +99,7 @@ clean_up() {
 }
 trap clean_up EXIT
 
-cargo build --locked --manifest-path "$checkout/Cargo.toml" -p qntapi --bin qntapi -p play-relay
+cargo build --locked --manifest-path "$checkout/Cargo.toml" -p qntapi -p play-relay --bin qntapi --bin play-relay
 target=$(cargo metadata --manifest-path "$checkout/Cargo.toml" --format-version 1 --no-deps | jq -r .target_directory)/debug
 docker run -d --name "$pg" -e POSTGRES_HOST_AUTH_METHOD=trust -p 127.0.0.1::5432 \
   "${PG_IMAGE:-postgres:19-alpine}" >/dev/null
