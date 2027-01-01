@@ -2,6 +2,8 @@
 //!
 //! A game tells everybody on the network the port of its world, but not which
 //! game it is. Its log does, so a port belongs to the instance whose log has it.
+//! A firewall that lets nothing in keeps a computer from hearing its own games,
+//! so the log is enough where nobody says anything.
 
 use std::{
     collections::HashMap,
@@ -15,9 +17,14 @@ use quadrant_core::{
         lan::{self, Announcement, Listener},
         logs,
     },
+    models::LogLine,
     ports::EventSink as _,
 };
-use tokio::{net::TcpStream, sync::broadcast::error::RecvError, time::timeout};
+use tokio::{
+    net::TcpStream,
+    sync::broadcast::error::RecvError,
+    time::{MissedTickBehavior, timeout},
+};
 
 use crate::{QuadrantHost, launcher::InstanceState};
 
@@ -47,6 +54,9 @@ struct Heard {
     last: HashMap<u16, Instant>,
     /// How often each port that is no instance's was looked for, and when.
     strangers: HashMap<u16, (u8, Instant)>,
+    /// The ports that the log of an instance has and nobody was heard of on yet,
+    /// with when they were seen there.
+    logged: Vec<(String, u16, Instant)>,
 }
 
 impl QuadrantHost {
@@ -67,6 +77,7 @@ impl QuadrantHost {
         let mut listener = None;
         let mut heard = Heard::default();
         let mut look = tokio::time::interval(LOOK);
+        look.set_missed_tick_behavior(MissedTickBehavior::Delay);
         loop {
             let listens = self.shows_play_together() && !running.is_empty();
             if !listens {
@@ -74,6 +85,11 @@ impl QuadrantHost {
                 heard = Heard::default();
             } else if listener.is_none() {
                 listener = Some(Listener::new(port));
+                for instance in &running {
+                    if let Some(port) = self.in_log(instance, last_port).await {
+                        heard.logged.push((instance.clone(), port, Instant::now()));
+                    }
+                }
             }
             self.keep_worlds(|world| listens && running.contains(&world.instance));
             let said = async {
@@ -85,15 +101,24 @@ impl QuadrantHost {
             tokio::select! {
                 said = said => self.hear(said, &running, &mut heard).await,
                 event = events.recv() => match event {
-                    Ok(HostEvent::Instance(event)) if changes_what_runs(&event.change) => {
-                        running = self.running_instances().await;
-                    }
+                    Ok(HostEvent::Instance(event)) => match &event.change {
+                        InstanceChange::Started(_) | InstanceChange::Ended(_) => {
+                            running = self.running_instances().await;
+                        }
+                        InstanceChange::Printed(lines) if listens => {
+                            if let Some(port) = last_port(lines) {
+                                heard.logged.push((event.instance, port, Instant::now()));
+                            }
+                        }
+                        _ => {}
+                    },
                     Err(RecvError::Lagged(_)) => running = self.running_instances().await,
                     Err(RecvError::Closed) => return,
                     Ok(_) => {}
                 },
-                _ = look.tick(), if !self.open_worlds().is_empty() => {
+                _ = look.tick(), if !(self.open_worlds().is_empty() && heard.logged.is_empty()) => {
                     self.close_quiet_worlds(&mut heard).await;
+                    self.open_logged_worlds(&mut heard).await;
                 }
             }
         }
@@ -128,12 +153,16 @@ impl QuadrantHost {
             return;
         };
         heard.strangers.remove(&said.port);
-        let name = said.world_name();
+        self.open_world(instance, said.port, said.world_name());
+    }
+
+    /// `name` is the instance's when the world's isn't known.
+    fn open_world(&self, instance: String, port: u16, name: Option<String>) {
         let name = name.or_else(|| Some(self.launcher().get(&instance).ok()?.instance.name));
         let world = OpenWorld {
             instance,
             name: name.unwrap_or_default(),
-            port: said.port,
+            port,
         };
         // It was closed and opened again between two looks.
         self.keep_worlds(|other| other.instance != world.instance);
@@ -146,24 +175,44 @@ impl QuadrantHost {
     /// The running instance whose log says that its world is open on `port`.
     async fn whose(&self, port: u16, running: &[String]) -> Option<String> {
         for id in running {
-            let launcher = self.launcher().clone();
-            let instance = id.clone();
-            let says_it = tokio::task::spawn_blocking(move || {
-                let own = launcher
-                    .game_folder(&instance)
-                    .and_then(|folder| logs::find(&folder, logs::LATEST))
-                    .and_then(|run| logs::read(&run.path));
-                // The game's settings can keep its log from being a file.
-                let logs = [own, launcher.log(&instance)];
-                logs.into_iter()
-                    .flatten()
-                    .any(|log| lan::says_it_is_open(&log, port))
-            });
-            if says_it.await.unwrap_or(false) {
+            let says_it = move |log: &[LogLine]| lan::says_it_is_open(log, port).then_some(());
+            if self.in_log(id, says_it).await.is_some() {
                 return Some(id.clone());
             }
         }
         None
+    }
+
+    /// What `find` finds in what `instance` logged.
+    async fn in_log<T: Send + 'static>(
+        &self,
+        instance: &str,
+        find: impl Fn(&[LogLine]) -> Option<T> + Send + 'static,
+    ) -> Option<T> {
+        let launcher = self.launcher().clone();
+        let instance = instance.to_string();
+        let found = tokio::task::spawn_blocking(move || {
+            let own = launcher
+                .game_folder(&instance)
+                .and_then(|folder| logs::find(&folder, logs::LATEST))
+                .and_then(|run| logs::read(&run.path));
+            // The game's settings can keep its log from being a file.
+            let logs = [own, launcher.log(&instance)];
+            logs.into_iter().flatten().find_map(|log| find(&log))
+        });
+        found.await.ok().flatten()
+    }
+
+    /// Opens those that should have been heard of by now and weren't.
+    async fn open_logged_worlds(&self, heard: &mut Heard) {
+        let due = |(_, _, since): &mut (_, _, Instant)| since.elapsed() >= LOOK;
+        let due: Vec<_> = heard.logged.extract_if(.., due).collect();
+        for (instance, port, _) in due {
+            let is_open = self.open_worlds().iter().any(|it| it.port == port);
+            if !is_open && is_there(port).await {
+                self.open_world(instance, port, None);
+            }
+        }
     }
 
     async fn close_quiet_worlds(&self, heard: &mut Heard) {
@@ -173,8 +222,7 @@ impl QuadrantHost {
                 continue;
             }
             // A game without a network falls silent, and its world stays open.
-            let connects = TcpStream::connect((Ipv4Addr::LOCALHOST, world.port));
-            if !matches!(timeout(LOOK, connects).await, Ok(Ok(_))) {
+            if !is_there(world.port).await {
                 heard.last.remove(&world.port);
                 self.keep_worlds(|other| *other != world);
             }
@@ -199,9 +247,12 @@ impl QuadrantHost {
     }
 }
 
-fn changes_what_runs(change: &InstanceChange) -> bool {
-    matches!(
-        change,
-        InstanceChange::Started(_) | InstanceChange::Ended(_)
-    )
+/// The one that the world was opened on last, which may be closed by now.
+fn last_port(log: &[LogLine]) -> Option<u16> {
+    log.iter().rev().find_map(lan::opened_port)
+}
+
+async fn is_there(port: u16) -> bool {
+    let connects = TcpStream::connect((Ipv4Addr::LOCALHOST, port));
+    matches!(timeout(LOOK, connects).await, Ok(Ok(_)))
 }

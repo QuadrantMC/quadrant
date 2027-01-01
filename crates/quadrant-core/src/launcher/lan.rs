@@ -62,9 +62,14 @@ impl Announcement {
     }
 }
 
-/// Whether a game's log says that its world is open on `port`. A chat message
-/// can say anything.
+/// Whether a game's log says that its world is open on `port`.
 pub fn says_it_is_open(log: &[LogLine], port: u16) -> bool {
+    log.iter().any(|line| opened_port(line) == Some(port))
+}
+
+/// The port that the game opened its world on, when `line` of its log is about
+/// that. A chat message can say anything.
+pub fn opened_port(line: &LogLine) -> Option<u16> {
     /// The words of 1.13 and later, of up to 1.12, and of those that can close
     /// it again.
     const WORDS: [&str; 3] = [
@@ -72,14 +77,10 @@ pub fn says_it_is_open(log: &[LogLine], port: u16) -> bool {
         "Started on ",
         "Published LAN server on port ",
     ];
-    log.iter().any(|line| {
-        let text = line.text.trim_end();
-        let said = WORDS.iter().find_map(|words| text.split_once(words));
-        said.is_some_and(|(before, address)| {
-            !before.contains("[CHAT]")
-                && address.rsplit(':').next().and_then(|it| it.parse().ok()) == Some(port)
-        })
-    })
+    let text = line.text.trim_end();
+    let (before, address) = WORDS.iter().find_map(|words| text.split_once(words))?;
+    let port = address.rsplit(':').next()?.parse().ok()?;
+    (!before.contains("[CHAT]")).then_some(port)
 }
 
 /// Hears the games of this computer, and none of another.
