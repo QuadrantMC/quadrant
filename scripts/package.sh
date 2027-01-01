@@ -85,7 +85,10 @@ case "$triple" in
     mkdir target/dmg
     cp -R target/release/Quadrant.app target/dmg/
     ln -s /Applications target/dmg/Applications
-    hdiutil create -volname Quadrant -srcfolder target/dmg -ov -format UDZO "dist/Quadrant_${version}_$arch.dmg"
+    # With a size of our own: hdiutil's guess can be too small for the app,
+    # which then fails with "No space left on device".
+    size=$(($(du -sm target/dmg | cut -f1) + 64))
+    hdiutil create -volname Quadrant -srcfolder target/dmg -size "${size}m" -ov -format UDZO "dist/Quadrant_${version}_$arch.dmg"
     ;;
 esac
 ls -l dist
