@@ -411,6 +411,8 @@ They are kept with the Quadrant ID, each for itself and only for its owner. Core
 - A modpack that isn't in the account's list keeps its notes here. The list is only asked for when a note is to change, and after the library, so that leaving a modpack in between isn't taken for deleting its notes. `left` in the answer tells it for a modpack that was left and joined again.
 - A note about a mod that left the modpack stays in the account, and comes back with the mod.
 - `cleared` in the answer says that the user deleted everything from the account on another computer. Then this one turns `syncLibrary` off too and keeps what it has.
+- The account's revision only grows. One lower than the remembered one means that the server was brought back from a backup, so nothing counts as remembered, and the server gets back what it lost.
+- An account that is full keeps taking deletions and edits. What is new and has no room stays here, and isn't all tried again with every sync. Settings says so.
 - Signing out sends the last changes, for which it waits five seconds at most, and forgets `library.json`.
 - An API from before this answers 404 without `x-quadrant-error-code`. Then nothing about syncing shows (`LibraryState::is_unavailable`).
 - No key and no value is in a log or an error.
