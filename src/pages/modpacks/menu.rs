@@ -165,9 +165,9 @@ impl Cards {
     ) -> impl IntoElement + use<> {
         let name = &modpack.name;
         let is_row = matches!(at, At::Row(_));
-        let is_page = matches!(at, At::Page);
         let shares = !matches!(at, At::OnTop(_));
         let is_card = matches!(at, At::Row(_) | At::OnTop(_));
+        let is_page = !is_card;
         let first_sync = is_card && self.offers_first_sync(modpack, cloud, cx);
         let busy = InFlight::<Op>::is_any(cx, |op| match op {
             Op::Update { from: running, .. } | Op::Duplicate { of: running, .. } => running == name,
