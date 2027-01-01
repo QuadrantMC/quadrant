@@ -59,7 +59,7 @@ pub struct InstalledModpack {
 
 impl InstalledModpack {
     /// See [`contents_digest`].
-    pub(crate) fn contents(&self) -> String {
+    pub fn contents(&self) -> String {
         contents_digest(&self.version, self.mod_loader, &self.mods)
     }
 }
@@ -188,7 +188,7 @@ impl LocalModpack {
     }
 
     /// See [`contents_digest`].
-    pub(crate) fn contents(&self) -> String {
+    pub fn contents(&self) -> String {
         contents_digest(&self.version, self.mod_loader, &self.mods)
     }
 

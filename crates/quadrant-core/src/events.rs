@@ -126,9 +126,14 @@ pub enum HostEvent {
     },
     /// Whether friends and what goes with them are shown from now on.
     SocialShown(bool),
+    /// Something about the friends, requests or blocks is different.
+    FriendsChanged,
     /// Whether playing together is shown from now on.
     #[cfg(feature = "launcher")]
     PlayTogetherShown(bool),
+    /// Something of playing together is different. The host has what it is now.
+    #[cfg(feature = "launcher")]
+    PlayTogether(PlayTogetherChange),
     /// Something about one of Quadrant's own instances.
     #[cfg(feature = "launcher")]
     Instance(InstanceEvent),
@@ -142,6 +147,23 @@ pub enum HostEvent {
     /// other launcher.
     #[cfg(feature = "launcher")]
     LauncherOnly(bool),
+}
+
+/// What of playing together changed.
+#[cfg(feature = "launcher")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlayTogetherChange {
+    /// The game of this instance has a world that is open to LAN.
+    WorldOpened {
+        instance: String,
+    },
+    WorldClosed {
+        instance: String,
+    },
+    /// The user's own world that others are let into.
+    Hosting,
+    /// The world of somebody else that the user is on the way to or in.
+    Joining,
 }
 
 /// How much of the launcher this user has.

@@ -138,9 +138,10 @@ fn show(event: &HostEvent, cx: &mut App) {
         | HostEvent::NotificationsChanged(_)
         | HostEvent::AccountChanged
         | HostEvent::SyncedModpacksChanged { .. }
-        | HostEvent::SocialShown(_) => {}
+        | HostEvent::SocialShown(_)
+        | HostEvent::FriendsChanged => {}
         #[cfg(feature = "launcher")]
-        HostEvent::PlayTogetherShown(_) => {}
+        HostEvent::PlayTogetherShown(_) | HostEvent::PlayTogether(_) => {}
         #[cfg(feature = "launcher")]
         HostEvent::Instance(event) => {
             Instances::heard(event, cx);

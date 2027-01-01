@@ -21,6 +21,7 @@ pub mod graphics_cards;
 pub mod install;
 pub mod instance;
 pub mod java;
+pub mod lan;
 pub mod library;
 pub mod loaders;
 pub mod log_config;

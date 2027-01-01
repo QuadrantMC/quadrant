@@ -4,7 +4,7 @@
 
 use chrono::{DateTime, Utc};
 use reqwest::Method;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::client::AccountClient;
@@ -68,6 +68,15 @@ pub enum Asked {
     Friends,
 }
 
+/// Whom to block.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToBlock {
+    /// The one in this friendship or request, whatever their name is by now.
+    FriendId(String),
+    Username(String),
+}
+
 #[derive(Deserialize)]
 struct Answer {
     state: Asked,
@@ -107,10 +116,9 @@ impl<S: SecretStore> AccountClient<S> {
     }
 
     /// Ends a friendship or request with them too. They aren't told.
-    pub async fn block(&self, username: &str) -> Result<()> {
-        let body = json!({ "username": username.trim() });
+    pub async fn block(&self, who: &ToBlock) -> Result<()> {
         let unknown = ErrorCode::SocialUnavailable;
-        self.ask::<Value>(Method::POST, BLOCKS, unknown, |request| request.json(&body))
+        self.ask::<Value>(Method::POST, BLOCKS, unknown, |request| request.json(who))
             .await?;
         Ok(())
     }
@@ -182,6 +190,12 @@ mod tests {
             json!({ "id": "f", "state": "requested" }),
         );
         let block = named("/social/blocks", json!({ "id": "b" }));
+        let block_friend = server.mock(|when, then| {
+            when.method(POST)
+                .path("/social/blocks")
+                .json_body(json!({ "friend_id": "f" }));
+            then.status(200).json_body(json!({ "id": "c" }));
+        });
         let accept = server.mock(|when, then| {
             when.method(POST).path("/social/friends/f/accept");
             then.status(200)
@@ -198,9 +212,16 @@ mod tests {
         assert_eq!(client.add_friend(" sam ").await.unwrap(), Asked::Requested);
         client.accept_friend("f").await.unwrap();
         client.remove_friend("f").await.unwrap();
-        client.block("sam").await.unwrap();
+        client
+            .block(&ToBlock::Username("sam".into()))
+            .await
+            .unwrap();
+        client.block(&ToBlock::FriendId("f".into())).await.unwrap();
         client.unblock("b").await.unwrap();
-        for mock in [&add, &block, &accept].into_iter().chain(&gone) {
+        for mock in [&add, &block, &block_friend, &accept]
+            .into_iter()
+            .chain(&gone)
+        {
             mock.assert();
         }
     }

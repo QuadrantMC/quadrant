@@ -14,6 +14,7 @@ launcher = [
     "dep:png",
     "dep:regex",
     "dep:sevenz-rust2",
+    "dep:socket2",
     "dep:sysinfo",
     "dep:tar",
     "dep:unicode-normalization",
@@ -55,6 +56,7 @@ serde_json = { workspace = true }
 sevenz-rust2 = { workspace = true, optional = true }
 sha1 = { workspace = true }
 sha2 = { workspace = true }
+socket2 = { workspace = true, optional = true }
 sys-locale = { workspace = true }
 sysinfo = { workspace = true, optional = true }
 tar = { workspace = true, optional = true }
