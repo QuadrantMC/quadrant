@@ -2,7 +2,7 @@
 
 use std::{convert::Infallible, sync::Arc, time::Duration};
 
-use mjolnir::{PrivateKey, tunnel::Backoff};
+use mjolnir::PrivateKey;
 use quadrant_core::{
     Result,
     account::{
@@ -48,10 +48,6 @@ const LOOK: Duration = Duration::from_secs(20);
 const PATIENCE: Duration = Duration::from_secs(45);
 /// How long for the game, once the host is known to be there.
 const SHORT_PATIENCE: Duration = Duration::from_secs(10);
-/// The longest the guest waits before trying the way again, as the host does. A
-/// deploy of the API can take the relay away, and they'd sit in front of a
-/// world that is long back.
-const LONGEST_WAIT: Duration = Duration::from_secs(15);
 
 /// The world that the user is on the way to or in.
 #[derive(Debug, Clone)]
@@ -173,12 +169,9 @@ impl Live {
         let addresses = client.local_addrs();
         let address = addresses.first().ok_or(ErrorCode::HostUnreachable)?;
         let address = address.to_string();
-        let mut backoff = Backoff::default();
-        backoff.max = LONGEST_WAIT;
-        let stays = client.run_reconnecting(backoff, std::future::pending());
         *door = Some(Door {
             address: address.clone(),
-            task: tokio::spawn(stays),
+            task: tokio::spawn(tunnel::stay_open(client)),
         });
         Ok(address)
     }

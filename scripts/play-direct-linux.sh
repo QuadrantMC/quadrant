@@ -39,24 +39,28 @@ case ${1:-} in
         in_net router-a nft 'add rule ip home cut ip saddr 203.0.113.2 drop; add rule ip home cut ip daddr 203.0.113.2 drop'
         in_net router-b nft 'add rule ip home cut ip saddr 203.0.113.1 drop; add rule ip home cut ip daddr 203.0.113.1 drop' ;;
       mend) for router in router-a router-b; do in_net $router nft flush chain ip home cut; done ;;
-      kill-iroh) kill -KILL "$(cat "$QUADRANT_TEST_DIRECT_FILES/iroh.pid")" ;;
+      kill-iroh)
+        kill -KILL "$(cat "$QUADRANT_TEST_DIRECT_FILES/iroh.pid")"
+        for _ in $(seq 100); do
+          [ -n "$(in_net wan ss -Hltn sport = :7781)" ] || exit 0
+          sleep 0.05
+        done
+        echo "iroh's relay still listens" >&2
+        exit 1 ;;
     esac
     exit ;;
-  # One case, in namespaces of its own.
+  # One case, in namespaces of its own. All that it starts ends with it, as this is their first process.
   case)
     name=$2 work=$3 test=$4
     files=$work/$name
     mkdir "$files"
     export QUADRANT_TEST_DIRECT_FILES=$files
-    started=()
-    trap 'kill "${started[@]}" 2>/dev/null || true' EXIT
     mount --bind "$work/hosts" /etc/hosts
     mount --bind "$work/resolv.conf" /etc/resolv.conf
     mount --bind "$work/nsswitch.conf" /etc/nsswitch.conf
 
     for net in wan router-a router-b host guest; do
       unshare -n sleep infinity &
-      started+=($!)
       echo $! >"$files/$net.net"
       until [ "$(readlink "/proc/$!/ns/net")" != "$(readlink /proc/self/ns/net)" ] \
         && [ "$(cat "/proc/$!/comm")" = sleep ]; do sleep 0.01; done
@@ -130,11 +134,9 @@ while True:
     q, who = s.recvfrom(512)
     end = q.index(0, 12) + 5
     s.sendto(q[:2] + b"\x81\x80\0\1\0\0\0\0\0\0" + q[12:end], who)' &
-    started+=($!)
 
     # As in production, without RUST_LOG.
     in_net wan env -i "$work/iroh-relay" --config-path "$work/iroh-relay.toml" >"$files/iroh.log" 2>&1 &
-    started+=($!)
     echo $! >"$files/iroh.pid"
     disown # or bash tells when a case kills it
     until in_net wan ss -Hltn sport = :7781 | grep -q .; do
@@ -147,12 +149,11 @@ while True:
     QUADRANT_TEST_DIRECT_CERTIFICATE=$(openssl x509 -in "$work/relay.crt" -outform DER | base64 -w0)
     export QUADRANT_TEST_DIRECT_CERTIFICATE
     role() { # role net: with all that the app can be made to log
-      in_net "$2" env RUST_LOG=trace QUADRANT_TEST_DIRECT_ROLE="$1" \
+      in_net "$2" env RUST_LOG=trace,iroh::socket=trace QUADRANT_TEST_DIRECT_ROLE="$1" \
         "$test" --exact play_together::tests::direct::two_homes --ignored --nocapture
     }
     for who in relay:wan host:host; do
       role ${who%:*} ${who#*:} >"$files/${who%:*}.log" 2>&1 &
-      started+=($!)
     done
     passed=0
     role guest guest >"$files/guest.log" 2>&1 || passed=1
@@ -195,7 +196,7 @@ test=$(cargo test --locked -p quadrant-host --features launcher --lib --no-run -
   jq -r 'select(.profile.test and .target.name == "quadrant_host") | .executable')
 failed=()
 for name in "${cases[@]}"; do
-  if unshare -Urnm "$self" case "$name" "$work" "$test"; then
+  if unshare -Urnm --pid --fork --kill-child --mount-proc "$self" case "$name" "$work" "$test"; then
     echo "ok   $name"
   else
     echo "FAIL $name ($work/$name)"

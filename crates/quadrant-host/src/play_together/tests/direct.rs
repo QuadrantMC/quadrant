@@ -164,10 +164,15 @@ async fn host() {
         target: tunnel::local(world),
     };
     let mut config = ServerConfig::new(key.clone(), may);
-    config.events = Events::new(|event| {
-        if matches!(event, Event::SessionEnded { .. }) {
-            tell("guest.left", "");
+    config.events = Events::new(|event| match event {
+        Event::SessionUp { from, .. } => {
+            let guest = fs::read_to_string(file("guest.id"));
+            if guest.is_ok_and(|id| from.to_string().contains(&id)) {
+                tell("met.over.iroh", "");
+            }
         }
+        Event::SessionEnded { .. } => tell("guest.left", ""),
+        _ => {}
     });
     let server = TunnelServer::bind("127.0.0.1:0".parse().unwrap(), config);
     let server = server.await.unwrap();
@@ -330,8 +335,10 @@ async fn guest(case: &str) {
         host_key: told("host.key").await,
     };
     let relayed = tunnel::to_host(&way, key, &[world]).unwrap();
+    let id = SecretKey::generate();
+    tell("guest.id", id.public());
     let direct = Direct {
-        key: SecretKey::generate(),
+        key: id,
         host: told("host.id").await.parse().unwrap(),
         meeting: meeting().await,
     };
@@ -346,17 +353,17 @@ async fn guest(case: &str) {
     match case {
         "symmetric" | "no-udp" | "no-consent" => {
             assert_eq!(door.way(), Some(WayTaken::Relay));
+            let met = file("met.over.iroh").exists();
+            println!("== they met over iroh: {met}, until then {:?}", Seen::now());
             match agreed {
                 true => {
                     let there = Duration::from_secs(8)..Duration::from_secs(10);
                     assert!(there.contains(&waited), "{waited:?}");
-                    // It was tried: the two found each other at iroh's relay.
-                    let seen = Seen::now();
-                    println!("== until then: {seen:?}");
-                    assert!(seen.iroh_relay > 10_000, "{seen:?}");
                 }
                 false => assert!(waited < Duration::from_secs(3), "{waited:?}"),
             }
+            // A tunnel that iroh's relay carries isn't a direct one.
+            assert_eq!(met, case == "symmetric");
             is_relayed(&game).await;
             if !agreed {
                 let seen = Seen::now();

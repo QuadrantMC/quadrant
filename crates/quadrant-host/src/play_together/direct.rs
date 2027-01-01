@@ -19,7 +19,7 @@ use std::{convert::Infallible, future::pending, pin::pin, sync::OnceLock, time::
 use anyhow::{Context as _, anyhow};
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use mjolnir::tunnel::{
-    Backoff, ClientConfig, Dialer, TunnelClient,
+    ClientConfig, Dialer, TunnelClient,
     iroh::{
         self, Endpoint, EndpointAddr, EndpointId, IrohDialer, Paths, RelayUrl, SecretKey,
         iroh::{
@@ -377,9 +377,7 @@ async fn go_through_relay(
             answer(Some(next), port);
         }
     };
-    let mut backoff = Backoff::default();
-    backoff.max = tunnel::LONGEST_WAIT;
-    tokio::join!(client.run_reconnecting(backoff, pending()), answers);
+    tokio::join!(tunnel::stay_open(client), answers);
     pending().await
 }
 

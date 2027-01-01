@@ -1,12 +1,12 @@
 //! What both sides do with mjolnir's tunnels. They connect directly, not
 //! through the proxy of the settings.
 
-use std::time::Duration;
+use std::{future::pending, time::Duration};
 
 use anyhow::Context as _;
 use mjolnir::{
     PrivateKey, PublicKey,
-    tunnel::{self, ClientConfig, Jump, TunnelClient},
+    tunnel::{self, Backoff, ClientConfig, Jump, TunnelClient},
 };
 use quadrant_core::{
     Result,
@@ -18,7 +18,8 @@ use tokio::time::{Instant, sleep, timeout};
 /// One attempt to connect has its own limits for each step.
 const ATTEMPT: Duration = Duration::from_secs(25);
 /// The longest wait before the relay is tried again after it was lost. Each
-/// update of the API ends it for some seconds.
+/// update of the API ends it for some seconds, and who plays would sit in front
+/// of a world that is long back.
 pub(super) const LONGEST_WAIT: Duration = Duration::from_secs(15);
 
 pub(super) fn local(port: u16) -> String {
@@ -77,6 +78,13 @@ pub(super) async fn connect(config: &ClientConfig, patience: Duration) -> Result
     }
 }
 
+/// Keeps the way open, and opens it again on the same port after it was lost.
+pub(super) async fn stay_open(client: TunnelClient) {
+    let mut backoff = Backoff::default();
+    backoff.max = LONGEST_WAIT;
+    client.run_reconnecting(backoff, pending()).await;
+}
+
 async fn attempt(config: &ClientConfig, at_most: Duration) -> Result<TunnelClient> {
     let (error, code) = match timeout(at_most, TunnelClient::connect(config.clone())).await {
         Ok(Ok(client)) => return Ok(client),
@@ -101,8 +109,10 @@ fn blame(config: &ClientConfig, error: Option<&tunnel::Error>) -> ErrorCode {
 
 #[cfg(test)]
 mod tests {
-    use mjolnir::tunnel::{Authorize, Permits, Question, ServerConfig, TunnelServer};
-    use tokio::net::TcpListener;
+    use mjolnir::tunnel::{
+        Authorize, Event, Events, Permits, Question, ServerConfig, TunnelServer,
+    };
+    use tokio::{net::TcpListener, sync::mpsc};
 
     use super::*;
 
@@ -172,5 +182,34 @@ mod tests {
         serves.abort();
         let _ = serves.await;
         assert_eq!(code(&address, &guest).await, Some(at_relay));
+    }
+
+    #[tokio::test]
+    async fn a_relay_that_is_gone_is_tried_every_15_seconds() {
+        let (relay, guest) = (PrivateKey::generate(), PrivateKey::generate());
+        let config = ServerConfig::new(relay.clone(), Only(guest.public_key()));
+        let server = TunnelServer::bind(local(0).parse().unwrap(), config);
+        let server = server.await.unwrap();
+        let address = server.local_addr().unwrap().to_string();
+        let serves = tokio::spawn(server.run());
+
+        let (says, mut said) = mpsc::unbounded_channel();
+        let mut config = ClientConfig::new(address, guest, relay.public_key());
+        config.local = vec![format!("127.0.0.1:0:{}", local(1)).parse().unwrap()];
+        config.events = Events::new(move |event| {
+            if let Event::ReconnectFailed { retry_in, .. } = event {
+                let _ = says.send(retry_in);
+            }
+        });
+        let client = TunnelClient::connect(config).await.unwrap();
+        serves.abort();
+        tokio::time::pause();
+        let stays = tokio::spawn(stay_open(client));
+        let mut longest = Duration::ZERO;
+        for _ in 0..10 {
+            longest = longest.max(said.recv().await.unwrap());
+        }
+        assert_eq!(longest, Duration::from_secs(15));
+        stays.abort();
     }
 }
