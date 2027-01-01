@@ -25,6 +25,7 @@ colog = { workspace = true }
 dirs = { workspace = true }
 futures = { workspace = true }
 interprocess = { version = "2", default-features = false, optional = true }
+jsonc-parser = { workspace = true }
 keyring-core = { workspace = true }
 log = { workspace = true }
 minisign-verify = { version = "0.3", optional = true }
@@ -36,6 +37,7 @@ serde_json = { workspace = true }
 sysinfo = { workspace = true, optional = true }
 tokio = { workspace = true }
 tokio-tungstenite = { workspace = true }
+toml_edit = { workspace = true }
 url = { workspace = true }
 uuid = { workspace = true }
 

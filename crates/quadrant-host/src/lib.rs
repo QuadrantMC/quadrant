@@ -5,6 +5,7 @@ use std::{
 };
 
 pub mod app_paths;
+pub mod assistants;
 mod config_store;
 mod content;
 mod entries;

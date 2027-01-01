@@ -42,6 +42,20 @@ pub fn write_file_atomically(
     write_atomically(path.as_ref(), |file| file.write_all(contents.as_ref()))
 }
 
+/// [`write_file_atomically`] for a file of another program, which keeps who may
+/// read it and, where it is a link, stays one.
+pub fn rewrite_file(path: &Path, contents: impl AsRef<[u8]>) -> std::io::Result<()> {
+    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let permissions = std::fs::metadata(&path).map(|about| about.permissions());
+    write_atomically(&path, |file| {
+        // Before there is anything to read.
+        if let Ok(permissions) = permissions {
+            file.set_permissions(permissions)?;
+        }
+        file.write_all(contents.as_ref())
+    })
+}
+
 /// Fills a sibling temp file with `write` and renames it over `path`, so the
 /// destination is either the old file or the whole new one. Streaming callers
 /// use this instead of [`write_file_atomically`] to avoid holding the contents
