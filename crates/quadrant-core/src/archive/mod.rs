@@ -71,6 +71,17 @@ impl Archive {
         };
         Ok((Self::new(BufReader::new(file), seen.length)?, seen))
     }
+
+    /// [`Self::open`] for a backup of a world, which is as large as the world
+    /// was. Only what it says of its size limits what comes out, so look for the
+    /// room first.
+    #[cfg(feature = "launcher")]
+    pub fn open_backup(path: &Path) -> Result<Self> {
+        let mut archive = Self::read_names(BufReader::new(File::open(path)?), usize::MAX)?;
+        let sizes = archive.entries.iter().map(|entry| entry.size);
+        archive.left = sizes.fold(0, u64::saturating_add);
+        Ok(archive)
+    }
 }
 
 /// An archive as it was when it was read.
@@ -106,8 +117,16 @@ impl Archive<Cursor<Vec<u8>>> {
 
 impl<R: Read + Seek> Archive<R> {
     fn new(from: R, length: u64) -> Result<Self> {
+        let mut archive = Self::read_names(from, MAX_ENTRIES)?;
+        let allowed = length.saturating_mul(MAX_GROWTH).max(ALWAYS_ALLOWED);
+        archive.left = allowed.min(NEVER_MORE_THAN);
+        Ok(archive)
+    }
+
+    /// One that nothing may come out of yet.
+    fn read_names(from: R, most: usize) -> Result<Self> {
         let zip = zip::ZipArchive::new(from).context(ErrorCode::ArchiveUnreadable)?;
-        if zip.len() > MAX_ENTRIES {
+        if zip.len() > most {
             return Err(ErrorCode::ArchiveTooLarge.into());
         }
         let mut entries = Vec::new();
@@ -130,11 +149,10 @@ impl<R: Read + Seek> Archive<R> {
                 size: entry.size(),
             });
         }
-        let allowed = length.saturating_mul(MAX_GROWTH).max(ALWAYS_ALLOWED);
         Ok(Self {
             zip,
             entries,
-            left: allowed.min(NEVER_MORE_THAN),
+            left: 0,
         })
     }
 

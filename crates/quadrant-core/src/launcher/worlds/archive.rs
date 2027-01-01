@@ -172,7 +172,7 @@ pub fn import(game_folder: &Path, from: &Path) -> Result<Vec<String>> {
 /// Unpacks the world of a backup to where the worlds are, and returns it with
 /// the folder it was in.
 pub(super) fn unpack_backup(saves: &Path, backup: &Path) -> Result<(Incoming, String)> {
-    let mut source = Source::Zip(Archive::open(backup)?);
+    let mut source = Source::Zip(Archive::open_backup(backup)?);
     let root = source.worlds()?.into_iter().next();
     let root = root.ok_or(ErrorCode::NoWorldFound)?;
     let folder = root.last().cloned().ok_or(ErrorCode::NoWorldFound)?;
