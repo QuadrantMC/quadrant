@@ -48,6 +48,10 @@ pub(super) struct Profile {
     /// Of the processors, and what the game looks for by itself.
     #[serde(default)]
     pub libraries: Vec<Library>,
+    /// Where the installer of a server looks for Minecraft's. Older ones have it
+    /// at the top of the folder.
+    #[serde(rename = "serverJarPath")]
+    pub server_jar: Option<String>,
 }
 
 #[derive(Deserialize)]

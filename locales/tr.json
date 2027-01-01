@@ -1546,5 +1546,8 @@
   "playOnServer": "{{name}} sunucusunda oyna",
   "shareNamed": "Paylaş: {{name}}",
   "includeServer": "Sunucuyu ekle",
-  "includeServerHint": "Kodu olan herkes adresi görür. Sunucu evinizde çalışıyorsa bu, internet bağlantınızın adresidir."
+  "includeServerHint": "Kodu olan herkes adresi görür. Sunucu evinizde çalışıyorsa bu, internet bağlantınızın adresidir.",
+  "errorServerLoaderUnsupported": "Sunucu yalnızca Fabric, Quilt, Forge ve NeoForge için hazırlanabilir. Bu mod paketinin mod loader'ı başka ya da hiç yok.",
+  "errorServerUnavailable": "Mojang bu Minecraft sürümü için indirilebilir bir sunucu sunmuyor.",
+  "errorFolderNotEmpty": "Bu klasörde zaten dosyalar var. Başka bir ad ya da boş bir klasör seçin."
 }

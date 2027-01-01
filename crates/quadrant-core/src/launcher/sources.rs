@@ -27,6 +27,8 @@ pub struct Sources {
     pub azul: String,
     /// The game's sounds, languages and other assets by their hash.
     pub assets: String,
+    /// Mojang's own files by their hash.
+    pub objects: String,
     /// The Maven repository of the libraries whose file names no address.
     pub libraries: String,
     /// Has LWJGL's own builds, which Mojang doesn't offer for ARM on Linux.
@@ -56,6 +58,7 @@ impl Default for Sources {
             semeru: "https://api.adoptopenjdk.net".into(),
             azul: "https://api.azul.com".into(),
             assets: "https://resources.download.minecraft.net".into(),
+            objects: "https://launcher.mojang.com/v1/objects".into(),
             libraries: "https://libraries.minecraft.net".into(),
             maven_central: "https://repo1.maven.org/maven2".into(),
             fabric: "https://meta.fabricmc.net/v2".into(),
@@ -82,6 +85,7 @@ impl Sources {
             semeru: format!("{base}/semeru"),
             azul: format!("{base}/azul"),
             assets: format!("{base}/assets"),
+            objects: format!("{base}/objects"),
             libraries: format!("{base}/libraries"),
             maven_central: format!("{base}/central"),
             fabric: format!("{base}/fabric"),

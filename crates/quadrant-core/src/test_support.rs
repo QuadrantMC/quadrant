@@ -67,8 +67,8 @@ impl SettingsStore for MemorySettings {
 }
 
 /// The events of whatever was handed it, in their order.
-#[derive(Default)]
-pub(crate) struct CollectingEvents(Mutex<Vec<HostEvent>>);
+#[derive(Clone, Default)]
+pub(crate) struct CollectingEvents(std::sync::Arc<Mutex<Vec<HostEvent>>>);
 
 impl CollectingEvents {
     pub(crate) fn all(&self) -> Vec<HostEvent> {

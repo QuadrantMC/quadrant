@@ -202,6 +202,29 @@ pub(crate) fn route(to: &Url) -> Option<Url> {
     }
 }
 
+/// What makes a Java program take the user's way to `to`. Java asks for the
+/// name and password of a proxy in a way of its own, so those stay out.
+#[cfg(feature = "launcher")]
+pub(crate) fn for_java(to: &Url) -> Vec<String> {
+    let Some(proxy) = route(to) else {
+        return Vec::new();
+    };
+    let host = proxy.host_str().unwrap_or_default();
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    let port = proxy.port_or_known_default().unwrap_or(1080);
+    let named = |name: &str| {
+        [
+            format!("-D{name}Host={host}"),
+            format!("-D{name}Port={port}"),
+        ]
+    };
+    if proxy.scheme().starts_with("socks") {
+        named("socksProxy").into()
+    } else {
+        [named("http.proxy"), named("https.proxy")].concat()
+    }
+}
+
 /// Whether `url` is on this computer.
 fn is_here(url: &Url) -> bool {
     match url.host() {
@@ -251,6 +274,34 @@ mod tests {
 
     fn own(address: &str) -> OwnProxy {
         OwnProxy::parse(address).unwrap()
+    }
+
+    #[cfg(feature = "launcher")]
+    #[tokio::test]
+    async fn a_java_program_takes_the_same_way() {
+        let _alone = ALONE.lock().await;
+        let to = Url::parse("https://maven.example/a.jar").unwrap();
+        for (proxy, arguments) in [
+            (
+                "http://me@proxy.example:3128",
+                &[
+                    "-Dhttp.proxyHost=proxy.example",
+                    "-Dhttp.proxyPort=3128",
+                    "-Dhttps.proxyHost=proxy.example",
+                    "-Dhttps.proxyPort=3128",
+                ][..],
+            ),
+            (
+                "socks5://[fd00::1]:9050",
+                &["-DsocksProxyHost=fd00::1", "-DsocksProxyPort=9050"],
+            ),
+        ] {
+            set(&ProxyChoice::Own(own(proxy)), Some("secret")).unwrap();
+            assert_eq!(for_java(&to), arguments);
+        }
+        set(&ProxyChoice::None, None).unwrap();
+        assert!(for_java(&to).is_empty());
+        set(&ProxyChoice::System, None).unwrap();
     }
 
     #[test]

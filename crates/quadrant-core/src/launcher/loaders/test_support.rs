@@ -13,11 +13,11 @@ use crate::{error::user_facing, launcher::sources::Sources};
 
 const MAVEN: &str = "/forge/net/minecraftforge/forge";
 
-pub(super) fn sha1(contents: impl AsRef<[u8]>) -> String {
+pub(in crate::launcher) fn sha1(contents: impl AsRef<[u8]>) -> String {
     hex::encode(Sha1::digest(contents))
 }
 
-pub(super) fn jar(entries: &[(&str, &[u8])]) -> Vec<u8> {
+pub(in crate::launcher) fn jar(entries: &[(&str, &[u8])]) -> Vec<u8> {
     let mut archive = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     for (name, contents) in entries {
         archive
@@ -29,7 +29,7 @@ pub(super) fn jar(entries: &[(&str, &[u8])]) -> Vec<u8> {
 }
 
 /// Everybody a loader is installed from, with two Minecraft versions.
-pub(super) struct Servers {
+pub(in crate::launcher) struct Servers {
     pub server: MockServer,
     dir: TempDir,
 }
@@ -44,6 +44,7 @@ impl Servers {
         let game = jar(&[("META-INF/MOJANG.SF", b"signed"), ("a.class", b"game")]);
         servers.has("/index.json", index);
         servers.has("/client.jar", &game);
+        servers.has("/server.jar", "server");
         let file = |path: &str, contents: &[u8]| {
             json!({
                 "id": "legacy",
@@ -60,7 +61,10 @@ impl Servers {
                 "minecraftArguments": "--username ${auth_player_name}",
                 "libraries": [],
                 "assetIndex": file("/index.json", index.as_bytes()),
-                "downloads": {"client": file("/client.jar", &game)},
+                "downloads": {
+                    "client": file("/client.jar", &game),
+                    "server": file("/server.jar", b"server"),
+                },
             });
             let version = version.to_string();
             let path = format!("/{id}.json");
@@ -132,6 +136,48 @@ impl Servers {
         self.has("/forge-marks.json", marks.to_string());
     }
 
+    /// A Java 8 for Linux that is `script`.
+    pub fn has_java(&self, script: &str) {
+        let manifest = json!({"files": {"bin/java": {
+            "type": "file",
+            "executable": true,
+            "downloads": {"raw": {
+                "sha1": sha1(script), "size": script.len(), "url": self.server.url("/java"),
+            }},
+        }}});
+        let manifest = manifest.to_string();
+        self.has("/java", script);
+        self.has("/java.json", &manifest);
+        let build = json!([{
+            "availability": {"group": 1, "progress": 100},
+            "manifest": {
+                "sha1": sha1(&manifest), "size": manifest.len(), "url": self.server.url("/java.json"),
+            },
+            "version": {"name": "8u202", "released": "2024-01-01T00:00:00+00:00"},
+        }]);
+        let list = json!({"linux": {"jre-legacy": build}});
+        self.has("/java/all.json", list.to_string());
+    }
+
+    /// A server of Fabric that needs the loader's jar.
+    pub fn has_fabric_server(&self, version: &str) {
+        let name = format!("net/fabricmc/fabric-loader/{version}/fabric-loader-{version}.jar");
+        let starter = "net/fabricmc/loader/impl/launch/server/FabricServerLauncher.class";
+        let loader = jar(&[(starter, b"class")]);
+        self.has(&format!("/maven/{name}"), &loader);
+        let server = json!({
+            "mainClass": "KnotServer",
+            "libraries": [{
+                "name": format!("net.fabricmc:fabric-loader:{version}"),
+                "url": self.server.url("/maven/"),
+                "sha1": sha1(&loader),
+                "size": loader.len(),
+            }],
+        });
+        let path = format!("/fabric/versions/loader/1.12.2/{version}/server/json");
+        self.has(&path, server.to_string());
+    }
+
     pub fn shared(&self) -> Shared {
         Shared::with_sources(self.dir.path(), Sources::at(&self.server.base_url()))
     }
@@ -150,14 +196,14 @@ impl Servers {
     }
 }
 
-pub(super) fn latest(kind: ModLoader) -> InstanceLoader {
+pub(in crate::launcher) fn latest(kind: ModLoader) -> InstanceLoader {
     InstanceLoader {
         kind,
         version: LoaderVersion::Latest,
     }
 }
 
-pub(super) fn exactly(kind: ModLoader, version: &str) -> InstanceLoader {
+pub(in crate::launcher) fn exactly(kind: ModLoader, version: &str) -> InstanceLoader {
     let version = version.to_string();
     InstanceLoader {
         kind,
@@ -165,7 +211,7 @@ pub(super) fn exactly(kind: ModLoader, version: &str) -> InstanceLoader {
     }
 }
 
-pub(super) async fn get(
+pub(in crate::launcher) async fn get(
     shared: &Shared,
     minecraft: &str,
     wanted: &InstanceLoader,
@@ -173,7 +219,11 @@ pub(super) async fn get(
     install(shared, minecraft, Some(wanted), None, Check::Quick, &|_| {}).await
 }
 
-pub(super) async fn code(shared: &Shared, minecraft: &str, wanted: &InstanceLoader) -> String {
+pub(in crate::launcher) async fn code(
+    shared: &Shared,
+    minecraft: &str,
+    wanted: &InstanceLoader,
+) -> String {
     let error = get(shared, minecraft, wanted).await.unwrap_err();
     user_facing(error).to_string()
 }

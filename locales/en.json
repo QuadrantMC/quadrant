@@ -1546,5 +1546,8 @@
   "playOnServer": "Play on {{name}}",
   "shareNamed": "Share {{name}}",
   "includeServer": "Include the server",
-  "includeServerHint": "Anyone with the code sees the address. If the server runs at your home, that is the address of your connection."
+  "includeServerHint": "Anyone with the code sees the address. If the server runs at your home, that is the address of your connection.",
+  "errorServerLoaderUnsupported": "A server can be made for Fabric, Quilt, Forge and NeoForge, and this modpack has another mod loader or none.",
+  "errorServerUnavailable": "Mojang has no server to download for this Minecraft version.",
+  "errorFolderNotEmpty": "This folder already has files in it. Pick another name or an empty folder."
 }
