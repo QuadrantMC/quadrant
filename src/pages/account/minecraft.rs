@@ -49,6 +49,7 @@ use crate::{
     loadable::Loadable,
     motion,
     ops::{Ended, InFlight},
+    pages::modpacks::menu::entry,
     sign_in,
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
@@ -550,24 +551,57 @@ impl MinecraftSection {
             })
     }
 
-    /// The button that connects the first account, or `another`.
-    fn connect_button(
+    /// The button that connects the first account.
+    fn connect_button(&self, asks_every_time: bool, cx: &mut Context<Self>) -> Button {
+        button("minecraft-connect", Tone::Primary, "minecraftConnect", cx).on_click(cx.listener(
+            move |_, _, window, cx| dialogs::connect(Reason::Another, asks_every_time, window, cx),
+        ))
+    }
+
+    /// The button that adds to the players: another account, or a name to play
+    /// offline with.
+    fn add_button(
         &self,
-        another: bool,
+        accounts: &[Shown],
         asks_every_time: bool,
         cx: &mut Context<Self>,
-    ) -> Button {
-        let id = "minecraft-connect";
-        let button = if another {
-            let (label, icon) = (t("minecraftConnectAnother"), MdIcon::PersonAdd);
-            widgets::wide_button(id, Tone::Control, label, icon, cx)
-                .debug_selector(move || id.into())
-        } else {
-            button(id, Tone::Primary, "minecraftConnect", cx)
-        };
-        button.on_click(cx.listener(move |_, _, window, cx| {
-            dialogs::connect(Reason::Another, asks_every_time, window, cx)
-        }))
+    ) -> impl IntoElement + use<> {
+        let mut accounts = accounts.iter().map(|shown| &shown.account);
+        let locked = accounts.find(|account| account.password_needed);
+        let locked = locked.map(|account| Whose::of(&account.connection, cx));
+        let connecting = self.connecting.is_some();
+        let section = cx.weak_entity();
+        widgets::wide_button(
+            "player-add",
+            Tone::Positive,
+            t("playerAdd"),
+            MdIcon::Add,
+            cx,
+        )
+        .debug_selector(|| "player-add".into())
+        .with_menu(move |menu, _, _| {
+            let (section, locked) = (section.clone(), locked.clone());
+            let connect = move |window: &mut Window, cx: &mut App| {
+                let _ = section.update(cx, |_, cx| {
+                    dialogs::connect(Reason::Another, asks_every_time, window, cx)
+                });
+            };
+            menu.item(
+                entry(
+                    "minecraft-connect-another",
+                    "minecraftConnectTitle",
+                    MdIcon::PersonAdd,
+                    connect,
+                )
+                .disabled(connecting),
+            )
+            .item(entry(
+                "offline-name-add",
+                "offlineNameTitle",
+                MdIcon::CloudOff,
+                move |window, cx| dialogs::add_name(locked.clone(), window, cx),
+            ))
+        })
     }
 
     fn render_sign_in_again(&self, cx: &mut Context<Self>) -> Div {
@@ -588,6 +622,7 @@ impl MinecraftSection {
     fn render_accounts(
         &self,
         accounts: &[Shown],
+        offline_names: &[Profile],
         asks_every_time: bool,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -608,21 +643,30 @@ impl MinecraftSection {
         let rows: Vec<_> = rows
             .map(|(index, shown)| self.render_row(index, shown, asks_every_time, cx))
             .collect();
+        // They belong to whoever owns the game.
+        let names = offline_names.iter().enumerate();
+        let names: Vec<_> = names
+            .filter(|_| !accounts.is_empty())
+            .map(|(index, player)| row::offline_name(index, player, cx))
+            .collect();
         v_flex()
             .w_full()
             .gap_2p5()
             .when(accounts.is_empty() && self.connecting.is_none(), |this| {
                 this.child(line(t("minecraftIntro")))
-                    .child(buttons().child(self.connect_button(false, asks_every_time, cx)))
+                    .child(buttons().child(self.connect_button(asks_every_time, cx)))
             })
             .children(rows)
+            .children(names)
             .children(ask)
     }
 }
 
 impl Render for MinecraftSection {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut another = None;
+        let mut title = "minecraftAccounts";
+        let mut add = None;
+        let mut hint = None;
         let body = match &self.accounts {
             Loadable::Idle | Loadable::Loading => {
                 return motion::arriving(v_flex(), CARD, false, motion::PART);
@@ -647,17 +691,16 @@ impl Render for MinecraftSection {
                 asks_every_time,
                 offline_names,
             }) => {
-                if !accounts.is_empty() && self.connecting.is_none() {
-                    another = Some(self.connect_button(true, *asks_every_time, cx));
+                if !accounts.is_empty() {
+                    title = "players";
+                    add = Some(self.add_button(accounts, *asks_every_time, cx));
+                    hint = (!offline_names.is_empty()).then(|| t("offlineNamesHint"));
                 }
                 let connecting = self.connecting.as_ref();
                 v_flex()
                     .gap_2p5()
                     .children(connecting.map(|connecting| self.render_connecting(connecting, cx)))
-                    .child(self.render_accounts(accounts, *asks_every_time, cx))
-                    .when(!accounts.is_empty(), |this| {
-                        this.child(row::offline_names(offline_names, accounts, cx))
-                    })
+                    .child(self.render_accounts(accounts, offline_names, *asks_every_time, cx))
             }
         };
         let refused = self
@@ -667,6 +710,7 @@ impl Render for MinecraftSection {
         let card = widgets::panel()
             .debug_selector(|| "minecraft-section".into())
             .w_full()
+            .flex_1()
             .p_4()
             .flex()
             .flex_col()
@@ -678,14 +722,22 @@ impl Render for MinecraftSection {
                     .justify_between()
                     .gap_2()
                     .child(
-                        widgets::heading(t("minecraftAccounts"))
+                        widgets::heading(t(title))
                             .px_1()
                             .text_lg()
                             .font_weight(FontWeight::EXTRA_BOLD),
                     )
-                    .children(another),
+                    .children(add),
             )
             .child(body)
+            .children(hint.map(|hint| {
+                div()
+                    .mt_auto()
+                    .px_1()
+                    .text_sm()
+                    .text_color(theme::palette().text_muted)
+                    .child(hint)
+            }))
             .children(widgets::strip_below(
                 refused.into_iter().chain(refresh_failed),
                 Inside::all(1.),

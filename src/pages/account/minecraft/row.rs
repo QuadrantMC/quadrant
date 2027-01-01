@@ -17,7 +17,7 @@ use super::{
 };
 use crate::{
     assets::MdIcon,
-    i18n::{t, t_with},
+    i18n::t,
     ops::{self, InFlight, op_button, opener},
     pages::modpacks::menu::{button as menu_button, danger_entry, entry},
     prefs::Prefs,
@@ -106,82 +106,59 @@ fn who(connection: &Connection, line: SharedString, cx: &App) -> Div {
         .child(div().text_sm().text_color(p.text_muted).child(line))
 }
 
-/// The names to play offline with, and the button that adds one.
-pub(super) fn offline_names(
-    names: &[Profile],
-    accounts: &[Shown],
+/// A name to play offline with.
+pub(super) fn offline_name(
+    index: usize,
+    player: &Profile,
     cx: &mut Context<MinecraftSection>,
 ) -> Div {
-    let p = theme::palette();
-    let mut accounts = accounts.iter().map(|shown| &shown.account);
-    let locked = accounts.find(|account| account.password_needed);
-    let locked = locked.map(|account| Whose::of(&account.connection, cx));
-    let add = widgets::small_pill_button(
-        "offline-name-add",
-        Tone::Control,
-        t("offlineNameAddEllipsis"),
-        None,
+    let uuid = player.uuid;
+    let name = Prefs::hide(&player.name, cx);
+    let removes = InFlight::<Op>::is_any(
+        cx,
+        |op| matches!(op, Op::RemoveName(other) if *other == uuid),
+    );
+    let selector = format!("offline-name-menu-{index}");
+    let menu = menu_button(
+        SharedString::from(selector.clone()),
+        Tone::Neutral,
+        Some(&name),
+        removes,
         cx,
     )
-    .debug_selector(|| "offline-name-add".into())
-    .on_click(move |_, window, cx| dialogs::add_name(locked.clone(), window, cx));
-    let title = h_flex()
-        .w_full()
-        .flex_wrap()
-        .justify_between()
-        .gap_2()
-        .pl_1()
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w(rems(12.))
-                .child(div().font_weight(FontWeight::BOLD).child(t("offlineNames")))
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(p.text_muted)
-                        .child(t("offlineNamesHint")),
-                ),
-        )
-        .child(add);
-    let rows = names.iter().enumerate().map(|(index, player)| {
-        let name = Prefs::hide(&player.name, cx);
-        let label = t_with("offlineNameRemove", &[("name", &name)]);
-        let remove = button(
-            "remove-name",
-            index,
-            Tone::Neutral,
+    .debug_selector(move || selector)
+    .with_menu(move |menu, _, _| {
+        menu.item(danger_entry(
+            "offline-name-remove",
             "offlineNameRemoveShort",
-            cx,
-        )
-        .accessibility_label(label);
-        let row = h_flex().w_full().flex_wrap().gap_3();
-        card()
-            .debug_selector(move || format!("offline-name-{index}"))
-            .child(
-                row.child(head(None))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(rems(9.))
-                            .font_weight(FontWeight::BOLD)
-                            .child(name),
-                    )
-                    .child(op_button(
-                        remove,
-                        Op::RemoveName(player.uuid),
-                        ops::start,
-                        cx,
-                    )),
-            )
+            move |_, cx| {
+                InFlight::start(Op::RemoveName(uuid), cx);
+            },
+        ))
     });
-    let rows: Vec<_> = rows.collect();
-    v_flex()
-        .w_full()
-        .pt_2()
-        .gap_2p5()
-        .child(title)
-        .children(rows)
+    let who = v_flex()
+        .flex_1()
+        .min_w(rems(9.))
+        .child(div().font_weight(FontWeight::BOLD).child(name))
+        .child(
+            div()
+                .text_sm()
+                .text_color(theme::palette().text_muted)
+                .child(t("offlineNameLine")),
+        );
+    card()
+        .debug_selector(move || format!("offline-name-{index}"))
+        .child(
+            h_flex()
+                .w_full()
+                .flex_wrap()
+                .gap_3()
+                // As wide as the accounts' radio button.
+                .child(div().flex_none().size_5())
+                .child(head(None))
+                .child(who)
+                .child(menu),
+        )
 }
 
 impl MinecraftSection {

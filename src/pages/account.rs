@@ -5,9 +5,9 @@
 use gpui::{
     App, AppContext as _, Context, Div, Entity, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, div, prelude::FluentBuilder as _, relative, rems,
+    Subscription, Window, accesskit::Role, div, prelude::FluentBuilder as _, relative, rems,
 };
-use gpui_component::{h_flex, scroll::ScrollableElement as _, v_flex};
+use gpui_component::{Icon, h_flex, scroll::ScrollableElement as _, v_flex};
 use quadrant_core::account::id::AccountInfo;
 use quadrant_host::QuadrantHost;
 
@@ -16,13 +16,13 @@ use crate::{
     i18n::t,
     loadable::Loadable,
     motion::{PAGE, PART, arriving, entering},
-    ops::{self, InFlight, op_button},
+    ops::{self, InFlight},
     prefs::Prefs,
     session::Session,
     sign_in::{self, SignIn},
     snackbar::{self, SnackbarKind},
-    theme::{self, Tone},
-    widgets::{self, Inside},
+    theme::{self, Colors, Tone},
+    widgets::{self, Glow, Inside},
 };
 
 #[cfg(feature = "launcher")]
@@ -298,70 +298,82 @@ impl AccountPage {
 
     fn render_signed_in(&self, info: &AccountInfo, cx: &mut Context<Self>) -> Div {
         let p = theme::palette();
-        let edit = widgets::small_pill_button("edit-account", Tone::Primary, t("edit"), None, cx)
-            .debug_selector(|| "edit-account".into())
-            .on_click(|_, _, cx| cx.open_url(ACCOUNT_URL));
-        let sign_out =
-            widgets::small_pill_button("sign-out", Tone::Control, t("signout"), None, cx)
-                .debug_selector(|| "sign-out".into());
-        let line = |(label, value): (&str, SharedString)| {
-            div()
-                .text_sm()
-                .text_color(p.text_muted)
-                .child(format!("{}: {value}", t(label)))
-        };
         let who = v_flex()
-            .flex_1()
-            .min_w(rems(14.))
-            .gap_0p5()
+            .px_1()
             .child(
-                div()
-                    .font_weight(FontWeight::BOLD)
-                    .child(Prefs::hide(&info.name, cx)),
+                widgets::heading(Prefs::hide(&info.name, cx))
+                    .text_lg()
+                    .font_weight(FontWeight::EXTRA_BOLD),
             )
-            .children(account_lines(info, cx).into_iter().map(line));
-        let card =
-            widgets::panel()
-                .debug_selector(|| "account-card".into())
-                .w_full()
-                .p_5()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(
-                    widgets::heading("Quadrant ID")
-                        .text_lg()
-                        .font_weight(FontWeight::EXTRA_BOLD),
-                )
-                .child(h_flex().w_full().flex_wrap().gap_3().child(who).child(
-                    h_flex().gap_2().child(edit).child(op_button(
-                        sign_out,
-                        SignOut,
-                        ops::start,
-                        cx,
-                    )),
-                ))
-                .when(self.offers_uploads(info, cx), |this| {
-                    this.child(
-                        widgets::block_button(
-                            "manage-uploads",
-                            Tone::Control,
-                            t("uploadedModsManage"),
-                            Some(MdIcon::CloudUpload),
-                        )
-                        .debug_selector(|| "manage-uploads".into())
-                        .on_click(cx.listener(|this, _, _, cx| this.manage_uploads(cx))),
-                    )
-                });
-        let page = h_flex().w_full().flex_wrap().items_start().px_4().gap_3();
+            .children(
+                who_lines(info, cx)
+                    .into_iter()
+                    .map(|line| div().text_sm().text_color(p.text_muted).child(line)),
+            );
+        let limits = h_flex()
+            .w_full()
+            .items_stretch()
+            .gap_2p5()
+            .child(limit("syncLimit", info.quadrant_sync_limit))
+            .child(limit("shareLimit", info.quadrant_share_limit));
+        let uploads = self.offers_uploads(info, cx).then(|| {
+            let ahead = Icon::new(MdIcon::ExpandMore)
+                .size_5()
+                .rotate(gpui::radians(-std::f32::consts::FRAC_PI_2));
+            action(
+                "manage-uploads",
+                "uploadedModsTitle",
+                MdIcon::CloudUpload,
+                ahead,
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.manage_uploads(cx)))
+        });
+        let edit = action(
+            "edit-account",
+            "editAccount",
+            MdIcon::Edit,
+            Icon::new(MdIcon::OpenInNew).size_4(),
+        )
+        .on_click(|_, _, cx| cx.open_url(ACCOUNT_URL));
+        let leaving = InFlight::<SignOut>::is_any(cx, |_| true);
+        let sign_out = action(
+            "sign-out",
+            "signout",
+            MdIcon::PowerSettingsNew,
+            div().when(leaving, |this| this.child(widgets::spinner())),
+        )
+        .on_click(|_, _, cx| {
+            InFlight::start(SignOut, cx);
+        });
+        let rule = || div().mx_4().h_px().bg(p.surface);
+        let card = widgets::panel()
+            .debug_selector(|| "account-card".into())
+            .w_full()
+            .p_4()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(who)
+            .child(limits)
+            .child(
+                v_flex()
+                    .w_full()
+                    .rounded(theme::radius_card())
+                    .bg(p.card)
+                    .children(uploads.map(|uploads| v_flex().child(uploads).child(rule())))
+                    .child(edit)
+                    .child(rule())
+                    .child(sign_out),
+            );
+        let page = h_flex().w_full().flex_wrap().items_stretch().px_4().gap_3();
         #[cfg(feature = "launcher")]
         if let Some((_, minecraft)) = &self.minecraft
             && minecraft.read(cx).has_card()
         {
             return page
                 .max_w(rems(76.))
-                .child(column(2., 20.).child(card))
-                .child(column(3., 29.).child(minecraft.clone()));
+                .child(column(1., 18.).child(card.flex_1()))
+                .child(column(2., 29.).child(minecraft.clone()));
         }
         page.max_w(rems(56.)).child(card)
     }
@@ -454,11 +466,53 @@ impl Render for AccountPage {
     }
 }
 
+/// One of the account's limits: the number over what it limits.
+fn limit(label: &str, most: impl ToString) -> Div {
+    let p = theme::palette();
+    v_flex()
+        .flex_1()
+        .min_w_0()
+        .px_4()
+        .py_2p5()
+        .rounded(theme::radius_card())
+        .bg(p.card)
+        .child(
+            widgets::heading(most.to_string())
+                .text_2xl()
+                .font_weight(FontWeight::EXTRA_BOLD),
+        )
+        .child(div().text_sm().text_color(p.text_muted).child(t(label)))
+}
+
+/// A row of what can be done with the account, with `end` at its other end.
+fn action(id: &'static str, label: &str, icon: MdIcon, end: impl IntoElement) -> Glow {
+    let p = theme::palette();
+    let row = h_flex()
+        .id(id)
+        .debug_selector(move || id.into())
+        .role(Role::Button)
+        .aria_label(t(label))
+        .tab_index(0)
+        .focus_visible(|row| row.bg(p.card_hover))
+        .w_full()
+        .min_h(rems(3.))
+        .px_4()
+        .py_2()
+        .gap_3()
+        .rounded(theme::radius_card())
+        .cursor_pointer()
+        .font_weight(FontWeight::BOLD);
+    widgets::glow(row, Colors::new(p.card, p.card_hover, p.text))
+        .child(Icon::new(icon).flex_none().size_5())
+        .child(div().flex_1().min_w_0().child(t(label)))
+        .child(end)
+}
+
 /// A column with `share` of the page's width. The columns stand below each
 /// other where one would get less than its `least`, in rems.
 #[cfg(feature = "launcher")]
 fn column(share: f32, least: f32) -> Div {
-    let mut column = div().flex_basis(rems(0.)).min_w(rems(least));
+    let mut column = v_flex().flex_basis(rems(0.)).min_w(rems(least));
     column.style().flex_grow = Some(share);
     column
 }
@@ -503,6 +557,7 @@ impl AccountPage {
             Loadable::Failed(error) => Some(Err(Some(error.clone()))),
         };
         let known = body.is_some();
+        let is_signed_in = matches!(body, Some(Ok(_)));
         let body = match body {
             None => self.render_checking(),
             Some(Ok(info)) => self.render_signed_in(&info, cx),
@@ -522,26 +577,21 @@ impl AccountPage {
                         .min_h_full()
                         .py_4()
                         .items_center()
-                        .justify_center()
+                        .when(!is_signed_in, |this| this.justify_center())
                         .child(arriving(body, "body", known, PART)),
                 ),
         )
     }
 }
 
-/// The account page's lines, by locale key. The API sends an empty email to
-/// a token without the email scope, which the desktop sign-in doesn't ask
-/// for, so that line is left out rather than shown blank.
-fn account_lines(info: &AccountInfo, cx: &App) -> Vec<(&'static str, SharedString)> {
-    let mut lines = Vec::with_capacity(4);
+/// Who the account is, under its name. The API sends an empty email to a token
+/// without the email scope, which the desktop sign-in doesn't ask for, so that
+/// line is left out rather than shown blank.
+fn who_lines(info: &AccountInfo, cx: &App) -> Vec<SharedString> {
+    let mut lines = vec![format!("@{}", Prefs::hide(&info.login, cx)).into()];
     if !info.email.is_empty() {
-        lines.push(("email", Prefs::hide(&info.email, cx)));
+        lines.push(Prefs::hide(&info.email, cx));
     }
-    lines.extend([
-        ("username", Prefs::hide(&info.login, cx)),
-        ("syncLimit", info.quadrant_sync_limit.to_string().into()),
-        ("shareLimit", info.quadrant_share_limit.to_string().into()),
-    ]);
     lines
 }
 
@@ -570,31 +620,15 @@ mod tests {
                 streamer_mode,
                 ..Prefs::default()
             });
-            account_lines(&info(email), cx)
+            who_lines(&info(email), cx)
         };
         cx.update(|cx| {
-            let line = |label, value: &'static str| (label, SharedString::from(value));
-            let limits = [line("syncLimit", "2"), line("shareLimit", "3")];
-            assert_eq!(
-                lines("", false, cx),
-                [&[line("username", "alex")], &limits[..]].concat()
-            );
+            assert_eq!(lines("", false, cx), ["@alex"]);
             assert_eq!(
                 lines("alex@example.com", false, cx),
-                [
-                    &[line("email", "alex@example.com"), line("username", "alex")],
-                    &limits[..]
-                ]
-                .concat()
+                ["@alex", "alex@example.com"]
             );
-            assert_eq!(
-                lines("alex@example.com", true, cx),
-                [
-                    &[line("email", "••••••"), line("username", "••••••")],
-                    &limits[..]
-                ]
-                .concat()
-            );
+            assert_eq!(lines("alex@example.com", true, cx), ["@••••••", "••••••"]);
         });
     }
 
