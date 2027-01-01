@@ -5,6 +5,7 @@
 # says what happens, and removes the processes and the container again. The world is announced with
 # a TTL of 0, so nobody else on the network hears of it.
 # Needs docker, curl, jq, openssl, python3 and uuidgen. By running it you agree to Minecraft's EULA.
+# RELAY_IN_API=1 runs the relay in the API's process, as the API does by default, and not alone.
 # Usage: scripts/play-together-linux.sh <quadrant_api> <server.jar of 1.21.1> <java 21> <new folder>
 set -euo pipefail
 
@@ -30,17 +31,21 @@ if [ "${1:-}" = do ]; then
       -H 'Content-Type: application/json' -d "$2" "$api/api/v3/admin/users/$1/groups"
   }
   up() { # api|relay
+    local play=(PLAY_RELAY_ADDRESS="127.0.0.1:$relay_port")
+    if [ -n "$in_api" ]; then
+      play+=(PLAY_RELAY_LISTEN="127.0.0.1:$relay_port" PLAY_RELAY_KEY_FILE="$work/relay.key")
+    else
+      play+=(PLAY_RELAY_SECRET="$secret" PLAY_RELAY_PUBLIC_KEY="$(cat "$work/relay.pub" 2>/dev/null || true)")
+    fi
     case $1 in
       api) (cd "$work/api" && exec setsid env -i PATH="$PATH" HOME="$work/api" NO_COLOR=1 \
         DATABASE_URL="postgres://postgres@127.0.0.1:$pg_port/postgres" PORT="$api_port" \
         API_BASE_URL="$api" ALLOW_OIDC_KEY_AUTOGENERATE=1 \
-        PLAY_RELAY_ADDRESS="127.0.0.1:$relay_port" PLAY_RELAY_SECRET="$secret" \
-        PLAY_RELAY_PUBLIC_KEY="$(cat "$work/relay.pub")" \
-        "$target/qntapi" </dev/null >>"$work/api.log" 2>&1) & ;;
+        "${play[@]}" "$target/qntapi" </dev/null >>"$work/api.log" 2>&1) & ;;
       relay) (cd "$work" && exec setsid env -i PATH="$PATH" NO_COLOR=1 RUST_LOG=play_relay=debug \
         PLAY_RELAY_LISTEN="127.0.0.1:$relay_port" PLAY_RELAY_KEY_FILE="$work/relay.key" \
         PLAY_RELAY_API="$api" PLAY_RELAY_SECRET="$secret" \
-        "$target/play-relay" </dev/null >>"$work/relay.log" 2>&1) & ;;
+        "$target/qntapi" play-relay </dev/null >>"$work/relay.log" 2>&1) & ;;
     esac
     echo $! >"$work/$1.pid"
   }
@@ -99,7 +104,7 @@ clean_up() {
 }
 trap clean_up EXIT
 
-cargo build --locked --manifest-path "$checkout/Cargo.toml" -p qntapi -p play-relay --bin qntapi --bin play-relay
+cargo build --locked --manifest-path "$checkout/Cargo.toml" -p qntapi --bin qntapi
 target=$(cargo metadata --manifest-path "$checkout/Cargo.toml" --format-version 1 --no-deps | jq -r .target_directory)/debug
 docker run -d --name "$pg" -e POSTGRES_HOST_AUTH_METHOD=trust -p 127.0.0.1::5432 \
   "${PG_IMAGE:-postgres:19-alpine}" >/dev/null
@@ -112,6 +117,7 @@ api_port=$api_port
 api=http://127.0.0.1:$api_port
 relay_port=$(free_port)
 secret=$(openssl rand -hex 24)
+in_api=${RELAY_IN_API:-}
 ENV
 for _ in $(seq 120); do
   docker exec "$pg" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1 && break
@@ -119,12 +125,14 @@ for _ in $(seq 120); do
 done
 docker exec "$pg" psql -U postgres -qc 'CREATE SCHEMA qntdb'
 
-# The relay makes its key on its first start, and the API has to know it.
-"$self" do up relay
-for _ in $(seq 100); do
-  grep -oE '[A-Za-z0-9+/]{43}=' "$work/relay.log" >"$work/relay.pub" && break
-  sleep 0.1
-done
+# A relay alone makes its key on its first start, and the API has to know it.
+if [ -z "${RELAY_IN_API:-}" ]; then
+  "$self" do up relay
+  for _ in $(seq 100); do
+    grep -oE '[A-Za-z0-9+/]{43}=' "$work/relay.log" >"$work/relay.pub" && break
+    sleep 0.1
+  done
+fi
 "$self" do up api
 secret_hash=$(printf secret | sha256sum | cut -d' ' -f1)
 docker exec -i "$pg" psql -U postgres -v ON_ERROR_STOP=1 -q <<SQL
@@ -155,4 +163,5 @@ PROPERTIES
 
 QUADRANT_TEST_PLAY_DO=$self QUADRANT_TEST_PLAY_API=http://127.0.0.1:$api_port/api/v3 \
 QUADRANT_TEST_PLAY_JAVA=$java QUADRANT_TEST_PLAY_WORLD=$world_port \
+QUADRANT_TEST_PLAY_RELAY_IN_API=${RELAY_IN_API:-} \
   cargo test --locked -p quadrant-host --features launcher play_together::tests::live -- --ignored --nocapture
