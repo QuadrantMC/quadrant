@@ -609,6 +609,46 @@ mod tests {
         assert_eq!(ids, ["iris", "off", "sodium"]);
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_linked_folder_of_the_pack_stays_as_it_is() {
+        let _guard = set_cache_dir();
+        let server = ProviderServer::start().await;
+        serve(
+            &server,
+            &[("look", &[("look-new", "1.21.1", "release", &[])])],
+        );
+        let (dir, mc_folder) = setup_mc_folder();
+        let look = InstalledMod {
+            mod_type: ModType::ResourcePack.into(),
+            ..entry("look")
+        };
+        let late = content(ModType::ResourcePack, "late.zip");
+        seed_pack(&mc_folder, vec![look, late], &[]);
+        let shared = dir.path().join("shared");
+        std::fs::create_dir(&shared).unwrap();
+        for name in ["look-old.jar", "late.zip", "own.zip"] {
+            std::fs::write(shared.join(name), name).unwrap();
+        }
+        let link = mc_folder.join("modpacks/alpha/resourcepacks");
+        std::os::unix::fs::symlink(&shared, &link).unwrap();
+        let before = files_in(&shared);
+
+        for (name, without_file) in [("off", WithoutFile::Off), ("lean", WithoutFile::LeftOut)] {
+            let events = CollectingEvents::default();
+            make(&mc_folder, name, without_file, &events).await.unwrap();
+            assert_eq!(files_in(&shared), before, "{name}");
+            assert!(link.is_symlink());
+        }
+        let of_copy =
+            |name: &str| files_in(&mc_folder.join("modpacks").join(name).join("resourcepacks"));
+        assert_eq!(of_copy("lean"), ["look-new.jar"]);
+        assert_eq!(
+            of_copy("off"),
+            ["late.zip.disabled", "look-new.jar", "own.zip.disabled"]
+        );
+    }
+
     fn missing_files_name() -> &'static str {
         crate::pack_dir::MISSING_FILES
     }

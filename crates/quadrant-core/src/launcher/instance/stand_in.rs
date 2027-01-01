@@ -33,7 +33,7 @@ use crate::{
     models::{ContentKind, ModLoader, QuickPlay, WhilePlaying},
     modpacks::{items::PackItem, needs::PackNeeds},
     on_off::{read_name, switch_file},
-    pack_dir::{PackDir, SYNC_INFO},
+    pack_dir::{PackDir, SYNC_INFO, history},
 };
 
 /// In its folder, how far the search is.
@@ -145,6 +145,7 @@ impl Source {
             let name = path.to_string_lossy();
             !read_name(&name).1
                 || name == SYNC_INFO
+                || name == history::FOLDER
                 || is_partial(&name)
                 || ContentKind::ALL.iter().any(|kind| kind.folder() == name)
         };
