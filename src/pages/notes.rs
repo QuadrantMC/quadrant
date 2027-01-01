@@ -19,6 +19,7 @@ use quadrant_core::{
     models::{LocalModpack, Note, each_tag, is_same_tag},
     modpacks::items::PackItem,
 };
+use quadrant_host::NotesPlace;
 
 use crate::{
     assets::MdIcon,
@@ -180,6 +181,8 @@ struct NoteForm {
     /// What is typed, or why it can't be kept.
     written: Result<Note, SharedString>,
     saves: bool,
+    /// Where else the note is, once that is known.
+    place: Option<NotesPlace>,
     scroll: ScrollHandle,
 }
 
@@ -236,6 +239,18 @@ impl NoteForm {
             .detach();
         cx.subscribe(&tags, move |this, _, event, cx| changed(this, event, cx))
             .detach();
+        let (of, about) = (modpack.to_string(), item.clone());
+        let place = Backend::global(cx).run(cx, move |host| async move {
+            host.place_of_notes(&of, about.as_ref())
+        });
+        cx.spawn(async move |this, cx| {
+            let place = place.await.unwrap_or(NotesPlace::OnlyHere);
+            let _ = this.update(cx, |this, cx| {
+                this.place.get_or_insert(place);
+                cx.notify();
+            });
+        })
+        .detach();
         Self {
             modpack: modpack.to_string(),
             item,
@@ -245,6 +260,7 @@ impl NoteForm {
             before,
             written,
             saves: false,
+            place: None,
             scroll: ScrollHandle::new(),
         }
     }
@@ -260,6 +276,30 @@ impl NoteForm {
         };
         self.written = note.cleaned_after(&self.before).map_err(describe);
         cx.notify();
+    }
+
+    /// Who else sees the note and where it is. It takes its room at once.
+    fn about_place(&self) -> Div {
+        let text = match self.place {
+            Some(NotesPlace::OnlyHere) => "notesStayHere",
+            Some(NotesPlace::OnlyHereUntilSynced) => "notesStayUntilSynced",
+            Some(NotesPlace::Synced) | None => "notesSynced",
+        };
+        muted(t(text))
+            .debug_selector(|| text.into())
+            .when(self.place.is_none(), |this| this.invisible())
+    }
+
+    /// What keeps the note from being saved, or from the user's other computers.
+    fn warning(&self) -> Option<Div> {
+        let (text, name) = match &self.written {
+            Err(why) => (why.clone(), "wrong-note"),
+            Ok(note) if self.place == Some(NotesPlace::Synced) && note.is_too_long_to_sync() => {
+                (t("noteTooLongToSync"), "note-too-long-to-sync")
+            }
+            Ok(_) => return None,
+        };
+        Some(widgets::note(text).debug_selector(|| name.into()))
     }
 
     fn ready(&self) -> Ready {
@@ -357,7 +397,7 @@ impl Render for NoteForm {
             .children(self.offers(cx));
         let parts = v_flex()
             .gap_4()
-            .child(muted(t("notesStayHere")))
+            .child(self.about_place())
             .child(field(t("note"), v_flex().child(text).child(count)))
             .child(field(t("tags"), tags));
         dialog::scrolling("note-form", &self.scroll, dialog::room(window), [parts])
@@ -379,6 +419,24 @@ pub fn open_typed(modpack: &str, text: String, window: &mut Window, cx: &mut App
     });
 }
 
+/// The dialog with the note `kept`, which is in `place`.
+#[cfg(feature = "screenshot")]
+pub fn open_kept(
+    modpack: &str,
+    kept: String,
+    place: NotesPlace,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    ask(modpack, None, window, cx).update(cx, |form, cx| {
+        form.place = Some(place);
+        form.before.text.clone_from(&kept);
+        form.text
+            .update(cx, |typed, cx| typed.set_value(kept, window, cx));
+        form.read(cx);
+    });
+}
+
 fn ask(
     modpack: &str,
     of_mod: Option<OfMod>,
@@ -393,11 +451,7 @@ fn ask(
     let (shown, asked, wrong) = (form.clone(), form.clone(), form.clone());
     let opened = form.clone();
     Ask::new(t_with("noteOf", &[("name", &name)]), t("save"))
-        .notes(move |cx| {
-            let why = wrong.read(cx).written.clone().err();
-            let note = why.map(|why| widgets::note(why).debug_selector(|| "wrong-note".into()));
-            note.into_iter().collect()
-        })
+        .notes(move |cx| wrong.read(cx).warning().into_iter().collect())
         .open_form(
             move |_, _| shown.clone(),
             move |cx| asked.read(cx).ready(),
