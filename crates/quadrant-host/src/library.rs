@@ -204,6 +204,7 @@ impl LibrarySync {
             mc_folder: self.config.minecraft_folder()?,
             login: login.unwrap_or_default(),
             is_current,
+            now: chrono::Utc::now(),
         };
         let _syncing = self.syncing.lock().await;
         self.is_pending.store(false, Ordering::SeqCst);

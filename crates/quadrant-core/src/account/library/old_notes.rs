@@ -1,11 +1,11 @@
 //! Deletes the notes about mods that left their modpack long ago, whether or not
 //! anything is synced.
 
-use std::{collections::BTreeSet, path::Path};
+use std::path::Path;
 
 use chrono::{DateTime, Utc};
 
-use super::{Library, here::Here, item::Key, memory::digest};
+use super::{Library, here::Here, memory::digest};
 use crate::{
     Result,
     pack_dir::{PackDir, lock_packs},
@@ -31,14 +31,17 @@ impl Library {
 
         let before = self.memory()?;
         let mut known = before.items();
-        let here = Here::read(&packs, mc_folder, &Values::default())?;
+        let here = Here::read(&packs, mc_folder, &Values::default(), now)?;
         for (id, pack) in &here.packs {
             let synced = digest(&known, Some(id));
-            let expired: BTreeSet<&Key> = pack.expired.keys().collect();
-            let has = known.len();
-            known.retain(|key, _| !expired.contains(key));
-            if known.len() < has {
-                pack.stays_known(&packs, synced, digest(&known, Some(id)))?;
+            let mut rest = known.clone();
+            rest.retain(|key, _| !pack.expired.contains_key(key));
+            if rest.len() == known.len() {
+                continue;
+            }
+            match pack.stays_known(&packs, synced, digest(&rest, Some(id))) {
+                Ok(()) => known = rest,
+                Err(error) => log::warn!("Can't forget an old note yet: {error:#}"),
             }
         }
         let mut after = before.clone();

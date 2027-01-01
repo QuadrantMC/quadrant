@@ -44,6 +44,21 @@ fn has_a(computer: &Computer) -> bool {
     manifest.mods.iter().any(|it| it.id == "a")
 }
 
+async fn sync_all_before_time_passes(computers: &[Computer], expected: &mut Expected) {
+    for computer in computers {
+        computer.sync().await;
+    }
+    if computers.iter().any(has_a) {
+        return;
+    }
+    // What they have of it is out of sight.
+    let kept: Vec<_> = computers.iter().map(files).collect();
+    let seen: BTreeSet<_> = computers.iter().flat_map(words_of).collect();
+    let words = expected.words.iter().filter(|word| !seen.contains(*word));
+    let may_go = words.filter(|word| kept.iter().any(|it| it.contains(*word)));
+    expected.deleted_words.extend(may_go.cloned());
+}
+
 async fn step(
     at: usize,
     random: &mut Random,
@@ -54,7 +69,7 @@ async fn step(
     let it = &computers[random.below(3) as usize];
     let slot = SLOTS[random.below(3) as usize];
     let memory = it.dir.path().join("library.json");
-    match random.below(22) {
+    match random.below(26) {
         0..=2 => drop(it.try_sync().await),
         3..=5 if slot == Some("a") && !has_a(it) => {}
         3 | 4 => {
@@ -150,22 +165,60 @@ async fn step(
         18 => it.have_mods(&["b"]),
         19 => it.have_mods(&["a", "b"]),
         20 | 21 => {
-            for computer in computers {
-                computer.sync().await;
-            }
-            if !computers.iter().any(has_a) {
-                // What they have of it is out of sight.
-                let words = expected.words.iter();
-                let gone =
-                    words.filter(|word| computers.iter().any(|it| files(it).contains(*word)));
-                let gone: Vec<_> = gone.cloned().collect();
-                let seen: BTreeSet<_> = computers.iter().flat_map(words_of).collect();
-                expected
-                    .deleted_words
-                    .extend(gone.into_iter().filter(|word| !seen.contains(word)));
-            }
+            sync_all_before_time_passes(computers, expected).await;
             let all = [&computers[0], &computers[1], &computers[2]];
             pass(cloud, 1 + random.below(12) as usize, &all, &all).await;
+        }
+        // Back and gone again before anybody hears of it.
+        22 if !has_a(it) => {
+            it.have_mods(&["a", "b"]);
+            it.tidy(cloud.with(|kept| kept.now));
+            it.have_mods(&["b"]);
+            it.tidy(cloud.with(|kept| kept.now));
+        }
+        22 => {}
+        25 => {
+            sync_all_before_time_passes(computers, expected).await;
+            let now = cloud.with(|kept| kept.now);
+            let years = TimeDelta::days(3650);
+            it.tidy(if random.below(2) == 0 {
+                now + years
+            } else {
+                now - years
+            });
+            if random.below(2) == 0 {
+                it.try_sync().await.unwrap();
+            }
+            it.tidy(now);
+        }
+        #[cfg(unix)]
+        23 | 24 => {
+            use std::{fs::Permissions, os::unix::fs::PermissionsExt as _};
+            sync_all_before_time_passes(computers, expected).await;
+            let may_write = |mode| {
+                std::fs::set_permissions(it.pack(), Permissions::from_mode(mode)).unwrap();
+            };
+            it.have_mods(if random.below(2) == 0 {
+                &["b"]
+            } else {
+                &["a", "b"]
+            });
+            may_write(0o555);
+            let all = [&computers[0], &computers[1], &computers[2]];
+            pass(cloud, 1 + random.below(5) as usize, &all, &all).await;
+            for it in all.iter().chain(&all) {
+                it.sync().await;
+            }
+            let posts = cloud.with(|kept| kept.posts);
+            for it in all {
+                it.sync().await;
+            }
+            assert_eq!(
+                cloud.with(|kept| kept.posts),
+                posts,
+                "nobody goes on asking"
+            );
+            may_write(0o755);
         }
         _ => {
             // Or what the backup lacks may be nowhere else.

@@ -5,6 +5,8 @@ use std::{
     path::Path,
 };
 
+use chrono::{DateTime, Utc};
+
 use super::{
     item::{Item, Key, Kind, resolve},
     mark::OfMod,
@@ -32,6 +34,11 @@ pub struct Here {
     /// The same about single items.
     doubted: BTreeSet<Key>,
     are_favorites_unreadable: bool,
+    /// The modpacks whose notes can't be written. What is asked about them would be
+    /// forgotten, and asked again with every sync.
+    silent: BTreeSet<String>,
+    /// When all of this was so.
+    at: DateTime<Utc>,
 }
 
 pub struct Pack {
@@ -45,6 +52,8 @@ pub struct Pack {
     /// Those of the notes that the modpack doesn't have, also when the note's time
     /// was over.
     left: BTreeMap<Key, Left>,
+    /// The Quadrant that wrote the manifest.
+    written_by: String,
     /// The mods whose note's time was over before the last sync. That it is
     /// missing says nothing.
     pub expired: BTreeMap<Key, InstalledMod>,
@@ -58,8 +67,16 @@ pub struct Outcome {
 }
 
 impl Here {
-    pub fn read(lock: &PacksLock, mc_folder: &Path, values: &Values) -> Result<Self> {
-        let mut here = Self::default();
+    pub fn read(
+        lock: &PacksLock,
+        mc_folder: &Path,
+        values: &Values,
+        now: DateTime<Utc>,
+    ) -> Result<Self> {
+        let mut here = Self {
+            at: now,
+            ..Self::default()
+        };
         here.read_favorites(values);
         let mut packs = PackDir::all(mc_folder)?;
         packs.sort_by(|a, b| a.name().cmp(b.name()));
@@ -72,7 +89,7 @@ impl Here {
             if here.packs.contains_key(&id) || here.unreadable.contains(&id) {
                 continue;
             }
-            match here.read_pack(lock, dir.clone(), &id) {
+            match here.read_pack(lock, dir.clone(), &id, now) {
                 Ok(true) => {}
                 unread => {
                     let why = unread.err().map(|error| format!(": {error:#}"));
@@ -86,8 +103,14 @@ impl Here {
     }
 
     /// Returns whether its notes can be read.
-    fn read_pack(&mut self, lock: &PacksLock, dir: PackDir, id: &str) -> Result<bool> {
-        let entries = dir.manifest_or_empty()?.mods;
+    fn read_pack(
+        &mut self,
+        lock: &PacksLock,
+        dir: PackDir,
+        id: &str,
+        now: DateTime<Utc>,
+    ) -> Result<bool> {
+        let manifest = dir.manifest_or_empty()?;
         let Some(file) = dir.notes_to_sync(lock)? else {
             return Ok(false);
         };
@@ -104,11 +127,11 @@ impl Here {
             Some((key, entry))
         };
         let expired = file.expired().into_iter().filter_map(named).collect();
-        let left = file.left(&entries).into_iter();
+        let left = file.left(&manifest, now).into_iter();
         let left = left.filter_map(|it| Some((named(it.entry.clone())?.0, it)));
         let left = left.collect();
         let mut mods = BTreeMap::new();
-        for entry in entries.into_iter().chain(file.noted()) {
+        for entry in manifest.mods.into_iter().chain(file.noted()) {
             if let Some(key) = Key::of_mod(id, &entry.source, &entry.id) {
                 let note = file.of(&entry).and_then(Item::note);
                 if note.is_none() && unread.contains(&entry.id) {
@@ -121,6 +144,7 @@ impl Here {
         let [synced, owner] = [file.synced(), file.owner()].map(|it| it.map(str::to_string));
         let pack = Pack {
             dir,
+            written_by: manifest.quadrant_version,
             synced,
             owner,
             mods,
@@ -168,10 +192,25 @@ impl Here {
         (key.kind == Kind::Mod).then(|| match pack.left.get(key) {
             Some(left) => OfMod::Gone {
                 is_told: left.is_told,
+                away: left.away,
             },
             None if pack.mods.contains_key(key) => OfMod::Here,
             None => OfMod::Unknown,
         })
+    }
+
+    /// Finds out which modpacks of `asked` nothing may be asked about.
+    pub fn find_silent(&mut self, lock: &PacksLock, asked: &BTreeSet<Key>) {
+        let ids: BTreeSet<_> = asked.iter().filter_map(Key::modpack_id).collect();
+        let packs = ids
+            .into_iter()
+            .filter_map(|id| Some((id, self.packs.get(id)?)));
+        let silent = packs.filter(|(_, pack)| !pack.dir.can_write_notes(lock));
+        self.silent = silent.map(|(id, _)| id.to_string()).collect();
+    }
+
+    pub fn is_silent(&self, key: &Key) -> bool {
+        key.modpack_id().is_some_and(|id| self.silent.contains(id))
     }
 
     /// Whether there is something about the item that can't be read, so that
@@ -274,7 +313,7 @@ impl Pack {
             is_changed = true;
         }
         for (_, left) in current.left.iter().filter(|(key, _)| told.contains(key)) {
-            file.set_told(&left.entry);
+            file.set_told(&left.entry, &current.written_by, now.at);
         }
         for (_, entry) in self.expired.iter().filter(|(key, _)| now.knows(key)) {
             file.forget_expired(entry);

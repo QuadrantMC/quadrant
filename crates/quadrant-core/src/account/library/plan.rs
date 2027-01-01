@@ -33,7 +33,7 @@ pub struct Plan {
     /// or has no note about.
     pub told: BTreeSet<Key>,
     /// Those of which a change tells it.
-    telling: BTreeSet<Key>,
+    pub telling: BTreeSet<Key>,
     /// [`Memory::invalid`], as far as that is still so.
     pub invalid: Vec<(Key, String)>,
 }
@@ -100,14 +100,16 @@ impl Plan {
                 true => resolve(before, ours, their_item),
                 false => their_item.cloned(),
             };
-            let is_over = their_mark.as_ref().zip(their_item).zip(there.now);
-            if is_over.is_some_and(|((mark, note), now)| mark.is_over(note, now)) {
+            let is_over = their_mark.as_ref().zip(their_item);
+            let is_over = is_over.zip(there.now.zip(of_mod));
+            if is_over.is_some_and(|((mark, note), (now, of_mod))| mark.is_over(note, of_mod, now))
+            {
                 let is_as_it_was = ours.is_none()
                     || of_mod != Some(OfMod::Here) && (ours == before || ours == their_item);
                 item = item.filter(|_| !is_as_it_was);
             }
             let is_gone = matches!(of_mod, Some(OfMod::Gone { .. }));
-            let is_told = of_mod == Some(OfMod::Gone { is_told: true });
+            let is_told = matches!(of_mod, Some(OfMod::Gone { is_told: true, .. }));
             if is_told && before.is_none() && their_item.is_none() {
                 // The account had it, and it went there once its time was over. Here
                 // it stays for when the mod comes back.
@@ -120,12 +122,11 @@ impl Plan {
             let mark = mark.and_then(|((now, of_mod), note)| {
                 Mark::instead_of(their_mark.as_ref(), note, of_mod, now)
             });
-            if is_gone && there.now.is_some() {
-                let told = match mark {
-                    Some(_) => &mut plan.telling,
-                    None => &mut plan.told,
-                };
-                told.insert(key.clone());
+            let is_silent = is_gone && mark.is_some() && here.is_silent(key);
+            let mark = mark.filter(|_| !is_silent);
+            let asks = is_gone && mark.is_some();
+            if is_gone && !asks && !is_silent && there.now.is_some() {
+                plan.told.insert(key.clone());
             }
             if item.as_ref() != their_item || mark.is_some() {
                 let mut value = item.as_ref().map(|item| item.value_over(their_value));
@@ -140,6 +141,7 @@ impl Plan {
                 } else if let Some(invalid) = named.filter(|it| memory.invalid.contains(it)) {
                     plan.invalid.push(invalid);
                 } else {
+                    plan.telling.extend(asks.then(|| key.clone()));
                     plan.changes.push(Change {
                         key: key.clone(),
                         value,

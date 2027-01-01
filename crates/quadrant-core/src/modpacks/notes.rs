@@ -1,9 +1,11 @@
 //! Writing down something about a modpack or one of its mods.
 
-use chrono::Utc;
-
 use super::items::{PackItem, listed};
-use crate::{Result, models::Note, pack_dir::PackDir};
+use crate::{
+    Result,
+    models::Note,
+    pack_dir::{PackDir, notes::now},
+};
 
 /// Changes the note of the pack, or of the mod `item` in it, and returns what
 /// it is now. Nothing changes when the new one is too long, which only what was
@@ -49,12 +51,12 @@ fn write_note(
             note
         }
         Some(item) => {
-            let mods = pack.manifest_or_empty()?.mods;
-            let entry = listed(&mods, item)?;
+            let manifest = pack.manifest_or_empty()?;
+            let entry = listed(&manifest.mods, item)?;
             let mut notes = pack.notes_to_change(&lock)?;
             let note = changed(notes.of(entry).unwrap_or_default())?;
             notes.set(entry, &note);
-            notes.keep_only(&mods, Utc::now());
+            notes.keep_only(&manifest.mods, &manifest.quadrant_version, now());
             pack.write_notes(&lock, notes)?;
             note
         }

@@ -310,17 +310,18 @@ async fn old_notes_of_deleted_mods_go_while_nobody_is_signed_in() {
     let fixture = Fixture::new();
     let host = &fixture.host;
     host.clear_account_token().await.unwrap();
-    let days_ago = |days| chrono::Utc::now() - chrono::TimeDelta::days(days);
-    let gone = |since| json!({ "since": days_ago(since), "due": days_ago(8) });
-    let of = |id: &str, since| {
-        json!({
-            "source": named_mod(id).source, "id": id, "text": id, "gone": gone(since),
-        })
-    };
     let notes = host.pack_dir(PACK).unwrap().path();
     let notes = notes.join(".quadrantNotes.json");
-    let written = json!({ "mods": [of("old", 31), of("newer", 29), of("kept", 90)] });
+    let of = |id: &str| json!({ "source": named_mod(id).source, "id": id, "text": id });
+    let written = json!({ "mods": [of("old"), of("newer"), of("kept")] });
     std::fs::write(&notes, written.to_string()).unwrap();
+    host.inner.library.tidy().await;
+    let mut seen: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&notes).unwrap()).unwrap();
+    for (at, days) in [(0, 30), (1, 29)] {
+        seen["mods"][at]["gone"]["away"] = (days * 24 * 60 * 60).into();
+    }
+    std::fs::write(&notes, seen.to_string()).unwrap();
     host.start_background_workers().await.unwrap();
     let read = || std::fs::read_to_string(&notes).unwrap();
     until("the old note to go", || !read().contains("old")).await;

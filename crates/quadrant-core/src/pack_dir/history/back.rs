@@ -8,7 +8,6 @@
 
 use std::{collections::HashSet, io::ErrorKind, path::PathBuf};
 
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -21,7 +20,7 @@ use crate::{
     error::ErrorCode,
     fs::write_file_atomically,
     models::InstalledModpack,
-    pack_dir::{PackDir, PacksLock, lock_packs},
+    pack_dir::{PackDir, PacksLock, lock_packs, notes::now},
 };
 
 const GOING_BACK: &str = "goingBack.json";
@@ -108,7 +107,7 @@ fn go_back_locked(pack: &PackDir, lock: &PacksLock, number: u32) -> Result<Optio
 /// Before and after, as a mod can have come back before it goes here, and the
 /// time of its note begins anew then.
 fn tidy_notes(pack: &PackDir, lock: &PacksLock) {
-    if let Err(error) = pack.tidy_notes(lock, Utc::now()) {
+    if let Err(error) = pack.tidy_notes(lock, now()) {
         log::warn!("Can't tidy the notes of \"{}\": {error:#}", pack.name());
     }
 }

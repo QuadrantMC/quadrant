@@ -1,6 +1,7 @@
 //! Computers and the account between them, with the API's own rules.
 
 use std::{
+    cell::Cell,
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
     sync::{Arc, Mutex},
@@ -23,7 +24,7 @@ use crate::{
     favorites::{Favorite, Favorites},
     models::{InstalledMod, ModSource, ModType, Note, modpack_path},
     modpacks::{items::PackItem, notes::change_note},
-    pack_dir::PackDir,
+    pack_dir::{PackDir, notes::TEST_CLOCK},
     providers::Project,
     settings::Values,
     test_support::MemorySettings,
@@ -162,13 +163,6 @@ fn answer(body: Value) -> HttpMockResponse {
         .build()
 }
 
-/// When the time of these tests begins. What a change here notes is always the
-/// real time, so it is in the future and counts as the time of the next
-/// [`Computer::tidy`].
-pub fn a_year_ago() -> DateTime<Utc> {
-    Utc::now() - TimeDelta::days(365)
-}
-
 /// The API with the library and the list of synced modpacks.
 pub struct Cloud {
     pub kept: Arc<Mutex<Kept>>,
@@ -184,7 +178,7 @@ impl Cloud {
             room: 500,
             revision: 1,
             epoch: Some("first".into()),
-            now: a_year_ago(),
+            now: Utc::now(),
             ..Kept::default()
         }));
         let of = kept.clone();
@@ -297,6 +291,13 @@ pub struct Computer {
     pub dir: TempDir,
     /// That of the sign-in.
     pub login: String,
+    clock: Cell<DateTime<Utc>>,
+}
+
+impl Drop for Computer {
+    fn drop(&mut self) {
+        TEST_CLOCK.set(None);
+    }
 }
 
 pub fn named_mod(id: &str) -> InstalledMod {
@@ -322,6 +323,7 @@ impl Computer {
             account: client(&MemorySecrets::signed_in()).pinned().unwrap(),
             dir,
             login: "login".into(),
+            clock: Cell::new(Utc::now()),
         };
         it.install();
         it
@@ -356,6 +358,7 @@ impl Computer {
             mc_folder: self.dir.path().to_path_buf(),
             login: self.login.clone(),
             is_current: move || is_current,
+            now: self.clock.get(),
         }
     }
 
@@ -392,7 +395,9 @@ impl Computer {
             .place_of(self.dir.path(), &self.open(), item.as_ref())
     }
 
+    /// What is done with it happens at the time of this computer.
     pub fn open(&self) -> PackDir {
+        TEST_CLOCK.set(Some(self.clock.get()));
         PackDir::open(self.dir.path(), "pack").unwrap()
     }
 
@@ -419,6 +424,7 @@ impl Computer {
 
     /// What the host does from time to time.
     pub fn tidy(&self, now: DateTime<Utc>) {
+        self.clock.set(now);
         self.library.delete_old_notes(self.dir.path(), now).unwrap();
     }
 
