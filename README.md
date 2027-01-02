@@ -22,7 +22,7 @@
   <a href="https://usequadrant.dev">Website</a> ·
   <a href="https://github.com/QuadrantMC/quadrant/releases/latest">Latest release</a> ·
   <a href="docs/cli.md">CLI docs</a> ·
-  <a href="https://crowdin.com/project/quadrant-for-minecraft">Translate</a> ·
+  <a href="https://translate.usequadrant.dev">Translate</a> ·
   <a href="https://github.com/QuadrantMC/quadrant/issues">Report a bug</a> ·
   <a href="https://status.bultek.com.ua/status/main">Service status</a>
 </p>
@@ -42,7 +42,7 @@
 
 Managing mods needs no account. Sharing and Sync use a free Quadrant ID.
 
-Available in English, Turkish and Ukrainian. [Help translate it](https://crowdin.com/project/quadrant-for-minecraft).
+Available in English, Turkish and Ukrainian. [Help translate it](https://translate.usequadrant.dev).
 
 ## Installation
 

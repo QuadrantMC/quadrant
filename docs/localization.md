@@ -1,6 +1,6 @@
 # Localization
 
-Quadrant is translated by the community on [Crowdin](https://crowdin.com/project/quadrant-for-minecraft).
+Quadrant is translated by the community on [Crowdin](https://translate.usequadrant.dev).
 Source strings live in [`locales/en.json`](../locales/en.json) in i18next flat JSON format (`{{placeholder}}` variables and `_zero` / `_one` / `_two` / `_few` / `_many` / `_other` CLDR plural suffixes).
 
 ## How languages work in the app

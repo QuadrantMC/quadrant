@@ -60,7 +60,7 @@ use index::{Index, Section};
 
 const PUBLIC_USAGE_URL: &str = "https://usequadrant.dev/usage";
 const PRIVACY_URL: &str = "https://usequadrant.dev/privacy";
-const TRANSLATE_URL: &str = "https://crowdin.com/project/quadrant-for-minecraft";
+const TRANSLATE_URL: &str = "https://translate.usequadrant.dev";
 const CONTACT_EMAIL: &str = "help@usequadrant.dev";
 /// The runtime the version line names, and its version.
 const RUNTIME: (&str, &str) = ("GPUI", "0.3.0");
