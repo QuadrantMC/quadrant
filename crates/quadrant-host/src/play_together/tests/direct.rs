@@ -325,10 +325,10 @@ async fn guest(case: &str) {
             endpoint_id: told("host.id").await,
             at: meeting(),
         };
-        direct = Some(Direct::read(id, &host).unwrap());
+        direct = Some(Direct::read(id, &host, &relayed).unwrap());
     }
     let begun = Instant::now();
-    let door = Door::new(relayed, direct);
+    let door = Door::new(Some(relayed), direct);
     let address = door.address().await.unwrap();
     let waited = begun.elapsed();
     println!("== {case}: {:?} after {waited:?}", door.way());

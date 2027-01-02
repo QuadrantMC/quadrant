@@ -11,13 +11,15 @@
 //! of an error only its kind is logged.
 //!
 //! The host binds one and has mjolnir serve it. A guest has a [`Door`], which
-//! falls back on the way through Quadrant's relay. Whoever has an endpoint ends
+//! falls back on the way through Quadrant's relay, unless that may not carry the
+//! game. Whoever has an endpoint ends
 //! it with [`hang_up`], or the other side waits for them for 15 seconds.
 
 use std::{convert::Infallible, future::pending, pin::pin, sync::OnceLock, time::Duration};
 
 use anyhow::{Context as _, anyhow};
 use base64::{Engine as _, prelude::BASE64_STANDARD};
+use futures::future::join_all;
 use mjolnir::tunnel::{
     ClientConfig, Dialer, ServerHandle, TunnelClient,
     iroh::{
@@ -45,7 +47,15 @@ use super::tunnel::{self, local};
 const PATIENCE: Duration = Duration::from_secs(8);
 /// For how long a host who can't be reached is tried while nobody waits. Their
 /// Quadrant can take 20 seconds to hear of a new guest.
+/// Also how long somebody waits for the direct way where there is no other.
 const SEARCH: Duration = Duration::from_secs(45);
+/// After how long a connection is made anew that finds no direct way, where
+/// there is no other. An old one can take 20 seconds longer to notice that there
+/// is a way again.
+const FRESH: Duration = Duration::from_secs(10);
+/// For how long a direct way may be gone where there is no other. iroh gets over
+/// a break of about 10 seconds without calling it gone.
+const GONE: Duration = Duration::from_secs(5);
 /// How long for the relay, once the host is known to be there.
 const SHORT_PATIENCE: Duration = Duration::from_secs(10);
 /// Between attempts to open the door again. The relay keeps a key out that
@@ -156,22 +166,37 @@ pub(super) fn hang_up(endpoint: Endpoint) -> impl Future<Output = ()> {
 
 /// What it takes to reach a host who agreed too. For each of the guest's keys
 /// another one.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub(super) struct Direct {
     /// The guest's own.
-    pub(super) key: SecretKey,
-    pub(super) host: EndpointId,
-    pub(super) meeting: Meeting,
+    key: SecretKey,
+    host: EndpointId,
+    meeting: Meeting,
+    /// Without the way through Quadrant's relay.
+    tunnel: ClientConfig,
 }
 
 impl Direct {
-    pub(super) fn read(key: SecretKey, host: &DirectHost) -> Result<Self> {
+    /// For the same key and ports as the way through the relay has.
+    pub(super) fn read(key: SecretKey, host: &DirectHost, relayed: &ClientConfig) -> Result<Self> {
         let id = host.endpoint_id.parse();
+        let mut tunnel = relayed.clone();
+        tunnel.jumps.clear();
         Ok(Self {
             key,
             host: id.context(ErrorCode::BadResponse)?,
             meeting: Meeting::read(&host.at)?,
+            tunnel,
         })
+    }
+
+    /// What connects to the host through `endpoint`, each time anew.
+    fn dialer(&self, endpoint: &Endpoint) -> (ClientConfig, IrohDialer) {
+        let host = EndpointAddr::new(self.host).with_relay_url(self.meeting.url.clone());
+        let dialer = IrohDialer::new(endpoint.clone(), host);
+        let mut config = self.tunnel.clone();
+        config.dialer = Dialer::new(dialer.clone());
+        (config, dialer)
     }
 }
 
@@ -181,6 +206,9 @@ pub enum WayTaken {
     Direct,
     /// Through a server, be it Quadrant's relay or iroh's.
     Relay,
+    /// None at the moment. There was a direct one and no other is allowed, so a
+    /// direct one is looked for again.
+    Lost,
 }
 
 /// A port of this computer that leads into the host's world. The direct way is
@@ -189,10 +217,18 @@ pub enum WayTaken {
 /// taken stays, but for a direct way that breaks: then the same port leads
 /// through the relay.
 ///
+/// Where the relay may not carry the game, the direct way is the only one. It is
+/// looked for while somebody waits for the address, or has it. The port is open
+/// only once the way really is direct, and a way that stops being so for
+/// [`GONE`] is closed, which ends the game: iroh's relay would carry it
+/// otherwise.
+///
 /// [`Self::close`] it. Dropped, it ends at once, and the host isn't told.
 pub(super) struct Door {
     asks: mpsc::Sender<Ask>,
     open: watch::Receiver<Option<Open>>,
+    /// Whether the direct way is the only one.
+    only_direct: watch::Sender<bool>,
     stop: Option<oneshot::Sender<()>>,
     task: JoinHandle<()>,
 }
@@ -203,6 +239,16 @@ type Ask = oneshot::Sender<Result<String>>;
 enum Open {
     Directly(IrohDialer),
     ThroughRelay,
+    /// For somebody who has the address.
+    Lost,
+}
+
+/// What goes on from one way to the next.
+#[derive(Default)]
+struct Waiting {
+    /// The one that somebody has the address with, or 0.
+    port: u16,
+    ask: Option<Ask>,
 }
 
 impl Drop for Door {
@@ -213,17 +259,25 @@ impl Drop for Door {
 
 impl Door {
     /// `relayed` is the way through Quadrant's relay, to one port of the host.
-    /// Needs a Tokio runtime.
-    pub(super) fn new(relayed: ClientConfig, direct: Option<Direct>) -> Self {
+    /// It is `None` where that may not carry the game. Needs a Tokio runtime.
+    pub(super) fn new(relayed: Option<ClientConfig>, direct: Option<Direct>) -> Self {
         let (asks, asked) = mpsc::channel(1);
         let (opened, open) = watch::channel(None);
         let (stop, stopped) = oneshot::channel();
+        let (only_direct, off_relay) = watch::channel(relayed.is_none());
         Self {
             asks,
             open,
+            only_direct,
             stop: Some(stop),
-            task: tokio::spawn(keep(relayed, direct, asked, opened, stopped)),
+            task: tokio::spawn(keep(relayed, direct, asked, opened, off_relay, stopped)),
         }
+    }
+
+    /// Closes the way through the relay for good. A game on it ends, one that
+    /// goes directly doesn't, and the port stays.
+    pub(super) fn leave_relay(&self) {
+        self.only_direct.send_replace(true);
     }
 
     /// Where the world is, once a way is chosen. Can be asked again after it
@@ -240,8 +294,10 @@ impl Door {
 
     /// `None` while the door is shut. It can change at any time.
     pub(super) fn way(&self) -> Option<WayTaken> {
+        let only_direct = *self.only_direct.borrow();
         self.open.borrow().as_ref().map(|open| match open {
-            Open::Directly(dialer) if is_direct(dialer) => WayTaken::Direct,
+            Open::Lost => WayTaken::Lost,
+            Open::Directly(dialer) if only_direct || is_direct(dialer) => WayTaken::Direct,
             _ => WayTaken::Relay,
         })
     }
@@ -262,111 +318,134 @@ fn is_direct(dialer: &IrohDialer) -> bool {
     })
 }
 
-async fn keep(
-    relayed: ClientConfig,
-    direct: Option<Direct>,
-    mut asks: mpsc::Receiver<Ask>,
-    opened: watch::Sender<Option<Open>>,
-    stopped: oneshot::Receiver<()>,
-) {
-    let mut stopped = pin!(stopped);
-    let endpoint = OnceLock::new();
-    let way = async {
-        match direct {
-            Some(direct) => go_directly(&relayed, direct, &endpoint, &mut asks, &opened).await,
-            None => (0, None),
-        }
-    };
-    let rest = tokio::select! {
-        biased;
-        _ = &mut stopped => None,
-        rest = way => Some(rest),
-    };
-    opened.send_replace(None);
-    let goodbye = endpoint.into_inner().map(hang_up);
-    if let Some((port, ask)) = rest {
-        tokio::select! {
-            biased;
-            _ = stopped => {}
-            never = go_through_relay(relayed, port, ask, &mut asks, &opened) => match never {},
-        }
-    }
-    if let Some(goodbye) = goodbye {
-        goodbye.await;
+async fn until_direct(dialer: &IrohDialer) {
+    while !is_direct(dialer) {
+        sleep(Duration::from_millis(50)).await;
     }
 }
 
+/// Returns once there was no direct way for [`GONE`].
+async fn until_gone(dialer: &IrohDialer) {
+    let mut last = Instant::now();
+    while last.elapsed() < GONE {
+        if is_direct(dialer) {
+            last = Instant::now();
+        }
+        sleep(Duration::from_millis(250)).await;
+    }
+}
+
+async fn keep(
+    relayed: Option<ClientConfig>,
+    direct: Option<Direct>,
+    mut asks: mpsc::Receiver<Ask>,
+    opened: watch::Sender<Option<Open>>,
+    mut off_relay: watch::Receiver<bool>,
+    stopped: oneshot::Receiver<()>,
+) {
+    let mut goodbyes = Vec::new();
+    let mut endpoint = OnceLock::new();
+    let ways = async {
+        let mut waiting = Waiting::default();
+        if let Some(relayed) = relayed {
+            if let Some(direct) = &direct {
+                let off_relay = off_relay.clone();
+                let asks = &mut asks;
+                go_directly(direct, &endpoint, &mut waiting, asks, &opened, off_relay).await;
+                opened.send_replace(None);
+                goodbyes.extend(endpoint.take().map(hang_up));
+            }
+            tokio::select! {
+                biased;
+                _ = off_relay.wait_for(|off| *off) => {}
+                never = go_through_relay(relayed, &mut waiting, &mut asks, &opened) => match never {},
+            }
+        }
+        go_only_directly(direct, &endpoint, waiting, &mut asks, &opened).await
+    };
+    tokio::select! {
+        biased;
+        _ = stopped => {}
+        never = ways => match never {},
+    }
+    opened.send_replace(None);
+    goodbyes.extend(endpoint.into_inner().map(hang_up));
+    join_all(goodbyes).await;
+}
+
 /// Looks for the direct way and keeps to it while it is there. Then somebody may
-/// still wait for an address, or have the one with this port. It is 0 if nobody
-/// does.
+/// still wait for an address or have one.
 async fn go_directly(
-    relayed: &ClientConfig,
-    direct: Direct,
+    direct: &Direct,
     endpoint: &OnceLock<Endpoint>,
+    waiting: &mut Waiting,
     asks: &mut mpsc::Receiver<Ask>,
     opened: &watch::Sender<Option<Open>>,
-) -> (u16, Option<Ask>) {
+    mut off_relay: watch::Receiver<bool>,
+) {
     let latest = Instant::now() + PATIENCE;
-    let mut ask = None;
-    let mut found = pin!(search(relayed, direct, endpoint));
+    let ask = &mut waiting.ask;
+    let mut found = pin!(search(direct, endpoint));
     let (client, dialer) = loop {
         tokio::select! {
             biased;
             found = &mut found => match found {
                 Some(found) => break found,
-                None => return (0, ask),
+                None => return,
             },
-            Some(next) = asks.recv(), if ask.is_none() => ask = Some(next),
-            () = sleep_until(latest), if ask.is_some() => return (0, ask),
+            Some(next) = asks.recv(), if ask.is_none() => *ask = Some(next),
+            () = sleep_until(latest), if ask.is_some() => return,
         }
     };
     let port = port_of(&client);
     // At once, since the host ends a connection that nobody uses.
     let mut runs = pin!(client.run());
-    let first = loop {
-        let is_found = async {
-            while !is_direct(&dialer) {
-                sleep(Duration::from_millis(50)).await;
-            }
-        };
+    loop {
         tokio::select! {
             biased;
-            _ = &mut runs => return (0, ask),
-            () = is_found, if ask.is_some() => break ask.take(),
-            Some(next) = asks.recv(), if ask.is_none() => ask = Some(next),
-            () = sleep_until(latest), if ask.is_some() => return (0, ask),
+            _ = &mut runs => return,
+            () = until_direct(&dialer), if ask.is_some() => break,
+            Some(next) = asks.recv(), if ask.is_none() => *ask = Some(next),
+            () = sleep_until(latest), if ask.is_some() => return,
         }
-    };
-    opened.send_replace(Some(Open::Directly(dialer)));
-    answer(first, port);
+    }
+    waiting.port = port;
+    opened.send_replace(Some(Open::Directly(dialer.clone())));
+    answer(ask.take(), port);
+    let mut gone = pin!(async {
+        // The relay takes over a way that is lost, as long as it may.
+        let _ = off_relay.wait_for(|off| *off).await;
+        until_gone(&dialer).await;
+    });
     loop {
         tokio::select! {
             biased;
             _ = &mut runs => break,
+            () = &mut gone => break,
             Some(next) = asks.recv() => answer(Some(next), port),
         }
     }
     log::info!("The direct way into the world ended");
-    (port, None)
+}
+
+async fn bound<'a>(direct: &Direct, endpoint: &'a OnceLock<Endpoint>) -> Option<&'a Endpoint> {
+    if let Some(endpoint) = endpoint.get() {
+        return Some(endpoint);
+    }
+    match bind(direct.key.clone(), &direct.meeting).await {
+        Ok(bound) => Some(endpoint.get_or_init(|| bound)),
+        Err(error) => {
+            log::warn!("Couldn't look for a direct way: {error}");
+            None
+        }
+    }
 }
 
 async fn search(
-    relayed: &ClientConfig,
-    direct: Direct,
+    direct: &Direct,
     endpoint: &OnceLock<Endpoint>,
 ) -> Option<(TunnelClient, IrohDialer)> {
-    let bound = match bind(direct.key, &direct.meeting).await {
-        Ok(bound) => endpoint.get_or_init(|| bound),
-        Err(error) => {
-            log::warn!("Couldn't look for a direct way: {error}");
-            return None;
-        }
-    };
-    let host = EndpointAddr::new(direct.host).with_relay_url(direct.meeting.url);
-    let dialer = IrohDialer::new(bound.clone(), host);
-    let mut config = relayed.clone();
-    config.jumps.clear();
-    config.dialer = Dialer::new(dialer.clone());
+    let (config, dialer) = direct.dialer(bound(direct, endpoint).await?);
     let until = Instant::now() + SEARCH;
     loop {
         match TunnelClient::connect(config.clone()).await {
@@ -380,22 +459,137 @@ async fn search(
     }
 }
 
-/// Waits until somebody asks, unless somebody has the address with this `port`
-/// already.
+/// Keeps the game to the direct way. While there is none, nothing listens on the
+/// port.
+async fn go_only_directly(
+    direct: Option<Direct>,
+    endpoint: &OnceLock<Endpoint>,
+    mut waiting: Waiting,
+    asks: &mut mpsc::Receiver<Ask>,
+    opened: &watch::Sender<Option<Open>>,
+) -> Infallible {
+    loop {
+        opened.send_replace((waiting.port != 0).then_some(Open::Lost));
+        let found = match &direct {
+            Some(direct) => wait_for_way(direct, endpoint, &mut waiting, asks).await,
+            None => None,
+        };
+        let Some((client, dialer)) = found else {
+            if let Some(ask) = waiting.ask.take() {
+                let _ = ask.send(Err(ErrorCode::PlayNoDirectWay.into()));
+            }
+            if waiting.port == 0 || direct.is_none() {
+                match asks.recv().await {
+                    Some(next) => waiting.ask = Some(next),
+                    None => pending().await,
+                }
+            }
+            continue;
+        };
+        waiting.port = port_of(&client);
+        opened.send_replace(Some(Open::Directly(dialer.clone())));
+        answer(waiting.ask.take(), waiting.port);
+        let plays = async {
+            tokio::select! {
+                _ = client.run() => {}
+                () = until_gone(&dialer) => {}
+            }
+        };
+        let mut plays = pin!(plays);
+        loop {
+            tokio::select! {
+                biased;
+                () = &mut plays => break,
+                Some(next) = asks.recv() => answer(Some(next), waiting.port),
+            }
+        }
+        log::info!("The only way into the world ended, looking for it again");
+        close(&dialer);
+    }
+}
+
+/// A direct way, or `None` when it took [`SEARCH`]. Somebody who has the address
+/// already waits without end.
+async fn wait_for_way(
+    direct: &Direct,
+    endpoint: &OnceLock<Endpoint>,
+    waiting: &mut Waiting,
+    asks: &mut mpsc::Receiver<Ask>,
+) -> Option<(TunnelClient, IrohDialer)> {
+    let is_known = waiting.port != 0;
+    let mut until = Instant::now() + SEARCH;
+    let mut found = pin!(find_direct(direct, endpoint, waiting.port));
+    loop {
+        tokio::select! {
+            biased;
+            found = &mut found => return found,
+            Some(next) = asks.recv(), if waiting.ask.is_none() => {
+                waiting.ask = Some(next);
+                if is_known {
+                    until = Instant::now() + SEARCH;
+                }
+            }
+            () = sleep_until(until), if waiting.ask.is_some() || !is_known => return None,
+        }
+    }
+}
+
+/// Opens `port` only once the way is direct. Until then a tunnel without any
+/// port keeps the connection, which iroh's relay carries.
+async fn find_direct(
+    direct: &Direct,
+    endpoint: &OnceLock<Endpoint>,
+    port: u16,
+) -> Option<(TunnelClient, IrohDialer)> {
+    let endpoint = bound(direct, endpoint).await?;
+    loop {
+        let (mut config, dialer) = direct.dialer(endpoint);
+        let mut meets = config.clone();
+        meets.local.clear();
+        for spec in &mut config.local {
+            spec.listen.port = port;
+        }
+        let opens = async {
+            let meets = TunnelClient::connect(meets).await?;
+            let found = async {
+                until_direct(&dialer).await;
+                TunnelClient::connect(config).await
+            };
+            tokio::select! {
+                ended = meets.run() => ended.map(|()| None),
+                client = found => client.map(Some),
+            }
+        };
+        match timeout(FRESH, opens).await {
+            Ok(Ok(Some(client))) if is_direct(&dialer) => return Some((client, dialer)),
+            Ok(Err(error)) => log::debug!("No direct way to the host yet: {:?}", error.kind()),
+            _ => log::debug!("The way to the host isn't direct yet"),
+        }
+        close(&dialer);
+        sleep(Duration::from_secs(2)).await;
+    }
+}
+
+fn close(dialer: &IrohDialer) {
+    if let Some(connection) = dialer.connection() {
+        connection.close(0_u8.into(), b"");
+    }
+}
+
+/// Waits until somebody asks, unless somebody has the address already.
 async fn go_through_relay(
     mut config: ClientConfig,
-    port: u16,
-    mut ask: Option<Ask>,
+    waiting: &mut Waiting,
     asks: &mut mpsc::Receiver<Ask>,
     opened: &watch::Sender<Option<Open>>,
 ) -> Infallible {
     for spec in &mut config.local {
-        spec.listen.port = port;
+        spec.listen.port = waiting.port;
     }
-    let is_known = port != 0;
+    let is_known = waiting.port != 0;
     let client = loop {
-        if ask.is_none() && !is_known {
-            ask = asks.recv().await;
+        if waiting.ask.is_none() && !is_known {
+            waiting.ask = asks.recv().await;
         }
         let patience = if is_known {
             Duration::ZERO
@@ -406,7 +600,7 @@ async fn go_through_relay(
             Ok(client) => break client,
             Err(error) => {
                 log::debug!("The way through the relay isn't open: {error:#}");
-                if let Some(ask) = ask.take().or_else(|| asks.try_recv().ok()) {
+                if let Some(ask) = waiting.ask.take().or_else(|| asks.try_recv().ok()) {
                     let _ = ask.send(Err(error));
                 }
             }
@@ -416,8 +610,9 @@ async fn go_through_relay(
         }
     };
     let port = port_of(&client);
+    waiting.port = port;
     opened.send_replace(Some(Open::ThroughRelay));
-    answer(ask, port);
+    answer(waiting.ask.take(), port);
     let answers = async {
         while let Some(next) = asks.recv().await {
             answer(Some(next), port);
@@ -576,13 +771,17 @@ pub(super) mod tests {
         }
     }
 
-    fn direct(certificate: &str) -> Direct {
+    fn go(relayed: &ClientConfig, direct: Direct) -> Door {
+        Door::new(Some(relayed.clone()), Some(direct))
+    }
+
+    fn direct(certificate: &str, relayed: &ClientConfig) -> Direct {
         let host = DirectHost {
             endpoint_id: SecretKey::generate().public().to_string(),
             // Nobody listens there.
             at: at("https://127.0.0.1:1", certificate),
         };
-        Direct::read(SecretKey::generate(), &host).unwrap()
+        Direct::read(SecretKey::generate(), &host, relayed).unwrap()
     }
 
     #[test]
@@ -607,7 +806,7 @@ pub(super) mod tests {
     async fn a_certificate_that_is_none_isnt_waited_for() {
         let (relayed, _) = relayed().await;
         let begun = Instant::now();
-        let door = Door::new(relayed, Some(direct("bm90IGEgY2VydGlmaWNhdGU=")));
+        let door = go(&relayed, direct("bm90IGEgY2VydGlmaWNhdGU=", &relayed));
         enters(&door.address().await.unwrap()).await.unwrap();
         assert!(begun.elapsed() < PATIENCE / 2, "{:?}", begun.elapsed());
         assert_eq!(door.way(), Some(WayTaken::Relay));
@@ -617,7 +816,7 @@ pub(super) mod tests {
     #[tokio::test]
     async fn a_direct_way_that_leads_nowhere_is_given_up() {
         let (relayed, _) = relayed().await;
-        let door = Door::new(relayed, Some(direct(CERTIFICATE)));
+        let door = go(&relayed, direct(CERTIFICATE, &relayed));
         assert_eq!(door.way(), None);
         let begun = Instant::now();
         enters(&door.address().await.unwrap()).await.unwrap();
@@ -629,18 +828,63 @@ pub(super) mod tests {
         door.close().await;
     }
 
+    /// Nothing else is taken in its place, however often somebody asks.
+    #[tokio::test]
+    async fn without_the_relay_a_direct_way_is_the_only_one() {
+        let (relayed, _) = relayed().await;
+        let direct = direct("bm90IGEgY2VydGlmaWNhdGU=", &relayed);
+        for direct in [None, Some(direct)] {
+            let door = Door::new(None, direct);
+            for _ in 0..3 {
+                let none = door.address().await.unwrap_err();
+                let code = ErrorCode::classify(&none);
+                assert_eq!(code, Some(ErrorCode::PlayNoDirectWay));
+                assert_eq!(door.way(), None);
+            }
+            door.close().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_game_on_the_relay_ends_when_the_door_leaves_it() {
+        let (relayed, _) = relayed().await;
+        let door = Door::new(Some(relayed), None);
+        let address = door.address().await.unwrap();
+        let mut world = enters(&address).await.unwrap();
+        door.leave_relay();
+        let end = timeout(Duration::from_secs(2), world.read(&mut [0])).await;
+        assert!(!matches!(end.unwrap(), Ok(1..)));
+        assert!(enters(&address).await.is_err());
+        assert_eq!(door.way(), Some(WayTaken::Lost));
+        let none = door.address().await.unwrap_err();
+        let code = ErrorCode::classify(&none);
+        assert_eq!(code, Some(ErrorCode::PlayNoDirectWay));
+        door.close().await;
+    }
+
+    /// In the eight seconds in which it looks for a direct way first.
+    #[tokio::test]
+    async fn a_door_that_left_the_relay_early_never_takes_it() {
+        let (relayed, _) = relayed().await;
+        let door = go(&relayed, direct(CERTIFICATE, &relayed));
+        let address = door.address();
+        door.leave_relay();
+        let waits = timeout(PATIENCE + Duration::from_secs(4), address).await;
+        assert!(waits.is_err(), "{waits:?}");
+        assert_eq!(door.way(), None);
+        door.close().await;
+    }
+
     #[tokio::test]
     async fn an_endpoint_that_hung_up_leaves_no_socket() {
-        let to = direct(CERTIFICATE);
-        let endpoint = bind(to.key, &to.meeting).await.unwrap();
+        let (relayed, _) = relayed().await;
+        let to = direct(CERTIFICATE, &relayed);
+        let endpoint = bind(to.key.clone(), &to.meeting).await.unwrap();
         let sockets = endpoint.bound_sockets();
         assert!(!sockets.is_empty());
-        let host = EndpointAddr::new(to.host).with_relay_url(to.meeting.url);
-        let dialer = IrohDialer::new(endpoint.clone(), host);
         // Nobody answers, so closing takes longer than is waited for.
-        let (mut config, _) = relayed().await;
-        config.jumps.clear();
-        config.dialer = Dialer::new(dialer);
+        let (config, dialer) = to.dialer(&endpoint);
+        drop(dialer);
         let _ = timeout(Duration::from_secs(1), TunnelClient::connect(config)).await;
         hang_up(endpoint).await;
         bound::are_free(sockets).await;
@@ -650,7 +894,7 @@ pub(super) mod tests {
     #[tokio::test]
     async fn a_door_that_closes_lets_a_goodbye_finish() {
         let (relayed, _) = relayed().await;
-        let door = Door::new(relayed, Some(direct(CERTIFICATE)));
+        let door = go(&relayed, direct(CERTIFICATE, &relayed));
         door.address().await.unwrap();
         let begun = Instant::now();
         door.close().await;
@@ -662,7 +906,7 @@ pub(super) mod tests {
     #[tokio::test]
     async fn a_closed_door_leads_nowhere() {
         let (relayed, _) = relayed().await;
-        let door = Door::new(relayed, None);
+        let door = Door::new(Some(relayed), None);
         let address = door.address().await.unwrap();
         let mut world = enters(&address).await.unwrap();
         door.close().await;
@@ -683,7 +927,8 @@ pub(super) mod tests {
 
         let (_asks, mut asked) = mpsc::channel(1);
         let (opened, mut open) = watch::channel(None);
-        let opens = go_through_relay(relayed, port, None, &mut asked, &opened);
+        let mut waiting = Waiting { port, ask: None };
+        let opens = go_through_relay(relayed, &mut waiting, &mut asked, &opened);
         let plays = async {
             open.wait_for(Option::is_some).await.unwrap();
             enters(&local(port)).await.unwrap();

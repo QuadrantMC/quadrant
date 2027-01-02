@@ -20,6 +20,12 @@
 //! background, and the relay's is taken when there is none in time. The modpack
 //! always comes through the relay.
 //!
+//! The server decides for each host whether the relay may carry the game
+//! (`relayed`). Where it may not, the user agrees to the direct way, for always
+//! or for that one world, or nothing is opened or joined. The host then opens
+//! the world's port to nobody who comes through the relay, the guest's door has
+//! no way through it, and without a direct way there is no game.
+//!
 //! All of it is hidden unless [`QuadrantHost::shows_play_together`], and fails
 //! with `PlayUnavailable` then. What there is now is in
 //! [`QuadrantHost::open_worlds`], [`QuadrantHost::hosting`] and
@@ -42,7 +48,8 @@ mod tests;
 
 use mjolnir::tunnel::iroh::SecretKey;
 use quadrant_core::{
-    Result, error::ErrorCode, events::PlayTogetherChange, settings::PLAY_DIRECTLY,
+    Result, account::play::JoinBy, error::ErrorCode, events::PlayTogetherChange,
+    settings::PLAY_DIRECTLY,
 };
 use tokio::sync::{Mutex, watch};
 
@@ -82,11 +89,18 @@ impl QuadrantHost {
         }
     }
 
+    /// Whether the relay may carry the game of a world that would be joined
+    /// `by` this, or hosted here. Nobody hears of the question.
+    pub async fn look_at_play(&self, by: Option<&JoinBy>) -> Result<bool> {
+        self.require_play_together()?;
+        self.account().look_at_play(by).await
+    }
+
     /// The key of a new endpoint for direct connections, if the user agreed to
-    /// those. Asked once for each world that is hosted or joined, so changing the
-    /// setting counts from the next one.
-    fn direct_key(&self) -> Option<SecretKey> {
-        let agreed = self.setting(&PLAY_DIRECTLY).unwrap_or(false);
+    /// those: for this world, or always. Asked once for each world that is hosted
+    /// or joined, so changing the setting counts from the next one.
+    fn direct_key(&self, agrees: bool) -> Option<SecretKey> {
+        let agreed = agrees || self.setting(&PLAY_DIRECTLY).unwrap_or(false);
         agreed.then(SecretKey::generate)
     }
 

@@ -120,7 +120,9 @@ impl Player {
     }
 
     async fn open_to(&self, instance: &str, visibility: Visibility) -> OpenSession {
-        self.quadrant.host_world(instance, visibility).unwrap();
+        self.quadrant
+            .host_world(instance, visibility, false)
+            .unwrap();
         until("the session", || self.open()).await
     }
 
@@ -376,7 +378,7 @@ async fn friends_play_together() {
     // Alex was never asked, so that isn't enough.
     sam.connects_directly(true);
     let by = JoinBy::Session(session.clone());
-    sam.quadrant.join_world(by.clone()).unwrap();
+    sam.quadrant.join_world(by.clone(), false).unwrap();
     let plan = sam.until_ready().await;
     let pack = plan.modpack.unwrap();
     assert_eq!(pack.here, PackHere::Missing);
@@ -390,7 +392,9 @@ async fn friends_play_together() {
 
     step("Kim asks with the code and is refused");
     let code = first.code.clone();
-    kim.quadrant.join_world(JoinBy::Code(code.clone())).unwrap();
+    kim.quadrant
+        .join_world(JoinBy::Code(code.clone()), false)
+        .unwrap();
     let who = alex.told("the question", |body| match play_notice(body)? {
         PlayNotice::Request { guest_id, from, .. } => Some((guest_id, from)),
         _ => None,
@@ -405,7 +409,9 @@ async fn friends_play_together() {
     assert!(matches!(kim.joined(), JoinStep::Asking));
     alex.quadrant.answer_guest(&kims, false).await.unwrap();
     assert_eq!(kim.until_out().await, ErrorCode::PlayRefused);
-    kim.quadrant.join_world(JoinBy::Code(code.clone())).unwrap();
+    kim.quadrant
+        .join_world(JoinBy::Code(code.clone()), false)
+        .unwrap();
     assert_eq!(kim.until_out().await, ErrorCode::PlayRefused);
     assert_is_the_world(&address).await;
 
@@ -455,14 +461,14 @@ async fn friends_play_together() {
     assert!(status(&address).await.is_err());
     assert_eq!(sam.until_out().await, ErrorCode::PlayRefused);
     sam.stop(&sams_game).await;
-    sam.quadrant.join_world(by.clone()).unwrap();
+    sam.quadrant.join_world(by.clone(), false).unwrap();
     assert_eq!(sam.until_out().await, ErrorCode::PlayRefused);
 
     step("Sam may come back after all");
     sam.forget_events();
     alex.quadrant.answer_guest(&sams, true).await.unwrap();
     assert_eq!(sam.told("the invitation", invitation).await, session);
-    sam.quadrant.join_world(by.clone()).unwrap();
+    sam.quadrant.join_world(by.clone(), false).unwrap();
     let plan = sam.until_ready().await;
     assert_eq!(plan.modpack.unwrap().here, PackHere::Same);
     assert_eq!(plan.instance.as_ref(), Some(&sams_game));
@@ -475,7 +481,7 @@ async fn friends_play_together() {
     assert_eq!(sam.until_out().await, ErrorCode::PlayOver);
     assert!(status(&address).await.is_err());
     sam.stop(&sams_game).await;
-    kim.quadrant.join_world(JoinBy::Code(code)).unwrap();
+    kim.quadrant.join_world(JoinBy::Code(code), false).unwrap();
     assert_eq!(kim.until_out().await, ErrorCode::PlayCodeUnknown);
     let seen = sam.quadrant.friends().await.unwrap();
     assert_eq!(seen.friends[0].playing, None);
@@ -488,7 +494,7 @@ async fn friends_play_together() {
         let seen = sam.quadrant.friends().await.unwrap();
         let playing = seen.friends[0].playing.clone().unwrap();
         let by = JoinBy::Session(playing.session_id);
-        sam.quadrant.join_world(by).unwrap();
+        sam.quadrant.join_world(by, false).unwrap();
         let asking = until("Sam in the list", || {
             let guests = alex.open()?.guests;
             guests
@@ -551,7 +557,7 @@ async fn friends_play_together() {
     })
     .await;
     assert!(sam.quadrant.shows_social());
-    assert!(sam.quadrant.join_world(by.clone()).is_err());
+    assert!(sam.quadrant.join_world(by.clone(), false).is_err());
     sam.stop(&sams_game).await;
 
     step("Sam has it again and changed their mind, and Alex loses it");

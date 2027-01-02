@@ -2,7 +2,10 @@
 
 use std::{
     convert::Infallible,
-    sync::{Arc, OnceLock},
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -151,6 +154,8 @@ struct Live {
     offer: Offer,
     /// To the world through Quadrant's relay.
     relayed: ClientConfig,
+    /// Whether the game may not take that.
+    only_direct: AtomicBool,
     /// Only if host and guest agreed to it.
     direct: Option<Direct>,
     /// The way into the world. `None` once the user is out.
@@ -169,19 +174,44 @@ impl Live {
         let relayed = tunnel::to_host(way, key, &[offer.world_port])?;
         let agreed = direct_key.zip(way.direct.as_ref());
         let direct = agreed.and_then(|(key, host)| {
-            let direct = Direct::read(key, host);
+            let direct = Direct::read(key, host, &relayed);
             direct
                 .inspect_err(|error| log::warn!("Couldn't read the direct way: {error}"))
                 .ok()
         });
-        let door = Door::new(relayed.clone(), direct.clone());
-        Ok(Self {
+        let mut live = Self {
+            only_direct: AtomicBool::new(!join.relayed),
             join,
             offer,
             relayed,
             direct,
-            door: tokio::sync::Mutex::new(Some(door)),
-        })
+            door: tokio::sync::Mutex::default(),
+        };
+        live.needs_a_way()?;
+        *live.door.get_mut() = Some(live.new_door());
+        Ok(live)
+    }
+
+    fn new_door(&self) -> Door {
+        let may_relay = !self.only_direct.load(Ordering::SeqCst);
+        let relayed = may_relay.then(|| self.relayed.clone());
+        Door::new(relayed, self.direct.clone())
+    }
+
+    fn needs_a_way(&self) -> Result<()> {
+        match self.direct.is_none() && self.only_direct.load(Ordering::SeqCst) {
+            true => Err(ErrorCode::PlayNoDirectWay.into()),
+            false => Ok(()),
+        }
+    }
+
+    /// The relay may not carry the game any more, until the next join.
+    async fn leave_relay(&self) -> Result<()> {
+        self.only_direct.store(true, Ordering::SeqCst);
+        if let Some(door) = self.door.lock().await.as_ref() {
+            door.leave_relay();
+        }
+        self.needs_a_way()
     }
 
     async fn address(&self) -> Result<String> {
@@ -198,7 +228,7 @@ impl Live {
         let mut door = self.door.lock().await;
         if let Some(last) = door.take() {
             last.close().await;
-            *door = Some(Door::new(self.relayed.clone(), self.direct.clone()));
+            *door = Some(self.new_door());
         }
     }
 
@@ -235,8 +265,9 @@ impl QuadrantHost {
     }
 
     /// Asks to come into a world, and leaves any other. Needs a Tokio runtime,
-    /// and [`Self::joining`] has how it goes on.
-    pub fn join_world(&self, by: JoinBy) -> Result<()> {
+    /// and [`Self::joining`] has how it goes on. `agrees` is as in
+    /// [`Self::host_world`], and has to come again with each way into the world.
+    pub fn join_world(&self, by: JoinBy, agrees: bool) -> Result<()> {
         self.require_play_together()?;
         let state = Guest {
             shown: Joining {
@@ -248,7 +279,7 @@ impl QuadrantHost {
             live: None,
         };
         let host = self.clone();
-        let direct = self.direct_key();
+        let direct = self.direct_key(agrees);
         let seat = &self.inner.play_together.joining;
         seat.begin(state, |turn, stopped| async move {
             host.take_turn(turn, by, direct, stopped).await;
@@ -504,9 +535,12 @@ impl QuadrantHost {
             join = self.next_word(&join, news, ASK).await?;
         };
 
+        let agreed = direct.is_some();
+        may_go_on(&join, agreed)?;
+
         let offer = tokio::select! {
             offer = fetch(&way, &key, PATIENCE) => offer?,
-            left = self.until_out(&join, news) => return left,
+            left = self.until_out(&mut join, agreed, news, None) => return left,
         };
         let new = Arc::new(Live::new(join.clone(), &way, key, direct, offer)?);
         let live = live.get_or_init(|| new);
@@ -523,7 +557,7 @@ impl QuadrantHost {
             }
         };
         tokio::select! {
-            left = self.until_out(&join, news) => left,
+            left = self.until_out(&mut join, agreed, news, Some(live)) => left,
             never = follows_way => never,
         }
     }
@@ -551,13 +585,24 @@ impl QuadrantHost {
         });
     }
 
+    /// The relay can stop carrying the game at any time, and is left at once
+    /// then. That it may again counts from the next join.
     async fn until_out(
         &self,
-        join: &Join,
-        news: &mut tokio::sync::watch::Receiver<()>,
+        join: &mut Join,
+        agreed: bool,
+        news: &mut watch::Receiver<()>,
+        live: Option<&Live>,
     ) -> Result<Infallible> {
         loop {
-            self.next_word(join, news, LOOK).await?;
+            let now = self.next_word(join, news, LOOK).await?;
+            if join.relayed && !now.relayed {
+                join.relayed = false;
+                may_go_on(join, agreed)?;
+                if let Some(live) = live {
+                    live.leave_relay().await?;
+                }
+            }
         }
     }
 
@@ -566,7 +611,7 @@ impl QuadrantHost {
     async fn next_word(
         &self,
         join: &Join,
-        news: &mut tokio::sync::watch::Receiver<()>,
+        news: &mut watch::Receiver<()>,
         at_most: Duration,
     ) -> Result<Join> {
         if join.state == GuestState::Refused {
@@ -710,6 +755,14 @@ impl QuadrantHost {
             guest.shown.step = JoinStep::Ended(code);
         });
         self.look_at_features_after(error).await;
+    }
+}
+
+/// Nobody is connected directly who didn't agree to it.
+fn may_go_on(join: &Join, agreed: bool) -> Result<()> {
+    match join.relayed || agreed {
+        true => Ok(()),
+        false => Err(ErrorCode::PlayDirectOnly.into()),
     }
 }
 

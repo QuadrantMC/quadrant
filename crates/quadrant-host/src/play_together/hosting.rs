@@ -3,7 +3,6 @@
 use std::{
     collections::HashSet,
     convert::Infallible,
-    future::pending,
     sync::{Arc, Mutex, OnceLock, PoisonError},
     time::Duration,
 };
@@ -13,7 +12,7 @@ use futures::future::OptionFuture;
 use mjolnir::{
     PrivateKey, PublicKey,
     tunnel::{
-        Authorize, ClientConfig, Event, Events, Pattern, Permits, Question, ServerConfig,
+        Authorize, ClientConfig, Event, Events, Origin, Pattern, Permits, Question, ServerConfig,
         ServerHandle, TunnelServer,
         iroh::{Endpoint, SecretKey},
     },
@@ -28,7 +27,7 @@ use quadrant_core::{
     links::PlayCode,
 };
 use tokio::{
-    sync::Notify,
+    sync::{Notify, watch},
     time::{Instant, sleep, timeout},
 };
 
@@ -79,6 +78,9 @@ pub struct OpenSession {
     /// Whether the relay leads here at the moment. Without it nobody gets in,
     /// and it is tried again and again.
     pub is_connected: bool,
+    /// Whether the relay may carry the game too. Otherwise only who connects
+    /// directly can play, and the relay is for finding each other.
+    pub relayed: bool,
 }
 
 pub(super) struct Host {
@@ -110,8 +112,11 @@ struct Live {
 
 /// Who gets through the tunnel server, and to what.
 struct Door {
-    /// The world's port and the modpack's.
-    targets: Vec<Pattern>,
+    /// The modpack's port, for everybody who is in.
+    pack: Pattern,
+    world: Pattern,
+    /// Whether the way to the world may lead through Quadrant's relay.
+    relayed: watch::Sender<bool>,
     keys: Mutex<HashSet<PublicKey>>,
     /// The guests the user took out, whatever the server says of them still.
     out: Mutex<HashSet<String>>,
@@ -124,11 +129,27 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 impl Authorize for Door {
     async fn permits(&self, question: Question) -> Result<Option<Permits>> {
         let is_in = lock(&self.keys).contains(&question.key);
+        // Only `direct` hands connections over by a name. The relay's tunnel
+        // comes from an address of this computer.
+        let is_direct = matches!(question.from, Origin::Named(_));
         Ok(is_in.then(|| {
             let mut permits = Permits::default();
-            permits.open = self.targets.clone();
+            permits.open = vec![self.pack.clone()];
+            if is_direct || *self.relayed.borrow() {
+                permits.open.push(self.world.clone());
+            }
             permits
         }))
+    }
+}
+
+impl Door {
+    /// Once nobody can come directly any more, a world that the relay may not
+    /// carry has nobody left to play with.
+    async fn needs_a_direct_way(&self) -> anyhow::Error {
+        let mut relayed = self.relayed.subscribe();
+        let _ = relayed.wait_for(|relayed| !relayed).await;
+        ErrorCode::PlayNoDirectWay.into()
     }
 }
 
@@ -147,6 +168,15 @@ impl Live {
         let before = std::mem::replace(&mut *lock(&self.door.keys), now.clone());
         for gone in before.difference(&now) {
             self.tunnel.end(gone);
+        }
+    }
+
+    /// Who is in through the relay loses the world at once when `relayed` ends,
+    /// and keeps the modpack.
+    fn relay(&self, relayed: bool) {
+        let door = &self.door.relayed;
+        if door.send_if_modified(|now| std::mem::replace(now, relayed) != relayed) {
+            self.tunnel.recheck_all();
         }
     }
 
@@ -173,8 +203,10 @@ impl QuadrantHost {
     /// Lets friends into the world that `instance` has open, and nobody into
     /// another one any more. Needs a Tokio runtime, and [`Self::hosting`] has
     /// how it goes on. It ends with the world, and before that with
-    /// [`Self::stop_hosting`].
-    pub fn host_world(&self, instance: &str, visibility: Visibility) -> Result<()> {
+    /// [`Self::stop_hosting`]. `agrees` is for who agreed to direct connections
+    /// for this world alone, whatever the setting says. Without either it ends
+    /// with [`ErrorCode::PlayDirectOnly`] where the relay may not carry the game.
+    pub fn host_world(&self, instance: &str, visibility: Visibility, agrees: bool) -> Result<()> {
         self.require_play_together()?;
         let worlds = self.open_worlds();
         let world = worlds.into_iter().find(|world| world.instance == instance);
@@ -187,7 +219,7 @@ impl QuadrantHost {
             live: None,
         };
         let host = self.clone();
-        let direct = self.direct_key();
+        let direct = self.direct_key(agrees);
         let seat = &self.inner.play_together.hosting;
         seat.begin(state, |turn, stopped| async move {
             let opened = Opened::default();
@@ -325,10 +357,13 @@ impl QuadrantHost {
 
     fn take_in(&self, turn: u64, live: &Live, session: PlaySession) {
         *lock(&live.heard) = Instant::now();
+        live.relay(session.relayed);
         live.admit(&session.guests);
         let same = match self.hosting().map(|hosting| hosting.step) {
             Some(HostStep::Open(shown)) => {
-                shown.guests == session.guests && shown.visibility == session.visibility
+                shown.guests == session.guests
+                    && shown.visibility == session.visibility
+                    && shown.relayed == session.relayed
             }
             _ => true,
         };
@@ -336,6 +371,7 @@ impl QuadrantHost {
             self.change_session(turn, |shown| {
                 shown.guests = session.guests;
                 shown.visibility = session.visibility;
+                shown.relayed = session.relayed;
             });
         }
     }
@@ -391,12 +427,14 @@ impl QuadrantHost {
         let _ = opened.id.set(session.id.clone());
 
         let counter = Counter::open(session.relay_port, &key, &offer).await?;
-        let targets = [world.port, counter.port()?].map(|port| local(port).parse());
         let door = Arc::new(Door {
-            targets: targets.into_iter().collect::<Result<_>>()?,
+            pack: local(counter.port()?).parse()?,
+            world: local(world.port).parse()?,
+            relayed: watch::Sender::new(session.relayed),
             keys: Mutex::default(),
             out: Mutex::default(),
         });
+        // It keeps no answers, as it would for a key and not for the way it came.
         let config = ServerConfig::new(key.clone(), door.clone());
         let server = TunnelServer::bind(local(0).parse()?, config).await?;
         let port = server.local_addr().context(ErrorCode::NotHosting)?.port();
@@ -404,7 +442,7 @@ impl QuadrantHost {
         let live = Arc::new(Live {
             id: session.id.clone(),
             order: tokio::sync::Mutex::default(),
-            door,
+            door: door.clone(),
             tunnel: server.handle(),
             heard: Mutex::new(Instant::now()),
         });
@@ -423,6 +461,7 @@ impl QuadrantHost {
                     guests: session.guests,
                     max_guests: session.max_guests,
                     is_connected: true,
+                    relayed: session.relayed,
                 });
             });
         };
@@ -432,8 +471,8 @@ impl QuadrantHost {
                 Err(error) => error.into(),
             }),
             () = counter.serve() => unreachable!(),
-            // Guests can still come through the relay.
-            () = async { directly.await; pending().await } => unreachable!(),
+            // Otherwise guests can still come through the relay.
+            error = async { directly.await; door.needs_a_direct_way().await } => Err(error),
             error = self.keep_connected(turn, relay, open) => Err(error),
             error = self.keep_alive(turn, &live) => Err(error),
         }
