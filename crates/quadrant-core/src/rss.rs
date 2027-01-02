@@ -1,22 +1,17 @@
 //! RSS/news fetching for the Quadrant blog.
 
 use crate::Result;
-use anyhow::anyhow;
 use chrono::{DateTime, Days, Utc};
 use serde::{Deserialize, Serialize};
 
 /// RSS article surfaced by the Quadrant news feed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Article {
-    /// Article title.
     pub title: String,
-    /// Canonical article link.
     pub link: String,
-    /// Article summary or description.
+    /// In HTML, see [`Self::plain_summary`].
     pub summary: String,
-    /// Publication timestamp.
     pub date: DateTime<Utc>,
-    /// Stable feed item GUID.
     pub guid: String,
     /// Whether the article should be treated as recent by the app.
     pub new: bool,
@@ -29,11 +24,9 @@ pub async fn get_news() -> Result<Vec<Article>> {
     let content = crate::http::provider_http_client()
         .get("https://blog.mrquantumoff.dev/rss/")
         .send()
-        .await
-        .map_err(|error| anyhow!(error))?
+        .await?
         .bytes()
-        .await
-        .map_err(|error| anyhow!(error))?;
+        .await?;
     let articles = parse_feed(&content, new_qualifier)?;
     log::info!("Fetched {} article(s) from RSS feed", articles.len());
     Ok(articles)
@@ -42,7 +35,7 @@ pub async fn get_news() -> Result<Vec<Article>> {
 /// Converts raw RSS bytes into articles; items published after
 /// `new_qualifier` are marked as new.
 fn parse_feed(content: &[u8], new_qualifier: DateTime<Utc>) -> Result<Vec<Article>> {
-    let rss = rss::Channel::read_from(content).map_err(|error| anyhow!(error))?;
+    let rss = rss::Channel::read_from(content)?;
 
     let mut articles = Vec::new();
     for item in rss.items {

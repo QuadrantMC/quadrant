@@ -15,7 +15,7 @@ use crate::{
     Result,
     download::{get_file, safe_download_file_name},
     error::ErrorCode,
-    events::{HostEvent, ModProgress, ModStage, Progress},
+    events::{HostEvent, ModProgress, ModStage},
     fs::{is_single_path_component, lock_file, sha512_of},
     install::count_installed,
     models::{ModLoader, ModSource, ModType},
@@ -305,7 +305,7 @@ pub(crate) async fn download(
             progress,
         }))
     };
-    let path = get_file(file, |progress: Progress| report(progress)).await?;
+    let path = get_file(file, report).await?;
     if is_new {
         count_installed(settings, &[provider]);
     }
