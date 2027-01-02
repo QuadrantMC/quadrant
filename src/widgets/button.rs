@@ -342,7 +342,7 @@ pub fn filled(id: impl Into<ElementId>, colors: impl Into<Colors>, cx: &App) -> 
 pub fn filled_light(id: impl Into<ElementId>, colors: impl Into<Colors>, still: bool) -> Glow {
     let button = div()
         .id(id)
-        .role(gpui::accesskit::Role::Button)
+        .role(Role::Button)
         .flex()
         .flex_shrink_0()
         .items_center()

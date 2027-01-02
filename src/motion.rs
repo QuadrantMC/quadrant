@@ -1177,7 +1177,6 @@ impl CubicBezier {
 
 #[cfg(test)]
 mod tests {
-
     use gpui::{
         Modifiers, ParentElement as _, StatefulInteractiveElement as _, TestAppContext,
         VisualTestContext, div, prelude::FluentBuilder as _, svg,
