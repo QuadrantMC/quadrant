@@ -168,10 +168,6 @@ impl InstalledContentPage {
         };
         let has_updates = !self.updates_of(files).is_empty();
         let keeps_all = self.without_modpacks(files).is_empty();
-        let chosen = |this: &Self| match &this.selection {
-            Some(selection) => selection.groups().to_vec(),
-            None => Vec::new(),
-        };
         let update = has_updates.then(|| {
             button(
                 "update-chosen",
@@ -182,7 +178,7 @@ impl InstalledContentPage {
             )
             .map(widgets::disabled_when(held))
             .on_click(cx.listener(move |this, _, _, cx| {
-                let files = this.updates_of(&chosen(this));
+                let files = this.updates_of(&this.chosen());
                 InFlight::start(Op::Update(files), cx);
             }))
         });
@@ -191,8 +187,7 @@ impl InstalledContentPage {
                 .debug_selector(|| "copy-chosen".into())
                 .map(widgets::disabled_when(none))
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    let files = chosen(this);
-                    this.copy(files, window, cx);
+                    this.copy(this.chosen(), window, cx);
                 }))
         });
         let delete = button(
@@ -204,8 +199,7 @@ impl InstalledContentPage {
         )
         .map(widgets::disabled_when(keeps_all || held))
         .on_click(cx.listener(move |this, _, window, cx| {
-            let files = chosen(this);
-            this.ask_delete(files, window, cx);
+            this.ask_delete(this.chosen(), window, cx);
         }));
         let done = widgets::small_pill_button("done", Tone::Primary, t("packsDone"), None, cx)
             .debug_selector(|| "done".into())
@@ -245,10 +239,7 @@ impl InstalledContentPage {
             .debug_selector(|| "chosen-menu".into())
             .with_menu(move |menu, _, cx| {
                 let this = page.read(cx);
-                let files = match &this.selection {
-                    Some(selection) => selection.groups().to_vec(),
-                    None => Vec::new(),
-                };
+                let files = this.chosen();
                 let known = this.known_of(&files);
                 let all = page.clone();
                 let menu = menu.item(menu::entry(
@@ -268,6 +259,7 @@ impl InstalledContentPage {
                     menu.item(entry.disabled(none || held))
                 };
                 let menu = switch(switch(menu, false), true);
+                let nobody = known.is_empty();
                 let lock = move |_: &mut _, cx: &mut App| {
                     let op = Op::Rule {
                         files: known.clone(),
@@ -275,9 +267,16 @@ impl InstalledContentPage {
                     };
                     InFlight::start(op, cx);
                 };
-                let nobody = this.known_of(&files).is_empty();
                 menu.item(menu::entry("lock", "packLock", MdIcon::Lock, lock).disabled(nobody))
             })
+    }
+
+    /// The ticked packs, none while no packs are being chosen.
+    fn chosen(&self) -> Vec<SectionFiles> {
+        match &self.selection {
+            Some(selection) => selection.groups().to_vec(),
+            None => Vec::new(),
+        }
     }
 
     /// Ticks every pack that is listed, or those of one location, folded or
