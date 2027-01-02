@@ -483,6 +483,12 @@ async fn go_only_directly(
                     Some(next) => waiting.ask = Some(next),
                     None => pending().await,
                 }
+            } else {
+                // Without an endpoint it took no time to find nothing.
+                tokio::select! {
+                    Some(next) = asks.recv() => waiting.ask = Some(next),
+                    () = sleep(AGAIN) => {}
+                }
             }
             continue;
         };
@@ -525,9 +531,7 @@ async fn wait_for_way(
             found = &mut found => return found,
             Some(next) = asks.recv(), if waiting.ask.is_none() => {
                 waiting.ask = Some(next);
-                if is_known {
-                    until = Instant::now() + SEARCH;
-                }
+                until = Instant::now() + SEARCH;
             }
             () = sleep_until(until), if waiting.ask.is_some() || !is_known => return None,
         }
@@ -860,6 +864,28 @@ pub(super) mod tests {
         let code = ErrorCode::classify(&none);
         assert_eq!(code, Some(ErrorCode::PlayNoDirectWay));
         door.close().await;
+    }
+
+    /// What looks for the direct way then ends at once, each time.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_door_without_an_endpoint_still_answers_and_closes() {
+        let (relayed, _) = relayed().await;
+        let door = go(&relayed, direct("bm90IGEgY2VydGlmaWNhdGU=", &relayed));
+        door.address().await.unwrap();
+        door.leave_relay();
+        let soon = Duration::from_secs(3);
+        let lost = async {
+            while door.way() != Some(WayTaken::Lost) {
+                sleep(Duration::from_millis(20)).await;
+            }
+        };
+        timeout(soon, lost).await.unwrap();
+        for _ in 0..2 {
+            let none = timeout(soon, door.address()).await.unwrap().unwrap_err();
+            let code = ErrorCode::classify(&none);
+            assert_eq!(code, Some(ErrorCode::PlayNoDirectWay));
+        }
+        timeout(soon, door.close()).await.unwrap();
     }
 
     /// In the eight seconds in which it looks for a direct way first.
