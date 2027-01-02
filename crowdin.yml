@@ -10,6 +10,11 @@ base_path: "."
 
 preserve_hierarchy: true
 
+# Crowdin's default message says [ci skip], which would leave its pull requests
+# unchecked.
+commit_message: "New translations from Crowdin (%language%)"
+append_commit_message: false
+
 files:
   - source: /locales/en.json
     translation: /locales/%two_letters_code%.json

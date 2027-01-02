@@ -946,6 +946,25 @@ async fn a_rollback_waits_for_the_game_that_runs() {
     assert!(!games.launcher.is_shown());
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn turning_it_off_waits_for_the_game_that_runs() {
+    let mut games = Games::new();
+    games.does("wait");
+    games.demo().await.unwrap();
+    games.until_printed("ready").await;
+    let config = &games.folders.config;
+    config
+        .edit(|values| quadrant_core::settings::LAUNCHER.write(values, false))
+        .unwrap();
+    games.launcher.settings_changed();
+    assert!(games.launcher.is_shown(), "the game can be stopped");
+
+    games.launcher.stop("a", Stop::Politely).await.unwrap();
+    let off = |event: &HostEvent| *event == HostEvent::LauncherShown(LauncherAccess::TurnedOff);
+    next_event(&mut games.events, off).await;
+    assert!(!games.launcher.is_shown());
+}
+
 /// Everybody has it, and nobody is signed in.
 #[tokio::test(flavor = "multi_thread")]
 async fn without_a_quadrant_id_nothing_starts_or_is_made() {

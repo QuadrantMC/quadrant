@@ -24,7 +24,7 @@ impl PackNeeds {
         let on: Vec<_> = self.mods.iter().filter(|it| it.is_on).collect();
         let bringing = |need: &Need| {
             let places = on.iter().enumerate();
-            let places = places.filter(|(_, it)| it.jar.brings(need));
+            let places = places.filter(|(_, it)| it.jar.brings_to_server(need));
             places.map(|(place, _)| place).collect::<Vec<_>>()
         };
         on.iter()

@@ -235,7 +235,10 @@ impl RecentlyDeleted {
         let what: Vec<_> = what.into_iter().flatten().collect();
         let days = (chrono::Utc::now() - item.deleted).num_days();
         let days = usize::try_from(days).unwrap_or_default();
-        let when = t_count("deletedDaysAgo", days, &[]);
+        let when = match days {
+            0 => t("deletedToday"),
+            days => t_count("deletedDaysAgo", days, &[]),
+        };
         let restoring = Op::Restore(vec![item.clone()]);
         let waits = InFlight::<Op>::global(cx).read(cx).waits(&restoring);
         let label = t_with("restoreLabel", &[("name", &item.name)]);

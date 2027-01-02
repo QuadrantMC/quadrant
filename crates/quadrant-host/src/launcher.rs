@@ -580,9 +580,9 @@ impl Launcher {
     }
 
     /// Follows the settings that were just changed.
-    pub(crate) fn settings_changed(&self) -> Result<()> {
+    pub(crate) fn settings_changed(&self) {
         self.inner.discord.look_again();
-        self.decide_only().map(drop)
+        self.decide();
     }
 
     fn tell(&self, id: &str, change: InstanceChange) {

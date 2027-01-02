@@ -483,16 +483,20 @@ pub async fn install(ctx: &Ctx, request: InstallArgs) -> Result<Report> {
         .iter()
         .find(|pack| Some(&pack.name) == modpack.as_ref())
     {
-        warn_if_installed(ctx, &mod_, modpack);
+        warn_if_installed(ctx, &mod_, modpack, request.dry_run);
     }
 
-    ctx.out.note(match (&modpack, mod_.mod_type) {
+    let heading = match (&modpack, mod_.mod_type) {
         (Some(modpack), ModType::Mod) => {
             format!("Installing into {modpack} ({version}, {loader}).")
         }
         (Some(modpack), _) => format!("Installing into {modpack} ({version})."),
         (None, _) => format!("Installing for Minecraft {version}."),
-    });
+    };
+    // A dry run installs nothing.
+    if !request.dry_run {
+        ctx.out.note(heading);
+    }
     let project = ProjectRef {
         provider,
         id: mod_.id.clone(),
@@ -596,18 +600,24 @@ fn remember_choices(ctx: &Ctx, request: &InstallArgs, modpacks: &[LocalModpack])
     })
 }
 
-fn warn_if_installed(ctx: &Ctx, mod_: &Project, modpack: &LocalModpack) {
+fn warn_if_installed(ctx: &Ctx, mod_: &Project, modpack: &LocalModpack, dry_run: bool) {
     let Some(existing) = mod_.installed_in(&modpack.mods) else {
         return;
     };
     if existing.source == mod_.source {
+        let again = if dry_run { "" } else { "; installing it again" };
         ctx.out.note(format!(
-            "{} is already in {}; installing it again.",
+            "{} is already in {}{again}.",
             mod_.name, modpack.name
         ));
     } else {
+        let replaces = if dry_run {
+            "installing would replace"
+        } else {
+            "this replaces"
+        };
         ctx.out.note(format!(
-            "{} is in {} from {}; this replaces it with the {} copy.",
+            "{} is in {} from {}; {replaces} it with the {} copy.",
             existing.name,
             modpack.name,
             args::source_name(&existing.source),

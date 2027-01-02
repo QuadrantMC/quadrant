@@ -23,14 +23,14 @@ fn wait_only(only: bool, app: &mut App<QuadrantApp>) {
 }
 
 /// A window that all of the Settings page fits in.
-fn tall(cx: &mut TestAppContext) -> App<QuadrantApp> {
+pub fn tall(cx: &mut TestAppContext) -> App<QuadrantApp> {
     let app = release(cx);
     app.cx.simulate_resize(size(px(1082.), px(5000.)));
     app
 }
 
 /// A window with the launcher, whose "Pack" is applied to Minecraft Launcher.
-fn applied(token: &str, cx: &mut TestAppContext) -> App<QuadrantApp> {
+pub fn applied(token: &str, cx: &mut TestAppContext) -> App<QuadrantApp> {
     let mut app = tall(cx);
     test_app::write_instance(&app.dir.path().join("prism"), "other", GAME);
     sign_in(&mut app, token, &["launcher"]);
