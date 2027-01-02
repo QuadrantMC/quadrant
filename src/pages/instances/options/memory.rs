@@ -332,7 +332,7 @@ impl OptionsForm {
         v_flex()
             .gap_4()
             .child(max)
-            .child(ui::field(min_label.clone(), min))
+            .child(ui::field(min_label, min))
             .children(total)
     }
 }

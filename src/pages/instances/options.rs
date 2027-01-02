@@ -105,13 +105,9 @@ impl OptionsForm {
     /// Shows `own`, which the instance's options were changed to. What was changed
     /// here has come back as that, and the fields can be ahead of it.
     pub fn follow(&mut self, own: InstanceOptions, window: &mut Window, cx: &mut Context<Self>) {
-        if self.saved != own {
-            self.show_own(own, window, cx);
+        if self.saved == own {
+            return;
         }
-    }
-
-    /// Shows `own`, the options of an instance that wasn't known before.
-    pub fn show_own(&mut self, own: InstanceOptions, window: &mut Window, cx: &mut Context<Self>) {
         self.own = own.clone();
         self.saved = own;
         self.complete();

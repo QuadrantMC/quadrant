@@ -97,26 +97,10 @@ impl Javas {
 
 impl JavaFields {
     pub fn new(window: &mut Window, cx: &mut Context<OptionsForm>) -> Self {
-        let form = cx.weak_entity();
-        let version = Picker::new(
-            Vec::new(),
-            &Version::Automatic,
-            move |version, cx| {
-                let _ = form.update(cx, |form, cx| form.java_version_picked(version, cx));
-            },
-            window,
-            cx,
-        );
-        let form = cx.weak_entity();
-        let vendor = Picker::new(
-            Vec::new(),
-            &None,
-            move |vendor, cx| {
-                let _ = form.update(cx, |form, cx| form.java_vendor_picked(vendor, cx));
-            },
-            window,
-            cx,
-        );
+        let picked = on_pick(cx, OptionsForm::java_version_picked);
+        let version = Picker::new(Vec::new(), &Version::Automatic, picked, window, cx);
+        let picked = on_pick(cx, OptionsForm::java_vendor_picked);
+        let vendor = Picker::new(Vec::new(), &None, picked, window, cx);
         let (path, _events) = input(OptionsForm::java_path_edited, window, cx);
         Self {
             javas: Loadable::Idle,

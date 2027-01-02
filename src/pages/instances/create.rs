@@ -23,9 +23,9 @@ use crate::{
     sign_in, widgets,
 };
 
-pub struct CreateForm {
+struct CreateForm {
     name: Entity<InputState>,
-    pub(super) game: Entity<GameForm>,
+    game: Entity<GameForm>,
     scroll: ScrollHandle,
 }
 
