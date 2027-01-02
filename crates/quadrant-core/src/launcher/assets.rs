@@ -97,15 +97,12 @@ pub async fn install(
 
     let mut jobs = Vec::with_capacity(listed.objects.len());
     for object in listed.objects.values() {
-        let expected = Expected::sha1(&object.hash)?;
-        let Expected::Sha1(hash) = &expected else {
-            continue;
-        };
+        let hash = files::sha1_of(&object.hash)?;
         jobs.push(FileJob {
             url: Some(format!("{}/{}/{hash}", shared.sources.assets, &hash[..2])),
-            path: object_path(&root, hash),
+            path: object_path(&root, &hash),
             size: Some(object.size),
-            expected,
+            expected: Expected::Sha1(hash),
             executable: false,
         });
     }
@@ -133,7 +130,7 @@ async fn copy_named(index: Index, root: &Path, folder: PathBuf) -> Result<()> {
     let root = root.to_path_buf();
     tokio::task::spawn_blocking(move || {
         for (name, object) in &index.objects {
-            Expected::sha1(&object.hash)?;
+            let hash = files::sha1_of(&object.hash)?;
             let to = folder.join(paths::relative(name)?);
             let there = to
                 .metadata()
@@ -144,7 +141,7 @@ async fn copy_named(index: Index, root: &Path, folder: PathBuf) -> Result<()> {
             if let Some(parent) = to.parent() {
                 std::fs::create_dir_all(parent)?;
             }
-            let from = object_path(&root, &object.hash.to_ascii_lowercase());
+            let from = object_path(&root, &hash);
             let partial = crate::download::PartialDownload(files::partial_path(&to));
             std::fs::copy(from, &partial.0)?;
             std::fs::rename(&partial.0, &to)?;

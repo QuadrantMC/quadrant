@@ -40,13 +40,17 @@ pub enum Expected {
 }
 
 impl Expected {
-    /// A SHA-1 a list gave, which it may have written in capitals.
     pub(super) fn sha1(hash: &str) -> Result<Self> {
-        if hash.len() != 40 || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return Err(super::paths::untrusted(format!("{hash:?} is no SHA-1")));
-        }
-        Ok(Self::Sha1(hash.to_ascii_lowercase()))
+        sha1_of(hash).map(Self::Sha1)
     }
+}
+
+/// A SHA-1 a list gave, which it may have written in capitals.
+pub(super) fn sha1_of(hash: &str) -> Result<String> {
+    if hash.len() != 40 || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(super::paths::untrusted(format!("{hash:?} is no SHA-1")));
+    }
+    Ok(hash.to_ascii_lowercase())
 }
 
 /// One file that has to be on the disk.
@@ -243,11 +247,7 @@ async fn sidecar(url: &str) -> Result<String> {
     let answer = sources::get(&format!("{url}.sha1")).await?;
     let answer = String::from_utf8_lossy(&answer);
     // Some repositories write the file's name after it.
-    let hash = answer.split_whitespace().next().unwrap_or_default();
-    match Expected::sha1(hash)? {
-        Expected::Sha1(hash) => Ok(hash),
-        _ => unreachable!("sha1 makes no other"),
-    }
+    sha1_of(answer.split_whitespace().next().unwrap_or_default())
 }
 
 /// A name of its own beside `path`, so that two downloads of the same file
