@@ -4,16 +4,19 @@
   <metadata_license>MIT</metadata_license>
   <project_license>MPL-2.0</project_license>
   <name>Quadrant for Minecraft</name>
-  <summary>Manage your mods and modpacks with ease</summary>
+  <summary>Build, switch and share modpacks</summary>
   <description>
-    <p>
-      This is a powerful tool to manage your Minecraft: Java Edition mods.
-      With this app you can easily install mods, resourcepacks, shaders. You can also share you
-      modpacks with your friends, and you can back up your modpacks to the cloud!
-    </p>
-    <p>
-      Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.
-    </p>
+    <p>Keep a modpack for every server or Minecraft version, and switch between them in one click. Quadrant works with the Minecraft Launcher and Prism Launcher.</p>
+    <ul>
+      <li>Search Modrinth and CurseForge together for mods, resource packs and shaders</li>
+      <li>Install mods with their dependencies</li>
+      <li>Update the mods in a modpack</li>
+      <li>Share a modpack with friends using a code</li>
+      <li>Back up and edit modpacks together with Quadrant Sync</li>
+      <li>Manage everything from a terminal with quadrantmc</li>
+    </ul>
+    <p>Managing mods needs no account. Sharing and Sync use a free Quadrant ID.</p>
+    <p>Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.</p>
   </description>
   <url type="homepage">https://usequadrant.dev</url>
   <url
@@ -1446,24 +1449,20 @@
   </releases>
   <screenshots>
     <screenshot type="default">
-      <image>
-      https://github.com/QuadrantMC/quadrant/raw/next/Screenshots/1.png
-      </image>
+      <caption>Switch modpacks in one click</caption>
+      <image>https://raw.githubusercontent.com/QuadrantMC/quadrant/next/Screenshots/1.png</image>
     </screenshot>
-    <screenshot type="default">
-      <image>
-      https://github.com/QuadrantMC/quadrant/raw/next/Screenshots/2.png
-      </image>
+    <screenshot>
+      <caption>Search Modrinth and CurseForge together</caption>
+      <image>https://raw.githubusercontent.com/QuadrantMC/quadrant/next/Screenshots/2.png</image>
     </screenshot>
-    <screenshot type="default">
-      <image>
-      https://github.com/QuadrantMC/quadrant/raw/next/Screenshots/3.png
-      </image>
+    <screenshot>
+      <caption>Install mods with their dependencies</caption>
+      <image>https://raw.githubusercontent.com/QuadrantMC/quadrant/next/Screenshots/4.png</image>
     </screenshot>
-    <screenshot type="default">
-      <image>
-      https://github.com/QuadrantMC/quadrant/raw/next/Screenshots/4.png
-      </image>
+    <screenshot>
+      <caption>Manage resource packs and shaders</caption>
+      <image>https://raw.githubusercontent.com/QuadrantMC/quadrant/next/Screenshots/3.png</image>
     </screenshot>
   </screenshots>
   <provides>

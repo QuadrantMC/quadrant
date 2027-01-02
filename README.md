@@ -7,9 +7,9 @@
 <h1 align="center">Quadrant for Minecraft</h1>
 
 <p align="center">
-  Manage your Minecraft: Java Edition mods, modpacks, resource packs and shaders with ease.
+  <b>Keep a modpack for every server and switch between them in one click.</b>
   <br/>
-  Built with Rust and GPUI.
+  Works with the Minecraft Launcher and Prism Launcher. Open source, no ads, built natively in Rust.
 </p>
 
 <p align="center">
@@ -28,20 +28,21 @@
 </p>
 
 <p align="center">
-  <img src="Screenshots/1.png" alt="Quadrant's modpack list" width="800"/>
+  <img src="Screenshots/1.png" alt="Quadrant's modpack list, with modpacks synced and ready to apply" width="800"/>
 </p>
 
-## Features
+## Why Quadrant
 
-- **Modpacks**: create, apply, clear, import and export modpacks for Forge, Fabric and other loaders, with their mods, resource packs and shaders.
-- **Search and install**: browse mods, resource packs and shaders from Modrinth and CurseForge, with dependencies installed alongside.
-- **Updates**: update what is in a modpack from Modrinth and CurseForge, one by one or all at once.
-- **Resource packs and shaders**: see those of all your games in one list, update them, turn them off, copy them to another game, and put back what you deleted.
-- **Quadrant ID**: share modpacks with friends via Quadrant Share, back them up and collaborate on them with Quadrant Sync, and sync your settings across devices.
-- **Prism Launcher**: apply modpacks to Prism Launcher instances.
-- **`quadrantmc` CLI**: everything above from a terminal, installed alongside the app. See [docs/cli.md](docs/cli.md).
-- **AI assistants**: let Claude Code, Codex or opencode look after your modpacks, with a switch for each in Settings. See [docs/cli.md](docs/cli.md#ai-assistants).
-- Available in English, Turkish and Ukrainian — [help translate Quadrant on Crowdin](https://crowdin.com/project/quadrant-for-minecraft) (see [docs/localization.md](docs/localization.md)).
+- **Switch in one click.** Apply a modpack and your game has it. Clear it to get your own mods back.
+- **Modrinth and CurseForge together.** Search both at once for mods, resource packs and shaders. Dependencies come along.
+- **Update everything.** Update the mods in a modpack from either site.
+- **Share with a code.** Send friends a code with Quadrant Share.
+- **Back up and collaborate.** Quadrant Sync keeps modpacks and settings across your computers, and lets you edit packs together.
+- **Terminal friendly.** Everything above is also in the <code>quadrantmc</code> command (<a href="docs/cli.md">docs</a>).
+
+Managing mods needs no account. Sharing and Sync use a free Quadrant ID.
+
+Available in English, Turkish and Ukrainian. [Help translate it](https://crowdin.com/project/quadrant-for-minecraft).
 
 ## Installation
 
