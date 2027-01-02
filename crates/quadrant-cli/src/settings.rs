@@ -178,7 +178,10 @@ mod tests {
     }
 
     fn ctx(dir: &Path) -> Ctx {
-        let options = quadrant_host::QuadrantHostOptions::new(dir.to_path_buf(), "", "", "");
+        let mut options = quadrant_host::QuadrantHostOptions::new(dir.to_path_buf(), "", "", "");
+        // One address holds for the whole process, so without it the other tests
+        // would ask the real server.
+        options.api_base_url = Some(crate::NO_API.to_string());
         Ctx {
             host: quadrant_host::QuadrantHost::new(options).unwrap(),
             out: crate::output::Output {

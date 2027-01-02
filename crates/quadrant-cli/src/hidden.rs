@@ -309,7 +309,10 @@ mod tests {
             "help modpack server",
         ] {
             let refusal = answer(&told_no, words).unwrap_err().to_string();
-            assert!(refusal.contains("isn't available to you yet"), "{words}");
+            assert!(
+                refusal.contains("isn't available to you yet"),
+                "{words}: {refusal}"
+            );
         }
         let typo = answer(&told_no, "modpac").unwrap();
         assert!(typo.contains("'modpack'"), "{typo}");
@@ -398,7 +401,10 @@ mod tests {
             "instance -hh",
         ] {
             let refusal = answer(dir.path(), words).unwrap_err().to_string();
-            assert!(refusal.contains("isn't available to you yet"), "{words}");
+            assert!(
+                refusal.contains("isn't available to you yet"),
+                "{words}: {refusal}"
+            );
         }
     }
 
@@ -463,8 +469,8 @@ mod tests {
         };
         let hidden = Ctx::showing(&[], dir.path());
         for command in commands() {
-            let refusal = dispatch(command, &hidden).await.err().unwrap();
-            assert!(refusal.to_string().contains("isn't available to you yet"));
+            let refusal = dispatch(command, &hidden).await.err().unwrap().to_string();
+            assert!(refusal.contains("isn't available to you yet"), "{refusal}");
         }
         let shown = Ctx::in_dir(dir.path());
         let [_, list, ..] = commands();
