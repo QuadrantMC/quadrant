@@ -3,7 +3,8 @@
 # one) packaged as NSIS setups, and a local update server. It installs the
 # old build for this user, lets it find, download and verify the new one,
 # presses "Install an update" through UI Automation, and checks that the new
-# version replaced it and started. Then it serves a tampered setup and one
+# version replaced it and started. It does the same once more without a press,
+# since an app that just started installs an update by itself. Then it serves a tampered setup and one
 # signed with another key and checks that both are refused, uninstalls, and
 # checks nothing is left. The app runs against a sandbox, never real data.
 #
@@ -167,6 +168,8 @@ try {
     # Quadrant's channel, which is this app's.
     $config = Get-Content -Raw "$work\sandbox\data\config.json" | ConvertFrom-Json
     $config | Add-Member -Force channel "preview"
+    # Tried before, so the first update waits for the press.
+    $config | Add-Member -Force updateTried $newVersion
     $config | ConvertTo-Json -Depth 10 | Set-Content "$work\sandbox\data\config.json"
     $env:QUADRANT_GPUI_DATA_DIR = "$work\sandbox\data"
     $env:QUADRANT_GPUI_MC_FOLDER = "$work\sandbox\mc"
@@ -195,6 +198,18 @@ try {
         (Test-Path "$work\$Log") -and (Get-Content -Raw "$work\$Log") -like "*$Text*"
     }
 
+    function CheckReplaced($Old) {
+        WaitFor { $Old.HasExited } "the old version to quit"
+        WaitFor { (FileVersion) -eq $newVersion -and (Installed) } "the new version to start"
+        Hide (Installed)
+        Check ((FileVersion) -eq $newVersion) "installed exe is now $newVersion"
+        Check ((Get-ItemProperty $uninstallKey).DisplayVersion -eq $newVersion) "uninstall entry says $newVersion"
+        $relaunched = Installed
+        Check ($relaunched.StartTime -gt $Old.ExitTime) "the setup started the new version after the old one quit (pid $($relaunched.Id))"
+        $relaunched | Stop-Process -Force
+        WaitFor { -not (Installed) } "the relaunched app to stop"
+    }
+
     Step "updating $oldVersion to $newVersion"
     Publish $newVersion "good-setup.exe" $signature
     $app = Run "update.log"
@@ -211,15 +226,18 @@ try {
     } "the Install an update button"
     Check $true "the title bar offers Install an update"
     $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-    WaitFor { $app.HasExited } "the old version to quit"
-    WaitFor { (FileVersion) -eq $newVersion -and (Installed) } "the new version to start"
-    Hide (Installed)
-    Check ((FileVersion) -eq $newVersion) "installed exe is now $newVersion"
-    Check ((Get-ItemProperty $uninstallKey).DisplayVersion -eq $newVersion) "uninstall entry says $newVersion"
-    $relaunched = Installed
-    Check ($relaunched.StartTime -gt $app.ExitTime) "the setup started the new version after the old one quit (pid $($relaunched.Id))"
-    $relaunched | Stop-Process -Force
-    WaitFor { -not (Installed) } "the relaunched app to stop"
+    CheckReplaced $app
+
+    Step "updating $oldVersion to $newVersion without a press"
+    Start-Process "$installDir\uninstall.exe" -ArgumentList "/S" -Wait
+    WaitFor { -not (Test-Path "$installDir\quadrant_next.exe") } "the uninstaller"
+    Start-Sleep -Seconds 2
+    Start-Process $setups[$oldVersion].FullName -ArgumentList "/S" -Wait
+    Check ((FileVersion) -eq $oldVersion) "installed exe is $oldVersion again"
+    $config = Get-Content -Raw "$work\sandbox\data\config.json" | ConvertFrom-Json
+    $config.PSObject.Properties.Remove("updateTried")
+    $config | ConvertTo-Json -Depth 10 | Set-Content "$work\sandbox\data\config.json"
+    CheckReplaced (Run "by-itself.log")
 
     $nextVersion = "$($old.Groups[1]).$($old.Groups[2]).$([int]$old.Groups[3].Value + 2)-$($old.Groups[4])"
     foreach ($case in @(
