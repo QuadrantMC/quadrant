@@ -107,7 +107,6 @@ fn change(cx: &mut App, f: impl FnOnce(&mut Jobs)) {
 mod platform {
     use gpui::{App, WindowHandle};
     use gpui_component::Root;
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows::Win32::{
         Foundation::HWND,
         System::Com::{
@@ -124,12 +123,7 @@ mod platform {
     impl Bar {
         pub fn new(window: Option<WindowHandle<Root>>, cx: &mut App) -> Option<Self> {
             let hwnd = window?
-                .update(cx, |_, window, _| {
-                    match window.window_handle().ok()?.as_raw() {
-                        RawWindowHandle::Win32(handle) => Some(HWND(handle.hwnd.get() as *mut _)),
-                        _ => None,
-                    }
-                })
+                .update(cx, |_, window, _| crate::platform::hwnd(window))
                 .ok()
                 .flatten()?;
             // gpui has COM up on this thread already; this only makes sure.

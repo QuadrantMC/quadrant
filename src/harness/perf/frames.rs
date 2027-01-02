@@ -387,9 +387,8 @@ mod platform {
     }
 
     pub fn show(maximized: bool, _: &Stage) -> Result<()> {
-        let hwnd = HWND(HWND_RAW.load(Ordering::Relaxed) as _);
         let command = if maximized { SW_MAXIMIZE } else { SW_RESTORE };
-        let _ = unsafe { ShowWindow(hwnd, command) };
+        let _ = unsafe { ShowWindow(hwnd(), command) };
         Ok(())
     }
 
