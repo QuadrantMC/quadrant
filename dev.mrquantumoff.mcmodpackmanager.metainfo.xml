@@ -52,6 +52,18 @@
 
   <releases>
 
+    <release date="2027-01-02" version="27.1.1~preview.16" type="development">
+      <description>
+        <p>On a modpack's page, press Mods, Resource packs or Shaders to collapse them. Quadrant remembers it</p>
+        <p>If you only play in other launchers, turn off Play in Quadrant in the settings. Your games and worlds stay. You see this switch if you have the launcher</p>
+        <p>Turning off or removing Sodium now warns you about the mods that need it, even when Voxy is installed</p>
+        <p>AI assistants get shorter, clearer answers from Quadrant, and now see which mods have updates or are turned off</p>
+        <p>Help translate Quadrant at translate.usequadrant.dev</p>
+        <p>For accounts that can play together: some worlds can only be played directly. Quadrant asks before you open or join one, because you and the other person then see each other's IP addresses</p>
+        <p>If a direct connection can't be made or is lost, Quadrant says so, and keeps looking for a lost one</p>
+      </description>
+    </release>
+
     <release date="2027-01-02" version="27.1.1~preview.15" type="development">
       <description>
         <p>Let Claude Code, Codex or opencode look after your modpacks: turn them on in Settings under AI assistants. They can search mods, and make, change and update modpacks</p>
