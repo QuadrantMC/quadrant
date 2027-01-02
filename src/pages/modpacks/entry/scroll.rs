@@ -162,18 +162,15 @@ impl EntryPage {
     /// are wholly gone.
     pub(super) fn top_scrolled(&self, cx: &mut Context<Self>) -> Pixels {
         match self.tab {
-            Tab::Mods => self.mods().cloned().map_or(px(0.), |mods| {
+            Tab::Mods => self.mods().map_or(px(0.), |mods| {
                 mods.update(cx, |mods, _| mods.list().first_scrolled())
             }),
-            Tab::Worlds if self.worlds.is_some() => {
-                let worlds = self.worlds.clone();
-                worlds.map_or(px(0.), |worlds| {
-                    worlds.update(cx, |worlds, cx| {
-                        worlds.with_list(cx, |list| list.first_scrolled())
-                    })
+            Tab::Worlds if self.worlds.is_some() => self.worlds.as_ref().map_or(px(0.), |worlds| {
+                worlds.update(cx, |worlds, cx| {
+                    worlds.with_list(cx, |list| list.first_scrolled())
                 })
-            }
-            Tab::Screenshots => self.screenshots.clone().map_or(px(0.), |screenshots| {
+            }),
+            Tab::Screenshots => self.screenshots.as_ref().map_or(px(0.), |screenshots| {
                 screenshots.update(cx, |screenshots, _| screenshots.list().first_scrolled())
             }),
             Tab::Manage | Tab::Worlds | Tab::GameSettings => {
@@ -197,7 +194,7 @@ impl EntryPage {
         self.coming.come((), comes);
         match (self.tab, &self.worlds, &self.screenshots) {
             (Tab::Mods, ..) => {
-                if let Some(mods) = self.mods().cloned() {
+                if let Some(mods) = self.mods() {
                     mods.update(cx, |mods, _| {
                         mods.list().start_into_first(scrolled);
                         mods.come_in(comes);
