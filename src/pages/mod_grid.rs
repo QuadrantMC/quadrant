@@ -60,7 +60,7 @@ pub fn screenshot_columns(window_width: Pixels) -> usize {
 }
 
 /// The smallest search result card, `minmax(300px, 1fr)` at 100% UI scale.
-pub const SEARCH_CARD_MIN: Pixels = px(300.);
+const SEARCH_CARD_MIN: Pixels = px(300.);
 
 /// [`SEARCH_CARD_MIN`] scaled with the UI scale so zoomed cards don't crowd.
 pub fn search_card_min() -> Pixels {

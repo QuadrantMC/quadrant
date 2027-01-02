@@ -3,7 +3,7 @@
 //! the other one is installed unless the user adds a single mod of it, and then
 //! the install plan is shown first.
 
-use std::{path::PathBuf, rc::Rc, sync::Arc};
+use std::{rc::Rc, sync::Arc};
 
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Context, Div, Entity, FontWeight,
@@ -247,7 +247,7 @@ impl CompareForm {
             let _ = this.update(cx, |this, cx| match chosen {
                 Ok(Some(mut paths)) => {
                     if let Some(path) = paths.pop() {
-                        this.pick_file(path, cx);
+                        this.pick(PackRef::File(path), cx);
                     }
                 }
                 Ok(None) => {}
@@ -255,10 +255,6 @@ impl CompareForm {
             });
         })
         .detach();
-    }
-
-    fn pick_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        self.pick(PackRef::File(path), cx);
     }
 
     fn render_choices(&self, cx: &mut Context<Self>) -> Div {
