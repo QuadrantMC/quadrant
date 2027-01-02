@@ -723,10 +723,7 @@ fn in_panel(content: Div, before: Option<&Part>, part: &Part, after: Option<&Par
     }
     let is_first = before.and_then(panel_of) != panel;
     let is_last = after.and_then(panel_of) != panel;
-    let slice = div()
-        .bg(theme::palette().surface)
-        .when(is_first, |this| this.rounded_t(theme::radius_card()))
-        .when(is_last, |this| this.pb_3().rounded_b(theme::radius_card()));
+    let slice = widgets::panel_slice(is_first, is_last).when(is_last, |this| this.pb_3());
     let slice = if is_note(part) {
         let joins = match is_first {
             true => Joins::Top(theme::radius_card().into()),

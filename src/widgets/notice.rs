@@ -7,7 +7,7 @@
 
 use gpui::{
     AbsoluteLength, App, Div, FontWeight, HighlightStyle, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, Styled as _, StyledText, div, rems,
+    ParentElement as _, Rgba, SharedString, Styled as _, StyledText, div, rems,
 };
 use gpui_component::{Icon, h_flex, v_flex};
 
@@ -104,29 +104,46 @@ pub enum Joins {
     Neither,
 }
 
-/// The band that `notes` stand on, if there are some. The caller lets it reach
-/// the sides of what it joins; mostly that is [`strip_below`]'s work.
-pub fn strip(notes: impl IntoIterator<Item = Div>, joins: Joins) -> Option<Div> {
-    let mut notes = notes.into_iter().peekable();
-    notes.peek()?;
-    // A corner is drawn no rounder than half the height of its box, and one line
-    // is lower than that. So the fill is as high as its corners need, and the
-    // band cuts off what is too much.
-    let fill = div().absolute().left_0().right_0().h_full();
-    let fill = fill.bg(theme::strip());
+/// What is behind a band that shares `joins` with a box. A corner is drawn no
+/// rounder than half the height of its box, and one line is lower than that. So
+/// this is as high as its corners need, and cut off where the band ends.
+fn fill(color: Rgba, joins: Joins) -> Div {
     let height = |corners: AbsoluteLength| corners.to_pixels(theme::rem()) * 2.;
+    let fill = div().absolute().left_0().right_0().h_full().bg(color);
     let fill = match joins {
         Joins::Top(corners) => fill.top_0().min_h(height(corners)).rounded_t(corners),
         Joins::Bottom(corners) => fill.bottom_0().min_h(height(corners)).rounded_b(corners),
         Joins::Neither => fill.top_0(),
     };
+    div().absolute().inset_0().overflow_hidden().child(fill)
+}
+
+/// A slice of a panel with the corners of a card, for a list that draws its
+/// panel item by item. The corners are the same however low the slice is, so a
+/// [`strip`] in it fits them.
+pub fn panel_slice(is_first: bool, is_last: bool) -> Div {
+    let corners = theme::radius_card();
+    let surface = theme::palette().surface;
+    let slice = div().relative();
+    match (is_first, is_last) {
+        (true, true) => slice.min_h(corners * 2.).rounded(corners).bg(surface),
+        (true, false) => slice.child(fill(surface, Joins::Top(corners.into()))),
+        (false, true) => slice.child(fill(surface, Joins::Bottom(corners.into()))),
+        (false, false) => slice.bg(surface),
+    }
+}
+
+/// The band that `notes` stand on, if there are some. The caller lets it reach
+/// the sides of what it joins; mostly that is [`strip_below`]'s work.
+pub fn strip(notes: impl IntoIterator<Item = Div>, joins: Joins) -> Option<Div> {
+    let mut notes = notes.into_iter().peekable();
+    notes.peek()?;
     let band = v_flex()
         .relative()
         .flex_none()
-        .overflow_hidden()
         .py_3()
         .gap_2p5()
-        .child(fill)
+        .child(fill(theme::strip(), joins))
         .children(notes);
     Some(band)
 }

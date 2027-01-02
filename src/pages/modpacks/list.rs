@@ -795,15 +795,9 @@ impl ModpackList {
             .when(first, |this| this.pt_4())
             .when(last, |this| this.pb_4())
             .child(
-                div()
+                widgets::panel_slice(first, last)
                     .mx_6()
-                    .bg(theme::palette().surface)
-                    .when(first, |this| this.rounded_t(theme::radius_card()))
-                    .when(last, |this| {
-                        let pad = self.rows[ix].on_panel();
-                        this.rounded_b(theme::radius_card())
-                            .when(pad, |this| this.pb_5())
-                    })
+                    .when(last && self.rows[ix].on_panel(), |this| this.pb_5())
                     .child(content),
             )
             .into_any_element()
