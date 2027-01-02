@@ -155,23 +155,13 @@ impl SearchView {
 
     fn render_question(&self, cx: &mut Context<Self>) -> Div {
         let answers = [
-            (
-                "still-there",
-                Tone::Control,
-                "brokenModYes",
-                Answer::StillThere,
-            ),
-            ("gone", Tone::Control, "brokenModNo", Answer::Gone),
-            (
-                "unclear",
-                Tone::Control,
-                "brokenModUnclear",
-                Answer::Unclear,
-            ),
+            ("still-there", "brokenModYes", Answer::StillThere),
+            ("gone", "brokenModNo", Answer::Gone),
+            ("unclear", "brokenModUnclear", Answer::Unclear),
         ];
-        let answers = answers.map(|(name, tone, label, answer)| {
+        let answers = answers.map(|(name, label, answer)| {
             let id = self.id.clone();
-            self.button(name, tone, t(label), Op::Answer { id, answer }, cx)
+            self.button(name, Tone::Control, t(label), Op::Answer { id, answer }, cx)
         });
         v_flex()
             .gap_2()

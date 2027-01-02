@@ -375,9 +375,6 @@ pub fn overlay(cx: &App) -> Option<AnyElement> {
         return None;
     }
     let all = steps(shown.kind, cx);
-    if all.is_empty() {
-        return None;
-    }
     let step = shown.step.min(all.len() - 1);
     let last = step + 1 == all.len();
     let heading_text = match shown.kind {
