@@ -1,7 +1,7 @@
 //! What is different between two modpacks, or between one modpack now and what
 //! it was before.
 
-use crate::models::{InstalledMod, LocalModpack, ModLoader, stated_version};
+use crate::models::{InstalledMod, ModLoader, stated_version};
 use serde::Serialize;
 
 /// What two modpacks are compared by. `off` says which of `mods` are off.
@@ -101,24 +101,6 @@ pub fn diff(from: Side<'_>, to: Side<'_>) -> PackDiff {
     diff.removed.sort_by_key(sort_key);
     diff.changed.sort_by_key(|entry| sort_key(&entry.to));
     diff
-}
-
-/// What makes the modpack `to` of `from`.
-pub fn diff_modpacks(from: &LocalModpack, to: &LocalModpack) -> PackDiff {
-    diff(
-        Side {
-            version: &from.version,
-            mod_loader: from.mod_loader,
-            mods: &from.mods,
-            off: &|entry| from.state_of(entry).is_off,
-        },
-        Side {
-            version: &to.version,
-            mod_loader: to.mod_loader,
-            mods: &to.mods,
-            off: &|entry| to.state_of(entry).is_off,
-        },
-    )
 }
 
 fn changed<T: PartialEq>(from: T, to: T) -> Option<Changed<T>> {
