@@ -487,12 +487,7 @@ impl Themes {
             .flatten()
             .flatten()
             .map(|entry| entry.path())
-            .filter(|path| {
-                path.is_file()
-                    && path
-                        .extension()
-                        .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
-            })
+            .filter(|path| path.is_file() && is_json(path))
             .collect();
         files.sort();
         let mut themes = Self::default();
@@ -534,16 +529,18 @@ impl Themes {
     }
 }
 
+fn is_json(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+}
+
 /// Makes `folder` and, while it holds no theme, `example.json`: Quadrant's
 /// every color, for the user to copy.
 pub fn prepare_folder(folder: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(folder)?;
-    let has_theme = std::fs::read_dir(folder)?.flatten().any(|entry| {
-        entry
-            .path()
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
-    });
+    let has_theme = std::fs::read_dir(folder)?
+        .flatten()
+        .any(|entry| is_json(&entry.path()));
     if !has_theme {
         std::fs::write(folder.join("example.json"), example_json("Example"))?;
     }
