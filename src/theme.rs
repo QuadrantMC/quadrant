@@ -134,8 +134,8 @@ palette! {
     rail_marker: hexa(0x00000000),
     /// A button that can't be pressed; transparent leaves it its own fill.
     disabled: hexa(0x00000000),
-    /// slate-700: inputs, badges, title pill, round buttons, rules, and the
-    /// large spinner's turning top.
+    /// slate-700: inputs, badges, round buttons, rules, and the large
+    /// spinner's turning top.
     control: hex(0x334155),
     /// slate-600: hovered controls.
     control_hover: hex(0x475569),
@@ -155,7 +155,7 @@ palette! {
     text_disabled: hex(0x475569),
     /// slate-100: a hovered quiet icon button.
     text_bright: hex(0xf1f5f9),
-    /// red-400: a hovered "Clear all".
+    /// red-400: errors, a favorite's heart, a hovered "Clear all".
     text_danger: hex(0xf87171),
     /// emerald-300: a file the upload panel added to the pack.
     text_success: hex(0x6ee7b7),

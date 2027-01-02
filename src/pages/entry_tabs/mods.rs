@@ -638,7 +638,7 @@ impl ModsTab {
         self.start(items, Change::Rules(rules), cx);
     }
 
-    /// Whether `item` is on, or goes there.
+    /// Whether the mod of `row` is on, or goes there.
     fn is_on(&self, row: &ModRow) -> bool {
         self.switching.goes(&row.item).unwrap_or(!row.state.is_off)
     }
