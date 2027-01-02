@@ -128,7 +128,7 @@ impl Launcher {
                 let game = launcher.find_game(&id);
                 (id.name().to_string(), game)
             });
-            launcher.import_all(games.collect(), &give_up)
+            Ok(launcher.import_all(games.collect(), &give_up))
         };
         tokio::task::spawn_blocking(import).await?
     }
@@ -177,11 +177,7 @@ impl Launcher {
 
     /// Copies those of `found` that could be read, which are named for the ones
     /// that couldn't.
-    fn import_all(
-        &self,
-        found: Vec<(String, Result<OtherGame>)>,
-        give_up: &GiveUp,
-    ) -> Result<Imported> {
+    fn import_all(&self, found: Vec<(String, Result<OtherGame>)>, give_up: &GiveUp) -> Imported {
         let mut imported = Imported::default();
         let mut games = Vec::new();
         for (id, game) in found {
@@ -191,7 +187,7 @@ impl Launcher {
             });
             match measured {
                 Ok(game) => games.push(game),
-                Err(_) if give_up.is_asked() => return Ok(imported),
+                Err(_) if give_up.is_asked() => return imported,
                 Err(error) => imported.note_failure(id, error),
             }
         }
@@ -210,7 +206,7 @@ impl Launcher {
             }
             done += size;
         }
-        Ok(imported)
+        imported
     }
 
     /// Copies `game` after others with `done` of the `bytes` that all have.

@@ -73,8 +73,8 @@ impl Profiler {
         if self == Self::VisualVm && chosen.is_file() {
             return Some(chosen.to_path_buf());
         }
-        let programs = names.iter().map(|name| chosen.join(name));
-        programs.into_iter().find(|program| program.is_file())
+        let mut programs = names.iter().map(|name| chosen.join(name));
+        programs.find(|program| program.is_file())
     }
 
     fn arguments(self, process: u32) -> Vec<String> {
