@@ -438,63 +438,34 @@ impl HasDisplayHandle for HideableWindow {
     }
 }
 
+/// Methods that ask the system window, or while hidden answer with what follows
+/// the `=`, from how it last was.
+macro_rules! read {
+    ($(fn $name:ident(
+        &$this:tt $(, $arg:ident: $type:ty)* $(,)?
+    ) -> $out:ty = $hidden:expr;)*) => {$(
+        fn $name(&$this $(, $arg: $type)*) -> $out {
+            $this.read(|window| window.$name($($arg),*), $hidden)
+        }
+    )*};
+}
+
+/// Methods that only tell the system window, and do nothing while hidden.
+macro_rules! tell {
+    ($(fn $name:ident(&$this:tt $(, $arg:ident: $type:ty)*);)*) => {$(
+        fn $name(&$this $(, $arg: $type)*) {
+            $this.tell(|window| window.$name($($arg),*))
+        }
+    )*};
+}
+
 /// Every method a Linux window implements; the others keep their defaults,
 /// as they do there.
 impl PlatformWindow for HideableWindow {
-    fn bounds(&self) -> Bounds<Pixels> {
-        self.read(|window| window.bounds(), |last| last.bounds)
-    }
-
-    fn is_maximized(&self) -> bool {
-        self.read(
-            |window| window.is_maximized(),
-            |last| matches!(last.window_bounds, WindowBounds::Maximized(_)),
-        )
-    }
-
-    fn window_bounds(&self) -> WindowBounds {
-        self.read(|window| window.window_bounds(), |last| last.window_bounds)
-    }
-
-    fn inner_window_bounds(&self) -> WindowBounds {
-        self.read(
-            |window| window.inner_window_bounds(),
-            |last| last.inner_window_bounds,
-        )
-    }
-
-    fn content_size(&self) -> Size<Pixels> {
-        self.read(|window| window.content_size(), |last| last.content_size)
-    }
-
     fn resize(&mut self, size: Size<Pixels>) {
         if let Some(window) = self.0.window.borrow_mut().as_mut() {
             window.resize(size)
         }
-    }
-
-    fn scale_factor(&self) -> f32 {
-        self.read(|window| window.scale_factor(), |last| last.scale_factor)
-    }
-
-    fn appearance(&self) -> WindowAppearance {
-        self.read(|window| window.appearance(), |last| last.appearance)
-    }
-
-    fn display(&self) -> Option<Rc<dyn PlatformDisplay>> {
-        self.read(|window| window.display(), |_| None)
-    }
-
-    fn mouse_position(&self) -> Point<Pixels> {
-        self.read(|window| window.mouse_position(), |_| Point::default())
-    }
-
-    fn modifiers(&self) -> Modifiers {
-        self.read(|window| window.modifiers(), |_| Modifiers::default())
-    }
-
-    fn capslock(&self) -> Capslock {
-        self.read(|window| window.capslock(), |_| Capslock::default())
     }
 
     fn set_input_handler(&mut self, input_handler: PlatformInputHandler) {
@@ -513,39 +484,6 @@ impl PlatformWindow for HideableWindow {
         }
     }
 
-    fn prompt(
-        &self,
-        level: PromptLevel,
-        msg: &str,
-        detail: Option<&str>,
-        answers: &[PromptButton],
-    ) -> Option<oneshot::Receiver<usize>> {
-        self.read(
-            |window| window.prompt(level, msg, detail, answers),
-            |_| None,
-        )
-    }
-
-    fn activate(&self) {
-        self.tell(|window| window.activate())
-    }
-
-    fn request_attention(&self) {
-        self.tell(|window| window.request_attention())
-    }
-
-    fn is_active(&self) -> bool {
-        self.read(|window| window.is_active(), |_| false)
-    }
-
-    fn visibility(&self) -> WindowVisibility {
-        self.read(|window| window.visibility(), |_| WindowVisibility::Hidden)
-    }
-
-    fn is_hovered(&self) -> bool {
-        self.read(|window| window.is_hovered(), |_| false)
-    }
-
     fn background_appearance(&self) -> WindowBackgroundAppearance {
         self.0.setup.borrow().background
     }
@@ -560,25 +498,6 @@ impl PlatformWindow for HideableWindow {
     fn set_background_appearance(&self, background: WindowBackgroundAppearance) {
         self.0.setup.borrow_mut().background = background;
         self.tell(|window| window.set_background_appearance(background))
-    }
-
-    fn minimize(&self) {
-        self.tell(|window| window.minimize())
-    }
-
-    fn zoom(&self) {
-        self.tell(|window| window.zoom())
-    }
-
-    fn toggle_fullscreen(&self) {
-        self.tell(|window| window.toggle_fullscreen())
-    }
-
-    fn is_fullscreen(&self) -> bool {
-        self.read(
-            |window| window.is_fullscreen(),
-            |last| matches!(last.window_bounds, WindowBounds::Fullscreen(_)),
-        )
     }
 
     fn frame_waker(&self) -> Option<Rc<dyn Fn()>> {
@@ -646,59 +565,13 @@ impl PlatformWindow for HideableWindow {
         self.0.callbacks.button_layout.replace(Some(callback));
     }
 
-    fn draw(&self, scene: &Scene) {
-        self.tell(|window| window.draw(scene))
-    }
-
-    fn schedule_frame(&self) {
-        self.tell(|window| window.schedule_frame())
-    }
-
     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
         self.0.atlas.clone()
-    }
-
-    fn is_subpixel_rendering_supported(&self) -> bool {
-        self.read(
-            |window| window.is_subpixel_rendering_supported(),
-            |last| last.subpixel,
-        )
     }
 
     fn request_decorations(&self, decorations: WindowDecorations) {
         self.0.setup.borrow_mut().decorations = decorations;
         self.tell(|window| window.request_decorations(decorations))
-    }
-
-    fn show_window_menu(&self, position: Point<Pixels>) {
-        self.tell(|window| window.show_window_menu(position))
-    }
-
-    fn start_window_move(&self) {
-        self.tell(|window| window.start_window_move())
-    }
-
-    fn can_start_external_drag(&self) -> bool {
-        self.read(|window| window.can_start_external_drag(), |_| false)
-    }
-
-    fn start_external_drag(&self, payload: &ExternalDragPayload) -> bool {
-        self.read(|window| window.start_external_drag(payload), |_| false)
-    }
-
-    fn start_window_resize(&self, edge: ResizeEdge) {
-        self.tell(|window| window.start_window_resize(edge))
-    }
-
-    fn set_input_region(&self, region: Option<&[Bounds<Pixels>]>) {
-        self.tell(|window| window.set_input_region(region))
-    }
-
-    fn window_decorations(&self) -> Decorations {
-        self.read(
-            |window| window.window_decorations(),
-            |last| last.decorations,
-        )
     }
 
     fn set_app_id(&mut self, app_id: &str) {
@@ -715,10 +588,6 @@ impl PlatformWindow for HideableWindow {
         }
     }
 
-    fn window_controls(&self) -> WindowControls {
-        self.read(|window| window.window_controls(), |last| last.controls)
-    }
-
     fn set_client_inset(&self, inset: Pixels) {
         self.0.setup.borrow_mut().inset = Some(inset);
         self.tell(|window| window.set_client_inset(inset))
@@ -727,18 +596,6 @@ impl PlatformWindow for HideableWindow {
     fn set_client_corner_radii(&self, radii: Corners<Pixels>) {
         self.0.setup.borrow_mut().corner_radii = Some(radii);
         self.tell(|window| window.set_client_corner_radii(radii))
-    }
-
-    fn gpu_specs(&self) -> Option<GpuSpecs> {
-        self.read(|window| window.gpu_specs(), |_| None)
-    }
-
-    fn update_ime_position(&self, bounds: Bounds<Pixels>) {
-        self.tell(|window| window.update_ime_position(bounds))
-    }
-
-    fn play_system_bell(&self) {
-        self.tell(|window| window.play_system_bell())
     }
 
     fn a11y_init(&self, callbacks: A11yCallbacks) {
@@ -750,11 +607,54 @@ impl PlatformWindow for HideableWindow {
         self.tell(|window| window.a11y_init(forward_accessibility(callbacks)))
     }
 
-    fn a11y_tree_update(&self, tree_update: gpui::accesskit::TreeUpdate) {
-        self.tell(|window| window.a11y_tree_update(tree_update))
+    read! {
+        fn bounds(&self) -> Bounds<Pixels> = |last| last.bounds;
+        fn is_maximized(&self) -> bool =
+            |last| matches!(last.window_bounds, WindowBounds::Maximized(_));
+        fn window_bounds(&self) -> WindowBounds = |last| last.window_bounds;
+        fn inner_window_bounds(&self) -> WindowBounds = |last| last.inner_window_bounds;
+        fn content_size(&self) -> Size<Pixels> = |last| last.content_size;
+        fn scale_factor(&self) -> f32 = |last| last.scale_factor;
+        fn appearance(&self) -> WindowAppearance = |last| last.appearance;
+        fn display(&self) -> Option<Rc<dyn PlatformDisplay>> = |_| None;
+        fn mouse_position(&self) -> Point<Pixels> = |_| Point::default();
+        fn modifiers(&self) -> Modifiers = |_| Modifiers::default();
+        fn capslock(&self) -> Capslock = |_| Capslock::default();
+        fn prompt(
+            &self,
+            level: PromptLevel,
+            msg: &str,
+            detail: Option<&str>,
+            answers: &[PromptButton],
+        ) -> Option<oneshot::Receiver<usize>> = |_| None;
+        fn is_active(&self) -> bool = |_| false;
+        fn visibility(&self) -> WindowVisibility = |_| WindowVisibility::Hidden;
+        fn is_hovered(&self) -> bool = |_| false;
+        fn is_fullscreen(&self) -> bool =
+            |last| matches!(last.window_bounds, WindowBounds::Fullscreen(_));
+        fn is_subpixel_rendering_supported(&self) -> bool = |last| last.subpixel;
+        fn can_start_external_drag(&self) -> bool = |_| false;
+        fn start_external_drag(&self, payload: &ExternalDragPayload) -> bool = |_| false;
+        fn window_decorations(&self) -> Decorations = |last| last.decorations;
+        fn window_controls(&self) -> WindowControls = |last| last.controls;
+        fn gpu_specs(&self) -> Option<GpuSpecs> = |_| None;
     }
 
-    fn a11y_update_window_bounds(&self) {
-        self.tell(|window| window.a11y_update_window_bounds())
+    tell! {
+        fn activate(&self);
+        fn request_attention(&self);
+        fn minimize(&self);
+        fn zoom(&self);
+        fn toggle_fullscreen(&self);
+        fn draw(&self, scene: &Scene);
+        fn schedule_frame(&self);
+        fn show_window_menu(&self, position: Point<Pixels>);
+        fn start_window_move(&self);
+        fn start_window_resize(&self, edge: ResizeEdge);
+        fn set_input_region(&self, region: Option<&[Bounds<Pixels>]>);
+        fn update_ime_position(&self, bounds: Bounds<Pixels>);
+        fn play_system_bell(&self);
+        fn a11y_tree_update(&self, tree_update: gpui::accesskit::TreeUpdate);
+        fn a11y_update_window_bounds(&self);
     }
 }
