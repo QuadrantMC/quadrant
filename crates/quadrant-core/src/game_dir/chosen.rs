@@ -173,11 +173,12 @@ fn rename_in_list(packs: &[u8], old: &str, new: &str) -> Option<Vec<u8>> {
             has_changed = true;
         }
     }
+    if !has_changed {
+        return None;
+    }
     let mut seen = HashSet::new();
-    packs.retain(|pack| !has_changed || seen.insert(pack.clone()));
-    has_changed
-        .then(|| serde_json::to_vec(&packs).ok())
-        .flatten()
+    packs.retain(|pack| seen.insert(pack.clone()));
+    serde_json::to_vec(&packs).ok()
 }
 
 /// A value as Java's `Properties` writes it.
