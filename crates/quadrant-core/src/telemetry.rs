@@ -21,6 +21,7 @@ pub struct AppInfo {
     pub curseforge_usage: i64,
     pub reference_file_usage: i64,
     pub manual_input_usage: i64,
+    /// Names this installation, not its hardware.
     pub hardware_id: String,
     pub date: DateTime<Utc>,
     /// Always empty: the client no longer looks up its own IP. The API fills it
