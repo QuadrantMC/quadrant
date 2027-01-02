@@ -73,17 +73,13 @@ impl Preview {
         private: &Private,
         facts: Vec<Fact>,
     ) -> Self {
-        let texts = |lines: &'_ [LogLine]| -> Vec<String> {
-            lines.iter().map(|line| line.text.clone()).collect()
-        };
-        let (log, report) = (texts(log), texts(report.unwrap_or_default()));
-        let hiding = private.look_through(log.iter().chain(&report).map(String::as_str));
+        let report = report.unwrap_or_default();
+        let hiding = private.look_through(log.iter().chain(report).map(|line| &*line.text));
 
         let mut text = String::new();
-        let (report, report_left_out) =
-            fitted(&report, &hiding, MAX_REPORT_LINES, MAX_REPORT_BYTES);
+        let (report, report_left_out) = fitted(report, &hiding, MAX_REPORT_LINES, MAX_REPORT_BYTES);
         let lines = MAX_LINES - report.lines().count() - 8;
-        let (log, left_out) = fitted(&log, &hiding, lines, MAX_BYTES - report.len() - SPARE);
+        let (log, left_out) = fitted(log, &hiding, lines, MAX_BYTES - report.len() - SPARE);
         text.push_str(&log);
         if !log.is_empty() && !report.is_empty() {
             text.push_str("\n[Quadrant] The crash report:\n\n");
@@ -116,7 +112,7 @@ impl Preview {
 /// `lines` as one text without what is private and without its middle if it is
 /// too long, and how many lines that is.
 fn fitted(
-    lines: &[String],
+    lines: &[LogLine],
     hiding: &private::Hiding<'_>,
     max_lines: usize,
     max_bytes: usize,
@@ -124,7 +120,7 @@ fn fitted(
     let mut head = Vec::new();
     let mut tail = Vec::new();
     let mut bytes = 0;
-    let hidden = |line: &String| hiding.hide(line) + "\n";
+    let hidden = |line: &LogLine| hiding.hide(&line.text) + "\n";
     // Without the middle in it, the text gets a line that says so.
     let max_lines = max_lines - 1;
     let fits = |line: &String, room: usize| line.len() <= room;

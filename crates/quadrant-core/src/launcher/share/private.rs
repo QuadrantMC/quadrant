@@ -198,7 +198,7 @@ fn anywhere(folder: &Path) -> Option<Regex> {
         }
     }
     // A user without a home has `/`.
-    if parts.iter().filter(|part| !part.is_empty()).count() == 0 {
+    if parts.iter().all(String::is_empty) {
         return None;
     }
     let path = parts
