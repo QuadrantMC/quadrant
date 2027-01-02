@@ -107,7 +107,9 @@ impl Target<'_> {
         libraries: Vec<LibraryFile>,
     ) -> Result<Vec<String>> {
         jobs.extend(libraries.iter().map(|library| library.job.clone()));
-        files::fetch_all(jobs, Check::Quick, self.report).await?;
+        files::fetch_all(jobs, Check::Quick, self.report)
+            .await
+            .map_err(super::lacking::file_not_found)?;
         let (kept, folder) = (self.shared.libraries(), self.folder.to_path_buf());
         let copy = move || {
             let copied = libraries.iter().map(|library| {
@@ -158,6 +160,7 @@ impl Target<'_> {
         let installer = self.folder.join(INSTALLER);
         let download = FileJob {
             url: Some(address.clone()),
+            also_at: Vec::new(),
             path: installer.clone(),
             size: None,
             expected: Expected::Sidecar,

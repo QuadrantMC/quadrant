@@ -151,6 +151,7 @@ fn job_for(log: &ServerLog, shared: &Shared, folder: &Path) -> FileJob {
     let ServerLog { name, sha1 } = log;
     FileJob {
         url: Some(format!("{}/{sha1}/{name}", shared.sources.objects)),
+        also_at: Vec::new(),
         path: folder.join(name),
         size: None,
         expected: Expected::Sha1(sha1.to_string()),

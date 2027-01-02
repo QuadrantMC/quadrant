@@ -13,6 +13,7 @@ mod archive;
 mod fabric_like;
 mod forge;
 mod installer;
+mod lacking;
 mod order;
 mod pinned;
 mod processors;
@@ -35,6 +36,8 @@ use crate::{
     fs::write_file_atomically,
     models::{InstallProgress, JavaVendor, ModLoader, Step, Transfer},
 };
+use forge::wants_old_java;
+use lacking::{file_not_found, lacks_file};
 pub use pinned::{PinnedLoader, pin, version_file};
 use record::{Record, Stamp};
 pub use server::{ServerStart, WITH_SERVER, put_server};
@@ -182,7 +185,9 @@ pub async fn install(
         Ok(game) => return Ok(game),
         Err(error) => error,
     };
-    if matches!(wanted.version, LoaderVersion::Exact { .. }) || !is_temporary(&error) {
+    if matches!(wanted.version, LoaderVersion::Exact { .. })
+        || !(is_temporary(&error) || lacks_file(&error))
+    {
         return Err(error);
     }
     let installed = Record::all(shared);
@@ -238,8 +243,12 @@ async fn install_wanted(
     while let Some(loader) = candidates.next() {
         let kind = wanted.kind;
         match install_listed(shared, minecraft, kind, loader, vendor, check, report).await {
-            // Quilt's server lists some versions it then doesn't have.
-            Err(error) if candidates.peek().is_some() && is_not_found(&error) => {
+            // Quilt's server lists some versions it then doesn't have. What a
+            // version of Forge lacks, the one before it needs as well.
+            Err(error)
+                if candidates.peek().is_some()
+                    && (is_not_found(&error) || kind != ModLoader::Forge && lacks_file(&error)) =>
+            {
                 log::warn!("{kind:?} {} is listed but missing", loader.version);
             }
             result => return result,
@@ -368,22 +377,14 @@ async fn finish(
     check: Check,
     report: OnProgress<'_>,
 ) -> Result<InstalledGame> {
-    let mut game = install_version(shared, &record.id, check, report).await?;
+    let mut game = install_version(shared, &record.id, check, report)
+        .await
+        .map_err(file_not_found)?;
     game.version.java.wants_old_builds = wants_old_java(record.kind, &record.minecraft);
     if !record.complete {
         record.change(shared, |record| record.complete = true)?;
     }
     Ok(record.with(game, false))
-}
-
-/// Forge for these calls something inside Java 8 that 8u321 changed, except for
-/// its last versions.
-fn wants_old_java(kind: ModLoader, minecraft: &str) -> bool {
-    let line = minecraft.strip_prefix("1.").and_then(|rest| {
-        let line = rest.split('.').next()?;
-        line.parse::<u32>().ok()
-    });
-    kind == ModLoader::Forge && line.is_some_and(|line| (13..=16).contains(&line))
 }
 
 impl Record {

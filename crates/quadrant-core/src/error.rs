@@ -108,6 +108,8 @@ error_codes! {
     GameVersionMissing => "errorGameVersionMissing",
     GameVersionUnsupported => "errorGameVersionUnsupported",
     LoaderFilesMissing => "errorLoaderFilesMissing",
+    /// The loader's version is there, but not everything that it needs.
+    LoaderFileNotFound => "errorLoaderFileNotFound",
     LoaderUnavailable => "errorLoaderUnavailable",
     LoaderInstallFailed => "errorLoaderInstallFailed",
     DemoUnavailable => "errorDemoUnavailable",

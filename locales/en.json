@@ -487,6 +487,7 @@
   "errorGameVersionMissing": "Minecraft has no version with this name.",
   "errorGameVersionUnsupported": "This Minecraft version doesn't run on this computer's system or processor.",
   "errorLoaderFilesMissing": "Some of the mod loader's files are missing. Install the loader again.",
+  "errorLoaderFileNotFound": "A file that this mod loader needs is missing from its download server. Try again in a while.",
   "errorLoaderUnavailable": "This mod loader has no such version for this Minecraft version. Pick another one.",
   "errorLoaderInstallFailed": "The mod loader's installer failed. Try again, or pick another version of the loader.",
   "errorDemoUnavailable": "There is no demo of this version. Connect your Minecraft account to play it, or pick 1.6 or later, and 1.13 or later with Forge.",

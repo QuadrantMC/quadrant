@@ -22,7 +22,7 @@ use super::sources;
 use crate::{
     Result,
     download::{PartialDownload, fetch_with},
-    error::ErrorCode,
+    error::{ErrorCode, is_not_found},
     fs::{Hex, hash, write_file_atomically},
     models::Transfer,
 };
@@ -60,6 +60,9 @@ pub struct FileJob {
     /// `None` for a file only a loader's installer makes. It is checked, but
     /// can't be fetched.
     pub url: Option<String>,
+    /// Where else it is, for when `url` doesn't have it. Only with a hash from
+    /// a list, which shows that it is the same file.
+    pub also_at: Vec<String>,
     pub path: PathBuf,
     pub size: Option<u64>,
     pub expected: Expected,
@@ -80,6 +83,7 @@ impl Download {
     pub(super) fn job(&self, path: PathBuf) -> Result<FileJob> {
         Ok(FileJob {
             url: Some(self.url.clone()),
+            also_at: Vec::new(),
             path,
             size: self.size,
             expected: Expected::sha1(&self.sha1)?,
@@ -173,21 +177,49 @@ async fn fetch(job: &FileJob, meter: &Meter<'_>) -> Result<()> {
     let Some(url) = &job.url else {
         return Err(anyhow!("{name} is missing").context(ErrorCode::LoaderFilesMissing));
     };
-    let url = sources::trusted(url)?;
     let folder = job.path.parent().context("a file needs a folder")?;
     tokio::fs::create_dir_all(folder).await?;
     let partial = PartialDownload(partial_path(&job.path));
     let mut counted = Counted::new(meter);
     let mut on_bytes = |bytes| counted.set(bytes);
     let to = &partial.0;
-    let right = match &job.expected {
-        Expected::Sha1(hash) => &download::<Sha1>(url.as_str(), to, &mut on_bytes).await? == hash,
-        Expected::Sha256(hash) => {
-            &download::<Sha256>(url.as_str(), to, &mut on_bytes).await? == hash
+    let mut result = fetch_from(url, job, to, &mut on_bytes).await;
+    for other in &job.also_at {
+        if !result.as_ref().is_err_and(is_not_found) {
+            break;
         }
+        log::warn!("{url} is missing, trying {other}");
+        match fetch_from(other, job, to, &mut on_bytes).await {
+            Ok(()) => result = Ok(()),
+            Err(error) => log::warn!("It can't be had there either: {error:#}"),
+        }
+    }
+    result?;
+    if job.executable {
+        make_executable(to)?;
+    }
+    let (from, to) = (to.clone(), job.path.clone());
+    tokio::task::spawn_blocking(move || move_into_place(&from, &to))
+        .await?
+        .with_context(|| format!("couldn't write {name}"))?;
+    counted.keep();
+    Ok(())
+}
+
+/// Writes what `url` has to `to`, if it is the file that `job` is for.
+async fn fetch_from(
+    url: &str,
+    job: &FileJob,
+    to: &Path,
+    on_bytes: &mut (dyn FnMut(u64) + Send),
+) -> Result<()> {
+    let url = sources::trusted(url)?;
+    let right = match &job.expected {
+        Expected::Sha1(hash) => &download::<Sha1>(url.as_str(), to, on_bytes).await? == hash,
+        Expected::Sha256(hash) => &download::<Sha256>(url.as_str(), to, on_bytes).await? == hash,
         Expected::Sidecar => {
             let hash = sidecar(url.as_str()).await?;
-            let right = download::<Sha1>(url.as_str(), to, &mut on_bytes).await? == hash;
+            let right = download::<Sha1>(url.as_str(), to, on_bytes).await? == hash;
             if right {
                 write_file_atomically(kept_sidecar(&job.path), &hash)?;
             }
@@ -197,14 +229,6 @@ async fn fetch(job: &FileJob, meter: &Meter<'_>) -> Result<()> {
     if !right {
         return Err(anyhow!("{url} isn't the file it should be").context(ErrorCode::Checksum));
     }
-    if job.executable {
-        make_executable(to)?;
-    }
-    let (from, to) = (to.clone(), job.path.clone());
-    tokio::task::spawn_blocking(move || move_into_place(&from, &to))
-        .await?
-        .with_context(|| format!("couldn't write {name}"))?;
-    counted.keep();
     Ok(())
 }
 
@@ -224,29 +248,60 @@ pub(super) fn kept_sidecar(path: &Path) -> PathBuf {
     path.with_file_name(name)
 }
 
+/// How often a server is asked for a file that it says it doesn't have. On
+/// 2027-01-02 every fourth answer of Forge's said so of files that were there.
+const ASKED: u32 = 6;
+
+#[derive(Default)]
+pub(super) struct Tries(u32);
+
+impl Tries {
+    /// Whether to ask again after `result`, once it is time to.
+    pub async fn ask_again<T>(&mut self, result: &Result<T>) -> bool {
+        self.0 += 1;
+        let again = self.0 < ASKED && result.as_ref().is_err_and(is_not_found);
+        if again {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        again
+    }
+}
+
 async fn download<D: Digest + Default + Send>(
     url: &str,
     to: &Path,
     on_bytes: &mut (dyn FnMut(u64) + Send),
 ) -> Result<String> {
-    fetch_with::<Hex<D>>(sources::client(), url, to, on_bytes)
-        .await
-        .map_err(|error| {
-            let redirected = error
-                .downcast_ref::<reqwest::Error>()
-                .is_some_and(reqwest::Error::is_redirect);
-            let error = if redirected {
-                error.context(ErrorCode::UnsafeDownload)
-            } else {
-                error
-            };
-            error.context(format!("couldn't download {url}"))
-        })
+    let mut tries = Tries::default();
+    let result = loop {
+        let result = fetch_with::<Hex<D>>(sources::client(), url, to, &mut *on_bytes).await;
+        if !tries.ask_again(&result).await {
+            break result;
+        }
+    };
+    result.map_err(|error| {
+        let redirected = error
+            .downcast_ref::<reqwest::Error>()
+            .is_some_and(reqwest::Error::is_redirect);
+        let error = if redirected {
+            error.context(ErrorCode::UnsafeDownload)
+        } else {
+            error
+        };
+        error.context(format!("couldn't download {url}"))
+    })
 }
 
 /// What the repository says the SHA-1 of the file at `url` is.
 async fn sidecar(url: &str) -> Result<String> {
-    let answer = sources::get(&format!("{url}.sha1")).await?;
+    let address = format!("{url}.sha1");
+    let mut tries = Tries::default();
+    let answer = loop {
+        let result = sources::get(&address).await;
+        if !tries.ask_again(&result).await {
+            break result?;
+        }
+    };
     let answer = String::from_utf8_lossy(&answer);
     // Some repositories write the file's name after it.
     sha1_of(answer.split_whitespace().next().unwrap_or_default())
@@ -357,6 +412,7 @@ mod tests {
     fn job(server: &MockServer, folder: &Path, name: &str, expected: Expected) -> FileJob {
         FileJob {
             url: Some(server.url(format!("/{name}"))),
+            also_at: Vec::new(),
             path: folder.join("deep").join(name),
             size: Some(3),
             expected,
@@ -445,6 +501,74 @@ mod tests {
         assert_eq!(code(vec![wrong.clone()]).await, "errorChecksum");
         assert_eq!(std::fs::read(&wrong.path).unwrap(), b"older");
         assert_eq!(files_in(&dir.path().join("deep")), ["a"]);
+    }
+
+    #[tokio::test]
+    async fn a_server_that_forgets_its_files_now_and_then_is_asked_again() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let mut answered = 0;
+            while let Ok((mut connection, _)) = listener.accept().await {
+                answered += 1;
+                let mut request = [0; 4096];
+                let length = connection.read(&mut request).await.unwrap();
+                let wants_hash = String::from_utf8_lossy(&request[..length]).contains(".sha1 ");
+                let (status, body) = match (answered % 3, wants_hash) {
+                    (2, true) => ("200 OK", hex::encode(Sha1::digest("jar"))),
+                    (2, false) => ("200 OK", "jar".to_string()),
+                    _ => ("404 Not Found", String::new()),
+                };
+                let length = body.len();
+                let answer = format!(
+                    "HTTP/1.1 {status}\r\nconnection: close\r\ncontent-length: {length}\r\n\r\n{body}"
+                );
+                connection.write_all(answer.as_bytes()).await.unwrap();
+            }
+        });
+        let dir = tempdir().unwrap();
+        let forgotten = FileJob {
+            url: Some(format!("http://{address}/a")),
+            also_at: Vec::new(),
+            path: dir.path().join("a"),
+            size: None,
+            expected: Expected::Sidecar,
+            executable: false,
+        };
+        fetch_all(vec![forgotten], Check::Quick, &|_| {})
+            .await
+            .unwrap();
+        server.abort();
+        assert_eq!(std::fs::read(dir.path().join("a")).unwrap(), b"jar");
+    }
+
+    #[tokio::test]
+    async fn a_missing_file_may_come_from_elsewhere_if_it_is_the_same() {
+        let server = MockServer::start();
+        for (path, status, body) in [
+            ("/broken", 500, ""),
+            ("/other", 200, "war"),
+            ("/same", 200, "jar"),
+        ] {
+            server.mock(|when, then| {
+                when.method(GET).path(path);
+                then.status(status).body(body);
+            });
+        }
+        let dir = tempdir().unwrap();
+        let from = |name: &str, also_at: &[&str]| FileJob {
+            also_at: also_at.iter().map(|path| server.url(*path)).collect(),
+            ..job(&server, dir.path(), name, jar_hash())
+        };
+        assert_eq!(code(vec![from("gone", &["/other"])]).await, "errorNotFound");
+        assert_eq!(code(vec![from("broken", &["/same"])]).await, "errorServer");
+        assert_eq!(files_in(&dir.path().join("deep")), [""; 0]);
+
+        let found = from("gone", &["/gone-too", "/other", "/same"]);
+        let path = found.path.clone();
+        fetch_all(vec![found], Check::Quick, &|_| {}).await.unwrap();
+        assert_eq!(std::fs::read(path).unwrap(), b"jar");
     }
 
     #[tokio::test]
@@ -549,6 +673,7 @@ mod tests {
         let dir = tempdir().unwrap();
         let stuck = FileJob {
             url: Some(format!("http://{address}/a")),
+            also_at: Vec::new(),
             path: dir.path().join("a"),
             size: Some(1000),
             expected: jar_hash(),

@@ -290,6 +290,7 @@ async fn read_or_fetch(
         Ok(listed) => {
             let job = FileJob {
                 url: Some(listed.url.clone()),
+                also_at: Vec::new(),
                 path: path.clone(),
                 size: None,
                 expected: Expected::sha1(&listed.sha1)?,

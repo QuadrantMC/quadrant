@@ -100,6 +100,7 @@ pub async fn install(
         let hash = files::sha1_of(&object.hash)?;
         jobs.push(FileJob {
             url: Some(format!("{}/{}/{hash}", shared.sources.assets, &hash[..2])),
+            also_at: Vec::new(),
             path: object_path(&root, &hash),
             size: Some(object.size),
             expected: Expected::Sha1(hash),

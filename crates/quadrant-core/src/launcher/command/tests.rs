@@ -97,6 +97,7 @@ impl Given {
             name: "a:b:1".parse().unwrap(),
             job: FileJob {
                 url: None,
+                also_at: Vec::new(),
                 path: format!("/data/libraries/{index}.jar").into(),
                 size: None,
                 expected: Expected::Sidecar,

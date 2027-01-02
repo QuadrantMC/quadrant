@@ -294,3 +294,83 @@ async fn the_recommended_version_stays_beside_the_latest() {
     assert_eq!(game.loader.unwrap().version, recommended);
     assert_eq!(delete_replaced(&shared, &[]), 1);
 }
+
+/// An installer since 1.12.2 whose version needs Scala's Swing from Forge's
+/// repository.
+fn installer_with_swing(servers: &Servers) -> Vec<u8> {
+    let path = format!("org/scala-lang/{SWING}");
+    let profile = json!({
+        "spec": 1, "minecraft": "1.12.2", "json": "/version.json",
+        "data": {}, "processors": [], "libraries": [],
+    });
+    let version = json!({
+        "id": "1.12.2-forge",
+        "mainClass": "Bootstrap",
+        "libraries": [{
+            "name": "org.scala-lang:scala-swing_2.11:1.0.1",
+            "downloads": {"artifact": {
+                "path": path, "sha1": sha1("swing"), "size": 5,
+                "url": servers.server.url(format!("/forge/{path}")),
+            }},
+        }],
+    });
+    jar(&[
+        ("install_profile.json", profile.to_string().as_bytes()),
+        ("version.json", version.to_string().as_bytes()),
+    ])
+}
+
+const SWING: &str = "scala-swing_2.11/1.0.1/scala-swing_2.11-1.0.1.jar";
+
+#[tokio::test]
+async fn what_forges_server_lost_comes_from_maven_central() {
+    let servers = Servers::new();
+    let installer = installer_with_swing(&servers);
+    servers.has_forge("1.12.2", "14.23.5.2864", &installer);
+    let central = format!("/central/org/scala-lang/modules/{SWING}");
+    servers.has(&central, "swing");
+    let forge = latest(ModLoader::Forge);
+    get(&servers.shared(), "1.12.2", &forge).await.unwrap();
+    let swing = servers.library(&format!("org/scala-lang/{SWING}"));
+    assert_eq!(std::fs::read(swing).unwrap(), b"swing");
+}
+
+#[tokio::test]
+async fn a_library_that_is_nowhere_does_not_mean_that_the_loader_is_missing() {
+    let servers = Servers::new();
+    let installer = installer_with_swing(&servers);
+    let maven = "/forge/net/minecraftforge/forge";
+    let path =
+        |version: &str| format!("{maven}/1.12.2-{version}/forge-1.12.2-{version}-installer.jar");
+    let list = "<version>1.12.2-14.23.5.2863</version><version>1.12.2-14.23.5.2864</version>";
+    servers.has(&format!("{maven}/maven-metadata.xml"), list);
+    servers.has(&path("14.23.5.2864"), &installer);
+    servers.has(&format!("{}.sha1", path("14.23.5.2864")), sha1(&installer));
+    let before = servers.server.mock(|when, then| {
+        when.path_includes("2863");
+        then.status(404);
+    });
+    let forge = latest(ModLoader::Forge);
+    let shared = servers.shared();
+    assert_eq!(
+        code(&shared, "1.12.2", &forge).await,
+        "errorLoaderFileNotFound"
+    );
+    before.assert_calls(0);
+}
+
+#[tokio::test]
+async fn an_installed_forge_does_while_a_newer_one_lacks_a_file() {
+    let servers = Servers::new();
+    let lacking = installer_with_swing(&servers);
+    let whole = current_installer(json!([]), json!({}));
+    let forges: [(&str, &[u8]); 2] = [("14.23.5.2863", &whole), ("14.23.5.2864", &lacking)];
+    servers.has_forges("1.12.2", &forges);
+    let shared = servers.shared();
+    let older = exactly(ModLoader::Forge, "14.23.5.2863");
+    get(&shared, "1.12.2", &older).await.unwrap();
+    let installed = get(&shared, "1.12.2", &latest(ModLoader::Forge)).await;
+    let loader = installed.unwrap().loader.unwrap();
+    assert_eq!(loader.version, "14.23.5.2863");
+    assert!(loader.is_fallback);
+}

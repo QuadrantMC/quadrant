@@ -78,6 +78,7 @@ impl Stamp {
     fn job(&self, path: PathBuf) -> Result<FileJob> {
         Ok(FileJob {
             url: None,
+            also_at: Vec::new(),
             path,
             size: Some(self.size),
             expected: Expected::sha1(&self.sha1)?,

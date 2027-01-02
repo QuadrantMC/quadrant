@@ -213,6 +213,7 @@ async fn install_mesa(
             "{}/{MESA}/mesa3d-{MESA}-release-msvc.7z",
             shared.sources.mesa
         )),
+        also_at: Vec::new(),
         path: archive.clone(),
         size: Some(MESA_SIZE),
         expected: Expected::Sha256(MESA_SHA256.to_string()),

@@ -57,6 +57,7 @@ pub(super) async fn install(
     }
     let archive = FileJob {
         url: Some(archive.url.clone()),
+        also_at: Vec::new(),
         path: parent.join(paths::file_name(&archive.name)?),
         size: Some(archive.size),
         expected: Expected::Sha256(archive.sha256.to_ascii_lowercase()),

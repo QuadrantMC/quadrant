@@ -349,6 +349,7 @@ fn from_maven(shared: &Shared, name: MavenName, repository: &str) -> Result<Libr
     Ok(LibraryFile {
         job: FileJob {
             url: Some(format!("{}/{path}", repository.trim_end_matches('/'))),
+            also_at: Vec::new(),
             path: shared.libraries().join(paths::relative(&path)?),
             size: None,
             expected: Expected::Sidecar,
@@ -356,6 +357,24 @@ fn from_maven(shared: &Shared, name: MavenName, repository: &str) -> Result<Libr
         },
         name,
     })
+}
+
+/// Where Maven Central may have a file of Forge's repository, which has lost
+/// some for a while that are not its own.
+fn elsewhere(shared: &Shared, job: &FileJob) -> Vec<String> {
+    let Some(path) = job.url.as_deref().and_then(|url| {
+        let path = url.strip_prefix(shared.sources.forge.as_str())?;
+        path.strip_prefix('/')
+    }) else {
+        return Vec::new();
+    };
+    let central = &shared.sources.maven_central;
+    let mut addresses = vec![format!("{central}/{path}")];
+    // Forge has Scala's modules under the group of Scala itself.
+    if let Some(module) = path.strip_prefix("org/scala-lang/") {
+        addresses.push(format!("{central}/org/scala-lang/modules/{module}"));
+    }
+    addresses
 }
 
 impl Library {
@@ -370,6 +389,7 @@ impl Library {
             if let Some(sha1) = self.sha1.as_ref().filter(|_| !is_natives) {
                 file.job.expected = Expected::sha1(sha1)?;
                 file.job.size = self.size;
+                file.job.also_at = elsewhere(shared, &file.job);
             }
             return Ok(Some(file));
         };
@@ -390,6 +410,7 @@ impl Library {
         let mut job = artifact.file.job(shared.libraries().join(path))?;
         // Forge names no address for what its installer brings along.
         job.url = job.url.filter(|url| !url.is_empty());
+        job.also_at = elsewhere(shared, &job);
         Ok(Some(LibraryFile { name, job }))
     }
 }

@@ -103,6 +103,7 @@ pub(super) async fn install(job: &Job<'_>, address: String) -> Result<Made> {
     let installer = folder.join(format!("{}.jar", paths::file_name(job.id)?));
     let download = FileJob {
         url: Some(address),
+        also_at: Vec::new(),
         path: installer.clone(),
         size: None,
         expected: Expected::Sidecar,
@@ -214,7 +215,8 @@ async fn install_current(job: &Job<'_>, installer: &Path, profile: &Profile) -> 
     .await??;
     // This checks what was brought, too.
     jobs.extend(brought.iter().map(|(_, job)| job.clone()));
-    files::fetch_all(jobs, Check::Full, job.report).await?;
+    let fetched = files::fetch_all(jobs, Check::Full, job.report).await;
+    fetched.map_err(super::lacking::file_not_found)?;
 
     let mut listed = HashSet::new();
     for tool in &tools {

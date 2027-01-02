@@ -44,8 +44,17 @@ pub(super) async fn forge_versions(
     );
     let path = super::list_path(shared, ModLoader::Forge, "versions");
     let marks = super::list_path(shared, ModLoader::Forge, "marks");
+    let published = async {
+        let mut tries = files::Tries::default();
+        loop {
+            let result = files::cached(&address, &path, max_age, read_metadata).await;
+            if !tries.ask_again(&result).await {
+                break result;
+            }
+        }
+    };
     let (published, marks) = futures::join!(
-        files::cached(&address, &path, max_age, read_metadata),
+        published,
         files::cached_list::<Marks>(&shared.sources.forge_marks, &marks, max_age),
     );
     let mut listed = forge_for(&published?, minecraft);
@@ -199,6 +208,16 @@ pub(super) fn installer(
     };
     let version = &loader.published_as;
     format!("{repository}/{artifact}/{version}/{artifact}-{version}-installer.jar")
+}
+
+/// Forge for these calls something inside Java 8 that 8u321 changed, except for
+/// its last versions.
+pub(super) fn wants_old_java(kind: ModLoader, minecraft: &str) -> bool {
+    let line = minecraft.strip_prefix("1.").and_then(|rest| {
+        let line = rest.split('.').next()?;
+        line.parse::<u32>().ok()
+    });
+    kind == ModLoader::Forge && line.is_some_and(|line| (13..=16).contains(&line))
 }
 
 #[cfg(test)]

@@ -185,6 +185,7 @@ mod tests {
                 name: "org.lwjgl:lwjgl:2:natives-linux".parse().unwrap(),
                 job: FileJob {
                     url: None,
+                    also_at: Vec::new(),
                     path,
                     size: None,
                     expected: Expected::Sidecar,
