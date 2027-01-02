@@ -1,14 +1,11 @@
 //! The jar an installer is, and other jars.
 
-use std::{
-    io::Read as _,
-    path::{Path, PathBuf},
-};
+use std::{io::Read as _, path::Path};
 
 use anyhow::Context as _;
 use serde::de::DeserializeOwned;
 
-use crate::{Result, error::ErrorCode, launcher::files};
+use crate::{Result, download::PartialDownload, error::ErrorCode, launcher::files};
 
 pub(super) type Archive = zip::ZipArchive<std::io::BufReader<std::fs::File>>;
 
@@ -43,7 +40,7 @@ pub(super) fn extract(archive: &mut Archive, name: &str, to: &Path) -> Result<()
         .with_context(|| format!("no {name} in the installer"))
         .context(ErrorCode::BadResponse)?;
     std::fs::create_dir_all(to.parent().context("a file needs a folder")?)?;
-    let partial = Partial(files::partial_path(to));
+    let partial = PartialDownload(files::partial_path(to));
     let mut file = std::fs::File::create(&partial.0)?;
     std::io::copy(&mut entry, &mut file)?;
     drop(file);
@@ -55,7 +52,7 @@ pub(super) fn extract(archive: &mut Archive, name: &str, to: &Path) -> Result<()
 pub(super) fn without_signature(game: &Path, to: &Path) -> Result<()> {
     let mut archive = open(game)?;
     std::fs::create_dir_all(to.parent().context("a file needs a folder")?)?;
-    let partial = Partial(files::partial_path(to));
+    let partial = PartialDownload(files::partial_path(to));
     let mut copy = zip::ZipWriter::new(std::fs::File::create(&partial.0)?);
     for index in 0..archive.len() {
         let entry = archive.by_index_raw(index)?;
@@ -65,13 +62,4 @@ pub(super) fn without_signature(game: &Path, to: &Path) -> Result<()> {
     }
     copy.finish()?;
     Ok(std::fs::rename(&partial.0, to)?)
-}
-
-/// A file that is gone unless it got its real name.
-struct Partial(PathBuf);
-
-impl Drop for Partial {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
 }
