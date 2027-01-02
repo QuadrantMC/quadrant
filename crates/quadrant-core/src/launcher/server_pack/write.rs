@@ -19,7 +19,7 @@ use crate::{
     export_parts::find_files,
     fs::{
         folders::{partial_beside, remove_abandoned_partial},
-        hash_file,
+        sha512_of,
     },
     give_up::GiveUp,
     launcher::{
@@ -216,7 +216,7 @@ impl Work<'_> {
             self.give_up.check()?;
             let to = folder.join(&it.file_name);
             std::fs::copy(&it.from, &to)?;
-            if hash_file(&to)?.sha512 != it.sha512 {
+            if sha512_of(&to)? != it.sha512 {
                 return Err(ErrorCode::LocalFileChanged.into());
             }
             advance();

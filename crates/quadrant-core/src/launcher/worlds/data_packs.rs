@@ -9,7 +9,7 @@ use crate::{
     archive::Archive,
     content::{ContentFile, list_content_files, switch, updates::replace_file},
     error::ErrorCode,
-    fs::{hash_file, is_portable_file_name},
+    fs::{is_portable_file_name, sha512_of},
     install::copy_into_place,
     loose::{self, LooseFile, LooseFiles, WantedFiles, set_rules},
     models::{ContentKind, ModLoader, ModSource, ModType},
@@ -92,7 +92,7 @@ impl DataPacks {
         let _session = SessionLock::take(&self.world)?;
         std::fs::create_dir_all(&self.folder)?;
         if let Some(there) = find_file(&self.folder, &name) {
-            let sha512 = hash_file(file)?.sha512;
+            let sha512 = sha512_of(file)?;
             if there.is_on && loose::is_file(&there.path, &sha512) {
                 return Ok(name);
             }

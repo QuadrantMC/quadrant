@@ -8,7 +8,7 @@ use crate::{
     archive::ArchiveWriter,
     error::ErrorCode,
     events::{HostEvent, Progress},
-    fs::hash_file,
+    fs::sha512_of,
     give_up::GiveUp,
     identify::{CURSEFORGE_MANIFEST, MODRINTH_INDEX},
     models::ModLoader,
@@ -68,7 +68,7 @@ pub fn write(
         events.publish(HostEvent::ExportProgress(Progress::of(done, total)));
     };
     for file in copies {
-        if hash_file(&file.from)?.sha512 != file.sha512 {
+        if sha512_of(&file.from)? != file.sha512 {
             return Err(ErrorCode::LocalFileChanged.into());
         }
         let name = if file.is_on {

@@ -7,7 +7,6 @@ mod meter;
 
 use std::{
     collections::HashSet,
-    marker::PhantomData,
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
@@ -23,7 +22,7 @@ use crate::{
     Result,
     download::{PartialDownload, fetch_with},
     error::ErrorCode,
-    fs::{Digests, copy_hashing, write_file_atomically},
+    fs::{Hex, hash, write_file_atomically},
     models::Transfer,
 };
 use meter::{Counted, Meter};
@@ -159,35 +158,8 @@ fn is_there(job: &FileJob, check: Check) -> bool {
     right && (!job.executable || make_executable(&job.path).is_ok())
 }
 
-pub(super) fn has_hash<D: Digest + Default + Send>(path: &Path, hash: &str) -> bool {
-    self::hash::<D>(path).is_ok_and(|found| found == hash)
-}
-
-/// The hash of the file at `path`, in lowercase hex.
-pub(super) fn hash<D: Digest + Default + Send>(path: &Path) -> std::io::Result<String> {
-    let mut file = std::fs::File::open(path)?;
-    copy_hashing::<Hex<D>>(&mut file, &mut std::io::sink())
-}
-
-/// One digest, in lowercase hex.
-struct Hex<D>(D, PhantomData<D>);
-
-impl<D: Digest + Default> Default for Hex<D> {
-    fn default() -> Self {
-        Self(D::default(), PhantomData)
-    }
-}
-
-impl<D: Digest + Default + Send> Digests for Hex<D> {
-    type Hashes = String;
-
-    fn update(&mut self, bytes: &[u8]) {
-        self.0.update(bytes);
-    }
-
-    fn finish(self) -> String {
-        hex::encode(self.0.finalize())
-    }
+pub(super) fn has_hash<D: Digest + Default + Send>(path: &Path, expected: &str) -> bool {
+    hash::<D>(path).is_ok_and(|found| found == expected)
 }
 
 async fn fetch(job: &FileJob, meter: &Meter<'_>) -> Result<()> {

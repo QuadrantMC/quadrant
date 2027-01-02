@@ -5,7 +5,7 @@ use std::path::Path;
 use super::{Already, FoundFile};
 use crate::{
     download::safe_download_file_name,
-    fs::hash_file,
+    fs::sha512_of,
     game_dir::GameDir,
     identify::jar_info::JarInfo,
     models::{ContentKind, FileInPack, InstalledMod, ModType},
@@ -87,5 +87,5 @@ fn is_same(file: &FoundFile, there: &Path) -> bool {
     let size = std::fs::metadata(there).map_or(0, |there| there.len());
     file.sha512.is_some()
         && size == file.size
-        && hash_file(there).is_ok_and(|there| Some(there.sha512) == file.sha512)
+        && sha512_of(there).is_ok_and(|there| Some(there) == file.sha512)
 }

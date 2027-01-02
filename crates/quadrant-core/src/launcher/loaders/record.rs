@@ -68,7 +68,7 @@ pub(super) struct Stamp {
 impl Stamp {
     pub fn of(file: &Path) -> Result<Self> {
         Ok(Self {
-            sha1: files::hash::<Sha1>(file)?,
+            sha1: crate::fs::hash::<Sha1>(file)?,
             size: file.metadata()?.len(),
         })
     }

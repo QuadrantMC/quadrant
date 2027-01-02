@@ -29,7 +29,7 @@ use crate::{
     Result,
     fs::{
         folders::{partial_beside, remove_partial},
-        hash_file, remembered_sha512,
+        remembered_sha512, sha512_of,
     },
     models::{ContentKind, FileInPack},
     on_off::{DiskFile, find_file, off_name},
@@ -91,7 +91,7 @@ impl GameDir {
                 let there = if stays(placed) {
                     placed.find(root, remembered_sha512)
                 } else {
-                    placed.find(root, |path| Ok(hash_file(path)?.sha512))
+                    placed.find(root, sha512_of)
                 };
                 Some(Ours {
                     placed,

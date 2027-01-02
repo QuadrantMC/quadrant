@@ -19,7 +19,7 @@ use crate::{
     download::{get_file, safe_download_file_name},
     error::ErrorCode,
     events::{HostEvent, ModProgress, ModStage, Progress},
-    fs::{hash_file, is_portable_file_name, write_file_atomically},
+    fs::{hash, is_portable_file_name, write_file_atomically},
     give_up::GiveUp,
     identify::FileKind,
     install::{ProjectRef, count_installed},
@@ -404,7 +404,7 @@ fn check_and_turn_off(
         };
         let path = file.path_in(folder);
         if let Some(sha1) = &facts.sha1
-            && !hash_file(&path)?.sha1.eq_ignore_ascii_case(sha1)
+            && !hash::<sha1::Sha1>(&path)?.eq_ignore_ascii_case(sha1)
         {
             return Err(ErrorCode::Checksum.into());
         }

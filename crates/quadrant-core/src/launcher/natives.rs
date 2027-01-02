@@ -147,7 +147,7 @@ fn repair_folder(right: &Path, folder: &Path) -> Result<()> {
             from.read_link().ok() == to.read_link().ok()
         } else {
             there.is_some_and(|there| there.is_file())
-                && files::hash::<Sha1>(&from)? == files::hash::<Sha1>(&to)?
+                && crate::fs::hash::<Sha1>(&from)? == crate::fs::hash::<Sha1>(&to)?
         };
         if same {
             continue;

@@ -11,7 +11,7 @@ use crate::{
     error::ErrorCode,
     fs::{
         folders::{partial_beside, remove_abandoned},
-        hash_file, is_portable_file_name, is_refused_in_names,
+        is_portable_file_name, is_refused_in_names, sha512_of,
         tree::{Item, Links, Tree},
     },
     give_up::GiveUp,
@@ -103,7 +103,7 @@ fn add_zipped(file: &FoundFile, mod_type: ModType, pack: &PackDir) -> Result<Add
         .path()
         .join(format!(".{}", uuid::Uuid::new_v4().simple()));
     let added = zip_folder(&file.path, &partial).and_then(|()| {
-        let sha512 = hash_file(&partial)?.sha512;
+        let sha512 = sha512_of(&partial)?;
         let name = format!("{}.zip", folder_name(&file.path)?);
         copy_into_pack(&partial, mod_type, &name, &sha512, pack)
     });
@@ -140,13 +140,12 @@ impl FoundFile {
         let Some(file) = name.and_then(|name| FileInPack::new(mod_type, &name)) else {
             return Ok(None);
         };
-        if hash_file(&self.path)?.sha512 != sha512 {
+        if sha512_of(&self.path)? != sha512 {
             return Err(ErrorCode::LocalFileChanged.into());
         }
         let there = find_file(&file.folder_in(&pack.path()), &file.name);
         let is_foreign = there.is_some_and(|there| {
-            !lists(pack, &file)
-                && hash_file(&there.path).map_or(true, |there| there.sha512 != sha512)
+            !lists(pack, &file) && sha512_of(&there.path).map_or(true, |there| there != sha512)
         });
         Ok((!is_foreign).then(|| (entry.clone(), file)))
     }

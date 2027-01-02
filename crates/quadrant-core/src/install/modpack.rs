@@ -6,7 +6,7 @@ use crate::{
     download::{fetch, safe_download_file_name},
     error::{ErrorCode, is_not_found},
     events::{HostEvent, Progress},
-    fs::hash_file,
+    fs::sha512_of,
     install::count_installed,
     models::{CloudLink, FileInPack, InstalledMod, InstalledModpack, ModSource, SyncInfo},
     modpacks::enrich::enrich_unnamed_mods,
@@ -379,9 +379,7 @@ async fn download_missing_files(
             && let Some(there) = entry_file(modpack_folder, mod_)
             && there.path.is_file()
         {
-            let local_hash = tokio::task::spawn_blocking(move || hash_file(&there.path))
-                .await??
-                .sha512;
+            let local_hash = tokio::task::spawn_blocking(move || sha512_of(&there.path)).await??;
             match &mod_.sha512 {
                 Some(expected) if !expected.eq_ignore_ascii_case(&local_hash) => {}
                 _ => {

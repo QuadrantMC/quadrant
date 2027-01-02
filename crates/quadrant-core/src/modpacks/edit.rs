@@ -5,7 +5,7 @@ use crate::{
     error::ErrorCode,
     fs::{
         folders::{free_path, numbered},
-        hash_file,
+        sha512_of,
     },
     game_dir::GameDir,
     models::{InstalledMod, InstalledModpack, LocalModpack, ModLoader, ModSource, SyncInfo},
@@ -280,9 +280,7 @@ pub async fn register_mod(mc_folder: &Path, modpack: &str, mut mod_: InstalledMo
         .filter(|path| path.is_file());
     let mut installed_sha512 = None;
     if let Some(path) = installed_file {
-        let sha512 = tokio::task::spawn_blocking(move || hash_file(&path))
-            .await??
-            .sha512;
+        let sha512 = tokio::task::spawn_blocking(move || sha512_of(&path)).await??;
         // An uploaded file is named by its hash, so an entry whose file no
         // longer hashes to its id would install something else than the jar
         // the server keeps.
@@ -359,7 +357,7 @@ fn backfill_pack_hashes(pack: &PackDir) -> Result<usize> {
         .filter(|mod_| mod_.sha512.is_none())
         .filter_map(|mod_| {
             let file = entry_file(&folder, &mod_)?;
-            let hash = hash_file(&file.path).ok()?.sha512;
+            let hash = sha512_of(&file.path).ok()?;
             Some((mod_.download_url, hash))
         })
         .collect();

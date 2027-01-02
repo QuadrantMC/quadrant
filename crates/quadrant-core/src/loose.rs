@@ -16,7 +16,7 @@ use crate::{
     download::{get_file, safe_download_file_name},
     error::ErrorCode,
     events::{HostEvent, ModProgress, ModStage, Progress},
-    fs::{hash_file, is_single_path_component, lock_file},
+    fs::{is_single_path_component, lock_file, sha512_of},
     install::count_installed,
     models::{ModLoader, ModSource, ModType},
     on_off::{DiskFile, find_file},
@@ -315,7 +315,7 @@ pub(crate) async fn download(
 /// Whether the file at `path` is what [`look_up`] called it: the provider's file
 /// at this address, and none that somebody else has put there.
 pub(crate) fn is_file(path: &Path, sha512: &str) -> bool {
-    hash_file(path).is_ok_and(|hashes| hashes.sha512.eq_ignore_ascii_case(sha512))
+    sha512_of(path).is_ok_and(|found| found.eq_ignore_ascii_case(sha512))
 }
 
 fn read_unknown(folder: &Path, file_name: String) -> Option<UnknownJar> {

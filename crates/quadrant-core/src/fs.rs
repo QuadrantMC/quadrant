@@ -9,6 +9,7 @@ pub(crate) mod tree;
 use std::{
     collections::HashMap,
     io::{Read, Write},
+    marker::PhantomData,
     path::{Component, Path, PathBuf},
     sync::{LazyLock, Mutex, PoisonError},
     time::SystemTime,
@@ -211,6 +212,39 @@ pub(crate) fn hash_file(path: &Path) -> std::io::Result<Hashes> {
     copy_hashing::<Hasher>(&mut std::fs::File::open(path)?, &mut std::io::sink())
 }
 
+/// The hash of the file at `path`, in lowercase hex. [`hash_file`] takes both
+/// hashes, which costs about twice as much: this is for who needs one.
+pub(crate) fn hash<D: Digest + Default + Send>(path: &Path) -> std::io::Result<String> {
+    let mut file = std::fs::File::open(path)?;
+    copy_hashing::<Hex<D>>(&mut file, &mut std::io::sink())
+}
+
+/// One digest, in lowercase hex.
+pub(crate) struct Hex<D>(D, PhantomData<D>);
+
+impl<D: Digest + Default> Default for Hex<D> {
+    fn default() -> Self {
+        Self(D::default(), PhantomData)
+    }
+}
+
+impl<D: Digest + Default + Send> Digests for Hex<D> {
+    type Hashes = String;
+
+    fn update(&mut self, bytes: &[u8]) {
+        self.0.update(bytes);
+    }
+
+    fn finish(self) -> String {
+        hex::encode(self.0.finalize())
+    }
+}
+
+/// The SHA-512 of the file at `path`, the hash a modpack entry records.
+pub(crate) fn sha512_of(path: &Path) -> std::io::Result<String> {
+    hash::<Sha512>(path)
+}
+
 /// A file's SHA-512, remembered until the file's size or modification time
 /// changes, for what is asked again and again.
 pub(crate) fn remembered_sha512(file: &Path) -> std::io::Result<String> {
@@ -225,7 +259,7 @@ pub(crate) fn remembered_sha512(file: &Path) -> std::io::Result<String> {
     {
         return Ok(sha512.clone());
     }
-    let sha512 = hash_file(file)?.sha512;
+    let sha512 = sha512_of(file)?;
     hashes().insert(file.to_path_buf(), (size, modified, sha512.clone()));
     Ok(sha512)
 }

@@ -7,7 +7,7 @@ use crate::{
     error::ErrorCode,
     fs::{
         folders::{numbered, remove_any},
-        hash_file,
+        sha512_of,
     },
     game_dir::GameDir,
     game_dir::chosen::follow_rename,
@@ -101,7 +101,7 @@ pub(crate) fn replace_file(
         copy_into_place(download, &old.path)?;
         return Ok(new_name.to_string());
     }
-    let new_sha512 = hash_file(download)?.sha512;
+    let new_sha512 = sha512_of(download)?;
     let can_have = |name: &String| match find_file(folder, name) {
         // From an update that was cut short.
         Some(there) => there.is_on == old.is_on && loose::is_file(&there.path, &new_sha512),

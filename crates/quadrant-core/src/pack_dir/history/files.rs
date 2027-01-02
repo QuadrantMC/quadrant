@@ -20,7 +20,7 @@ use super::{
 use crate::{
     Result,
     error::ErrorCode,
-    fs::{folders::free_space, hash_file},
+    fs::{folders::free_space, sha512_of},
     models::InstalledModpack,
     on_off::{file_of, read_name},
 };
@@ -223,7 +223,7 @@ impl History<'_> {
             }
             Ok(modified(&about)? == kept.kept_modified
                 || match &kept.sha512 {
-                    Some(sha512) => hash_file(&file)?.sha512.eq_ignore_ascii_case(sha512),
+                    Some(sha512) => sha512_of(&file)?.eq_ignore_ascii_case(sha512),
                     None => self.was_copied(state, &kept.id),
                 })
         };

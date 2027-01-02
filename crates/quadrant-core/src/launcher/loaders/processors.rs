@@ -167,7 +167,7 @@ async fn process(work: &Work<'_>, processors: &[&Processor], java: &Java) -> Res
         }
         bench.run(processor, java).await?;
         for output in outputs {
-            let found = files::hash::<Sha1>(&bench.libraries().join(&output.path));
+            let found = crate::fs::hash::<Sha1>(&bench.libraries().join(&output.path));
             if found.ok().as_deref() != Some(&output.sha1) {
                 let what = format!("{} made a wrong {}", processor.jar, output.path);
                 return Ok(Processed::Wrong(what));

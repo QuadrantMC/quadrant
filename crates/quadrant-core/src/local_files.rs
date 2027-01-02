@@ -13,7 +13,7 @@ use futures::StreamExt as _;
 
 use crate::{
     Result,
-    fs::hash_file,
+    fs::sha512_of,
     game_dir::GameDir,
     identify::{FileKind, identify, jar_info::JarInfo},
     models::{ContentKind, InstalledMod, InstalledModpack, ModLoader, ModType, stated_version},
@@ -257,7 +257,7 @@ fn look(
             log::warn!("Can't read {}: {error}", file.path.display());
             // One that is too large to be looked up can still be copied.
             file.size = std::fs::metadata(&file.path).map_or(0, |file| file.len());
-            file.sha512 = hash_file(&file.path).ok().map(|hashes| hashes.sha512);
+            file.sha512 = sha512_of(&file.path).ok();
             (file, None)
         }
     }

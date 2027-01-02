@@ -5,7 +5,7 @@ use std::path::Path;
 use crate::{
     Result,
     error::ErrorCode,
-    fs::{Hasher, copy_hashing, hash_file, write_atomically},
+    fs::{Hasher, copy_hashing, sha512_of, write_atomically},
     on_off::{find_file, read_name},
 };
 
@@ -21,7 +21,7 @@ pub(crate) fn put_copy(from: &Path, folder: &Path, name: &str, sha512: &str) -> 
     let mut free = name.to_string();
     let mut number = 2;
     while let Some(there) = find_file(folder, &free) {
-        if hash_file(&there.path).is_ok_and(|there| there.sha512 == sha512) {
+        if sha512_of(&there.path).is_ok_and(|there| there == sha512) {
             let there = there.path.file_name().unwrap_or_default();
             return Ok(read_name(&there.to_string_lossy()).0.to_string());
         }
