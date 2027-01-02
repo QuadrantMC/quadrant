@@ -606,6 +606,13 @@ fn lines_of(table: &Table, text: &str, found: &mut Vec<Range<usize>>) -> Option<
 mod tests {
     use super::*;
 
+    /// Where no program is. Windows needs a drive for it to be absolute.
+    const GONE: &str = if cfg!(windows) {
+        "C:/gone/q"
+    } else {
+        "/gone/q"
+    };
+
     fn in_home(home: &Path) -> Assistants {
         Assistants::in_home(
             home,
@@ -709,8 +716,9 @@ mod tests {
         let assistants = in_home(home.path());
         let codex = "[mcp_servers.quadrant]\ncommand = '/gone/q' # old\nargs = ['mcp', 'serve', '--data-dir', '/box']\ndisabled_tools = ['delete_modpack']\n\n[mcp_servers.quadrant.env]\nA = '1'\n";
         let claude = r#"{"mcpServers": {"quadrant": {"command": "/gone/q", "args": ["mcp", "serve", "--data-dir", "/box"], "env": {"A": "1"}}}}"#;
-        fs::write(assistants.file(Assistant::Codex), codex).unwrap();
-        fs::write(assistants.file(Assistant::Claude), claude).unwrap();
+        for (assistant, text) in [(Assistant::Codex, codex), (Assistant::Claude, claude)] {
+            fs::write(assistants.file(assistant), text.replace("/gone/q", GONE)).unwrap();
+        }
         assistants.repair();
         let expected = ["/opt/quadrantmc", "mcp", "serve", "--data-dir", "/box"];
         for (assistant, kept) in [
@@ -829,10 +837,10 @@ mod tests {
         fs::write(&there, "").unwrap();
         let there = there.to_str().unwrap();
         for (program, arguments, is_repaired) in [
-            ("/gone/quadrantmc", "mcp serve", true),
+            (GONE, "mcp serve", true),
             (there, "mcp serve", false),
             ("quadrantmc", "mcp serve", false),
-            ("/gone/else", "start", false),
+            (GONE, "start", false),
         ] {
             let words = std::iter::once(program).chain(arguments.split(' '));
             let old: Vec<_> = words.map(str::to_string).collect();
