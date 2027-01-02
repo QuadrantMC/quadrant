@@ -187,6 +187,13 @@ def check_root(root: Path) -> tuple[list[str], list[dict[str, object]]]:
         if suffix is not None:
             english_plural_bases.add(base)
 
+    # Crowdin drops both shapes from what it exports.
+    for key in english:
+        if key.endswith("_zero"):
+            problems.append(f"en.json[{key}]: give the text for zero a key of its own")
+        if key in english_plural_bases:
+            problems.append(f"en.json[{key}]: a plural family cannot also have a bare key")
+
     total_bases = max(len(english_bases), 1)
     rows.append(
         {

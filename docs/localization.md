@@ -1,7 +1,7 @@
 # Localization
 
 Quadrant is translated by the community on [Crowdin](https://translate.usequadrant.dev).
-Source strings live in [`locales/en.json`](../locales/en.json) in i18next flat JSON format (`{{placeholder}}` variables and `_zero` / `_one` / `_two` / `_few` / `_many` / `_other` CLDR plural suffixes).
+Source strings live in [`locales/en.json`](../locales/en.json) in i18next flat JSON format (`{{placeholder}}` variables and `_one` / `_two` / `_few` / `_many` / `_other` CLDR plural suffixes). Crowdin drops an English `_zero` form, and a bare key beside plural forms, so give each of those a key of its own; `scripts/check-locales.py` refuses them.
 
 ## How languages work in the app
 

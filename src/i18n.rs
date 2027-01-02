@@ -164,12 +164,10 @@ pub fn t_count(key: &str, count: usize, values: &[(&str, &str)]) -> SharedString
     let text = locale()
         .chain()
         .find_map(|locale| {
-            let zero = (count == 0).then(|| format!("{key}_zero"));
             let category = locale.plural(count);
             let plural = format!("{key}_{category}");
             let other = (category != "other").then(|| format!("{key}_other"));
-            zero.into_iter()
-                .chain(std::iter::once(plural))
+            std::iter::once(plural)
                 .chain(other)
                 .chain(std::iter::once(key.to_string()))
                 .find_map(|candidate| lookup_in(locale, &candidate))

@@ -11,7 +11,7 @@ use super::{
     op::{self, NotSynced, Op, Synced},
 };
 use crate::{
-    i18n::{t, t_count, t_with},
+    i18n::{t, t_with},
     ops::{self, op_button},
     pages::muted,
     theme::Tone,
@@ -111,7 +111,7 @@ impl SkinsPage {
             let stop = button("skin-stop-syncing", label, hint, cx);
             place.child(op_button(stop, Op::StopSyncing(seen), ops::start, cx))
         } else if count >= limit {
-            muted(t_count("errorSkinLimitReached", limit, &[]))
+            muted(op::limit_reached(limit))
                 .debug_selector(|| "skin-sync-full".into())
                 .w_full()
                 .text_center()

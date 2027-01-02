@@ -79,11 +79,19 @@ pub enum NotSynced {
     Failed(SharedString),
 }
 
+/// What to say once the Quadrant ID may sync no more than `limit` skins.
+pub(super) fn limit_reached(limit: usize) -> SharedString {
+    match limit {
+        0 => t("errorSkinSyncNotAllowed"),
+        limit => t_count("errorSkinLimitReached", limit, &[]),
+    }
+}
+
 impl NotSynced {
     fn words(&self) -> SharedString {
         match self {
             Self::Unavailable => t("errorSkinSyncUnavailable"),
-            Self::LimitReached(limit) => t_count("errorSkinLimitReached", *limit, &[]),
+            Self::LimitReached(limit) => limit_reached(*limit),
             Self::NotMissed(why) | Self::Failed(why) => why.clone(),
         }
     }
