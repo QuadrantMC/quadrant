@@ -97,6 +97,28 @@ pub(super) struct Work<'a> {
 /// Longer than any of them takes on a slow computer.
 const PATIENCE: Duration = Duration::from_secs(30 * 60);
 
+/// Runs a program of an installer. `failed` makes the error from what it did
+/// wrong.
+pub(super) async fn run_to_end(
+    mut command: tokio::process::Command,
+    failed: impl Fn(String) -> anyhow::Error,
+) -> Result<()> {
+    command.stdin(Stdio::null()).kill_on_drop(true);
+    #[cfg(windows)]
+    command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    let output = tokio::time::timeout(PATIENCE, command.output())
+        .await
+        .map_err(|_| failed("takes too long".to_string()))??;
+    if output.status.success() {
+        return Ok(());
+    }
+    let printed = [output.stdout, output.stderr].concat();
+    let printed = String::from_utf8_lossy(&printed);
+    let lines: Vec<_> = printed.lines().collect();
+    let last = lines[lines.len().saturating_sub(30)..].join("\n");
+    Err(failed(format!("ended with {}:\n{last}", output.status)))
+}
+
 /// Runs the processors for a client, and returns the files in the libraries
 /// that come from them.
 pub(super) async fn run(work: &Work<'_>) -> Result<Vec<String>> {
@@ -336,22 +358,8 @@ impl<'a> Bench<'a> {
             .arg(std::env::join_paths(&jars)?)
             .arg(main_class)
             .args(arguments)
-            .current_dir(&self.folder.0)
-            .stdin(Stdio::null())
-            .kill_on_drop(true);
-        #[cfg(windows)]
-        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-        let output = tokio::time::timeout(PATIENCE, command.output())
-            .await
-            .map_err(|_| failed("takes too long".to_string()))??;
-        if !output.status.success() {
-            let printed = [output.stdout, output.stderr].concat();
-            let printed = String::from_utf8_lossy(&printed);
-            let lines: Vec<_> = printed.lines().collect();
-            let last = lines[lines.len().saturating_sub(30)..].join("\n");
-            return Err(failed(format!("ended with {}:\n{last}", output.status)));
-        }
-        Ok(())
+            .current_dir(&self.folder.0);
+        run_to_end(command, failed).await
     }
 
     /// Moves what was made into the libraries. Versions of loaders for the same

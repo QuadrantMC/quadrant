@@ -10,8 +10,6 @@
 use std::{
     io::Write as _,
     path::{Path, PathBuf},
-    process::Stdio,
-    time::Duration,
 };
 
 use anyhow::{Context as _, anyhow};
@@ -20,7 +18,7 @@ use zip::write::SimpleFileOptions;
 
 use super::{
     AT_START, LoaderVersion, PinnedLoader, archive, choose, fabric_like, forge,
-    installer::AnyProfile, versions,
+    installer::AnyProfile, processors::run_to_end, versions,
 };
 use crate::{
     Result,
@@ -46,8 +44,6 @@ pub const WITH_SERVER: [ModLoader; 4] = [
     ModLoader::NeoForge,
 ];
 
-/// Patching the game can take a while on an old computer.
-const PATIENCE: Duration = Duration::from_secs(30 * 60);
 const INSTALLER: &str = "loader-installer.jar";
 /// Where the servers of these loaders and everybody's installers look for it.
 const GAME: &str = "server.jar";
@@ -217,22 +213,8 @@ impl Target<'_> {
             .arg("-jar")
             .arg(installer)
             .arg("--installServer")
-            .current_dir(self.folder)
-            .stdin(Stdio::null())
-            .kill_on_drop(true);
-        #[cfg(windows)]
-        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-        let output = tokio::time::timeout(PATIENCE, command.output())
-            .await
-            .map_err(|_| failed("takes too long".to_string()))??;
-        if output.status.success() {
-            return Ok(());
-        }
-        let printed = [output.stdout, output.stderr].concat();
-        let printed = String::from_utf8_lossy(&printed);
-        let lines: Vec<_> = printed.lines().collect();
-        let last = lines[lines.len().saturating_sub(30)..].join("\n");
-        Err(failed(format!("ended with {}:\n{last}", output.status)))
+            .current_dir(self.folder);
+        run_to_end(command, failed).await
     }
 }
 
