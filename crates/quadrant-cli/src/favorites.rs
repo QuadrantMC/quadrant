@@ -115,8 +115,7 @@ fn picked(ctx: &Ctx, ids: &[String], may_be: impl Fn(&Favorite) -> bool) -> Resu
     let mut picked = Vec::new();
     for id in ids {
         let mut named = all.iter().filter(|it| it.is_called(id) && may_be(it));
-        let first = named.next();
-        let Some(first) = first else {
+        let Some(first) = named.next() else {
             bail!("{id} isn't one of your favorites; `quadrantmc mod favorites list` lists them");
         };
         let named = [first].into_iter().chain(named).map(Project::from);

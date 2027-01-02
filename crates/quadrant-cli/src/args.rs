@@ -7,11 +7,11 @@ use quadrant_core::{
     providers::SortBy,
 };
 
-pub const SOURCE_HELP: &str = "curseforge (cf) or modrinth (mr)";
+const SOURCE_HELP: &str = "curseforge (cf) or modrinth (mr)";
 pub const LOADER_HELP: &str = "fabric, forge, neoforge, quilt, liteloader, babric, bta-babric, \
      java-agent, legacy-fabric, modloader, nilloader, ornithe, rift";
-pub const TYPE_HELP: &str = "mod, resourcepack, shaderpack, modpack, datapack";
-pub const PACK_TYPE_HELP: &str = "resourcepack or shaderpack";
+const TYPE_HELP: &str = "mod, resourcepack, shaderpack, modpack, datapack";
+const PACK_TYPE_HELP: &str = "resourcepack or shaderpack";
 
 pub fn source(raw: &str) -> Result<ModSource, String> {
     match raw.trim().to_lowercase().as_str() {

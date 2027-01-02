@@ -113,11 +113,10 @@ fn describe(compared: &Comparison) -> String {
             table(["Name", "Files", "State"], rows)
         ));
     }
-    let same = diff.same;
     parts.push(if diff.is_empty() {
         "Nothing is different.".to_string()
     } else {
-        format!("The same: {same}")
+        format!("The same: {}", diff.same)
     });
     if compared.unlisted > 0 {
         parts.push(format!(

@@ -228,7 +228,7 @@ pub async fn run(command: SyncCommand, ctx: &Ctx) -> Result<Report> {
             }
             if unsent.is_full {
                 let full = "Your Quadrant ID is full, so some are only on this computer.";
-                ctx.out.warn(full.to_string());
+                ctx.out.warn(full);
             }
             if unsent.too_long > 0 {
                 ctx.out.warn(format!(

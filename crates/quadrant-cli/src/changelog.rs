@@ -132,17 +132,15 @@ async fn since_installed(
             }
         }
     };
-    let changelogs = host.changelogs_since(&modpack, entry, &offered).await?;
-    Ok(changelogs)
+    host.changelogs_since(&modpack, entry, &offered).await
 }
 
 fn describe(changelog: &Changelog) -> String {
-    let title = format!(
+    let mut text = format!(
         "{}  {}",
         changelog.name,
         changelog.published.format("%Y-%m-%d")
     );
-    let mut text = title;
     let mut was_item = false;
     for block in &changelog.text {
         let is_item = matches!(block, Block::Item { .. });

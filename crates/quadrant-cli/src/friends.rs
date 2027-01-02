@@ -102,8 +102,7 @@ fn describe(friends: &Friends) -> String {
         .friends
         .iter()
         .map(|friend| {
-            let playing = friend.playing.as_ref();
-            let state = match playing {
+            let state = match &friend.playing {
                 Some(world) => format!("friend, plays {}", world.world_name),
                 None => format!("friend since {}", date(friend.since)),
             };
