@@ -727,7 +727,14 @@ async fn friends_play_without_the_relay() {
     let next = alex.open_to(&instance, Visibility::Invited, false).await;
     assert!(next.relayed);
     outside(&["take", "alex", "relay"]);
-    assert_eq!(alex.until_not_hosting().await, ErrorCode::PlayDirectOnly);
+    // The API only says that it is over. Opening it again tells why.
+    assert_eq!(alex.until_not_hosting().await, ErrorCode::NotHosting);
+    host(false);
+    until("the refusal", || {
+        let refused = HostStep::Ended(ErrorCode::PlayDirectOnly);
+        (alex.hosting() == refused).then_some(())
+    })
+    .await;
     assert_eq!((alex.setting(), sam.setting()), (None, None));
     alex.stop(&instance).await;
     announces.abort();
