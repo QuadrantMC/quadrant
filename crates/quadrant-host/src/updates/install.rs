@@ -42,8 +42,9 @@ pub fn detect(package: &str) -> Option<Bundle> {
 }
 
 /// Installs `bytes`, the verified artifact for `bundle`, and starts it as
-/// `launch`, with `args` except on Windows. `release` runs just before the installed app can start,
-/// to let go of the single instance socket it is going to claim.
+/// `launch`, with `args` except on Windows. `release` runs just before the
+/// installed app can start, to let go of the single instance socket it is
+/// going to claim.
 pub(super) fn install(
     bundle: Bundle,
     bytes: &[u8],
