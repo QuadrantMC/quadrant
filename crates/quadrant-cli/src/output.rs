@@ -42,6 +42,14 @@ impl Report {
         })
     }
 
+    /// Adds to what `--json` prints.
+    pub fn with_data(mut self, add: impl FnOnce(&mut Value)) -> Self {
+        if let Some(value) = &mut self.json {
+            add(value);
+        }
+        self
+    }
+
     /// A command with no result but what it says, which `--json` prints as
     /// `{"message": ...}`.
     pub fn message(text: impl Into<String>) -> Self {

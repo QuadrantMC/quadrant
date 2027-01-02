@@ -144,6 +144,7 @@ impl Server {
         };
         (tool.trim)(&mut result);
         tools::without_pictures(&mut result);
+        tools::brief_files(&mut result);
         let remarks = std::mem::take(&mut *remarks.lock().unwrap_or_else(PoisonError::into_inner));
         Ok(Answer {
             result,
@@ -154,7 +155,7 @@ impl Server {
 }
 
 /// The result first, then what the command said beside it, then why it failed.
-fn in_blocks(answer: Answer) -> CallToolResult {
+fn in_blocks(tool: &str, answer: Answer) -> CallToolResult {
     let Answer {
         result,
         remarks,
@@ -165,14 +166,14 @@ fn in_blocks(answer: Answer) -> CallToolResult {
         blocks.push(result.to_string());
     }
     if !remarks.is_empty() {
-        blocks.push(remarks.join("\n"));
+        blocks.push(tools::in_tool_words(tool, &remarks.join("\n")));
     }
     let has_failed = failure.is_some();
     blocks.extend(failure.map(|error| match error.downcast::<Unconfirmed>() {
         Ok(Unconfirmed(question)) => {
             format!("{question} Only the user can answer that, in Quadrant or with quadrantmc.")
         }
-        Err(error) => i18n::describe(error),
+        Err(error) => tools::in_tool_words(tool, &i18n::describe(error)),
     }));
     let blocks = blocks.into_iter().map(ContentBlock::text).collect();
     match has_failed {
@@ -222,6 +223,6 @@ impl ServerHandler for Server {
             remarks: Vec::new(),
             failure: Some(error),
         });
-        Ok(in_blocks(answer).into())
+        Ok(in_blocks(tool.name, answer).into())
     }
 }
