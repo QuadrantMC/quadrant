@@ -167,9 +167,7 @@ pub(crate) async fn clear_curseforge_fingerprint_cache() {
     CURSEFORGE_FINGERPRINT_CACHE.run_pending_tasks().await;
 }
 
-pub type Buffer = Vec<u8>;
-
-pub fn compute_hash(buffer: &Buffer) -> u32 {
+pub(super) fn compute_hash(buffer: &[u8]) -> u32 {
     const MULTIPLEX: u32 = 1540483477;
     let normalized_length = compute_normalized_length(buffer);
     let mut num2 = 1 ^ normalized_length;
@@ -198,14 +196,14 @@ pub fn compute_hash(buffer: &Buffer) -> u32 {
     num6 ^ (num6 >> 15)
 }
 
-pub fn compute_normalized_length(buffer: &Buffer) -> u32 {
+fn compute_normalized_length(buffer: &[u8]) -> u32 {
     buffer
         .iter()
         .filter(|&&b| !is_whitespace_character(b))
         .count() as u32
 }
 
-pub fn is_whitespace_character(b: u8) -> bool {
+fn is_whitespace_character(b: u8) -> bool {
     matches!(b, 9 | 10 | 13 | 32)
 }
 
@@ -225,14 +223,11 @@ mod tests {
 
     #[test]
     fn compute_normalized_length_ignores_whitespace() {
-        assert_eq!(compute_normalized_length(&Vec::new()), 0);
-        assert_eq!(compute_normalized_length(&vec![9, 10, 13, 32]), 0);
+        assert_eq!(compute_normalized_length(&[]), 0);
+        assert_eq!(compute_normalized_length(&[9, 10, 13, 32]), 0);
+        assert_eq!(compute_normalized_length(b"\t\nhello\r world\t\r\n "), 10);
         assert_eq!(
-            compute_normalized_length(&b"\t\nhello\r world\t\r\n ".to_vec()),
-            10
-        );
-        assert_eq!(
-            compute_normalized_length(&vec![
+            compute_normalized_length(&[
                 0x00, 0x01, 0xfe, 0xff, 0x7f, 0x80, 0x09, 0x0a, 0x0d, 0x20, 0x41
             ]),
             7
@@ -241,10 +236,10 @@ mod tests {
 
     #[test]
     fn compute_hash_golden_values() {
-        assert_eq!(compute_hash(&Vec::new()), 1540447798);
-        assert_eq!(compute_hash(&b"helloworld".to_vec()), 2824650221);
+        assert_eq!(compute_hash(&[]), 1540447798);
+        assert_eq!(compute_hash(b"helloworld"), 2824650221);
         assert_eq!(
-            compute_hash(&vec![
+            compute_hash(&[
                 0x00, 0x01, 0xfe, 0xff, 0x7f, 0x80, 0x09, 0x0a, 0x0d, 0x20, 0x41
             ]),
             2087903364
@@ -254,12 +249,12 @@ mod tests {
     #[test]
     fn compute_hash_strips_whitespace_bytes() {
         assert_eq!(
-            compute_hash(&b"\t\nhello\r world\t\r\n ".to_vec()),
-            compute_hash(&b"helloworld".to_vec())
+            compute_hash(b"\t\nhello\r world\t\r\n "),
+            compute_hash(b"helloworld")
         );
         assert_eq!(
-            compute_hash(&vec![9, 10, 13, 32, 32, 13, 10, 9]),
-            compute_hash(&Vec::new())
+            compute_hash(&[9, 10, 13, 32, 32, 13, 10, 9]),
+            compute_hash(&[])
         );
     }
 }
