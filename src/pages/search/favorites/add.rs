@@ -79,15 +79,14 @@ fn first_choice(
         return first.ok_or_else(|| t("severalNoModpack"));
     };
     let all = LocalPacks::global(cx);
-    let pack = all.read(cx).named(target).cloned();
-    let why = match &pack {
-        Some(pack) => why_not(pack),
-        None => Some("severalTargetGone"),
+    let why = match all.read(cx).named(target) {
+        Some(pack) => match why_not(pack) {
+            Some(why) => why,
+            None => return Ok(pack.clone()),
+        },
+        None => "severalTargetGone",
     };
-    match (pack, why) {
-        (Some(pack), None) => Ok(pack),
-        (_, why) => Err(t_with(why.unwrap_or_default(), &[("name", target)])),
-    }
+    Err(t_with(why, &[("name", target)]))
 }
 
 fn joined<'a>(names: impl Iterator<Item = &'a str>) -> String {

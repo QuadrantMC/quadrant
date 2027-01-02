@@ -35,8 +35,8 @@ impl ModInstallView {
         let installing = self.installing(cx);
         let can_install = !installing && self.request(cx).is_some();
         let showing_progress = installing || self.progress.download > 0;
-        let note = installed.map(|installed_from| {
-            let modpack = modpack_name.clone().unwrap_or_default();
+        let note = installed.zip(modpack_name);
+        let note = note.map(|(installed_from, modpack)| {
             if installed_from == item.source {
                 t_with("alreadyInstalledIn", &[("modpack", &modpack)])
             } else {
