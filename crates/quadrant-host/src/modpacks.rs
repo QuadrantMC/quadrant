@@ -313,17 +313,8 @@ impl QuadrantHost {
         )
     }
 
-    /// Shares a modpack without what is turned off and without its server.
-    pub async fn share_modpack(
-        &self,
-        modpack_name: String,
-    ) -> Result<QuadrantShareSubmissionResponse> {
-        self.share_modpack_with(&modpack_name, Extras::default())
-            .await
-    }
-
-    /// [`Self::share_modpack`] with what `extras` says. Whoever installs it has
-    /// all of its mods turned on.
+    /// Shares a modpack with what `extras` says. Whoever installs it has all of
+    /// its mods turned on.
     pub async fn share_modpack_with(
         &self,
         modpack_name: &str,

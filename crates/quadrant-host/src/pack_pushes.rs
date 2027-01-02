@@ -241,6 +241,7 @@ mod tests {
         fs::sha512_hex,
         install::{FileChoice, ProjectRef},
         models::{ModLoader, ModType},
+        modpacks::export::Extras,
         providers::Provider,
     };
     use serde_json::json;
@@ -673,7 +674,8 @@ mod tests {
             let error = host.sync_modpack(modpack, overwrite).await.unwrap_err();
             assert!(error.to_string().contains("can't read"), "{error}");
         }
-        assert!(host.share_modpack(PACK.to_string()).await.is_err());
+        let shared = host.share_modpack_with(PACK, Extras::default()).await;
+        assert!(shared.is_err());
     }
 
     #[tokio::test]
