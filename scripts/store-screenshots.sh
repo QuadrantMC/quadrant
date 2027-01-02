@@ -23,25 +23,21 @@ cp --reflink=auto "${CARGO_TARGET_DIR:-target}/debug/quadrant_next" "$root/quadr
 mc="$root/home/.minecraft"
 mkdir -p "$mc"/{modpacks,resourcepacks,shaderpacks} "$root/home/data" "$root/home/prism/instances"
 
-# pack <name> <Minecraft version> <loader> <number of mods>. Every mod has a
-# name and a file, so the app neither looks it up nor reports unknown files.
-pack() {
-  local dir="$mc/modpacks/$1" mods="" i
-  mkdir -p "$dir"
-  for ((i = 1; i <= $4; i++)); do
-    : >"$dir/mod-$i.jar"
-    mods+="${mods:+,}{\"name\":\"Mod $i\",\"id\":\"mod-$i\",\"downloadCount\":0,\"version\":\"1.0.0\",\"modType\":\"Mod\",\"source\":\"ModSource.modRinth\",\"slug\":\"mod-$i\",\"thumbnailUrls\":[],\"description\":\"\",\"license\":\"\",\"modIconUrl\":\"\",\"downloadUrl\":\"https://cdn.modrinth.com/data/fixture/mod-$i.jar\"}"
-  done
-  printf '{"modConfigVersion":"2","quadrantVersion":"fixture","name":"%s","version":"%s","modLoader":"%s","mods":[%s]}' \
-    "$1" "$2" "$3" "$mods" >"$dir/modConfigV2.json"
-}
+# The modpacks of scripts/store-library, each mod with an empty file, so the app
+# neither looks it up nor reports unknown files.
+python3 - "$mc/modpacks" <<'PY'
+import json, pathlib, sys, urllib.parse
+for manifest in sorted(pathlib.Path("scripts/store-library").glob("*.json")):
+    pack = pathlib.Path(sys.argv[1], manifest.stem)
+    pack.mkdir()
+    (pack / "modConfigV2.json").write_bytes(manifest.read_bytes())
+    for mod in json.loads(manifest.read_text(encoding="utf-8"))["mods"]:
+        (pack / urllib.parse.unquote(mod["downloadUrl"].rpartition("/")[2])).touch()
+PY
 # synced <name> <id> <time>, matching store_synced() in src/harness/screenshot/samples.rs.
 synced() {
   printf '{"last_synced":%s,"modpack_id":"%s"}' "$3" "$2" >"$mc/modpacks/$1/quadrantSync.json"
 }
-pack "Optimized 26.4" 26.4 Fabric 35
-pack "Create and Friends" 1.21.1 Fabric 84
-pack "Vanilla Plus" 1.21.11 NeoForge 22
 synced "Optimized 26.4" cloud-alpha 1797867840
 synced "Create and Friends" cloud-gamma 1797612900
 ln -s "/home/alex/.minecraft/modpacks/Optimized 26.4" "$mc/mods"
@@ -87,8 +83,8 @@ bwrap --dev-bind / / --tmpfs /home --bind "$root/home" /home/alex --ro-bind "$so
   --clearenv --setenv PATH "$PATH" --setenv HOME /home/alex --setenv USER alex \
   --setenv LANG en_US.UTF-8 --setenv LC_ALL en_US.UTF-8 --setenv TZ UTC \
   --setenv XDG_RUNTIME_DIR "/run/user/$UID" --setenv KWIN_SCREENSHOT_NO_PERMISSION_CHECKS 1 \
-  --chdir /mnt \
+  --setenv QUADRANT_FEATURES launcher,social,p2p --chdir /mnt \
   dbus-run-session --config-file=/mnt/bus.conf bash -c "${session//\/shots//mnt}"
 
 mkdir -p "$out"
-cp "$root"/out/{1,2,3,4}.png "$out"
+cp "$root"/out/{1,2,3,4,5,6}.png "$out"

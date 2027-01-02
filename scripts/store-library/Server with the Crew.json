@@ -1,0 +1,93 @@
+{
+ "modConfigVersion": "2",
+ "quadrantVersion": "fixture",
+ "name": "Server with the Crew",
+ "version": "1.21.1",
+ "modLoader": "Fabric",
+ "mods": [
+  {
+   "name": "Simple Voice Chat",
+   "id": "9eGKb6K1",
+   "downloadCount": 83173446,
+   "version": "fabric-1.21.1-2.6.22",
+   "modType": "Mod",
+   "source": "ModSource.modRinth",
+   "slug": "simple-voice-chat",
+   "thumbnailUrls": [],
+   "description": "A working voice chat in Minecraft!",
+   "license": "",
+   "modIconUrl": "https://cdn.modrinth.com/data/9eGKb6K1/icon.png",
+   "downloadUrl": "https://cdn.modrinth.com/data/9eGKb6K1/versions/VS5X7jZd/voicechat-fabric-1.21.1-2.6.22.jar"
+  },
+  {
+   "name": "Essential Mod",
+   "id": "k2ZPuTBm",
+   "downloadCount": 52396384,
+   "version": "1.5.3",
+   "modType": "Mod",
+   "source": "ModSource.modRinth",
+   "slug": "essential",
+   "thumbnailUrls": [],
+   "description": "Enhance your Minecraft with one simple mod. Host worlds for free, chat with friends, and so much more!",
+   "license": "",
+   "modIconUrl": "https://cdn.modrinth.com/data/k2ZPuTBm/7f7ac7cf2a46d5f02e9644372c44b3095ad61ffb_96.webp",
+   "downloadUrl": "https://cdn.modrinth.com/data/k2ZPuTBm/versions/oGgO8Mlk/Essential_1-5-3_fabric_1-21-1.jar"
+  },
+  {
+   "name": "Krypton",
+   "id": "fQEb0iXm",
+   "downloadCount": 48484920,
+   "version": "0.2.8",
+   "modType": "Mod",
+   "source": "ModSource.modRinth",
+   "slug": "krypton",
+   "thumbnailUrls": [],
+   "description": "A mod to optimize the Minecraft networking stack",
+   "license": "",
+   "modIconUrl": "https://cdn.modrinth.com/data/fQEb0iXm/3ea60899d060a9286e03b87bfa9e71d0cbe2dde7_96.webp",
+   "downloadUrl": "https://cdn.modrinth.com/data/fQEb0iXm/versions/Acz3ttTp/krypton-0.2.8.jar"
+  },
+  {
+   "name": "Xaero's Minimap",
+   "id": "1bokaNcj",
+   "downloadCount": 127903138,
+   "version": "fabric-1.21.1-26.6.0",
+   "modType": "Mod",
+   "source": "ModSource.modRinth",
+   "slug": "xaeros-minimap",
+   "thumbnailUrls": [],
+   "description": "Displays a map of the nearby world terrain, players, mobs, entities in the corner of your screen. Lets you create waypoints which help you find the locations you've marked.",
+   "license": "",
+   "modIconUrl": "https://cdn.modrinth.com/data/1bokaNcj/354080f65407e49f486fcf9c4580e82c45ae63b8_96.webp",
+   "downloadUrl": "https://cdn.modrinth.com/data/1bokaNcj/versions/W4dcLcUs/xaerominimap-fabric-1.21.1-26.6.0.jar"
+  },
+  {
+   "name": "Distant Horizons",
+   "id": "uCdwusMi",
+   "downloadCount": 40863514,
+   "version": "3.5.0-1.21.1",
+   "modType": "Mod",
+   "source": "ModSource.modRinth",
+   "slug": "distanthorizons",
+   "thumbnailUrls": [],
+   "description": "Massively increase render distance without harming performance.",
+   "license": "",
+   "modIconUrl": "https://cdn.modrinth.com/data/uCdwusMi/e716cda9bb568b5373ff76e363fb4c6d7278fba6_96.webp",
+   "downloadUrl": "https://cdn.modrinth.com/data/uCdwusMi/versions/tEprc6zx/DistantHorizons-3.5.0-1.21.1-fabric-neoforge.jar"
+  },
+  {
+   "name": "No Chat Reports",
+   "id": "qQyHxfxd",
+   "downloadCount": 65472365,
+   "version": "Fabric-1.21.1-v2.9.1",
+   "modType": "Mod",
+   "source": "ModSource.modRinth",
+   "slug": "no-chat-reports",
+   "thumbnailUrls": [],
+   "description": "Makes chat unreportable (where possible)",
+   "license": "",
+   "modIconUrl": "https://cdn.modrinth.com/data/qQyHxfxd/0a88ddeb37b96a2a9e514db545253012368fe924.png",
+   "downloadUrl": "https://cdn.modrinth.com/data/qQyHxfxd/versions/D8K0KJXM/NoChatReports-FABRIC-1.21.1-v2.9.1.jar"
+  }
+ ]
+}

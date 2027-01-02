@@ -18,25 +18,19 @@ if (Test-Path $root) { throw "$root exists. The made-up library goes there, and 
 $mc = Join-Path $root ".minecraft"
 $shots = Join-Path $root "out"
 
-# New-Pack <name> <Minecraft version> <loader> <number of mods>. Every mod has
-# a name and a file, so the app neither looks it up nor reports unknown files.
-function New-Pack([string]$Name, [string]$Version, [string]$Loader, [int]$Count) {
-    $dir = Join-Path $mc "modpacks\$Name"
-    New-Item -ItemType Directory -Force $dir | Out-Null
-    $mods = foreach ($i in 1..$Count) {
-        [IO.File]::WriteAllText("$dir\mod-$i.jar", "")
-        [ordered]@{
-            name = "Mod $i"; id = "mod-$i"; downloadCount = 0; version = "1.0.0"
-            modType = "Mod"; source = "ModSource.modRinth"; slug = "mod-$i"
-            thumbnailUrls = @(); description = ""; license = ""; modIconUrl = ""
-            downloadUrl = "https://cdn.modrinth.com/data/fixture/mod-$i.jar"
+# Copies the modpacks of scripts/store-library. Each mod has an empty file, so the
+# app neither looks it up nor reports unknown files.
+function Copy-Library {
+    foreach ($manifest in Get-ChildItem (Join-Path $PSScriptRoot "store-library\*.json")) {
+        $dir = Join-Path $mc "modpacks\$($manifest.BaseName)"
+        New-Item -ItemType Directory -Force $dir | Out-Null
+        Copy-Item -LiteralPath $manifest.FullName "$dir\modConfigV2.json"
+        $pack = [IO.File]::ReadAllText($manifest.FullName) | ConvertFrom-Json
+        foreach ($mod in $pack.mods) {
+            $file = [Uri]::UnescapeDataString($mod.downloadUrl.Split("/")[-1])
+            [IO.File]::WriteAllText("$dir\$file", "")
         }
     }
-    $manifest = [ordered]@{
-        modConfigVersion = "2"; quadrantVersion = "fixture"; name = $Name
-        version = $Version; modLoader = $Loader; mods = @($mods)
-    }
-    [IO.File]::WriteAllText("$dir\modConfigV2.json", (ConvertTo-Json $manifest -Depth 5))
 }
 # Set-Synced <name> <id> <time>, matching store_synced() in src/harness/screenshot/samples.rs.
 function Set-Synced([string]$Name, [string]$Id, [long]$Time) {
@@ -54,6 +48,7 @@ function New-PackFile([string]$Path, [int]$Size, [datetime]$Date) {
 $set = @{
     QUADRANT_API_KEY = "dev"; QUADRANT_OAUTH2_CLIENT_ID = "dev"; QUADRANT_OAUTH2_CLIENT_SECRET = "dev"
     QUADRANT_NATIVE_SCREENSHOT_ONLY = "store"; QUADRANT_NATIVE_NO_DIALOG = "1"
+    QUADRANT_FEATURES = "launcher,social,p2p"
 }
 $before = @{}
 foreach ($name in $set.Keys) { $before[$name] = [Environment]::GetEnvironmentVariable($name) }
@@ -66,9 +61,7 @@ try {
     $exe = Join-Path $target "debug\quadrant_next.exe"
 
     New-Item -ItemType Directory -Force "$root\data", "$root\prism\instances", "$mc\resourcepacks", "$mc\shaderpacks" | Out-Null
-    New-Pack "Optimized 26.4" "26.4" "Fabric" 35
-    New-Pack "Create and Friends" "1.21.1" "Fabric" 84
-    New-Pack "Vanilla Plus" "1.21.11" "NeoForge" 22
+    Copy-Library
     Set-Synced "Optimized 26.4" "cloud-alpha" 1797867840
     Set-Synced "Create and Friends" "cloud-gamma" 1797612900
     # The applied modpack. Unlike a symbolic link, a junction needs no rights.
@@ -90,7 +83,7 @@ try {
     if ($code -ne 0) { throw "the app failed with exit code $code" }
 
     New-Item -ItemType Directory -Force $Out | Out-Null
-    foreach ($i in 1..4) { Copy-Item "$shots\$i.png" $Out }
+    foreach ($i in 1..6) { Copy-Item "$shots\$i.png" $Out }
 } finally {
     foreach ($name in $set.Keys) { [Environment]::SetEnvironmentVariable($name, $before[$name]) }
     Pop-Location

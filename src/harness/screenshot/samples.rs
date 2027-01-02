@@ -5,6 +5,7 @@ use quadrant_core::{
     account::{
         id::AccountInfo,
         quadrant_sync::{ModpackOwner, SyncedModpack},
+        social::Friends,
     },
     models::{ModLoader, ModType, Notification},
     pack_file::missing::MissingFile,
@@ -209,18 +210,48 @@ pub fn synced_with_packs() -> SyncedModpack {
 
 /// The applied modpack of `scripts/store-screenshots.sh`.
 pub const STORE_PACK: &str = "Optimized 26.4";
+/// The one most of the published pictures are about.
+pub const STORE_FRIENDS_PACK: &str = "Create and Friends";
+
+/// Friends of whom one plays [`STORE_FRIENDS_PACK`].
+pub fn store_friends() -> Friends {
+    let at = "2026-12-24T18:00:00Z";
+    let person = |username: &str, name: &str| serde_json::json!({ "username": username, "display_name": name });
+    serde_json::from_value(serde_json::json!({
+        "limit": 200,
+        "friends": [
+            { "id": "f-sam", "person": person("sam", "Sam"), "since": at, "playing": {
+                "session_id": "s-sam", "world_name": "Cogs by the sea",
+                "minecraft_version": "1.21.1", "loader": "NeoForge",
+                "pack_name": STORE_FRIENDS_PACK, "mod_count": 14,
+            } },
+            { "id": "f-dana", "person": person("dana", "Dana"), "since": at },
+            { "id": "f-olena", "person": person("olena", "Olena"), "since": at },
+            { "id": "f-deniz", "person": person("deniz", "Deniz"), "since": at },
+        ],
+        "incoming": [{ "id": "r-ada", "person": person("ada", "Ada"), "created_at": at }],
+        "outgoing": [],
+        "blocked": [],
+    }))
+    .expect("the friends of the published pictures")
+}
 
 /// The cloud copies of the sandbox's synced modpacks.
 pub fn store_synced() -> Vec<SyncedModpack> {
     let mut synced = synced();
-    for (pack, (name, version, last_synced)) in synced.iter_mut().zip([
-        (STORE_PACK, "26.4", 1_797_867_840),
-        ("Create and Friends", "1.21.1", 1_797_612_900),
+    for (pack, (name, version, mod_loader, last_synced)) in synced.iter_mut().zip([
+        (STORE_PACK, "26.4", ModLoader::Fabric, 1_797_867_840),
+        (
+            STORE_FRIENDS_PACK,
+            "1.21.1",
+            ModLoader::NeoForge,
+            1_797_612_900,
+        ),
     ]) {
         pack.name = name.into();
         pack.minecraft_version = version.into();
         pack.last_synced = last_synced;
-        pack.mod_loader = ModLoader::Fabric;
+        pack.mod_loader = mod_loader;
     }
     synced
 }
