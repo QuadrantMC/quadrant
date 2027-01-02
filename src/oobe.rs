@@ -2,12 +2,17 @@
 //! connect. A data folder that was already in use skips the first. Friends wait
 //! until they are shown, also on a computer that already had Quadrant.
 //!
+//! The slides lie side by side in one strip, which glides to the next inside a
+//! card that stays. When friends are due right after the first introduction,
+//! theirs are further along the same strip.
+//!
 //! Replay from Settings. Tests and screenshot runs never install this, so they
 //! keep the window as it was.
 
 use gpui::{
-    AnyElement, App, FontWeight, Global, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, rems,
+    AnyElement, App, Div, FontWeight, Global, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, Styled as _, Window, div, prelude::FluentBuilder as _,
+    relative, rems,
 };
 use gpui_component::{Icon, WindowExt as _, h_flex, v_flex};
 use quadrant_core::settings::{FRIENDS_INTRODUCTION_DONE, INTRODUCTION_DONE};
@@ -17,7 +22,7 @@ use crate::{
     backend::Backend,
     i18n::{t, t_with},
     launcher,
-    motion::{self, PAGE},
+    motion::{self, FADE, PAGE},
     pages::muted,
     social, theme,
     widgets::{self, heading},
@@ -30,12 +35,16 @@ struct Introduction {
     /// Closed in this run, even if the setting is still being written.
     first_closed: bool,
     friends_closed: bool,
+    /// Friends weren't introduced yet when this was last looked up.
+    friends_due: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Shown {
     kind: Kind,
     step: usize,
+    /// Came right after the first introduction, whose slides lie before it.
+    after_first: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -202,6 +211,7 @@ pub fn preview(friends: bool, step: usize, cx: &mut App) {
     introduction.shown = Some(Shown {
         kind,
         step: step.min(last),
+        after_first: false,
     });
     set(introduction, cx);
 }
@@ -233,7 +243,11 @@ fn show(kind: Kind, cx: &mut App) {
     let Some(mut introduction) = state(cx) else {
         return;
     };
-    introduction.shown = Some(Shown { kind, step: 0 });
+    introduction.shown = Some(Shown {
+        kind,
+        step: 0,
+        after_first: false,
+    });
     set(introduction, cx);
 }
 
@@ -259,6 +273,10 @@ pub fn look(window: &mut Window, cx: &mut App) {
                 return;
             };
             let _ = cx.update(|window, cx| {
+                if let Some(mut introduction) = state(cx) {
+                    introduction.friends_due = friends;
+                    set(introduction, cx);
+                }
                 if is_shown(cx) || window.has_active_dialog(cx) {
                     return;
                 }
@@ -291,8 +309,8 @@ fn go(by: isize, window: &mut Window, cx: &mut App) {
     set(
         Introduction {
             shown: Some(Shown {
-                kind: shown.kind,
                 step: next as usize,
+                ..shown
             }),
             ..introduction
         },
@@ -304,11 +322,19 @@ fn finish(kind: Kind, window: &mut Window, cx: &mut App) {
     let Some(mut introduction) = state(cx) else {
         return;
     };
-    introduction.shown = None;
     match kind {
         Kind::FirstRun => introduction.first_closed = true,
         Kind::Friends => introduction.friends_closed = true,
     }
+    let friends_follow = kind == Kind::FirstRun
+        && introduction.friends_due
+        && !introduction.friends_closed
+        && social::is_shown(cx);
+    introduction.shown = friends_follow.then_some(Shown {
+        kind: Kind::Friends,
+        step: 0,
+        after_first: true,
+    });
     set(introduction, cx);
     let first = kind == Kind::FirstRun;
     Backend::global(cx).save(cx, "remember the introduction", move |values| {
@@ -319,6 +345,27 @@ fn finish(kind: Kind, window: &mut Window, cx: &mut App) {
         }
     });
     look(window, cx);
+}
+
+/// One slide, as wide as the strip's window.
+fn slide(step: Step, index: usize) -> Div {
+    v_flex()
+        .debug_selector(move || format!("introduction-slide-{index}"))
+        .w_full()
+        .flex_none()
+        .px_6()
+        .gap_3()
+        .child(
+            Icon::new(step.icon())
+                .size_8()
+                .text_color(theme::palette().primary),
+        )
+        .child(
+            heading(step.title())
+                .text_xl()
+                .font_weight(FontWeight::SEMIBOLD),
+        )
+        .child(div().text_color(theme::palette().text).child(step.text()))
 }
 
 /// The overlay, while an introduction is shown.
@@ -332,7 +379,6 @@ pub fn overlay(cx: &App) -> Option<AnyElement> {
         return None;
     }
     let step = shown.step.min(all.len() - 1);
-    let current = all[step];
     let last = step + 1 == all.len();
     let heading_text = match shown.kind {
         Kind::FirstRun => t("introductionTitle"),
@@ -350,10 +396,22 @@ pub fn overlay(cx: &App) -> Option<AnyElement> {
     } else {
         t("next")
     };
-    let play = match shown.kind {
-        Kind::FirstRun => step,
-        Kind::Friends => 100 + step,
+    let mut slides = if shown.after_first {
+        first_run_steps(cx)
+    } else {
+        Vec::new()
     };
+    let at = slides.len() + step;
+    slides.extend(all);
+    let strip = h_flex().relative().w_full().items_start().children(
+        slides
+            .into_iter()
+            .enumerate()
+            .map(|(index, step)| slide(step, index)),
+    );
+    let strip = motion::gliding(strip, "introduction-strip", at as f32, |strip, at| {
+        strip.left(relative(-at))
+    });
     let card = theme::card(
         v_flex()
             .w(rems(32.))
@@ -368,25 +426,8 @@ pub fn overlay(cx: &App) -> Option<AnyElement> {
                     .child(heading(heading_text).text_lg())
                     .child(muted(progress)),
             )
-            .child(
-                v_flex()
-                    .gap_3()
-                    .child(
-                        Icon::new(current.icon())
-                            .size_8()
-                            .text_color(theme::palette().primary),
-                    )
-                    .child(
-                        heading(current.title())
-                            .text_xl()
-                            .font_weight(FontWeight::SEMIBOLD),
-                    )
-                    .child(
-                        div()
-                            .text_color(theme::palette().text)
-                            .child(current.text()),
-                    ),
-            )
+            // As wide as the card, so that slides go out at its edges.
+            .child(div().mx_neg_6().overflow_hidden().child(strip))
             .child(
                 h_flex()
                     .w_full()
@@ -444,6 +485,7 @@ pub fn overlay(cx: &App) -> Option<AnyElement> {
         .id("introduction")
         .debug_selector(|| "introduction".into())
         .child(card);
+    let card = motion::entering(card, "introduction-card", PAGE);
 
     let overlay = div()
         .id("introduction-overlay")
@@ -456,7 +498,7 @@ pub fn overlay(cx: &App) -> Option<AnyElement> {
         .p_6()
         .bg(theme::palette().page.opacity(0.72))
         .child(card);
-    Some(motion::entering(overlay, ("introduction", play), PAGE).into_any_element())
+    Some(motion::entering(overlay, "introduction-dim", FADE).into_any_element())
 }
 
 /// Closes a friends introduction that is no longer offered, without marking it
