@@ -213,6 +213,10 @@ pub struct InstallArgs {
     /// Also install the mods it needs that the modpack doesn't have.
     #[arg(long)]
     pub with_deps: bool,
+    /// Don't, which is so for one ID anyway. Several always bring what they
+    /// need.
+    #[arg(long, conflicts_with = "with_deps")]
+    pub without_deps: bool,
     /// Say what a mod brings along and doesn't work with, and install nothing.
     #[arg(long)]
     pub dry_run: bool,
@@ -683,11 +687,14 @@ async fn install_several(ctx: &Ctx, request: &InstallArgs, named: Vec<Named>) ->
     let is_for_one = request.version.is_some()
         || request.loader.is_some()
         || request.file_id.is_some()
-        || request.location.is_some();
+        || request.location.is_some()
+        || request.without_deps;
     if is_for_one {
-        bail!("--version, --loader, --file-id and --location are for one ID at a time");
+        bail!(
+            "--version, --loader, --file-id, --location and --without-deps are for one ID at a time"
+        );
     }
-    let projects = stream::iter(named)
+    let projects: Vec<Project> = stream::iter(named)
         .map(|it| async move {
             let found = async { anyhow::Ok(it.source.provider()?.project(&it.id).await?) };
             // Which of them it was, since nothing is installed then.
@@ -698,6 +705,20 @@ async fn install_several(ctx: &Ctx, request: &InstallArgs, named: Vec<Named>) ->
         .buffered(LOOKUPS_AT_ONCE)
         .try_collect()
         .await?;
+    // The same mod from both providers would be in the modpack twice.
+    let mut once: Vec<Project> = Vec::new();
+    for project in projects {
+        match once.iter().find(|it| it.is_twin_of(&project)) {
+            Some(first) => ctx.out.note(format!(
+                "{} is asked for from both providers; installing it from {}.",
+                first.name,
+                args::source_name(&first.source)
+            )),
+            None => once.push(project),
+        }
+    }
+    let projects = once;
+    remember_choices(ctx, request, &ctx.host.get_modpacks(true).await?)?;
     favorites::add_several(ctx, modpack, projects, request.dry_run).await
 }
 

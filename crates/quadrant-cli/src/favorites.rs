@@ -387,6 +387,9 @@ mod tests {
         assert_eq!(failure.unwrap().to_string(), "Other can't have ROPES");
         assert!(dir.path().join("mc/modpacks/Other/lamps.jar").is_file());
 
+        let words = "install LAMPS ROPES --source mr --modpack Other --without-deps";
+        assert!(run(words).await.is_err());
+
         let typo = run("install LAMPS NOBODY --source mr --modpack Other").await;
         let typo = typo.err().unwrap().to_string();
         assert!(typo.starts_with("modrinth:NOBODY: "), "{typo}");

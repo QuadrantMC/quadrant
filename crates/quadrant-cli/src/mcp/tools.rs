@@ -441,7 +441,13 @@ commands! {
         .option("modpack", Some(modpack))
         .option("source", source.map(|site| site.name()))
         .option("file-id", file_id)
-        .flag("with-deps", without_dependencies != Some(true))
+        .flag(
+            match without_dependencies {
+                Some(true) => "without-deps",
+                _ => "with-deps",
+            },
+            true,
+        )
         .values(ids);
 
     Update {

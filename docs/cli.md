@@ -145,7 +145,7 @@ quadrantmc mod deps ID... --source S [--version V] [--loader L] [--file-id F]
 quadrantmc mod owners ID --source S
 quadrantmc mod files ID... --source S [--version V] [--loader L] [--offset N]
 quadrantmc mod install ID... --source S [--modpack NAME] [--version V] [--loader L]
-                      [--file-id F] [--location LOC] [--with-deps] [--dry-run]
+                      [--file-id F] [--location LOC] [--with-deps|--without-deps] [--dry-run]
 quadrantmc mod changelog ID... --source S [--file-id F]
 quadrantmc mod changelog ID... --modpack MODPACK [--file-id F]
 quadrantmc mod update MODPACK ID...
@@ -165,7 +165,7 @@ quadrantmc mod favorites install [ID...] --modpack NAME [--type T] [--dry-run]
 quadrantmc mod categories [--source S] [--type T]
 ```
 
-`search`, `info`, `deps`, `files`, `changelog` and `install` take several at once. An id from another provider than `--source` says so itself, as in `curseforge:238222`, and with all of them like that `--source` can be left out. Several searches, such as `mod search sodium iris "fabric api"`, or several ids answer with one entry each, which in `--json` has the `query` or the `id` and `source` with its `result` or `error`. One alone is answered as ever. `mod install` with several ids needs `--modpack`, installs for its version and loader with everything they need, and is one step in the modpack's history. What the modpack has already stays as it is, and what it can't have is left out and fails the command after the rest is in. `--file-id`, `--version`, `--loader` and `--location` take one id.
+`search`, `info`, `deps`, `files`, `changelog` and `install` take several at once. An id from another provider than `--source` says so itself, as in `curseforge:238222`, and with all of them like that `--source` can be left out. Several searches, such as `mod search sodium iris "fabric api"`, or several ids answer with one entry each, which in `--json` has the `query` or the `id` and `source` with its `result` or `error`. One alone is answered as ever. `mod install` with several ids needs `--modpack`, installs for its version and loader with everything they need, and is one step in the modpack's history. What the modpack has already stays as it is, and what it can't have is left out and fails the command after the rest is in. `--file-id`, `--version`, `--loader`, `--location` and `--without-deps` take one id. The same mod asked for from both providers is installed once.
 
 `search` queries the providers enabled in settings, or only the ones named with `--source`. Results merge the way the search page merges them. A mod both providers found is one result: the row names the one the setting `preferredProvider` picks, and ends in `also` with the other's id. Relevance interleaves each provider's ranking; the other sorts sort the union. A category only one provider has limits the search to that provider, `--open-source` limits it to Modrinth, and a loader only Modrinth supports does the same. `--modpack` makes that modpack's version and loader the defaults.
 

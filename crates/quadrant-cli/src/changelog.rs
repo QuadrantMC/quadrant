@@ -32,6 +32,8 @@ pub struct ChangelogArgs {
     modpack: Option<String>,
 }
 
+const NO_UPDATE: &str = "There is no update to read about.";
+
 #[derive(Serialize)]
 struct Asked {
     id: String,
@@ -79,14 +81,21 @@ pub async fn run(asked: ChangelogArgs, ctx: &Ctx) -> Result<Report> {
         }
         (None, None) => bail!("pass --source or --modpack"),
     };
-    batch::each(mods, name, get, |changelogs| {
+    let show = |changelogs: &Vec<Changelog>| {
         if changelogs.is_empty() {
-            return "There is no update to read about.".to_string();
+            return NO_UPDATE.to_string();
         }
         let texts: Vec<_> = changelogs.iter().map(describe).collect();
         texts.join("\n\n")
-    })
-    .await
+    };
+    if let [only] = mods.as_slice() {
+        let changelogs = get(only).await?;
+        return match changelogs.is_empty() {
+            true => Ok(Report::message(NO_UPDATE)),
+            false => Report::new(&changelogs, show),
+        };
+    }
+    batch::each(mods, name, get, show).await
 }
 
 async fn since_installed(
