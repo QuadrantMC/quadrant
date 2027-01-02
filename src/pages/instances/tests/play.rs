@@ -22,7 +22,7 @@ impl<V: Render> App<V> {
         ids
     }
 
-    /// Presses Play of the entry at `place`, which makes what it needs, and
+    /// Presses the Play button `play`, which makes what the entry needs, and
     /// leaves the question whether to play the demo.
     #[track_caller]
     fn try_playing(&mut self, play: &'static str) {
@@ -31,8 +31,8 @@ impl<V: Render> App<V> {
         self.click("cancel");
     }
 
-    /// Has the modpack at `place` played with the choice that is `down` below
-    /// the present one.
+    /// Has the modpack with the menu `more` played with the choice that is
+    /// `down` below the present one.
     #[track_caller]
     fn change_worlds(&mut self, more: &'static str, down: usize) {
         self.click(more);
@@ -770,13 +770,7 @@ fn a_modpacks_worlds_are_deleted_without_it(cx: &mut TestAppContext) {
     app.wait("its worlds", |app| app.shown("Pack").is_some());
     app.change_worlds("more-1", 1);
     app.wait("the share", |app| app.bound("Zeta") == ["Pack"]);
-    app.wait("the list", |app| {
-        app.cx.update(|_, cx| {
-            let instances = Instances::global(cx);
-            let info = instances.read(cx).played_with("Zeta");
-            info.is_some()
-        })
-    });
+    app.wait("the list", |app| app.played_with("Zeta").is_some());
     app.click("more-0");
     app.click("menu-delete-worlds");
     app.wait_shown("lost-for-others");
