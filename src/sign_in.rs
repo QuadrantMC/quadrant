@@ -99,6 +99,8 @@ impl SignIn {
         if self.is_starting() {
             return;
         }
+        #[cfg(feature = "updater")]
+        crate::updater::user_is_busy(cx);
         let session = Session::global(cx);
         let again = session.read(cx).signed_in().is_some();
         let (browser, opened) = oneshot::channel();

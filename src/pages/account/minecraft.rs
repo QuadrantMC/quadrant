@@ -383,6 +383,8 @@ impl MinecraftSection {
         if self.connecting.is_some() {
             return;
         }
+        #[cfg(feature = "updater")]
+        crate::updater::user_is_busy(cx);
         let (browser, opened) = oneshot::channel();
         let (cancel, cancelled) = oneshot::channel();
         let (waiting, answered) = oneshot::channel::<()>();

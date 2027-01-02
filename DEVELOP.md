@@ -632,13 +632,14 @@ with Tauri's names (`windows`, `linux`, `darwin`; `x86_64`, `aarch64`) and its i
 
 What the first check that gets an answer finds is installed without asking, as long as it is ready within a minute of the start or the app waits in the tray. Otherwise the title bar shows "Install an update", and pressing that installs it. So it does when
 
-- the launch was for a link or a game,
+- the launch was for a link or a game, one came since, or the user signs in through the browser,
 - a dialog is open, or a change, a download, a game or a world with friends is under way,
 - the release isn't newer than the running version, as after a switch of channel,
-- it needs an administrator's password (deb and rpm) and the app waits in the tray, or
+- it needs an administrator's password (deb and rpm) and the app waits in the tray,
+- on Windows, the app was started with arguments such as `--data-dir`, which the setup doesn't pass on, or
 - that version was installed this way before. The setting `updateTried` names it, so an install that fails isn't repeated at every start.
 
-What a later check finds is only offered too.
+What a later check finds is only offered too. Whatever was begun while it installed, as during the question for a password, ends before the app starts again.
 
 Each install records its path in the shared config's `appPaths.quadrant` (machine-local, never synced). A leftover Quadrant-Native starts it from there.
 

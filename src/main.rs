@@ -183,7 +183,11 @@ impl UserRun {
         #[cfg(feature = "updater")]
         if !self.args.no_updater {
             // A link or a game that this launch is for would be lost.
-            let by_itself = self.args.message() == Message::default();
+            let mut by_itself = self.args.message() == Message::default();
+            // Nor does the Windows setup pass on a data folder given here.
+            if cfg!(windows) {
+                by_itself &= std::env::args_os().skip(1).all(|arg| arg == "--autostart");
+            }
             updater::Updater::start(self.args.relaunch(Relaunch::Replace), by_itself, cx);
         }
         startup::start_background_jobs(&self.args, cx);

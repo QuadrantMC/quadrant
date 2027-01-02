@@ -24,8 +24,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+use anyhow::Context as _;
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Div, Entity, Global, IntoElement as _, Task, Window,
+    AnyElement, App, AppContext as _, AsyncApp, Context, Div, Entity, Global, IntoElement as _,
+    Task, Window,
 };
 use gpui_component::{Root, WindowExt as _};
 use quadrant_core::{
@@ -36,7 +38,7 @@ use quadrant_host::{
     app_paths::{self, Launch},
     updates::{self, Update},
 };
-use tokio::sync::watch;
+use tokio::sync::{oneshot, watch};
 
 use crate::{
     SingleInstance,
@@ -287,7 +289,7 @@ impl Updater {
         });
         cx.spawn(async move |this, cx| match noted.await {
             Ok(()) if is_first.load(Ordering::SeqCst) => {
-                let _ = this.update(cx, |this, cx| this.install(cx));
+                let _ = this.update(cx, |this, cx| this.put_in_place(true, cx));
             }
             Ok(()) => log::info!("Not installing the update by itself a second time"),
             Err(error) => log::warn!("Not installing the update by itself: {error:#}"),
@@ -353,6 +355,13 @@ impl Updater {
     /// Installs the downloaded release and quits; the installed app starts
     /// in this one's place.
     pub fn install(&mut self, cx: &mut Context<Self>) {
+        self.put_in_place(false, cx);
+    }
+
+    /// Whoever pressed the button knows that the app quits. What installs
+    /// `by_itself` waits for what was begun since, such as while the user was
+    /// asked for a password.
+    fn put_in_place(&mut self, by_itself: bool, cx: &mut Context<Self>) {
         let Status::Ready(update) = &self.status else {
             return;
         };
@@ -369,6 +378,8 @@ impl Updater {
             true => Launch::HandoffToTray,
             false => Launch::Handoff,
         };
+        let (placed, is_placed) = oneshot::channel();
+        let (go, may_go) = oneshot::channel();
         let job = Backend::global(cx).run(cx, {
             let update = update.clone();
             let released = released.clone();
@@ -376,30 +387,39 @@ impl Updater {
             move |_| async move {
                 tokio::task::spawn_blocking(move || {
                     update.install(launch, &args, || {
+                        let _ = placed.send(());
+                        may_go.blocking_recv().context("Quadrant quits")?;
                         if let Some(serving) = serving {
                             serving.release();
                             released.store(true, Ordering::SeqCst);
                         }
+                        Ok(())
                     })
                 })
                 .await?
             }
         });
-        self.work = cx.spawn(async move |this, cx| match job.await {
-            Ok(()) => cx.update(|cx| cx.quit()),
-            Err(error) => {
-                log::error!("Installing the update failed: {error:#}");
-                // The install let go of the socket before it failed to
-                // start the new app; this one is still the app that runs.
-                if released.load(Ordering::SeqCst) {
-                    cx.update(SingleInstance::reclaim);
+        self.work = cx.spawn(async move |this, cx| {
+            if is_placed.await.is_ok() {
+                if by_itself {
+                    until_idle(cx).await;
                 }
-                let _ = this.update(cx, |this, cx| {
-                    this.status = Status::Ready(update);
-                    snackbar::show(cx, SnackbarKind::Error, describe(error));
-                    cx.notify();
-                });
+                let _ = go.send(());
             }
+            let Err(error) = job.await else {
+                return cx.update(|cx| cx.quit());
+            };
+            log::error!("Installing the update failed: {error:#}");
+            // The install let go of the socket before it failed to
+            // start the new app; this one is still the app that runs.
+            if released.load(Ordering::SeqCst) {
+                cx.update(SingleInstance::reclaim);
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.status = Status::Ready(update);
+                snackbar::show(cx, SnackbarKind::Error, describe(error));
+                cx.notify();
+            });
         });
     }
 
@@ -432,6 +452,20 @@ fn is_busy(cx: &mut App) -> bool {
                 .update(cx, |_, window, cx| window.has_active_dialog(cx))
                 .unwrap_or(false)
         })
+}
+
+async fn until_idle(cx: &mut AsyncApp) {
+    while cx.update(is_busy) {
+        cx.background_executor().timer(Duration::from_secs(1)).await;
+    }
+}
+
+/// The user opened a link or signs in through the browser, which a restart
+/// would lose, so an update waits for a press from here on.
+pub fn user_is_busy(cx: &mut App) {
+    if let Some(updater) = Updater::global(cx) {
+        updater.update(cx, |updater, _| updater.starting_until = None);
+    }
 }
 
 /// Checks against Quadrant's update server for this copy.
@@ -649,13 +683,14 @@ mod tests {
         let (_, mut cx) = crate::test_app::open(dir.path(), cx, |_, _| Blank);
         let updater = cx.update(|_, cx| cx.new(starting));
         // Outside the window, which is asked whether it has a dialog.
-        let installs = |version, cx: &mut gpui::VisualTestContext| {
+        let installs_on = |updater: &Entity<Updater>, version, cx: &mut gpui::VisualTestContext| {
             cx.cx.update(|cx| {
                 updater.update(cx, |updater, cx| {
                     updater.installs_by_itself(&Update::preview(version), cx)
                 })
             })
         };
+        let installs = |version, cx: &mut _| installs_on(&updater, version, cx);
         assert!(installs("99.1.0-stable", &mut cx));
         assert!(!installs("26.1.0-stable", &mut cx), "an older one");
 
@@ -664,12 +699,28 @@ mod tests {
         });
         cx.run_until_parked();
         assert!(!installs("99.1.0-stable", &mut cx), "a dialog is open");
-        cx.update(|window, cx| window.close_dialog(cx));
+        let restart = cx
+            .cx
+            .update(|cx| cx.spawn(async move |cx| until_idle(cx).await));
         cx.run_until_parked();
+        assert!(!restart.is_ready());
+        cx.update(|window, cx| window.close_dialog(cx));
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        assert!(restart.is_ready());
         assert!(installs("99.1.0-stable", &mut cx));
 
+        cx.update(|_, cx| {
+            cx.set_global(GlobalUpdater(updater.clone()));
+            user_is_busy(cx);
+        });
+        assert!(!installs("99.1.0-stable", &mut cx), "a link came");
+        let updater = cx.update(|_, cx| cx.new(starting));
         cx.executor().advance_clock(STARTING);
-        assert!(!installs("99.1.0-stable", &mut cx), "the app is in use");
+        assert!(
+            !installs_on(&updater, "99.1.0-stable", &mut cx),
+            "the app is in use"
+        );
     }
 
     #[gpui::test]

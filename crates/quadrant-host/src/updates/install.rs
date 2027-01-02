@@ -44,14 +44,15 @@ pub fn detect(package: &str) -> Option<Bundle> {
 /// Installs `bytes`, the verified artifact for `bundle`, and starts it as
 /// `launch`, with `args` except on Windows. `release` runs just before the
 /// installed app can start, to let go of the single instance socket it is
-/// going to claim.
+/// going to claim. When it fails, nothing is started.
 pub(super) fn install(
     bundle: Bundle,
     bytes: &[u8],
     launch: Launch,
     args: &[OsString],
-    release: impl FnOnce(),
+    release: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
+    ensure!(!bytes.is_empty(), "the release is empty");
     // Before the install, which can unlink the running binary.
     let current = env::current_exe()?;
     match bundle {
@@ -59,18 +60,18 @@ pub(super) fn install(
         Bundle::AppImage => {
             let current = PathBuf::from(env::var_os("APPIMAGE").context("APPIMAGE isn't set")?);
             write_appimage(&current, bytes)?;
-            release();
+            release()?;
             start(&current, launch, args)
         }
         Bundle::Deb | Bundle::Rpm => {
             install_package(bytes, bundle)?;
-            release();
+            release()?;
             start(&current, launch, args)
         }
         Bundle::App => {
             let current = app_bundle(&current).context("not running from an .app")?;
             replace_app(&current, bytes)?;
-            release();
+            release()?;
             // LaunchServices doesn't pass the environment on, so the new app
             // starts without the handoff marker; the release covers it, and
             // the login item's argument the tray.
@@ -89,13 +90,13 @@ pub(super) fn install(
 /// Runs the setup passively (`/P`); `/R` starts the installed app when it is
 /// done, and `/UPDATE`, as from Tauri's updater, keeps the user's shortcuts
 /// as they are. The setup closes the app if it is still running.
-fn run_nsis(bytes: &[u8], launch: Launch, release: impl FnOnce()) -> Result<()> {
+fn run_nsis(bytes: &[u8], launch: Launch, release: impl FnOnce() -> Result<()>) -> Result<()> {
     let setup = env::temp_dir().join(format!("quadrant-update-{}-setup.exe", std::process::id()));
     fs::write(&setup, bytes).with_context(|| format!("couldn't write {}", setup.display()))?;
     // Start-Process goes through ShellExecute, so a setup that needs
     // elevation asks for it instead of failing.
     let quoted = setup.display().to_string().replace('\'', "''");
-    release();
+    release()?;
     let mut command = Command::new("powershell.exe");
     // The setup hands its environment on to the app.
     launch.mark(&mut command);

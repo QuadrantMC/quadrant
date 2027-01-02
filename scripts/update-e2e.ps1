@@ -185,7 +185,9 @@ try {
 [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
 "@
     function Hide($Process) {
-        WaitFor { $Process.Refresh(); $Process.MainWindowHandle -ne 0 } "the window"
+        WaitFor { $Process.Refresh(); $Process.HasExited -or $Process.MainWindowHandle -ne 0 } "the window"
+        # An update that installs by itself can be faster.
+        if ($Process.HasExited) { return }
         # SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
         [E2E.Win32]::SetWindowPos($Process.MainWindowHandle, 0, -30000, -30000, 0, 0, 0x15) | Out-Null
     }

@@ -244,6 +244,8 @@ pub fn follow_messages(
 ) {
     cx.spawn(async move |cx: &mut AsyncApp| {
         while let Some(message) = inbox.next().await {
+            #[cfg(feature = "updater")]
+            cx.update(crate::updater::user_is_busy);
             let urls = match message {
                 Message::Links(urls) => urls,
                 Message::Play { play, modpack } => {

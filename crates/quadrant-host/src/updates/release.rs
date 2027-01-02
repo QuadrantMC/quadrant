@@ -160,8 +160,13 @@ impl Update {
     /// `launch`, with `args` except on Windows, whose setup starts it without
     /// arguments. `release` lets go of the single instance socket
     /// (`Serving::release`) just before the installed app can start and claim
-    /// it. Blocks; the caller quits once it returns.
-    pub fn install(&self, launch: Launch, args: &[OsString], release: impl FnOnce()) -> Result<()> {
+    /// it, which it doesn't when that fails. Blocks; the caller quits once it returns.
+    pub fn install(
+        &self,
+        launch: Launch,
+        args: &[OsString],
+        release: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
         install::install(self.bundle, &self.bytes, launch, args, release)
     }
 
