@@ -7,9 +7,9 @@
 <h1 align="center">Quadrant for Minecraft</h1>
 
 <p align="center">
-  <b>Keep a modpack for every server and switch between them in one click.</b>
+  <b>A modpack for everything you play, one click from the game.</b>
   <br/>
-  Works with the Minecraft Launcher and Prism Launcher. Open source, no ads, built natively in Rust.
+  Plays Minecraft itself, and works with the Minecraft Launcher and Prism Launcher. Open source, no ads, built natively in Rust.
 </p>
 
 <p align="center">
@@ -28,19 +28,21 @@
 </p>
 
 <p align="center">
-  <img src="Screenshots/1.png" alt="Quadrant's modpack list, with modpacks synced and ready to apply" width="800"/>
+  <img src="Screenshots/1.png" alt="Quadrant's Play page, a list of modpacks that each have a Play button" width="800"/>
 </p>
 
 ## Why Quadrant
 
-- **Switch in one click.** Apply a modpack and your game has it. Clear it to get your own mods back.
+- **Press Play.** Start Minecraft with any modpack. Each game has its own worlds, settings and Java. Or apply a modpack to the Minecraft Launcher or Prism Launcher in one click.
 - **Modrinth and CurseForge together.** Search both at once for mods, resource packs and shaders. Dependencies come along.
-- **Update everything.** Update the mods in a modpack from either site.
+- **Change without fear.** Update everything at once, turn mods off, move to another Minecraft version, and go back if something breaks.
+- **Crashes explained.** Quadrant says why a game crashed where it can, and repairs it or finds the mod that breaks it.
+- **Play with friends.** Let them into your world with the same mods, without a rented server. You connect directly, once both of you agree to see each other's IP addresses.
 - **Share with a code.** Send friends a code with Quadrant Share.
 - **Back up and collaborate.** Quadrant Sync keeps modpacks and settings across your computers, and lets you edit packs together.
 - **Terminal friendly.** Everything above is also in the <code>quadrantmc</code> command (<a href="docs/cli.md">docs</a>).
 
-Managing mods needs no account. Sharing and Sync use a free Quadrant ID.
+Managing mods needs no account. Playing from Quadrant, friends, sharing and Sync use a free Quadrant ID.
 
 Available in English, Turkish and Ukrainian. [Help translate it](https://translate.usequadrant.dev).
 
@@ -64,20 +66,20 @@ You can also [download a build manually](https://github.com/QuadrantMC/quadrant/
 
 <table>
   <tr>
-    <td><img src="Screenshots/2.png" alt="Searching for shaders on Modrinth and CurseForge"/></td>
-    <td><img src="Screenshots/4.png" alt="Installing a mod into a modpack"/></td>
+    <td><img src="Screenshots/5.png" alt="See and change everything in a modpack"/></td>
+    <td><img src="Screenshots/2.png" alt="Search Modrinth and CurseForge together"/></td>
   </tr>
   <tr>
-    <td align="center">Search Modrinth and CurseForge</td>
-    <td align="center">Install mods with their dependencies</td>
+    <td align="center">See and change everything in a modpack</td>
+    <td align="center">Search Modrinth and CurseForge together</td>
   </tr>
   <tr>
-    <td><img src="Screenshots/3.png" alt="Managing installed resource packs and shaders"/></td>
-    <td><img src="Screenshots/1.png" alt="Modpacks synced with Quadrant Sync"/></td>
+    <td><img src="Screenshots/4.png" alt="Look closely before you install"/></td>
+    <td><img src="Screenshots/6.png" alt="Join a friend's world with the same mods"/></td>
   </tr>
   <tr>
-    <td align="center">Manage installed resource packs and shaders</td>
-    <td align="center">Apply, share and sync modpacks</td>
+    <td align="center">Look closely before you install</td>
+    <td align="center">Join a friend's world with the same mods</td>
   </tr>
 </table>
 

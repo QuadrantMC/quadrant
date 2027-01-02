@@ -1,106 +1,161 @@
 # What the Microsoft Store shows about Quadrant, one table per language. Every
 # stable release replaces the Store's texts with these (listing.py), so edit
 # them here and not in Partner Center. "What's new" comes from the metainfo
-# file. Each picture in Screenshots/ needs a caption in every language.
+# file. Each picture in Screenshots/ needs a caption in every
+# language, and the Store shows them in the order of the captions.
 
 [en-us]
-short_description = "Keep your Minecraft: Java Edition mods, modpacks, resource packs and shaders in order, and share them with friends."
+short_description = "Play Minecraft: Java Edition with a modpack for everything you do. Find mods on Modrinth and CurseForge in one search, press Play, and bring your friends."
 description = """
-Quadrant manages your mods, modpacks, resource packs and shaders for Minecraft: Java Edition.
+Quadrant is a launcher and modpack manager for Minecraft: Java Edition. Keep a modpack for every server, version and mood, and start the game with the one you pick.
 
-Find them on Modrinth and CurseForge in one search, install them with everything they depend on, and keep them up to date. Make a modpack for every way you play, and switch between them with one click.
+PLAY YOUR WAY
+Start Minecraft right from Quadrant with Fabric, Forge, NeoForge, Quilt or no mods at all. Each game keeps its own worlds, settings and Java. Worlds are backed up before their mods change, and when a game crashes, Quadrant tells you why where it can and repairs what it can. Happy with the Minecraft Launcher or Prism Launcher? Quadrant switches modpacks for those in one click.
 
-With a free Quadrant ID you can share a modpack with friends as a short code, keep your modpacks the same on all your computers, and work on them together.
+BUILD WITHOUT THE BUSYWORK
+Search Modrinth and CurseForge together for mods, resource packs and shaders. Whatever they depend on comes along. Update everything at once, turn a mod off without deleting it, move a modpack to another Minecraft version, and go back if a change breaks something.
 
-Quadrant is open source: https://github.com/QuadrantMC/quadrant
+BRING YOUR FRIENDS
+Share a modpack as a short code, or keep it in Quadrant Sync and edit it together. Open your world, let friends in, and they join with the same mods. Nobody has to rent a server or set up a router. Friends connect directly and then see each other's IP addresses, so Quadrant asks both of you first.
+
+MAKE IT YOURS
+Pick a color theme, including ones that look like Windows 11, or make your own. Sort your modpacks into groups, give them icons, and keep notes, tags and favorites.
+
+Managing modpacks needs no account. Playing from Quadrant, sharing, Sync and friends use a free Quadrant ID. Playing also needs a Minecraft account that owns the game.
+
+Quadrant is free, has no ads, and is open source: https://github.com/QuadrantMC/quadrant
 Help and more about it: https://usequadrant.dev
 
 NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.
 """
 features = [
-  "Create, apply, import and export modpacks",
-  "Install mods, resource packs and shaders from Modrinth and CurseForge",
-  "Dependencies of a mod are installed with it",
-  "Update the mods of a modpack one by one or all at once",
-  "See the resource packs and shaders of all your games in one list",
-  "Share modpacks with friends",
-  "Sync modpacks and settings between your computers",
-  "Work on a modpack together with others",
-  "Use your modpacks in Prism Launcher",
-  "Do all of it from a terminal with the quadrantmc command",
+  "Start Minecraft: Java Edition with any of your modpacks",
+  "Fabric, Forge, NeoForge and Quilt, installed for you",
+  "Search Modrinth and CurseForge together",
+  "Mods, resource packs and shaders come with what they depend on",
+  "Update all the mods of a modpack at once",
+  "Go back to how a modpack was, for up to 30 days",
+  "Move a modpack to another Minecraft version or mod loader",
+  "Find out why a game crashed, and repair it",
+  "Automatic backups of your worlds",
+  "Play with friends in your own world, with the same mods",
+  "Share a modpack as a short code",
+  "Sync modpacks and settings between your computers, and edit them together",
+  "Import and export Modrinth, CurseForge and Prism Launcher files",
+  "Works with the Minecraft Launcher and Prism Launcher too",
+  "Color themes, including Windows 11 looks",
+  "Do it from a terminal with the quadrantmc command",
   "Available in English, Ukrainian and Turkish",
 ]
 
 [en-us.screenshots]
-"1.png" = "All your modpacks in one place"
+"1.png" = "Play any of your modpacks with one click"
+"5.png" = "See and change everything in a modpack"
 "2.png" = "Search Modrinth and CurseForge together"
+"4.png" = "Look closely before you install"
+"6.png" = "Join a friend's world with the same mods"
 "3.png" = "Manage your resource packs and shaders"
-"4.png" = "Install a mod into a modpack"
 
 [uk-ua]
-short_description = "Тримайте в порядку моди, модпаки, набори ресурсів і шейдери для Minecraft: Java Edition та діліться ними з друзями."
+short_description = "Грайте в Minecraft: Java Edition з окремим модпаком для кожної нагоди. Шукайте моди на Modrinth і CurseForge одним пошуком, натискайте «Грати» й кличте друзів."
 description = """
-Quadrant керує вашими модами, модпаками, наборами ресурсів і шейдерами для Minecraft: Java Edition.
+Quadrant — це лаунчер і менеджер модпаків для Minecraft: Java Edition. Майте окремий модпак для кожного сервера, версії та настрою й запускайте гру з тим, який оберете.
 
-Шукайте їх на Modrinth і CurseForge одним пошуком, встановлюйте разом з усіма залежностями та вчасно оновлюйте. Створіть окремий модпак для кожного стилю гри й перемикайтеся між ними одним натисканням.
+ГРАЙТЕ ПО-СВОЄМУ
+Запускайте Minecraft просто з Quadrant: з Fabric, Forge, NeoForge, Quilt або зовсім без модів. Кожна гра має власні світи, налаштування та Java. Перед зміною модів Quadrant робить резервні копії світів, а коли гра вилітає, пояснює причину, якщо може її знайти, і виправляє те, що може. Вам до вподоби Minecraft Launcher чи Prism Launcher? Quadrant перемикає модпаки й для них одним натисканням.
 
-З безкоштовним Quadrant ID можна поділитися модпаком з друзями за допомогою короткого коду, мати однакові модпаки на всіх своїх комп'ютерах і працювати над ними разом.
+ЗБИРАЙТЕ БЕЗ РУТИНИ
+Шукайте моди, набори ресурсів і шейдери на Modrinth і CurseForge водночас. Усе, від чого вони залежать, встановиться разом із ними. Оновлюйте все одразу, вимикайте мод, не видаляючи його, переносьте модпак на іншу версію Minecraft і повертайтеся назад, якщо зміна щось зламала.
 
-Quadrant має відкритий код: https://github.com/QuadrantMC/quadrant
+КЛИЧТЕ ДРУЗІВ
+Поділіться модпаком за допомогою короткого коду або тримайте його у Quadrant Sync і редагуйте разом. Відкрийте свій світ, впустіть друзів, і вони зайдуть із тими самими модами. Не треба орендувати сервер чи налаштовувати роутер. Друзі з'єднуються напряму й тоді бачать IP-адреси одне одного, тому Quadrant спершу питає вас обох.
+
+ЗРОБІТЬ ЙОГО СВОЇМ
+Оберіть колірну тему, зокрема у стилі Windows 11, або створіть власну. Розкладайте модпаки по групах, додавайте їм значки, нотатки й теги та зберігайте улюблене.
+
+Для керування модпаками обліковий запис не потрібен. Для гри з Quadrant, поширення, синхронізації та друзів потрібен безкоштовний Quadrant ID. Для гри також потрібен обліковий запис Minecraft, на якому куплено гру.
+
+Quadrant безкоштовний, без реклами та має відкритий код: https://github.com/QuadrantMC/quadrant
 Допомога та докладніша інформація: https://usequadrant.dev
 
 ЦЕ НЕ ОФІЦІЙНИЙ ПРОДУКТ MINECRAFT. ВІН НЕ СХВАЛЕНИЙ КОМПАНІЯМИ MOJANG ЧИ MICROSOFT І НЕ ПОВ'ЯЗАНИЙ З НИМИ.
 """
 features = [
-  "Створення, застосування, імпорт та експорт модпаків",
-  "Встановлення модів, наборів ресурсів і шейдерів з Modrinth і CurseForge",
-  "Залежності мода встановлюються разом з ним",
-  "Оновлення модів у модпаку по одному або всіх одразу",
-  "Набори ресурсів і шейдери всіх ваших ігор в одному списку",
-  "Поширення модпаків серед друзів",
-  "Синхронізація модпаків і налаштувань між вашими комп'ютерами",
-  "Спільна робота над модпаком",
-  "Використання ваших модпаків у Prism Launcher",
-  "Усе це доступне і з термінала за допомогою команди quadrantmc",
+  "Запуск Minecraft: Java Edition з будь-яким вашим модпаком",
+  "Fabric, Forge, NeoForge і Quilt встановлюються самі",
+  "Спільний пошук на Modrinth і CurseForge",
+  "Моди, набори ресурсів і шейдери встановлюються разом із залежностями",
+  "Оновлення всіх модів модпака одразу",
+  "Повернення модпака до попереднього стану протягом 30 днів",
+  "Перенесення модпака на іншу версію Minecraft або завантажувач модів",
+  "Пояснення, чому гра вилетіла, та її виправлення",
+  "Автоматичні резервні копії світів",
+  "Гра з друзями у вашому світі з тими самими модами",
+  "Поширення модпака за допомогою короткого коду",
+  "Синхронізація модпаків і налаштувань між комп'ютерами та спільне редагування",
+  "Імпорт та експорт файлів Modrinth, CurseForge і Prism Launcher",
+  "Працює також із Minecraft Launcher і Prism Launcher",
+  "Колірні теми, зокрема у стилі Windows 11",
+  "Робота з термінала за допомогою команди quadrantmc",
   "Доступно англійською, українською та турецькою мовами",
 ]
 
 [uk-ua.screenshots]
-"1.png" = "Усі ваші модпаки в одному місці"
-"2.png" = "Спільний пошук на Modrinth і CurseForge"
-"3.png" = "Керування наборами ресурсів і шейдерами"
-"4.png" = "Встановлення мода в модпак"
+"1.png" = "Запускайте будь-який модпак одним натисканням"
+"5.png" = "Переглядайте та змінюйте все в модпаку"
+"2.png" = "Шукайте на Modrinth і CurseForge водночас"
+"4.png" = "Роздивіться мод, перш ніж встановити"
+"6.png" = "Заходьте у світ друга з тими самими модами"
+"3.png" = "Керуйте наборами ресурсів і шейдерами"
 
 [tr-tr]
-short_description = "Minecraft: Java Edition modlarınızı, modpack'lerinizi, kaynak paketlerinizi ve gölgelendiricilerinizi düzenli tutun, arkadaşlarınızla paylaşın."
+short_description = "Minecraft: Java Edition'ı her oyun tarzınız için ayrı bir modpack ile oynayın. Modrinth ve CurseForge'da tek aramayla mod bulun, Oyna'ya basın ve arkadaşlarınızı çağırın."
 description = """
-Quadrant; Minecraft: Java Edition için modlarınızı, modpack'lerinizi, kaynak paketlerinizi ve gölgelendiricilerinizi yönetir.
+Quadrant, Minecraft: Java Edition için bir başlatıcı ve modpack yöneticisidir. Her sunucu, sürüm ve ruh hâli için bir modpack hazırlayın, oyunu seçtiğinizle başlatın.
 
-Modrinth ve CurseForge'da tek bir aramayla bulun, bağımlılıklarıyla birlikte yükleyin ve güncel tutun. Her oyun tarzınız için bir modpack oluşturun, aralarında tek tıkla geçiş yapın.
+İSTEDİĞİNİZ GİBİ OYNAYIN
+Minecraft'ı Fabric, Forge, NeoForge, Quilt ile veya modsuz olarak doğrudan Quadrant'tan başlatın. Her oyunun kendi dünyaları, ayarları ve Java'sı olur. Modlar değişmeden önce dünyalarınız yedeklenir. Oyun çökerse Quadrant bulabildiğinde nedenini söyler ve onarabildiğini onarır. Minecraft Launcher veya Prism Launcher'dan memnun musunuz? Quadrant onlar için de modpack'leri tek tıkla değiştirir.
 
-Ücretsiz bir Quadrant ID ile modpack'lerinizi arkadaşlarınızla kısa bir kodla paylaşabilir, tüm bilgisayarlarınızda aynı tutabilir ve üzerlerinde birlikte çalışabilirsiniz.
+ANGARYA OLMADAN HAZIRLAYIN
+Modları, kaynak paketlerini ve gölgelendiricileri Modrinth ve CurseForge'da birlikte arayın. Bağımlılıkları da birlikte gelir. Hepsini birden güncelleyin, bir modu silmeden kapatın, modpack'i başka bir Minecraft sürümüne taşıyın ve bir değişiklik bir şeyi bozarsa geri dönün.
 
-Quadrant açık kaynaklıdır: https://github.com/QuadrantMC/quadrant
+ARKADAŞLARINIZI ÇAĞIRIN
+Bir modpack'i kısa bir kodla paylaşın veya Quadrant Sync'te tutup birlikte düzenleyin. Dünyanızı açın, arkadaşlarınızı alın, aynı modlarla katılsınlar. Kimsenin sunucu kiralaması veya yönlendirici ayarlaması gerekmez. Arkadaşlar doğrudan bağlanır ve birbirlerinin IP adreslerini görür. Bu yüzden Quadrant önce ikinize de sorar.
+
+KENDİNİZE GÖRE DÜZENLEYİN
+Windows 11'e benzeyenler dahil bir renk teması seçin veya kendinizinkini yapın. Modpack'lerinizi gruplayın, simge verin, not, etiket ve favori ekleyin.
+
+Modpack yönetmek için hesap gerekmez. Quadrant'tan oynamak, paylaşım, senkronizasyon ve arkadaşlar ücretsiz bir Quadrant ID kullanır. Oynamak için oyuna sahip bir Minecraft hesabı da gerekir.
+
+Quadrant ücretsizdir, reklam içermez ve açık kaynaklıdır: https://github.com/QuadrantMC/quadrant
 Yardım ve daha fazla bilgi: https://usequadrant.dev
 
 RESMİ BİR MINECRAFT ÜRÜNÜ DEĞİLDİR. MOJANG VEYA MICROSOFT TARAFINDAN ONAYLANMAMIŞTIR VE ONLARLA BAĞLANTILI DEĞİLDİR.
 """
 features = [
-  "Modpack oluşturun, uygulayın, içe ve dışa aktarın",
-  "Modrinth ve CurseForge'dan mod, kaynak paketi ve gölgelendirici yükleyin",
-  "Modların bağımlılıkları da birlikte yüklenir",
-  "Bir modpack'teki modları tek tek veya hepsini birden güncelleyin",
-  "Tüm oyunlarınızın kaynak paketlerini ve gölgelendiricilerini tek listede görün",
-  "Modpack'lerinizi arkadaşlarınızla paylaşın",
-  "Modpack'lerinizi ve ayarlarınızı bilgisayarlarınız arasında senkronize edin",
-  "Bir modpack üzerinde başkalarıyla birlikte çalışın",
-  "Modpack'lerinizi Prism Launcher'da kullanın",
-  "Hepsini quadrantmc komutuyla terminalden de yapın",
+  "Minecraft: Java Edition'ı istediğiniz modpack ile başlatın",
+  "Fabric, Forge, NeoForge ve Quilt sizin için yüklenir",
+  "Modrinth ve CurseForge'da birlikte arama",
+  "Modlar, kaynak paketleri ve gölgelendiriciler bağımlılıklarıyla gelir",
+  "Bir modpack'in tüm modlarını birden güncelleyin",
+  "Bir modpack'i 30 güne kadar önceki hâline döndürün",
+  "Modpack'i başka bir Minecraft sürümüne veya mod yükleyicisine taşıyın",
+  "Oyunun neden çöktüğünü öğrenin ve onarın",
+  "Dünyalarınızın otomatik yedekleri",
+  "Arkadaşlarınızla kendi dünyanızda aynı modlarla oynayın",
+  "Modpack'i kısa bir kodla paylaşın",
+  "Modpack'leri ve ayarları bilgisayarlarınız arasında senkronize edin, birlikte düzenleyin",
+  "Modrinth, CurseForge ve Prism Launcher dosyalarını içe ve dışa aktarın",
+  "Minecraft Launcher ve Prism Launcher ile de çalışır",
+  "Windows 11 görünümleri dahil renk temaları",
+  "quadrantmc komutuyla terminalden de kullanın",
   "İngilizce, Ukraynaca ve Türkçe kullanılabilir",
 ]
 
 [tr-tr.screenshots]
-"1.png" = "Tüm modpack'leriniz tek bir yerde"
-"2.png" = "Modrinth ve CurseForge'da birlikte arama"
+"1.png" = "Modpack'lerinizi tek tıkla oynayın"
+"5.png" = "Bir modpack'teki her şeyi görün ve değiştirin"
+"2.png" = "Modrinth ve CurseForge'da birlikte arayın"
+"4.png" = "Yüklemeden önce yakından bakın"
+"6.png" = "Arkadaşınızın dünyasına aynı modlarla katılın"
 "3.png" = "Kaynak paketlerinizi ve gölgelendiricilerinizi yönetin"
-"4.png" = "Bir modpack'e mod yükleme"

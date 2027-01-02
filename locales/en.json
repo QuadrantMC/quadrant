@@ -1987,7 +1987,7 @@
   "introductionTogether": "Play together in one world",
   "introductionTogetherText": "Open a world to LAN, then let friends in. They get the same mods and start straight into the world. A link or a code lets somebody ask to join. You decide who comes in.",
   "introductionConnect": "How you connect to friends",
-  "introductionConnectText": "The game can go through Quadrant's server in Türkiye, which can't read it, and then nobody you play with sees your IP address. If you both choose to connect directly, it is often faster, and you see each other's IP addresses. Quadrant asks before the first world you open or join. You can change this in Settings. Some worlds can only be played directly.",
+  "introductionConnectText": "Usually you and a friend connect directly. That is fast, but you see each other's IP addresses, so Quadrant asks first and connects you only if you both agree. Some hosts can also let the game go through Quadrant's server in Türkiye. It can't read the game, and nobody you play with sees your IP address. You can change your choice in Settings.",
   "showIntroduction": "Show the introduction",
   "showIntroductionHint": "How modpacks, search and Quadrant ID work",
   "howFriendsWork": "How friends work",

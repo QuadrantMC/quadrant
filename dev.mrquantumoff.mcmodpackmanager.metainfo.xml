@@ -4,18 +4,30 @@
   <metadata_license>MIT</metadata_license>
   <project_license>MPL-2.0</project_license>
   <name>Quadrant for Minecraft</name>
-  <summary>Build, switch and share modpacks</summary>
+  <summary>Play, build and share modpacks</summary>
   <description>
-    <p>Keep a modpack for every server or Minecraft version, and switch between them in one click. Quadrant works with the Minecraft Launcher and Prism Launcher.</p>
+    <p>Quadrant keeps a modpack for every server, Minecraft version and mood, and starts Minecraft with the one you pick. It finds mods on Modrinth and CurseForge in one search, installs what they need, and keeps them up to date.</p>
+    <p>Play your way:</p>
     <ul>
-      <li>Search Modrinth and CurseForge together for mods, resource packs and shaders</li>
-      <li>Install mods with their dependencies</li>
-      <li>Update the mods in a modpack</li>
-      <li>Share a modpack with friends using a code</li>
-      <li>Back up and edit modpacks together with Quadrant Sync</li>
-      <li>Manage everything from a terminal with quadrantmc</li>
+      <li>Start Minecraft: Java Edition right from Quadrant, with Fabric, Forge, NeoForge, Quilt or no mods at all</li>
+      <li>Or switch modpacks in one click for the Minecraft Launcher and Prism Launcher</li>
+      <li>Give each game its own worlds, memory and Java, with worlds backed up before their mods change</li>
+      <li>See why a game crashed, and let Quadrant repair it where it can</li>
     </ul>
-    <p>Managing mods needs no account. Sharing and Sync use a free Quadrant ID.</p>
+    <p>Build modpacks without the busywork:</p>
+    <ul>
+      <li>Add mods, resource packs and shaders together with their dependencies</li>
+      <li>Update everything at once, turn mods off without deleting them, and go back when a change breaks something</li>
+      <li>Move a modpack to another Minecraft version or mod loader, and see first which mods come along</li>
+      <li>Import and export Modrinth, CurseForge and Prism Launcher files</li>
+    </ul>
+    <p>Bring your friends:</p>
+    <ul>
+      <li>Share a modpack with a short code, or edit one together with Quadrant Sync</li>
+      <li>Let friends into your world with the same mods, without renting a server or setting up your router</li>
+    </ul>
+    <p>Managing modpacks needs no account. Playing from Quadrant, sharing, Sync and friends use a free Quadrant ID, and playing needs a Minecraft account that owns the game. Friends connect directly and see each other's IP addresses, so Quadrant asks both of you first.</p>
+    <p>Quadrant is open source, has no ads and is written natively in Rust. Everything is in the terminal too, with the quadrantmc command.</p>
     <p>Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.</p>
   </description>
   <url type="homepage">https://usequadrant.dev</url>
@@ -51,6 +63,22 @@
   </branding>
 
   <releases>
+
+    <release date="2027-01-02" version="27.1.1">
+      <description>
+        <p>Play Minecraft right from Quadrant: connect your Minecraft account, press Play, and each modpack has its own worlds, screenshots, settings and log</p>
+        <p>When a game crashes, Quadrant says why where it can, and repairs it or finds the mod that breaks it</p>
+        <p>Add friends and let them into your world with the same mods. You connect directly once you both agree to see each other's IP addresses</p>
+        <p>Modpacks can carry resource packs and shaders, and every change can be undone for up to 30 days</p>
+        <p>Turn mods off without deleting them, update them all at once, and move a modpack to another Minecraft version</p>
+        <p>Import and export Modrinth, CurseForge and Prism Launcher files</p>
+        <p>A mod that is on both CurseForge and Modrinth is one search result</p>
+        <p>Favorites, notes and tags, synced with your Quadrant ID</p>
+        <p>A redesigned look with new color themes, smoother motion and settings you can search</p>
+        <p>AI assistants such as Claude Code and Codex can look after your modpacks, if you turn them on</p>
+        <p>The quadrantmc command has clearer tables and completes with Tab</p>
+      </description>
+    </release>
 
     <release date="2027-01-02" version="27.1.1~preview.18" type="development">
       <description>
@@ -1479,16 +1507,24 @@
   </releases>
   <screenshots>
     <screenshot type="default">
-      <caption>Switch modpacks in one click</caption>
+      <caption>Play any of your modpacks with one click</caption>
       <image>https://raw.githubusercontent.com/QuadrantMC/quadrant/next/Screenshots/1.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>See and change everything in a modpack</caption>
+      <image>https://raw.githubusercontent.com/QuadrantMC/quadrant/next/Screenshots/5.png</image>
     </screenshot>
     <screenshot>
       <caption>Search Modrinth and CurseForge together</caption>
       <image>https://raw.githubusercontent.com/QuadrantMC/quadrant/next/Screenshots/2.png</image>
     </screenshot>
     <screenshot>
-      <caption>Install mods with their dependencies</caption>
+      <caption>Look closely before you install</caption>
       <image>https://raw.githubusercontent.com/QuadrantMC/quadrant/next/Screenshots/4.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Join a friend's world with the same mods</caption>
+      <image>https://raw.githubusercontent.com/QuadrantMC/quadrant/next/Screenshots/6.png</image>
     </screenshot>
     <screenshot>
       <caption>Manage resource packs and shaders</caption>

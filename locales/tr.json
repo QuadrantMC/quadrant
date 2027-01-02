@@ -1799,7 +1799,7 @@
   "introductionTogether": "Aynı dünyada birlikte oynayın",
   "introductionTogetherText": "Bir dünyayı LAN'a açın, sonra arkadaşları alın. Aynı modları alır ve doğrudan dünyaya girerler. Bir bağlantı veya kod birinin katılmak istemesini sağlar. Kimin gireceğine siz karar verirsiniz.",
   "introductionConnect": "Arkadaşlara nasıl bağlanırsınız",
-  "introductionConnectText": "Oyun, onu okuyamayan Türkiye'deki Quadrant sunucusundan geçebilir; o zaman birlikte oynadığınız kimse IP adresinizi görmez. İkiniz de doğrudan bağlanmayı seçerseniz genellikle daha hızlıdır ve birbirinizin IP adreslerini görürsünüz. Quadrant, açtığınız veya katıldığınız ilk dünyadan önce sorar. Bunu Ayarlar'dan değiştirebilirsiniz. Bazı dünyalar yalnızca doğrudan oynanabilir.",
+  "introductionConnectText": "Genellikle arkadaşınızla doğrudan bağlanırsınız. Bu hızlıdır ama birbirinizin IP adreslerini görürsünüz. Bu yüzden Quadrant önce sorar ve sizi yalnızca ikiniz de kabul ederseniz bağlar. Bazı dünya sahiplerinde oyun, Quadrant'ın Türkiye'deki sunucusundan da geçebilir. Sunucu oyunu okuyamaz ve birlikte oynadığınız kimse IP adresinizi görmez. Seçiminizi Ayarlar'dan değiştirebilirsiniz.",
   "showIntroduction": "Tanıtımı göster",
   "showIntroductionHint": "Mod paketleri, arama ve Quadrant ID nasıl çalışır",
   "howFriendsWork": "Arkadaşlar nasıl çalışır",

@@ -119,7 +119,7 @@ def read_listings():
                 "features": text["features"],
                 "releaseNotes": whats_new(notes(metainfo, version(), language), version()),
             },
-            "screenshots": [(picture, captions.get(picture.name)) for picture in pictures],
+            "screenshots": [(ROOT / "Screenshots" / name, caption) for name, caption in captions.items()],
         }
     if problems:
         raise SystemExit("\n".join(problems))

@@ -225,7 +225,7 @@ Modpacks, installed packs and, with the [launcher](#instances), instances, world
 
 ### Instances
 
-`instance`, `world`, `server`, `screenshot`, `datapack` and `minecraft` are for the Quadrant IDs that Quadrant's launcher was turned on for, which happens step by step. For anybody else they aren't in the help, and calling one, for its own help too, ends with an error that says so. Before one of them runs, `quadrantmc` asks the server whether it was turned on, unless the server said within the last hour that it was. Without a connection, the last answer counts. A command always works while a game or an install is under way, whichever Quadrant process started it. The rest of the help asks nobody: it goes by the last answer.
+`instance`, `world`, `server`, `screenshot`, `datapack` and `minecraft` are for the Quadrant IDs that have Quadrant's launcher. For anybody else they aren't in the help, and calling one, for its own help too, ends with an error that says so. Before one of them runs, `quadrantmc` asks the server whether it was turned on, unless the server said within the last hour that it was. Without a connection, the last answer counts. A command always works while a game or an install is under way, whichever Quadrant process started it. The rest of the help asks nobody: it goes by the last answer.
 
 An instance is a game folder of Quadrant's own with a Minecraft version, a mod loader and its options. Commands take its id or its name.
 
@@ -366,7 +366,7 @@ quadrantmc minecraft skin worn [--account ACCOUNT]
 quadrantmc minecraft skin wear [SKIN] [--cape CAPE|none] [--account ACCOUNT]
 quadrantmc minecraft skin reset [--account ACCOUNT]
 
-# Only for who has friends.
+# Friends, by their username.
 quadrantmc friends list
 quadrantmc friends add USERNAME
 quadrantmc friends accept USERNAME
@@ -398,7 +398,7 @@ quadrantmc sync library [--delete [--yes]]
 
 `skin sync SKIN` keeps a skin with your Quadrant ID, so that it is on all your computers and on the website. That takes a sign-in, but no Minecraft account. Nothing is sent before you ask for it, and how many skins you can sync depends on your Quadrant ID. `skin sync` alone gets the skins that were synced elsewhere, and takes over and sends changed names and models. When a skin was changed in both places, the account's change counts. The app does the same when it shows the skins. `unsync` takes a skin from your Quadrant ID, and every computer keeps it. `delete` takes a synced one from your Quadrant ID too, and your other computers keep it as an ordinary skin. A skin that was only taken out of the folder comes back. `edit` and `delete` sync a synced skin by themselves. If that fails, the change stands, the reason is printed on stderr, and the next sync makes up for it. `skin list` marks the synced ones (`synced` in JSON). `sync` and `unsync` print how many skins your Quadrant ID has and may have (`files`, `count` and `limit` in JSON).
 
-`friends` is for the Quadrant IDs that friends were turned on for, and hidden from the others as the [launcher's commands](#instances) are. It works in every build, also without the feature `launcher`. `list` shows friends, requests in both directions and who is blocked. `add` asks somebody, and makes you friends at once when they had asked you. `remove` ends a friendship, declines a request or takes yours back. `block` ends either too, and the other person isn't told. Playing together in one world stays in the app for now: `list` says which world a friend has open, but only the app can host or join one, and `open` says so for such a link.
+`friends` needs a Quadrant ID. It works in every build, also without the feature `launcher`. `list` shows friends, requests in both directions and who is blocked. `add` asks somebody, and makes you friends at once when they had asked you. `remove` ends a friendship, declines a request or takes yours back. `block` ends either too, and the other person isn't told. Playing together in one world stays in the app for now: `list` says which world a friend has open, but only the app can host or join one, and `open` says so for such a link.
 
 `notifications accept` and `decline` answer invitations to a synced modpack and friend requests.
 
