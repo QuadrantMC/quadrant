@@ -47,13 +47,10 @@ pub struct InstalledModpack {
     /// Quadrant version under which this file was last saved.
     #[serde(default)]
     pub quadrant_version: String,
-    /// Human-readable modpack name.
     pub name: String,
     /// Minecraft version the modpack targets.
     pub version: String,
-    /// Mod loader the modpack requires.
     pub mod_loader: ModLoader,
-    /// Mods currently registered in the modpack manifest.
     pub mods: Vec<InstalledMod>,
     /// The server it is for. An older Quadrant ignores it, and two modpacks
     /// that differ only in it have the same contents.
@@ -76,13 +73,10 @@ impl InstalledModpack {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalModpack {
-    /// Human-readable modpack name.
     pub name: String,
     /// Minecraft version the modpack targets.
     pub version: String,
-    /// Mod loader the modpack requires.
     pub mod_loader: ModLoader,
-    /// Mods currently registered in the modpack manifest.
     pub mods: Vec<InstalledMod>,
     /// The server it is for. An older Quadrant ignores it, and two modpacks
     /// that differ only in it have the same contents.
@@ -333,7 +327,6 @@ where
     }
 }
 
-/// Returns the canonical filesystem path for a named modpack.
 pub fn modpack_path(mc_folder: &Path, modpack_name: &str) -> PathBuf {
     mc_folder.join("modpacks").join(modpack_name)
 }

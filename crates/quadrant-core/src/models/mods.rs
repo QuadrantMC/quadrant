@@ -63,7 +63,6 @@ impl ModType {
         }
     }
 
-    /// Maps a CurseForge class identifier into a `ModType`.
     pub fn from_curseforge_class(class_id: i64) -> Self {
         match class_id {
             6 => Self::Mod,
@@ -95,7 +94,6 @@ pub enum ModSource {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstalledMod {
-    /// Human-readable mod name.
     #[serde(default)]
     pub name: String,
     /// Provider-specific mod identifier.
@@ -109,7 +107,6 @@ pub struct InstalledMod {
     /// The word for its content type, which [`Self::content_type`] reads.
     #[serde(default)]
     pub mod_type: RecordedType,
-    /// Source provider of the mod.
     pub source: ModSource,
     /// Provider slug used to build URLs.
     #[serde(default)]
@@ -117,13 +114,11 @@ pub struct InstalledMod {
     /// Preview image URLs exposed by the provider.
     #[serde(default)]
     pub thumbnail_urls: Vec<String>,
-    /// Human-readable description.
     #[serde(default)]
     pub description: String,
     /// License label, if known.
     #[serde(default)]
     pub license: String,
-    /// Primary icon URL.
     #[serde(default)]
     pub mod_icon_url: String,
     /// URL of the installed file that was selected for this mod.
@@ -325,7 +320,6 @@ impl ModLoader {
         }
     }
 
-    /// Returns the CurseForge mod loader identifier used by provider queries.
     pub fn curseforge_id(&self) -> Option<i64> {
         match self {
             Self::Forge => Some(1),

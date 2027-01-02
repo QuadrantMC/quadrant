@@ -51,9 +51,7 @@ pub(crate) use sides::sides_of;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Project {
-    /// Display name.
     pub name: String,
-    /// Provider-specific identifier.
     pub id: String,
     /// Aggregate download count from the upstream provider.
     pub download_count: i64,
@@ -61,9 +59,7 @@ pub struct Project {
     pub version: String,
     /// Provider "last updated" timestamp (RFC 3339), empty when unknown.
     pub date_modified: String,
-    /// Broad content type.
     pub mod_type: ModType,
-    /// Upstream source provider.
     pub source: ModSource,
     /// Provider slug used to build URLs.
     pub slug: String,
@@ -71,13 +67,11 @@ pub struct Project {
     pub thumbnail_urls: Vec<String>,
     /// The project's page, empty when it has none.
     pub url: String,
-    /// Human-readable description.
     pub description: String,
     /// User names of its authors, empty where the provider left them out.
     pub authors: Vec<String>,
     /// License label, if known.
     pub license: String,
-    /// Primary icon URL.
     pub mod_icon_url: String,
     /// False when the author bars other apps from downloading its files.
     #[serde(rename = "downloadable")]
@@ -208,12 +202,10 @@ pub struct SearchCategory {
     /// Provider-specific identifier passed back in [`SearchQuery::categories`]
     /// (CurseForge numeric id as a string, or Modrinth tag slug).
     pub id: String,
-    /// Human-readable display label.
     pub name: String,
     /// Grouping header: `categories` | `resolutions` | `features` |
     /// `performance impact`.
     pub header: String,
-    /// Provider this facet belongs to.
     pub source: ModSource,
 }
 

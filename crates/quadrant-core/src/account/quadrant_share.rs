@@ -27,7 +27,6 @@ pub struct QuadrantShareSubmission {
 /// Response returned when resolving a share code.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QuadrantShareResponse {
-    /// Share code returned by the backend.
     pub code: i32,
     /// Serialized modpack manifest.
     pub mod_config: String,

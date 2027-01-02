@@ -14,9 +14,7 @@ pub struct Person {
 /// Account notification returned by the Quadrant backend.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Notification {
-    /// Stable notification identifier.
     pub notification_id: String,
-    /// Owning user identifier.
     pub user_id: String,
     /// Backend notification category when available.
     #[serde(default)]
@@ -33,7 +31,6 @@ pub struct Notification {
     /// Creation timestamp in seconds since the Unix epoch.
     #[serde(default, deserialize_with = "deserialize_notification_created_at_unix")]
     pub created_at_unix: i64,
-    /// Whether the notification has been marked as read.
     pub read: bool,
 }
 
@@ -91,9 +88,7 @@ where
 /// Response returned after sharing a modpack.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QuadrantShareSubmissionResponse {
-    /// Share code returned by the backend.
     pub code: i32,
-    /// Remaining number of allowed uses for the share submission.
     pub uses_left: i64,
 }
 

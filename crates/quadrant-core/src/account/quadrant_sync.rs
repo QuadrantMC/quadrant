@@ -24,20 +24,15 @@ const CLOUD_SYNC_NEWER_BODY: &str = "Cloud sync is newer";
 /// Owner information for a synced modpack.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct ModpackOwner {
-    /// Owner username.
     pub username: String,
-    /// Whether the owner has admin rights on the synced modpack.
     pub admin: bool,
 }
 
 /// Cloud-backed modpack metadata returned by Quadrant Sync.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct SyncedModpack {
-    /// Human-readable modpack name.
     pub name: String,
-    /// Target Minecraft version.
     pub minecraft_version: String,
-    /// Target mod loader.
     pub mod_loader: ModLoader,
     /// The mod list as JSON, which [`Self::to_installed`] reads.
     pub mods: String,
@@ -45,7 +40,6 @@ pub struct SyncedModpack {
     pub owners: Vec<ModpackOwner>,
     /// Last sync time as the backend stores it; [`Self::synced_at`] reads it.
     pub last_synced: i64,
-    /// Stable cloud modpack identifier.
     pub modpack_id: String,
 }
 
@@ -197,7 +191,6 @@ impl<S: SecretStore> AccountClient<S> {
         .await
     }
 
-    /// Removes a member from a synced modpack.
     pub async fn kick_member(&self, modpack_id: &str, username: &str) -> Result<()> {
         log::info!("Kicking member {username} from modpack {modpack_id}");
         self.send_json(
@@ -208,7 +201,6 @@ impl<S: SecretStore> AccountClient<S> {
         .await
     }
 
-    /// Invites a user to a synced modpack.
     pub async fn invite_member(&self, modpack_id: &str, username: &str, admin: bool) -> Result<()> {
         log::info!("Inviting member {username} to modpack {modpack_id} (admin={admin})");
         self.send_json(

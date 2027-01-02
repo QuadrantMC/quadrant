@@ -15,11 +15,9 @@ const NOTIFICATIONS_FROM_THE_START: &str = "1970-01-01T00:00:00Z";
 /// Account profile returned by the Quadrant backend.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AccountInfo {
-    /// Stable account identifier.
     pub id: String,
     /// Display name.
     pub name: String,
-    /// Email address associated with the account.
     pub email: String,
     /// Maximum synced modpack quota for the account.
     pub quadrant_sync_limit: i32,
