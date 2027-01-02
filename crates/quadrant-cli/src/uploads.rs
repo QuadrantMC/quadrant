@@ -12,7 +12,7 @@ use quadrant_core::{
 use crate::{
     Ctx, args,
     content::format_size,
-    look::table,
+    look::{table, table_or},
     output::{Report, confirm},
 };
 
@@ -67,23 +67,16 @@ pub async fn run(command: UploadsCommand, ctx: &Ctx) -> Result<Report> {
                 );
             }
             Report::new(&unknown, |unknown| {
-                let rows: Vec<[String; 3]> = unknown
-                    .files
-                    .iter()
-                    .map(|file| {
-                        let off = if file.is_off { "off, " } else { "" };
-                        [
-                            file.file_name.clone(),
-                            format_size(file.size),
-                            format!("{off}{}", upload_status(file)),
-                        ]
-                    })
-                    .collect();
-                if rows.is_empty() {
-                    format!("{modpack} tracks every file in it.")
-                } else {
-                    table(["File", "Size", "State"], &rows)
-                }
+                let rows = unknown.files.iter().map(|file| {
+                    let off = if file.is_off { "off, " } else { "" };
+                    [
+                        file.file_name.clone(),
+                        format_size(file.size),
+                        format!("{off}{}", upload_status(file)),
+                    ]
+                });
+                let none = format!("{modpack} tracks every file in it.");
+                table_or(&none, ["File", "Size", "State"], rows)
             })
         }
         UploadsCommand::Add { modpack, file, yes } => {
@@ -145,7 +138,7 @@ fn describe_uploads(uploads: &ModUploads) -> String {
         .collect();
     if !rows.is_empty() {
         text.push_str("\n\n");
-        text.push_str(&table(["File", "ID", "Size", "Link"], &rows));
+        text.push_str(&table(["File", "ID", "Size", "Link"], rows));
     }
     text
 }

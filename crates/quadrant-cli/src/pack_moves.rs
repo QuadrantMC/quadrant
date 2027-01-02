@@ -161,7 +161,7 @@ fn describe_plan(plan: &MovePlan) -> String {
             parts.push(format!(
                 "{heading}: {}\n{}",
                 rows.len(),
-                table(["Name", "File", "State"], &rows)
+                table(["Name", "File", "State"], rows)
             ));
         }
     }
@@ -177,7 +177,7 @@ fn describe_plan(plan: &MovePlan) -> String {
         parts.push(format!(
             "Comes along: {}\n{}",
             rows.len(),
-            table(["Name", "Why"], &rows)
+            table(["Name", "Why"], rows)
         ));
     }
     let notes = notes(plan);

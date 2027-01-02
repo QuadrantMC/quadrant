@@ -107,25 +107,22 @@ pub async fn run(command: SyncCommand, ctx: &Ctx) -> Result<Report> {
                 })
                 .collect();
             Report::new(&listed, |listed| {
-                let rows: Vec<[String; 5]> = listed
-                    .iter()
-                    .map(|entry| {
-                        [
-                            entry.synced.name.clone(),
-                            entry.synced.modpack_id.clone(),
-                            format!(
-                                "{} {}",
-                                entry.synced.minecraft_version, entry.synced.mod_loader
-                            ),
-                            date(entry.synced.synced_at()),
-                            match &entry.local_name {
-                                Some(name) => format!("local: {name}"),
-                                None => "cloud only".to_string(),
-                            },
-                        ]
-                    })
-                    .collect();
-                table(["Name", "ID", "Made for", "Synced", "Here"], &rows)
+                let rows = listed.iter().map(|entry| {
+                    [
+                        entry.synced.name.clone(),
+                        entry.synced.modpack_id.clone(),
+                        format!(
+                            "{} {}",
+                            entry.synced.minecraft_version, entry.synced.mod_loader
+                        ),
+                        date(entry.synced.synced_at()),
+                        match &entry.local_name {
+                            Some(name) => format!("local: {name}"),
+                            None => "cloud only".to_string(),
+                        },
+                    ]
+                });
+                table(["Name", "ID", "Made for", "Synced", "Here"], rows)
             })
         }
         SyncCommand::Push { modpack, force } => {
@@ -168,16 +165,13 @@ pub async fn run(command: SyncCommand, ctx: &Ctx) -> Result<Report> {
         SyncCommand::Members { modpack_id } => {
             let synced = synced_modpack(ctx, &modpack_id, true).await?;
             Report::new(&synced.owners, |owners| {
-                let rows: Vec<[String; 2]> = owners
-                    .iter()
-                    .map(|owner| {
-                        [
-                            owner.username.clone(),
-                            if owner.admin { "admin" } else { "member" }.to_string(),
-                        ]
-                    })
-                    .collect();
-                table(["Member", "Role"], &rows)
+                let rows = owners.iter().map(|owner| {
+                    [
+                        owner.username.clone(),
+                        if owner.admin { "admin" } else { "member" }.to_string(),
+                    ]
+                });
+                table(["Member", "Role"], rows)
             })
         }
         SyncCommand::Invite {

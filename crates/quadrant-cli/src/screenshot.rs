@@ -69,7 +69,7 @@ fn list(days: &[ScreenshotDay]) -> String {
         format!(
             "{}\n{}",
             day.day,
-            table(["File", "Size in pixels", "Size"], &rows)
+            table(["File", "Size in pixels", "Size"], rows)
         )
     });
     days.collect::<Vec<_>>().join("\n")

@@ -15,7 +15,7 @@ use crate::{
     content::format_size,
     deleted::way_back,
     instance::find,
-    look::table,
+    look::table_or,
     output::{Report, confirm, date},
 };
 
@@ -257,51 +257,41 @@ fn losses(fit: &WorldFit, to: &str) -> Vec<String> {
 }
 
 fn list(worlds: &[World]) -> String {
-    if worlds.is_empty() {
-        return "No worlds yet.".to_string();
-    }
-    let rows: Vec<_> = worlds
-        .iter()
-        .map(|world| {
-            let unknown = || "?".to_string();
-            [
-                world.folder.clone(),
-                world.name.clone(),
-                world.version.clone().unwrap_or_else(unknown),
-                mode(world),
-                format_size(world.size),
-                world.last_played.map_or_else(unknown, date),
-            ]
-        })
-        .collect();
-    table(
+    let rows = worlds.iter().map(|world| {
+        let unknown = || "?".to_string();
+        [
+            world.folder.clone(),
+            world.name.clone(),
+            world.version.clone().unwrap_or_else(unknown),
+            mode(world),
+            format_size(world.size),
+            world.last_played.map_or_else(unknown, date),
+        ]
+    });
+    table_or(
+        "No worlds yet.",
         ["Folder", "Name", "Minecraft", "Mode", "Size", "Last played"],
-        &rows,
+        rows,
     )
 }
 
 fn list_backups(backups: &[Backup]) -> String {
-    if backups.is_empty() {
-        return "No backups yet.".to_string();
-    }
-    let rows: Vec<_> = backups
-        .iter()
-        .map(|backup| {
-            [
-                backup.file.clone(),
-                backup.world.clone(),
-                backup.name.clone(),
-                backup.version.clone().unwrap_or_else(|| "?".to_string()),
-                format_size(backup.size),
-                date(backup.made),
-                match backup.is_automatic {
-                    true => "automatic".to_string(),
-                    false => String::new(),
-                },
-            ]
-        })
-        .collect();
-    table(
+    let rows = backups.iter().map(|backup| {
+        [
+            backup.file.clone(),
+            backup.world.clone(),
+            backup.name.clone(),
+            backup.version.clone().unwrap_or_else(|| "?".to_string()),
+            format_size(backup.size),
+            date(backup.made),
+            match backup.is_automatic {
+                true => "automatic".to_string(),
+                false => String::new(),
+            },
+        ]
+    });
+    table_or(
+        "No backups yet.",
         [
             "Backup",
             "World",
@@ -311,7 +301,7 @@ fn list_backups(backups: &[Backup]) -> String {
             "Made",
             "Kind",
         ],
-        &rows,
+        rows,
     )
 }
 

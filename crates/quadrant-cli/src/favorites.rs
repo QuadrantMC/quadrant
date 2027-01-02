@@ -217,19 +217,16 @@ fn names(projects: &[Project]) -> String {
 }
 
 fn favorite_table(favorites: &[&Favorite]) -> String {
-    let rows: Vec<[String; 5]> = favorites
-        .iter()
-        .map(|it| {
-            [
-                it.name.clone(),
-                args::source_name(&it.source).to_string(),
-                it.id.clone(),
-                it.mod_type.modrinth_name().to_string(),
-                date(it.added),
-            ]
-        })
-        .collect();
-    table(["Name", "From", "ID", "Type", "Added"], &rows)
+    let rows = favorites.iter().map(|it| {
+        [
+            it.name.clone(),
+            args::source_name(&it.source).to_string(),
+            it.id.clone(),
+            it.mod_type.modrinth_name().to_string(),
+            date(it.added),
+        ]
+    });
+    table(["Name", "From", "ID", "Type", "Added"], rows)
 }
 
 #[cfg(test)]

@@ -4,7 +4,7 @@ use anyhow::Result;
 use quadrant_host::launcher::{Launcher, Profiler};
 use serde_json::json;
 
-use crate::look::table;
+use crate::look::table_or;
 use crate::output::{Report, date};
 
 pub fn profiler(raw: &str) -> Result<Profiler, String> {
@@ -33,10 +33,11 @@ pub fn recordings(launcher: &Launcher, id: &str) -> Result<Report> {
                 recorded.path.display().to_string(),
             ]
         });
-        match recordings.is_empty() {
-            true => "No recordings. `quadrantmc instance play --record` makes one.".to_string(),
-            false => table(["Made", "Size", "Path"], &rows.collect::<Vec<_>>()),
-        }
+        table_or(
+            "No recordings. `quadrantmc instance play --record` makes one.",
+            ["Made", "Size", "Path"],
+            rows,
+        )
     })
 }
 

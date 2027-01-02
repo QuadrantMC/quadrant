@@ -299,19 +299,16 @@ fn files(count: usize) -> String {
 }
 
 fn missing_table(missing: &[MissingFile]) -> String {
-    let rows: Vec<_> = missing
-        .iter()
-        .map(|file| {
-            [
-                file.name.clone(),
-                file.file_name.clone(),
-                file.page
-                    .clone()
-                    .unwrap_or_else(|| "the modpack doesn't say where from".to_string()),
-            ]
-        })
-        .collect();
-    table(["Name", "File", "Page"], &rows)
+    let rows = missing.iter().map(|file| {
+        [
+            file.name.clone(),
+            file.file_name.clone(),
+            file.page
+                .clone()
+                .unwrap_or_else(|| "the modpack doesn't say where from".to_string()),
+        ]
+    });
+    table(["Name", "File", "Page"], rows)
 }
 
 pub async fn missing(ctx: &Ctx, request: MissingArgs) -> Result<Report> {
@@ -484,7 +481,7 @@ fn describe_plan(plan: &ExportPlan) -> String {
         }
     );
     if !rows.is_empty() {
-        text.push_str(&format!("\n\n{}", table(["Name", "File", "Way"], &rows)));
+        text.push_str(&format!("\n\n{}", table(["Name", "File", "Way"], rows)));
     }
     if plan.settings > 0 {
         text.push_str(&format!("\n\n{} with settings", files(plan.settings)));
@@ -537,18 +534,15 @@ pub async fn add_file(ctx: &Ctx, request: AddFileArgs) -> Result<Report> {
     }
     let failure = (failed > 0).then(|| anyhow!("couldn't add {}", self::files(failed)));
     Ok(Report::new(&reports, |reports| {
-        let rows: Vec<_> = reports
-            .iter()
-            .map(|file| {
-                let version = file.version.as_deref().unwrap_or_default();
-                [
-                    format!("{} {version}", file.name).trim_end().to_string(),
-                    kind_name(file.kind).to_string(),
-                    file.says.clone(),
-                ]
-            })
-            .collect();
-        table(["Name", "Kind", "State"], &rows)
+        let rows = reports.iter().map(|file| {
+            let version = file.version.as_deref().unwrap_or_default();
+            [
+                format!("{} {version}", file.name).trim_end().to_string(),
+                kind_name(file.kind).to_string(),
+                file.says.clone(),
+            ]
+        });
+        table(["Name", "Kind", "State"], rows)
     })?
     .failing_with(failure))
 }

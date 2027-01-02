@@ -22,7 +22,7 @@ use crate::{
     content::{check_location, note_absent},
     favorites::{self, FavoritesCommand},
     i18n,
-    look::{facts, table},
+    look::{facts, table, table_or},
     modpack::{NoModpack, find_modpack},
     output::Report,
     pack_mods::{self, PackModCommand},
@@ -266,11 +266,10 @@ pub async fn run(command: ModCommand, ctx: &Ctx) -> Result<Report> {
                 })
                 .collect();
             Report::new(&owners, |owners| {
-                let rows: Vec<[String; 2]> = owners
+                let rows = owners
                     .iter()
-                    .map(|owner| [owner.username.clone(), owner.url.clone()])
-                    .collect();
-                table(["Name", "Page"], &rows)
+                    .map(|owner| [owner.username.clone(), owner.url.clone()]);
+                table(["Name", "Page"], rows)
             })
         }
         ModCommand::Install(asked) => install(ctx, asked).await,
@@ -281,21 +280,18 @@ pub async fn run(command: ModCommand, ctx: &Ctx) -> Result<Report> {
             let providers = providers(ctx, source.as_slice())?;
             let categories = categories(mod_type, &providers).await?;
             Report::new(&categories, |categories| {
-                let rows: Vec<[String; 3]> = categories
-                    .iter()
-                    .map(|category| {
-                        let providers = match category.only_on() {
-                            None => "both",
-                            Some(provider) => args::source_name(&provider.into()),
-                        };
-                        [
-                            category.header.clone(),
-                            category.name.clone(),
-                            providers.to_string(),
-                        ]
-                    })
-                    .collect();
-                table(["Category", "ID", "From"], &rows)
+                let rows = categories.iter().map(|category| {
+                    let providers = match category.only_on() {
+                        None => "both",
+                        Some(provider) => args::source_name(&provider.into()),
+                    };
+                    [
+                        category.header.clone(),
+                        category.name.clone(),
+                        providers.to_string(),
+                    ]
+                });
+                table(["Category", "ID", "From"], rows)
             })
         }
     }
@@ -324,26 +320,20 @@ async fn dependencies(asked: DepsArgs) -> Result<Report> {
             .await
     };
     batch::each(mods, Named::name, get, |dependencies| {
-        if dependencies.is_empty() {
-            return "No dependencies.".to_string();
-        }
-        let rows: Vec<[String; 4]> = dependencies
-            .iter()
-            .map(|dependency| {
-                let kind = match dependency.kind {
-                    DependencyKind::Required => "required",
-                    DependencyKind::Optional => "optional",
-                    DependencyKind::Incompatible => "incompatible",
-                };
-                [
-                    dependency.project.name.clone(),
-                    args::source_name(&dependency.project.source).to_string(),
-                    dependency.project.id.clone(),
-                    kind.to_string(),
-                ]
-            })
-            .collect();
-        table(["Name", "From", "ID", "Kind"], &rows)
+        let rows = dependencies.iter().map(|dependency| {
+            let kind = match dependency.kind {
+                DependencyKind::Required => "required",
+                DependencyKind::Optional => "optional",
+                DependencyKind::Incompatible => "incompatible",
+            };
+            [
+                dependency.project.name.clone(),
+                args::source_name(&dependency.project.source).to_string(),
+                dependency.project.id.clone(),
+                kind.to_string(),
+            ]
+        });
+        table_or("No dependencies.", ["Name", "From", "ID", "Kind"], rows)
     })
     .await
 }
@@ -871,44 +861,36 @@ pub fn describe_plan(plan: &InstallPlan) -> String {
 }
 
 fn result_table(results: &[SearchResult]) -> String {
-    let rows: Vec<[String; 5]> = results
-        .iter()
-        .map(|result| {
-            let SearchResult { project, twin } = result;
-            [
-                project.name.clone(),
-                args::source_name(&project.source).to_string(),
-                project.id.clone(),
-                result.download_count().to_string(),
-                twin.as_ref().map_or_else(String::new, |twin| {
-                    format!("{} {}", args::source_name(&twin.source), twin.id)
-                }),
-            ]
-        })
-        .collect();
-    table(["Name", "From", "ID", "Downloads", "Also on"], &rows)
+    let rows = results.iter().map(|result| {
+        let SearchResult { project, twin } = result;
+        [
+            project.name.clone(),
+            args::source_name(&project.source).to_string(),
+            project.id.clone(),
+            result.download_count().to_string(),
+            twin.as_ref().map_or_else(String::new, |twin| {
+                format!("{} {}", args::source_name(&twin.source), twin.id)
+            }),
+        ]
+    });
+    table(["Name", "From", "ID", "Downloads", "Also on"], rows)
 }
 
 fn file_table(files: &[ProjectFile]) -> String {
-    if files.is_empty() {
-        return "No files.".to_string();
-    }
-    let rows: Vec<[String; 5]> = files
-        .iter()
-        .map(|file| {
-            let loaders: Vec<_> = file.loaders.iter().map(ToString::to_string).collect();
-            [
-                file.id.clone(),
-                file.file_name.clone() + release_mark(file.release_type),
-                file.minecraft_versions.join(", "),
-                loaders.join(", "),
-                file.published.format("%Y-%m-%d").to_string(),
-            ]
-        })
-        .collect();
-    table(
+    let rows = files.iter().map(|file| {
+        let loaders: Vec<_> = file.loaders.iter().map(ToString::to_string).collect();
+        [
+            file.id.clone(),
+            file.file_name.clone() + release_mark(file.release_type),
+            file.minecraft_versions.join(", "),
+            loaders.join(", "),
+            file.published.format("%Y-%m-%d").to_string(),
+        ]
+    });
+    table_or(
+        "No files.",
         ["File ID", "File", "Minecraft", "Loaders", "Published"],
-        &rows,
+        rows,
     )
 }
 

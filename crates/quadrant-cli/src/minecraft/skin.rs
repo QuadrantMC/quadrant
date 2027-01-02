@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use super::chosen;
 use crate::{
     Ctx, i18n,
-    look::{facts, table},
+    look::{facts, table_or},
     output::{Report, confirm},
 };
 
@@ -280,17 +280,15 @@ fn describe(skin: &Skin) -> Value {
 }
 
 fn list(skins: &[Skin]) -> String {
-    if skins.is_empty() {
-        return "No skins yet; `quadrantmc minecraft skin add` keeps one.".to_string();
-    }
-    let rows: Vec<_> = skins
-        .iter()
-        .map(|skin| {
-            let synced = if skin.is_synced { "synced" } else { "" };
-            [skin.name(), skin.model.name(), synced].map(str::to_string)
-        })
-        .collect();
-    table(["Name", "Model", "State"], &rows)
+    let rows = skins.iter().map(|skin| {
+        let synced = if skin.is_synced { "synced" } else { "" };
+        [skin.name(), skin.model.name(), synced].map(str::to_string)
+    });
+    table_or(
+        "No skins yet; `quadrantmc minecraft skin add` keeps one.",
+        ["Name", "Model", "State"],
+        rows,
+    )
 }
 
 fn worn(wardrobe: &Wardrobe) -> Result<Report> {

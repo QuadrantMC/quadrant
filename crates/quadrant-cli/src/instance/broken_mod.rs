@@ -363,19 +363,16 @@ fn found_in_words(info: &SearchInfo) -> String {
 
 fn mods_table(info: &SearchInfo, places: &[usize]) -> String {
     let suspects = info.search.rounds.search().suspects();
-    let rows: Vec<_> = places
-        .iter()
-        .map(|place| {
-            let it = &suspects[*place];
-            let version = it.version.clone().unwrap_or_default();
-            let now = match now(info, *place) {
-                "on" => "",
-                now => now,
-            };
-            [it.name.clone(), version, it.file.clone(), now.to_string()]
-        })
-        .collect();
-    table(["Name", "Version", "File", "State"], &rows)
+    let rows = places.iter().map(|place| {
+        let it = &suspects[*place];
+        let version = it.version.clone().unwrap_or_default();
+        let now = match now(info, *place) {
+            "on" => "",
+            now => now,
+        };
+        [it.name.clone(), version, it.file.clone(), now.to_string()]
+    });
+    table(["Name", "Version", "File", "State"], rows)
 }
 
 fn next_steps(search: &Search, command: &str) -> String {

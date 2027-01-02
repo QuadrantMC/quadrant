@@ -173,8 +173,25 @@ const WHOLE: [&str; 9] = [
 const SHORTEST: usize = 12;
 
 /// Rows under headings.
-pub fn table<const N: usize>(headings: [&str; N], rows: &[[String; N]]) -> String {
-    draw_table(headings, rows, on_stdout().width)
+pub fn table<const N: usize>(
+    headings: [&str; N],
+    rows: impl IntoIterator<Item = [String; N]>,
+) -> String {
+    let rows: Vec<_> = rows.into_iter().collect();
+    draw_table(headings, &rows, on_stdout().width)
+}
+
+/// [`table`], or `empty` where there is no row.
+pub fn table_or<const N: usize>(
+    empty: &str,
+    headings: [&str; N],
+    rows: impl IntoIterator<Item = [String; N]>,
+) -> String {
+    let mut rows = rows.into_iter().peekable();
+    match rows.peek() {
+        Some(_) => table(headings, rows),
+        None => empty.to_string(),
+    }
 }
 
 fn draw_table<const N: usize>(
@@ -372,6 +389,15 @@ mod tests {
             format!("NAME            ID\nA name that i…  {id}")
         );
         assert!(drawn(["Name", "ID"], &rows, 5).contains(id));
+    }
+
+    #[test]
+    fn a_list_without_rows_says_so_instead() {
+        assert_eq!(table_or::<1>("No rows yet.", ["A"], []), "No rows yet.");
+        assert_eq!(
+            table_or("No rows yet.", ["A"], rows([["a"]])),
+            table(["A"], rows([["a"]]))
+        );
     }
 
     #[test]

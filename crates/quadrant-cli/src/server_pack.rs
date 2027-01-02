@@ -219,7 +219,7 @@ fn describe(plan: &ServerPlan, options: &ServerOptions) -> String {
         let rows: Vec<_> = rows.collect();
         text.push_str(&format!(
             "\n\n{heading}\n{}",
-            table(["Name", "File", "Why"], &rows)
+            table(["Name", "File", "Why"], rows)
         ));
     }
     for unmet in plan.unmet(options) {

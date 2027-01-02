@@ -209,19 +209,16 @@ pub async fn run(command: ModpackCommand, ctx: &Ctx) -> Result<Report> {
                 }
             }
             Report::new(&modpacks, |modpacks| {
-                let rows: Vec<[String; 5]> = modpacks
-                    .iter()
-                    .map(|modpack| {
-                        [
-                            modpack.name.clone(),
-                            modpack.version.clone(),
-                            modpack.mod_loader.to_string(),
-                            contents(&modpack.mods),
-                            modpack_flags(modpack),
-                        ]
-                    })
-                    .collect();
-                table(["Name", "Minecraft", "Loader", "Contents", "State"], &rows)
+                let rows = modpacks.iter().map(|modpack| {
+                    [
+                        modpack.name.clone(),
+                        modpack.version.clone(),
+                        modpack.mod_loader.to_string(),
+                        contents(&modpack.mods),
+                        modpack_flags(modpack),
+                    ]
+                });
+                table(["Name", "Minecraft", "Loader", "Contents", "State"], rows)
             })
         }
         ModpackCommand::Show { name, no_details } => {
@@ -740,7 +737,7 @@ fn describe_modpack(modpack: &LocalModpack, projects: &[Project]) -> String {
             let gap = if title.is_empty() { "\n\n" } else { "\n" };
             text.push_str(&format!(
                 "{gap}{}",
-                table(["Name", "ID", "From", "File", "State"], &rows)
+                table(["Name", "ID", "From", "File", "State"], rows)
             ));
         }
     }

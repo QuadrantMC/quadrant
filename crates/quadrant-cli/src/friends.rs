@@ -9,7 +9,7 @@ use quadrant_core::{
 
 use crate::{
     Ctx,
-    look::table,
+    look::table_or,
     output::{Report, date},
 };
 
@@ -118,10 +118,11 @@ fn describe(friends: &Friends) -> String {
         let people = people.iter();
         rows.extend(people.map(|who| row(&who.person, state.to_string())));
     }
-    match rows.is_empty() {
-        true => "No friends yet. Ask somebody with `quadrantmc friends add USERNAME`.".to_string(),
-        false => table(["Username", "Name", "State"], &rows),
-    }
+    table_or(
+        "No friends yet. Ask somebody with `quadrantmc friends add USERNAME`.",
+        ["Username", "Name", "State"],
+        rows,
+    )
 }
 
 #[cfg(test)]

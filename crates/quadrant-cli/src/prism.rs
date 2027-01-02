@@ -50,44 +50,38 @@ pub async fn run(command: PrismCommand, ctx: &Ctx) -> Result<Report> {
         PrismCommand::List => {
             let instances = host.get_prism_instances()?;
             Report::new(&instances, |instances| {
-                let rows: Vec<[String; 5]> = instances
-                    .iter()
-                    .map(|instance| {
-                        [
-                            instance.id.clone(),
-                            instance.name.clone(),
-                            instance.minecraft_version.clone().unwrap_or_default(),
-                            instance.mod_loader.to_string(),
-                            instance
-                                .applied_modpack
-                                .as_ref()
-                                .map(|modpack| format!("-> {modpack}"))
-                                .unwrap_or_default(),
-                        ]
-                    })
-                    .collect();
-                table(["ID", "Name", "Minecraft", "Loader", "Modpack"], &rows)
+                let rows = instances.iter().map(|instance| {
+                    [
+                        instance.id.clone(),
+                        instance.name.clone(),
+                        instance.minecraft_version.clone().unwrap_or_default(),
+                        instance.mod_loader.to_string(),
+                        instance
+                            .applied_modpack
+                            .as_ref()
+                            .map(|modpack| format!("-> {modpack}"))
+                            .unwrap_or_default(),
+                    ]
+                });
+                table(["ID", "Name", "Minecraft", "Loader", "Modpack"], rows)
             })
         }
         PrismCommand::Plan { modpack } => {
             let plans = host.get_prism_sync_plans(modpack).await?;
             Report::new(&plans, |plans| {
-                let rows: Vec<[String; 3]> = plans
-                    .iter()
-                    .map(|plan| {
-                        [
-                            plan.instance_id.clone(),
-                            plan.minecraft_version
-                                .as_ref()
-                                .map(|version| format!("Minecraft -> {version}"))
-                                .unwrap_or_else(|| "Minecraft unchanged".to_string()),
-                            plan.mod_loader
-                                .map(|loader| format!("loader -> {loader}"))
-                                .unwrap_or_else(|| "loader unchanged".to_string()),
-                        ]
-                    })
-                    .collect();
-                table(["ID", "Minecraft", "Loader"], &rows)
+                let rows = plans.iter().map(|plan| {
+                    [
+                        plan.instance_id.clone(),
+                        plan.minecraft_version
+                            .as_ref()
+                            .map(|version| format!("Minecraft -> {version}"))
+                            .unwrap_or_else(|| "Minecraft unchanged".to_string()),
+                        plan.mod_loader
+                            .map(|loader| format!("loader -> {loader}"))
+                            .unwrap_or_else(|| "loader unchanged".to_string()),
+                    ]
+                });
+                table(["ID", "Minecraft", "Loader"], rows)
             })
         }
         PrismCommand::Apply { modpack, instance } => {

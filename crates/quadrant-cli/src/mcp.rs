@@ -121,25 +121,22 @@ fn status(assistants: &Assistants) -> Result<Report> {
         }
     });
     Report::new(&shown, |shown| {
-        let rows: Vec<_> = shown
-            .iter()
-            .map(|it| {
-                let state = match (it.is_found, it.is_enabled) {
-                    _ if it.error.is_some() => Paint::Bad.on("unknown"),
-                    (false, _) => Paint::Faint.on("not on this computer"),
-                    (true, true) => Paint::Good.on("on"),
-                    (true, false) => "off".to_string(),
-                };
-                let command = it.command.as_deref().unwrap_or_default().join(" ");
-                [
-                    it.assistant.to_string(),
-                    it.name.to_string(),
-                    state,
-                    it.error.clone().unwrap_or(command),
-                ]
-            })
-            .collect();
-        table(["ID", "Assistant", "Quadrant", "Started with"], &rows)
+        let rows = shown.iter().map(|it| {
+            let state = match (it.is_found, it.is_enabled) {
+                _ if it.error.is_some() => Paint::Bad.on("unknown"),
+                (false, _) => Paint::Faint.on("not on this computer"),
+                (true, true) => Paint::Good.on("on"),
+                (true, false) => "off".to_string(),
+            };
+            let command = it.command.as_deref().unwrap_or_default().join(" ");
+            [
+                it.assistant.to_string(),
+                it.name.to_string(),
+                state,
+                it.error.clone().unwrap_or(command),
+            ]
+        });
+        table(["ID", "Assistant", "Quadrant", "Started with"], rows)
     })
 }
 

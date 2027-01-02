@@ -83,7 +83,7 @@ fn describe(compared: &Comparison) -> String {
             pack.mod_loader.to_string(),
         ]
     });
-    let mut parts = vec![table(["Modpack", "Minecraft", "Loader"], &about)];
+    let mut parts = vec![table(["Modpack", "Minecraft", "Loader"], about)];
     for (name, mods) in [(&to.name, &diff.added), (&from.name, &diff.removed)] {
         if mods.is_empty() {
             continue;
@@ -102,7 +102,7 @@ fn describe(compared: &Comparison) -> String {
         parts.push(format!(
             "Only in {name}: {}\n{}",
             rows.len(),
-            table(["Name", "ID", "From", "File"], &rows)
+            table(["Name", "ID", "From", "File"], rows)
         ));
     }
     if !diff.changed.is_empty() {
@@ -110,7 +110,7 @@ fn describe(compared: &Comparison) -> String {
         parts.push(format!(
             "Different: {}\n{}",
             rows.len(),
-            table(["Name", "Files", "State"], &rows)
+            table(["Name", "Files", "State"], rows)
         ));
     }
     let same = diff.same;

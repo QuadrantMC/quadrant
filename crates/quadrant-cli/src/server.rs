@@ -10,7 +10,7 @@ use quadrant_core::launcher::servers::{
 use quadrant_host::launcher::Launcher;
 use serde::Serialize;
 
-use crate::{Ctx, instance::find, look::table, output::Report};
+use crate::{Ctx, instance::find, look::table_or, output::Report};
 
 /// How many servers are asked at once.
 const AT_ONCE: usize = 8;
@@ -146,27 +146,24 @@ async fn numbered(launcher: &Launcher, id: &str, number: usize) -> Result<(Serve
 }
 
 fn list(rows: &[Row], asked: bool) -> String {
-    if rows.is_empty() {
-        return "No servers yet.".to_string();
-    }
-    let rows: Vec<_> = rows
-        .iter()
-        .enumerate()
-        .map(|(index, row)| {
-            let status = match &row.status {
-                Some(status) => in_words(status),
-                None if asked => "no answer".to_string(),
-                None => String::new(),
-            };
-            [
-                (index + 1).to_string(),
-                row.server.name.clone(),
-                row.server.address.clone(),
-                status,
-            ]
-        })
-        .collect();
-    table(["Number", "Name", "Address", "State"], &rows)
+    let rows = rows.iter().enumerate().map(|(index, row)| {
+        let status = match &row.status {
+            Some(status) => in_words(status),
+            None if asked => "no answer".to_string(),
+            None => String::new(),
+        };
+        [
+            (index + 1).to_string(),
+            row.server.name.clone(),
+            row.server.address.clone(),
+            status,
+        ]
+    });
+    table_or(
+        "No servers yet.",
+        ["Number", "Name", "Address", "State"],
+        rows,
+    )
 }
 
 fn in_words(status: &ServerStatus) -> String {

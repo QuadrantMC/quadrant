@@ -13,7 +13,7 @@ use quadrant_core::{
 use quadrant_host::launcher::{InstanceInfo, InstanceState};
 use serde_json::{Value, json};
 
-use crate::look::{facts, table};
+use crate::look::{facts, table_or};
 use crate::output::date;
 
 /// The instance's file, with what isn't in it.
@@ -29,31 +29,26 @@ pub fn json(info: &InstanceInfo) -> Value {
 }
 
 pub fn list(infos: &[InstanceInfo]) -> String {
-    if infos.is_empty() {
-        return "No instances yet; `quadrantmc instance create` makes one.".to_string();
-    }
-    let rows: Vec<_> = infos
-        .iter()
-        .map(|info| {
-            [
-                info.instance.id().to_string(),
-                info.instance.name.clone(),
-                info.instance.minecraft_version.clone(),
-                loader(&info.instance),
-                match &info.modpack {
-                    Some(modpack) => format!("-> {modpack}"),
-                    None => String::new(),
-                },
-                match info.state {
-                    InstanceState::Idle => String::new(),
-                    _ => state(&info.state),
-                },
-            ]
-        })
-        .collect();
-    table(
+    let rows = infos.iter().map(|info| {
+        [
+            info.instance.id().to_string(),
+            info.instance.name.clone(),
+            info.instance.minecraft_version.clone(),
+            loader(&info.instance),
+            match &info.modpack {
+                Some(modpack) => format!("-> {modpack}"),
+                None => String::new(),
+            },
+            match info.state {
+                InstanceState::Idle => String::new(),
+                _ => state(&info.state),
+            },
+        ]
+    });
+    table_or(
+        "No instances yet; `quadrantmc instance create` makes one.",
         ["ID", "Name", "Minecraft", "Loader", "Modpack", "State"],
-        &rows,
+        rows,
     )
 }
 

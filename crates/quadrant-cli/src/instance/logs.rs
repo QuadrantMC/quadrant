@@ -21,7 +21,7 @@ use super::{
 };
 use crate::{
     Ctx,
-    look::table,
+    look::table_or,
     output::{Report, confirm, date},
 };
 
@@ -96,34 +96,28 @@ fn is_missing(error: &anyhow::Error) -> bool {
 }
 
 fn list(runs: &[Run]) -> String {
-    if runs.is_empty() {
-        return "No logs yet.".to_string();
-    }
-    let rows: Vec<_> = runs
-        .iter()
-        .map(|run| {
-            let kind = match run.kind {
-                RunKind::Last => "last game",
-                RunKind::Log => "game",
-                RunKind::Debug => "debug log",
-                RunKind::CrashReport => "crash report",
-                RunKind::JavaCrash => "Java's crash report",
-            };
-            let length = run.begun.map(|begun| run.ended - begun);
-            let length = length.and_then(|length| u64::try_from(length.num_seconds()).ok());
-            let kind = match run.report {
-                Some(_) => format!("{kind}, crashed"),
-                None => kind.to_string(),
-            };
-            [
-                run.name.clone(),
-                kind,
-                date(run.begun.unwrap_or(run.ended)),
-                length.map(duration).unwrap_or_default(),
-            ]
-        })
-        .collect();
-    table(["Run", "Kind", "Begun", "Length"], &rows)
+    let rows = runs.iter().map(|run| {
+        let kind = match run.kind {
+            RunKind::Last => "last game",
+            RunKind::Log => "game",
+            RunKind::Debug => "debug log",
+            RunKind::CrashReport => "crash report",
+            RunKind::JavaCrash => "Java's crash report",
+        };
+        let length = run.begun.map(|begun| run.ended - begun);
+        let length = length.and_then(|length| u64::try_from(length.num_seconds()).ok());
+        let kind = match run.report {
+            Some(_) => format!("{kind}, crashed"),
+            None => kind.to_string(),
+        };
+        [
+            run.name.clone(),
+            kind,
+            date(run.begun.unwrap_or(run.ended)),
+            length.map(duration).unwrap_or_default(),
+        ]
+    });
+    table_or("No logs yet.", ["Run", "Kind", "Begun", "Length"], rows)
 }
 
 /// Says why the game `run`, or without one the last thing there is to read,
@@ -312,17 +306,15 @@ fn shown(preview: &Preview) -> String {
 
 pub fn shared(launcher: &Launcher) -> Result<Report> {
     Report::new(&launcher.shared_logs()?, |logs: &Vec<SharedLog>| {
-        if logs.is_empty() {
-            return "No logs were shared from this computer.".to_string();
-        }
-        let rows: Vec<_> = logs
-            .iter()
-            .map(|log| {
-                let (name, run) = (log.instance_name.clone(), log.run.clone());
-                [log.url.clone(), date(log.created), name, run]
-            })
-            .collect();
-        table(["Link", "Shared", "Instance", "Run"], &rows)
+        let rows = logs.iter().map(|log| {
+            let (name, run) = (log.instance_name.clone(), log.run.clone());
+            [log.url.clone(), date(log.created), name, run]
+        });
+        table_or(
+            "No logs were shared from this computer.",
+            ["Link", "Shared", "Instance", "Run"],
+            rows,
+        )
     })
 }
 

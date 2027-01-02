@@ -13,7 +13,7 @@ use crate::{
     Ctx, args,
     deleted::report_deleted,
     instance::find,
-    look::table,
+    look::table_or,
     loose::{self, RuleArgs},
     output::{Report, confirm},
     world::find_world,
@@ -195,17 +195,11 @@ async fn switch(
 }
 
 fn list(packs: &[ContentFile]) -> String {
-    if packs.is_empty() {
-        return "No data packs yet.".to_string();
-    }
-    let rows: Vec<_> = packs
-        .iter()
-        .map(|pack| {
-            let state = if pack.is_on { "on" } else { "off" };
-            [pack.file_name.clone(), state.to_string()]
-        })
-        .collect();
-    table(["File", "State"], &rows)
+    let rows = packs.iter().map(|pack| {
+        let state = if pack.is_on { "on" } else { "off" };
+        [pack.file_name.clone(), state.to_string()]
+    });
+    table_or("No data packs yet.", ["File", "State"], rows)
 }
 
 #[cfg(test)]

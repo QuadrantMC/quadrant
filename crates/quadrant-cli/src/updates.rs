@@ -125,7 +125,7 @@ pub async fn updates(
     let some_failed = !failed.is_empty();
     let report = Report::new(&updates, |_| {
         if !rows.is_empty() {
-            table(["Name", "Installed", "Update"], &rows)
+            table(["Name", "Installed", "Update"], rows)
         } else if some_failed {
             "No updates for the mods that could be checked.".to_string()
         } else {

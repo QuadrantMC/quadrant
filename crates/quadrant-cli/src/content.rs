@@ -329,7 +329,7 @@ fn describe_location(location: &ContentLocation, with_files: bool) -> String {
             .collect();
         if !rows.is_empty() {
             text.push('\n');
-            text.push_str(&table(["File", "Size", "State"], &rows));
+            text.push_str(&table(["File", "Size", "State"], rows));
         }
     }
     text

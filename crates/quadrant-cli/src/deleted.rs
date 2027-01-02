@@ -9,7 +9,7 @@ use crate::{
     Ctx,
     content::format_size,
     i18n,
-    look::table,
+    look::table_or,
     output::{Report, confirm, date},
 };
 
@@ -134,23 +134,21 @@ fn describe(item: &DeletedItem) -> String {
 }
 
 fn list(items: &[DeletedItem]) -> String {
-    if items.is_empty() {
-        return "Nothing was deleted lately.".to_string();
-    }
-    let rows: Vec<_> = items
-        .iter()
-        .map(|item| {
-            [
-                short(item).to_string(),
-                kind(item.kind).to_string(),
-                item.name.clone(),
-                item.from.clone().unwrap_or_default(),
-                format_size(item.size),
-                format!("until {}", date(item.kept_until)),
-            ]
-        })
-        .collect();
-    table(["ID", "Kind", "Name", "From", "Size", "Kept"], &rows)
+    let rows = items.iter().map(|item| {
+        [
+            short(item).to_string(),
+            kind(item.kind).to_string(),
+            item.name.clone(),
+            item.from.clone().unwrap_or_default(),
+            format_size(item.size),
+            format!("until {}", date(item.kept_until)),
+        ]
+    });
+    table_or(
+        "Nothing was deleted lately.",
+        ["ID", "Kind", "Name", "From", "Size", "Kept"],
+        rows,
+    )
 }
 
 fn kind(kind: DeletedKind) -> &'static str {

@@ -9,7 +9,7 @@ use quadrant_core::{
     rules::Rules,
 };
 
-use crate::{Ctx, args::source_name, look::table, output::Report};
+use crate::{Ctx, args::source_name, look::table_or, output::Report};
 
 /// What to decide about a pack.
 #[derive(Debug, Args)]
@@ -84,27 +84,20 @@ pub fn only(found: LooseFiles) -> Result<LooseFile> {
 pub fn report(found: &LooseFiles, ctx: &Ctx) -> Result<Report> {
     warn_of_gaps(found, ctx);
     Report::new(found, |found| {
-        if found.files.is_empty() {
-            return "Nothing is installed.".to_string();
-        }
-        let rows: Vec<_> = found
-            .files
-            .iter()
-            .map(|file| {
-                let project = file.project.as_ref();
-                let project = project.map_or_else(
-                    || "unknown".to_string(),
-                    |project| format!("{} ({})", project.name, source_name(&project.source)),
-                );
-                let update = match &file.update {
-                    Some(update) => format!("update: {}", update.file_name),
-                    None if file.rules.locked => "locked".to_string(),
-                    None => String::new(),
-                };
-                [file.file_name.clone(), project, update]
-            })
-            .collect();
-        table(["File", "Project", "Update"], &rows)
+        let rows = found.files.iter().map(|file| {
+            let project = file.project.as_ref();
+            let project = project.map_or_else(
+                || "unknown".to_string(),
+                |project| format!("{} ({})", project.name, source_name(&project.source)),
+            );
+            let update = match &file.update {
+                Some(update) => format!("update: {}", update.file_name),
+                None if file.rules.locked => "locked".to_string(),
+                None => String::new(),
+            };
+            [file.file_name.clone(), project, update]
+        });
+        table_or("Nothing is installed.", ["File", "Project", "Update"], rows)
     })
 }
 
