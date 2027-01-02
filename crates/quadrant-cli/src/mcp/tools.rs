@@ -244,8 +244,9 @@ commands! {
     } => Words::of("modpack compare").value(modpack).value(with);
 
     Search {
-        /// What to look for. Leave it out to list the most popular.
-        query: Option<String>,
+        /// What to look for, each searched for on its own. Leave it out to
+        /// list the most popular.
+        queries: Option<Vec<String>>,
         /// What kind of project. A mod when left out.
         kind: Option<Kind>,
         /// Only this site. Both that are turned on when left out.
@@ -268,54 +269,63 @@ commands! {
         .option("loader", loader)
         .option("limit", Some(limit.unwrap_or(10)))
         .option("offset", offset)
-        .values(query.into_iter().collect());
+        .values(queries.unwrap_or_default());
 
     ProjectInfo {
-        /// The project's id, or its slug on Modrinth.
-        id: String,
-        source: Site,
-    } => Words::of("mod info").option("source", Some(source.name())).value(id);
+        /// Project ids, or slugs on Modrinth. One from another site than
+        /// source says so itself, as in curseforge:238222.
+        ids: Vec<String>,
+        /// The site of the ids that don't say it.
+        source: Option<Site>,
+    } => Words::of("mod info").option("source", source.map(|site| site.name())).values(ids);
 
     ProjectFiles {
-        /// The project's id, or its slug on Modrinth.
-        id: String,
-        source: Site,
+        /// Project ids, or slugs on Modrinth. One from another site than
+        /// source says so itself, as in curseforge:238222.
+        ids: Vec<String>,
+        /// The site of the ids that don't say it.
+        source: Option<Site>,
         minecraft_version: Option<String>,
         loader: Option<String>,
-        /// Skip this many files. One call lists up to 50.
+        /// Skip this many files. One call lists up to 50 of each project.
         offset: Option<u32>,
     } => Words::of("mod files")
-        .option("source", Some(source.name()))
+        .option("source", source.map(|site| site.name()))
         .option("version", minecraft_version)
         .option("loader", loader)
         .option("offset", offset)
-        .value(id);
+        .values(ids);
 
     ProjectDependencies {
-        /// The project's id, or its slug on Modrinth.
-        id: String,
-        source: Site,
+        /// Project ids, or slugs on Modrinth. One from another site than
+        /// source says so itself, as in curseforge:238222.
+        ids: Vec<String>,
+        /// The site of the ids that don't say it.
+        source: Option<Site>,
         minecraft_version: Option<String>,
         loader: Option<String>,
     } => Words::of("mod deps")
-        .option("source", Some(source.name()))
+        .option("source", source.map(|site| site.name()))
         .option("version", minecraft_version)
         .option("loader", loader)
-        .value(id);
+        .values(ids);
 
     Changelog {
-        /// The project's id, or its slug on Modrinth.
-        id: String,
-        source: Site,
-        /// Everything since the file this modpack has.
+        /// Project ids, or slugs on Modrinth. One from another site than
+        /// source says so itself, as in curseforge:238222.
+        ids: Vec<String>,
+        /// The site of the ids that don't say it.
+        source: Option<Site>,
+        /// Everything since the files this modpack has.
         modpack: Option<String>,
-        /// This file, as project_files lists it. The newest when left out.
+        /// This file, as project_files lists it, with one id. The newest when
+        /// left out.
         file_id: Option<String>,
     } => Words::of("mod changelog")
-        .option("source", Some(source.name()))
+        .option("source", source.map(|site| site.name()))
         .option("modpack", modpack)
         .option("file-id", file_id)
-        .value(id);
+        .values(ids);
 
     ModNeeds {
         modpack: String,
@@ -325,13 +335,15 @@ commands! {
 
     PlanInstall {
         modpack: String,
-        /// The project's id, or its slug on Modrinth.
-        id: String,
-        source: Site,
+        /// Project ids, or slugs on Modrinth. One from another site than
+        /// source says so itself, as in curseforge:238222.
+        ids: Vec<String>,
+        /// The site of the ids that don't say it.
+        source: Option<Site>,
     } => Words::of("mod install --dry-run")
         .option("modpack", Some(modpack))
-        .option("source", Some(source.name()))
-        .value(id);
+        .option("source", source.map(|site| site.name()))
+        .values(ids);
 
     PlanMove {
         modpack: String,
@@ -415,19 +427,22 @@ commands! {
 
     Install {
         modpack: String,
-        /// The project's id, or its slug on Modrinth.
-        id: String,
-        source: Site,
-        /// A file as project_files lists it. The newest that fits when left out.
+        /// Project ids, or slugs on Modrinth. One from another site than
+        /// source says so itself, as in curseforge:238222.
+        ids: Vec<String>,
+        /// The site of the ids that don't say it.
+        source: Option<Site>,
+        /// A file as project_files lists it, with one id. The newest that
+        /// fits when left out.
         file_id: Option<String>,
-        /// Don't install the mods it needs along with it.
+        /// Don't install the mods it needs along with it. With one id only.
         without_dependencies: Option<bool>,
     } => Words::of("mod install")
         .option("modpack", Some(modpack))
-        .option("source", Some(source.name()))
+        .option("source", source.map(|site| site.name()))
         .option("file-id", file_id)
         .flag("with-deps", without_dependencies != Some(true))
-        .value(id);
+        .values(ids);
 
     Update {
         modpack: String,
@@ -601,6 +616,27 @@ pub fn brief_files(result: &mut Value) {
     }
 }
 
+/// An install of several lists every project in full, of which the names and
+/// ids are enough.
+fn without_descriptions(plan: &mut Value) {
+    match plan {
+        Value::Object(fields) => {
+            for long in [
+                "description",
+                "downloadCount",
+                "license",
+                "authors",
+                "dateModified",
+            ] {
+                fields.remove(long);
+            }
+            fields.values_mut().for_each(without_descriptions);
+        }
+        Value::Array(items) => items.iter_mut().for_each(without_descriptions),
+        _ => {}
+    }
+}
+
 /// What going back to each point would change grows with every one, and
 /// `point` shows it for the one in question.
 fn without_ways_back(history: &mut Value) {
@@ -739,31 +775,31 @@ pub const ALL: &[Offered] = &[
         "search_projects",
         "Search Modrinth and CurseForge",
         Effect::Reads,
-        "Search Modrinth and CurseForge for mods, resource packs, shaders, data packs and modpacks. Pass the modpack it is for to find only what fits.",
+        "Search Modrinth and CurseForge for mods, resource packs, shaders, data packs and modpacks. Several queries are answered in one call. Pass the modpack it is for to find only what fits.",
     ),
     tool::<ProjectInfo>(
         "project_info",
-        "Show a project",
+        "Show projects",
         Effect::Reads,
-        "Show what Modrinth or CurseForge says about one project.",
+        "Show what Modrinth or CurseForge says about projects.",
     ),
     tool::<ProjectFiles>(
         "project_files",
-        "List a project's files",
+        "List projects' files",
         Effect::Reads,
-        "List the files of a project, the newest first, with the Minecraft versions and loaders each is for.",
+        "List the files of projects, the newest first, with the Minecraft versions and loaders each is for.",
     ),
     tool::<ProjectDependencies>(
         "project_dependencies",
         "List dependencies",
         Effect::Reads,
-        "List what a mod's newest file needs, goes well with and doesn't work with.",
+        "List what the newest files of mods need, go well with and don't work with.",
     ),
     tool::<Changelog>(
         "changelog",
         "Read a changelog",
         Effect::Reads,
-        "Read what a file of a project changes, or everything since the file that a modpack has.",
+        "Read what files of projects change, or everything since the files that a modpack has.",
     ),
     tool::<ModNeeds>(
         "mod_needs",
@@ -777,12 +813,15 @@ pub const ALL: &[Offered] = &[
         Effect::Reads,
         "List the Minecraft releases that mods can be for, the newest first.",
     ),
-    tool::<PlanInstall>(
-        "plan_install",
-        "Plan an install",
-        Effect::Reads,
-        "Say what installing a mod would bring along, turn on and not work with in a modpack. Installs nothing.",
-    ),
+    Offered {
+        trim: without_descriptions,
+        ..tool::<PlanInstall>(
+            "plan_install",
+            "Plan an install",
+            Effect::Reads,
+            "Say what installing mods would bring along, turn on and not work with in a modpack. Installs nothing.",
+        )
+    },
     tool::<PlanMove>(
         "plan_move",
         "Plan a move",
@@ -807,12 +846,15 @@ pub const ALL: &[Offered] = &[
         Effect::Adds,
         "Make a copy of a modpack for another Minecraft version or loader, with fitting files. The modpack itself stays as it is. See plan_move first.",
     ),
-    tool::<Install>(
-        "install_project",
-        "Install into a modpack",
-        Effect::Changes,
-        "Install a mod, resource pack or shader into a modpack, with the mods it needs. Replaces the file the modpack has of it.",
-    ),
+    Offered {
+        trim: without_descriptions,
+        ..tool::<Install>(
+            "install_project",
+            "Install into a modpack",
+            Effect::Changes,
+            "Install mods, resource packs and shaders into a modpack, with the mods they need. Give all of them in one call: it is one change to go back from. One id replaces the file the modpack has of it; of several, what the modpack has already stays.",
+        )
+    },
     Offered {
         trim: only_newer,
         ..tool::<Update>(

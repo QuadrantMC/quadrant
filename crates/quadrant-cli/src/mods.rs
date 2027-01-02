@@ -1,6 +1,6 @@
 use anyhow::{Result, anyhow, bail};
 use clap::{Args, Subcommand};
-use futures::future::join_all;
+use futures::{StreamExt as _, TryStreamExt as _, future::join_all, stream};
 use quadrant_core::{
     install::{
         FileChoice, ProjectRef,
@@ -17,7 +17,7 @@ use quadrant_core::{
 use serde::Serialize;
 
 use crate::{
-    Ctx, args,
+    Ctx, args, batch,
     changelog::{self, ChangelogArgs},
     content::{check_location, note_absent},
     favorites::{self, FavoritesCommand},
@@ -33,15 +33,15 @@ use crate::{
 pub enum ModCommand {
     /// Search the enabled providers.
     Search(SearchArgs),
-    /// Show a mod's details.
-    Info(ModRef),
-    /// List what a mod's file needs, goes well with and doesn't work with.
+    /// Show the details of mods.
+    Info(ModRefs),
+    /// List what files of mods need, go well with and don't work with.
     Deps(DepsArgs),
-    /// List a mod's files, the newest first, for `mod install --file-id`.
+    /// List mods' files, the newest first, for `mod install --file-id`.
     Files(FilesArgs),
     /// List a mod's authors and their profile pages.
     Owners(ModRef),
-    /// Install a mod, resource pack or shader pack.
+    /// Install mods, resource packs and shader packs.
     Install(InstallArgs),
     #[command(flatten)]
     InPack(PackModCommand),
@@ -70,17 +70,67 @@ pub struct ModRef {
     pub source: ModSource,
 }
 
+/// One project of several. Its id can say which provider it is from.
+#[derive(Debug, Args)]
+pub struct ModRefs {
+    /// Project ids (or Modrinth slugs). One from another provider than
+    /// --source says so itself, as in curseforge:238222.
+    #[arg(required = true, value_name = "ID")]
+    pub ids: Vec<String>,
+    /// curseforge (cf) or modrinth (mr)
+    #[arg(long, value_parser = args::source)]
+    pub source: Option<ModSource>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Named {
+    pub id: String,
+    pub source: ModSource,
+}
+
+impl Named {
+    fn name(&self) -> String {
+        format!("{}:{}", args::source_name(&self.source), self.id)
+    }
+}
+
+impl ModRefs {
+    pub fn named(&self) -> Result<Vec<Named>> {
+        self.ids
+            .iter()
+            .map(|id| {
+                let (source, id) = match id.split_once(':') {
+                    Some((source, id)) => (args::source(source).map_err(|it| anyhow!(it))?, id),
+                    None => {
+                        let source = self.source.clone();
+                        let source = source.ok_or_else(|| {
+                            anyhow!(
+                                "pass --source, or write {id} as modrinth:{id} or curseforge:{id}"
+                            )
+                        })?;
+                        (source, id.as_str())
+                    }
+                };
+                Ok(Named {
+                    id: id.to_string(),
+                    source,
+                })
+            })
+            .collect()
+    }
+}
+
 #[derive(Debug, Args)]
 pub struct DepsArgs {
     #[command(flatten)]
-    mod_: ModRef,
+    mods: ModRefs,
     /// The newest file for this Minecraft version.
     #[arg(long)]
     version: Option<String>,
     /// The newest file for this mod loader.
     #[arg(long, value_parser = args::loader)]
     loader: Option<ModLoader>,
-    /// This file [default: the newest one]
+    /// This file of the only ID [default: the newest one]
     #[arg(long, conflicts_with_all = ["version", "loader"])]
     file_id: Option<String>,
 }
@@ -88,7 +138,7 @@ pub struct DepsArgs {
 #[derive(Debug, Args)]
 pub struct FilesArgs {
     #[command(flatten)]
-    mod_: ModRef,
+    mods: ModRefs,
     /// Only files for this Minecraft version.
     #[arg(long)]
     version: Option<String>,
@@ -102,7 +152,9 @@ pub struct FilesArgs {
 
 #[derive(Debug, Args)]
 pub struct SearchArgs {
-    query: Option<String>,
+    /// What to look for. Several are searched for each on its own.
+    #[arg(value_name = "QUERY")]
+    queries: Vec<String>,
     /// Search only this provider; repeat for both [default: the providers
     /// enabled in settings]
     #[arg(long = "source", value_parser = args::source)]
@@ -136,11 +188,10 @@ pub struct SearchArgs {
 
 #[derive(Debug, Args)]
 pub struct InstallArgs {
-    /// Project id (or Modrinth slug).
-    pub id: String,
-    /// curseforge (cf) or modrinth (mr)
-    #[arg(long, value_parser = args::source)]
-    pub source: ModSource,
+    /// Several go into --modpack together, with what they need, and what it
+    /// has already stays as it is.
+    #[command(flatten)]
+    pub mods: ModRefs,
     /// Modpack to install into [default: the last used, the applied or the first
     /// modpack]. Resource packs and shaders only go into one that is named.
     #[arg(long)]
@@ -170,28 +221,34 @@ pub struct InstallArgs {
 pub async fn run(command: ModCommand, ctx: &Ctx) -> Result<Report> {
     match command {
         ModCommand::Search(search) => search_mods(ctx, search).await,
-        ModCommand::Info(ModRef { id, source }) => {
-            let mod_ = source.provider()?.project(&id).await?;
-            Report::new(&mod_, describe_mod)
+        ModCommand::Info(mods) => {
+            let get = async |it: &Named| Ok(it.source.provider()?.project(&it.id).await?);
+            batch::each(mods.named()?, Named::name, get, describe_mod).await
         }
         ModCommand::Deps(asked) => dependencies(asked).await,
         ModCommand::Files(FilesArgs {
-            mod_: ModRef { id, source },
+            mods,
             version,
             loader,
             offset,
         }) => {
-            let query = FileQuery {
-                minecraft: version,
-                loader,
-                offset,
+            let get = async |it: &Named| {
+                let query = FileQuery {
+                    minecraft: version.clone(),
+                    loader,
+                    offset,
+                };
+                let page = it.source.provider()?.files(&it.id, query).await?;
+                if let Some(next) = page.next {
+                    let name = it.name();
+                    ctx.out.note(format!(
+                        "There may be more of {name}; pass --offset {next}."
+                    ));
+                }
+                Ok(page.files)
             };
-            let page = source.provider()?.files(&id, query).await?;
-            if let Some(next) = page.next {
-                ctx.out
-                    .note(format!("There may be more; pass --offset {next}."));
-            }
-            Report::new(&page.files, |files| file_table(files))
+            let show = |files: &Vec<ProjectFile>| file_table(files);
+            batch::each(mods.named()?, Named::name, get, show).await
         }
         ModCommand::Owners(ModRef { id, source }) => {
             let provider = source.provider()?;
@@ -247,15 +304,22 @@ struct Owner {
 }
 
 async fn dependencies(asked: DepsArgs) -> Result<Report> {
-    let ModRef { id, source } = asked.mod_;
-    let query = FileQuery {
-        minecraft: asked.version,
-        loader: asked.loader,
-        offset: 0,
+    let mods = asked.mods.named()?;
+    if asked.file_id.is_some() && mods.len() > 1 {
+        bail!("--file-id is a file of one mod; pass one ID with it");
+    }
+    let get = async |it: &Named| {
+        let query = FileQuery {
+            minecraft: asked.version.clone(),
+            loader: asked.loader,
+            offset: 0,
+        };
+        let provider = it.source.provider()?;
+        provider
+            .related(&it.id, asked.file_id.as_deref(), query)
+            .await
     };
-    let provider = source.provider()?;
-    let related = provider.related(&id, asked.file_id.as_deref(), query);
-    Report::new(&related.await?, |dependencies| {
+    batch::each(mods, Named::name, get, |dependencies| {
         if dependencies.is_empty() {
             return "No dependencies.".to_string();
         }
@@ -277,7 +341,11 @@ async fn dependencies(asked: DepsArgs) -> Result<Report> {
             .collect();
         table(["Name", "From", "ID", "Kind"], &rows)
     })
+    .await
 }
+
+/// How many projects are looked up at once before they are installed.
+const LOOKUPS_AT_ONCE: usize = 4;
 
 /// What `mod install` did, including the choices it filled in.
 #[derive(Serialize)]
@@ -334,14 +402,44 @@ fn searched_version(asked: Option<String>, target: Option<&LocalModpack>) -> Opt
         .filter(|version| version != "any" && stated_version(version).is_some())
 }
 
+#[derive(Serialize)]
+struct Query {
+    query: String,
+}
+
 async fn search_mods(ctx: &Ctx, search: SearchArgs) -> Result<Report> {
+    let mut queries: Vec<_> = search
+        .queries
+        .iter()
+        .map(|query| Query {
+            query: query.clone(),
+        })
+        .collect();
+    if queries.is_empty() {
+        queries.push(Query {
+            query: String::new(),
+        });
+    }
+    let name = |it: &Query| it.query.clone();
+    let get = async |it: &Query| find(ctx, &search, &it.query).await;
+    batch::each(queries, name, get, |results| {
+        if results.is_empty() {
+            "No results.".to_string()
+        } else {
+            result_table(results)
+        }
+    })
+    .await
+}
+
+async fn find(ctx: &Ctx, search: &SearchArgs, query: &str) -> Result<Vec<SearchResult>> {
     let providers = providers(ctx, &search.sources)?;
     let target = match &search.modpack {
         Some(name) => Some(find_modpack(&ctx.host, name).await?),
         None => None,
     };
     let is_mod = search.mod_type == ModType::Mod;
-    let version = searched_version(search.version, target.as_ref());
+    let version = searched_version(search.version.clone(), target.as_ref());
     let loader = search
         .loader
         .or_else(|| target.as_ref().map(|modpack| modpack.mod_loader))
@@ -367,7 +465,7 @@ async fn search_mods(ctx: &Ctx, search: SearchArgs) -> Result<Report> {
         bail!("no provider can run this search; check --source, --open-source and --loader");
     }
 
-    let text = search.query.unwrap_or_default().trim().to_lowercase();
+    let text = query.trim().to_lowercase();
     let requests = plan.into_iter().map(|asked| {
         asked.provider.search(SearchQuery {
             text: text.clone(),
@@ -407,19 +505,18 @@ async fn search_mods(ctx: &Ctx, search: SearchArgs) -> Result<Report> {
     let preferred = ctx.host.enabled_providers()?.into_iter().next();
     let mut results = search::merge_results(&lists, search.sort, preferred);
     results.truncate(search.limit);
-    Report::new(&results, |results| {
-        if results.is_empty() {
-            "No results.".to_string()
-        } else {
-            result_table(results)
-        }
-    })
+    Ok(results)
 }
 
 pub async fn install(ctx: &Ctx, request: InstallArgs) -> Result<Report> {
     let host = &ctx.host;
-    let provider = request.source.provider()?;
-    let mod_ = provider.project(&request.id).await?;
+    let mut named = request.mods.named()?;
+    if named.len() > 1 {
+        return install_several(ctx, &request, named).await;
+    }
+    let only = named.remove(0);
+    let provider = only.source.provider()?;
+    let mod_ = provider.project(&only.id).await?;
     if mod_.mod_type == ModType::Modpack {
         bail!(
             "{} is a modpack; `quadrantmc modpack install` installs it",
@@ -576,6 +673,32 @@ pub async fn install(ctx: &Ctx, request: InstallArgs) -> Result<Report> {
         text
     })?
     .failing_with(failure))
+}
+
+/// Installs them in one go, for the modpack's version and loader.
+async fn install_several(ctx: &Ctx, request: &InstallArgs, named: Vec<Named>) -> Result<Report> {
+    let Some(modpack) = &request.modpack else {
+        bail!("pass --modpack to install several at once");
+    };
+    let is_for_one = request.version.is_some()
+        || request.loader.is_some()
+        || request.file_id.is_some()
+        || request.location.is_some();
+    if is_for_one {
+        bail!("--version, --loader, --file-id and --location are for one ID at a time");
+    }
+    let projects = stream::iter(named)
+        .map(|it| async move {
+            let found = async { anyhow::Ok(it.source.provider()?.project(&it.id).await?) };
+            // Which of them it was, since nothing is installed then.
+            found
+                .await
+                .map_err(|error| anyhow!("{}: {}", it.name(), i18n::describe(error)))
+        })
+        .buffered(LOOKUPS_AT_ONCE)
+        .try_collect()
+        .await?;
+    favorites::add_several(ctx, modpack, projects, request.dry_run).await
 }
 
 /// Picking a modpack, version or loader on the install page stores it for the

@@ -127,12 +127,6 @@ fn picked(ctx: &Ctx, ids: &[String], may_be: impl Fn(&Favorite) -> bool) -> Resu
 
 async fn install(ctx: &Ctx, asked: InstallFavorites) -> Result<Report> {
     let modpack = find_modpack(&ctx.host, &asked.modpack).await?;
-    if stated_version(&modpack.version).is_none() {
-        bail!(
-            "{} says no Minecraft version; set one with `modpack edit --version`",
-            modpack.name
-        );
-    }
     let fits = |it: &Favorite| {
         it.mod_type.is_in_modpacks() && asked.mod_type.is_none_or(|asked| it.mod_type == asked)
     };
@@ -147,12 +141,36 @@ async fn install(ctx: &Ctx, asked: InstallFavorites) -> Result<Report> {
         bail!("there are no favorites to install");
     }
 
+    add_several(ctx, &modpack.name, projects, asked.dry_run).await
+}
+
+/// Adds what the modpack can have of `projects`, with what they need, and fails
+/// the command for the rest.
+pub async fn add_several(
+    ctx: &Ctx,
+    name: &str,
+    projects: Vec<Project>,
+    dry_run: bool,
+) -> Result<Report> {
+    let modpack = find_modpack(&ctx.host, name).await?;
+    if stated_version(&modpack.version).is_none() {
+        bail!(
+            "{} says no Minecraft version; set one with `modpack edit --version`",
+            modpack.name
+        );
+    }
     let several = ctx.host.plan_several(&modpack.name, projects).await?;
-    if asked.dry_run {
+    if dry_run {
         return Report::new(&several, describe_several);
     }
     for line in left_out(&several) {
         ctx.out.warn(line);
+    }
+    if !several.present.is_empty() {
+        ctx.out.note(format!(
+            "In the modpack already: {}.",
+            names(&several.present)
+        ));
     }
     let mut failure = (!several.unavailable.is_empty()).then(|| {
         let names = several.unavailable.iter().map(|it| it.name.as_str());
@@ -345,5 +363,47 @@ mod tests {
         assert_eq!(listed, ["LAMPS"]);
         let again = run("install lamps --modpack Pack").await.unwrap();
         ctx.out.print(again).unwrap();
+
+        // Several projects in one command, here against the same stand-in.
+        let run = async |words: &str| {
+            let words = ["quadrantmc", "mod"]
+                .into_iter()
+                .chain(words.split_whitespace());
+            dispatch(Cli::try_parse_from(words)?.command, &ctx).await
+        };
+        let created = ctx
+            .host
+            .create_modpack("Other".into(), "1.21.1".into(), ModLoader::Fabric);
+        created.await.unwrap();
+        for wrong in [
+            "install LAMPS ROPES --source mr",
+            "install LAMPS ROPES --source mr --modpack Other --file-id lamps-file",
+            "install LAMPS ROPES --modpack Other",
+        ] {
+            assert!(run(wrong).await.is_err(), "{wrong}");
+        }
+        let words = "install LAMPS mr:ROPES --source mr --modpack Other";
+        let (_, failure) = run(words).await.unwrap().into_result();
+        assert_eq!(failure.unwrap().to_string(), "Other can't have ROPES");
+        assert!(dir.path().join("mc/modpacks/Other/lamps.jar").is_file());
+
+        let typo = run("install LAMPS NOBODY --source mr --modpack Other").await;
+        let typo = typo.err().unwrap().to_string();
+        assert!(typo.starts_with("modrinth:NOBODY: "), "{typo}");
+
+        let (shown, failure) = run("info LAMPS mr:NOBODY --source mr")
+            .await
+            .unwrap()
+            .into_result();
+        assert_eq!(
+            failure.unwrap().to_string(),
+            "nothing to show for modrinth:NOBODY"
+        );
+        assert_eq!(shown[0]["id"], "LAMPS");
+        assert_eq!(shown[0]["result"]["name"], "LAMPS");
+        assert_eq!(shown[1]["id"], "NOBODY");
+        assert!(shown[1]["error"].is_string());
+        let (one, _) = run("info mr:LAMPS").await.unwrap().into_result();
+        assert_eq!(one["name"], "LAMPS");
     }
 }

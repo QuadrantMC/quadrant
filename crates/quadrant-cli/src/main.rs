@@ -1,5 +1,6 @@
 mod account;
 mod args;
+mod batch;
 mod changelog;
 mod compare;
 mod config;

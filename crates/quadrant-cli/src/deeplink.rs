@@ -50,8 +50,10 @@ pub async fn open(link: OpenArgs, ctx: &Ctx) -> Result<Report> {
             mods::install(
                 ctx,
                 mods::InstallArgs {
-                    id,
-                    source,
+                    mods: mods::ModRefs {
+                        ids: vec![id],
+                        source: Some(source),
+                    },
                     modpack: link.modpack,
                     version: link.version,
                     loader: link.loader,

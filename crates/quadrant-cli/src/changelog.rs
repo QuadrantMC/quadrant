@@ -10,15 +10,18 @@ use quadrant_core::{
     providers::{Block, Changelog, FileQuery, changelog},
 };
 use quadrant_host::UpdateOffer;
+use serde::Serialize;
 
-use crate::{Ctx, args, modpack::find_modpack, output::Report};
+use crate::{Ctx, args, batch, modpack::find_modpack, output::Report};
 
 #[derive(Debug, Args)]
 pub struct ChangelogArgs {
-    /// Project id (or Modrinth slug).
-    id: String,
+    /// Project ids (or Modrinth slugs). One from another provider than
+    /// --source says so itself, as in curseforge:238222.
+    #[arg(required = true, value_name = "ID")]
+    ids: Vec<String>,
     /// curseforge (cf) or modrinth (mr)
-    #[arg(long, value_parser = args::source, required_unless_present = "modpack")]
+    #[arg(long, value_parser = args::source)]
     source: Option<ModSource>,
     /// The file to read about [default: the newest, or with --modpack the one
     /// it can be updated to]
@@ -29,18 +32,42 @@ pub struct ChangelogArgs {
     modpack: Option<String>,
 }
 
+#[derive(Serialize)]
+struct Asked {
+    id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source: Option<ModSource>,
+}
+
 pub async fn run(asked: ChangelogArgs, ctx: &Ctx) -> Result<Report> {
-    let changelogs = match (&asked.modpack, &asked.source) {
-        (Some(modpack), source) => match since_installed(ctx, &asked, modpack, source).await? {
-            Some(changelogs) => changelogs,
-            None => return Ok(Report::message("There is no update to read about.")),
-        },
+    if asked.file_id.is_some() && asked.ids.len() > 1 {
+        bail!("--file-id is a file of one mod; pass one ID with it");
+    }
+    let mods = asked
+        .ids
+        .iter()
+        .map(|id| {
+            Ok(match id.split_once(':') {
+                Some((source, id)) => Asked {
+                    id: id.to_string(),
+                    source: Some(args::source(source).map_err(|it| anyhow!(it))?),
+                },
+                None => Asked {
+                    id: id.clone(),
+                    source: asked.source.clone(),
+                },
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let name = |it: &Asked| it.id.clone();
+    let get = async |it: &Asked| match (&asked.modpack, &it.source) {
+        (Some(modpack), source) => since_installed(ctx, &asked, &it.id, modpack, source).await,
         (None, Some(source)) => {
             let provider = source.provider()?;
-            let file_id = match asked.file_id {
-                Some(file_id) => file_id,
+            let file_id = match &asked.file_id {
+                Some(file_id) => file_id.clone(),
                 None => {
-                    let page = provider.files(&asked.id, FileQuery::default()).await?;
+                    let page = provider.files(&it.id, FileQuery::default()).await?;
                     page.files
                         .into_iter()
                         .next()
@@ -48,25 +75,30 @@ pub async fn run(asked: ChangelogArgs, ctx: &Ctx) -> Result<Report> {
                         .id
                 }
             };
-            vec![changelog(provider, &asked.id, &file_id).await?]
+            Ok(vec![changelog(provider, &it.id, &file_id).await?])
         }
         (None, None) => bail!("pass --source or --modpack"),
     };
-    Report::new(&changelogs, |changelogs| {
+    batch::each(mods, name, get, |changelogs| {
+        if changelogs.is_empty() {
+            return "There is no update to read about.".to_string();
+        }
         let texts: Vec<_> = changelogs.iter().map(describe).collect();
         texts.join("\n\n")
     })
+    .await
 }
 
 async fn since_installed(
     ctx: &Ctx,
     asked: &ChangelogArgs,
+    id: &str,
     modpack: &str,
     source: &Option<ModSource>,
-) -> Result<Option<Vec<Changelog>>> {
+) -> Result<Vec<Changelog>> {
     let host = &ctx.host;
     let modpack = find_modpack(host, modpack).await?;
-    let items: Vec<_> = items_named(&modpack.mods, &asked.id)
+    let items: Vec<_> = items_named(&modpack.mods, id)
         .into_iter()
         .filter(|item| match item {
             PackItem::Mod { source: of, .. } => source.as_ref().is_none_or(|source| source == of),
@@ -78,7 +110,7 @@ async fn since_installed(
         .mods
         .iter()
         .find(|entry| items.contains(&PackItem::of(entry)))
-        .ok_or_else(|| anyhow!("{} has no mod with id {}", modpack.name, asked.id))?;
+        .ok_or_else(|| anyhow!("{} has no mod with id {id}", modpack.name))?;
     let offered = match &asked.file_id {
         Some(file_id) => file_id.clone(),
         None => {
@@ -87,12 +119,12 @@ async fn since_installed(
                 Some(Ok(UpdateOffer::Available(release))) => release.listed.id,
                 Some(Ok(UpdateOffer::Barred)) => bail!(ErrorCode::ThirdPartyDownloadDisabled),
                 Some(Err(error)) => return Err(error),
-                Some(Ok(_)) | None => return Ok(None),
+                Some(Ok(_)) | None => return Ok(Vec::new()),
             }
         }
     };
     let changelogs = host.changelogs_since(&modpack, entry, &offered).await?;
-    Ok(Some(changelogs))
+    Ok(changelogs)
 }
 
 fn describe(changelog: &Changelog) -> String {
