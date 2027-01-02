@@ -438,5 +438,38 @@
       "decimal": ".",
       "units": ["K", "M", "B", "T"]
     }
+  },
+  {
+    "code": "af",
+    "nativeName": "Afrikaans",
+    "plural": "one_other",
+    "europeanScript": true,
+    "sampleLetters": "ÈèÉéÊêËëÎîÏïÔôÛû",
+    "compact": {
+      "decimal": ",",
+      "units": ["\u00a0k", "\u00a0m", "\u00a0mjd", "\u00a0bn"]
+    }
+  },
+  {
+    "code": "kk",
+    "nativeName": "Қазақша",
+    "plural": "one_other",
+    "europeanScript": true,
+    "sampleLetters": "ӘәҒғҚқҢңӨөҰұҮүҺһІі",
+    "compact": {
+      "decimal": ",",
+      "units": ["\u00a0\u043c\u044b\u04a3", "\u00a0\u043c\u043b\u043d", "\u00a0\u043c\u043b\u0440\u0434", "\u00a0\u0442\u0440\u043b\u043d"]
+    }
+  },
+  {
+    "code": "rue",
+    "nativeName": "Русиньскый",
+    "plural": "east_slavic",
+    "europeanScript": true,
+    "sampleLetters": "АаБбҐґЄєІіЇїЁёЫыЬьЮюЯя",
+    "compact": {
+      "decimal": ",",
+      "units": ["\u00a0\u0442\u0456\u0441.", "\u00a0\u043c\u0456\u043b.", "\u00a0\u043c\u0456\u043b\u0434.", "\u00a0\u0431\u0456\u043b."]
+    }
   }
 ]
