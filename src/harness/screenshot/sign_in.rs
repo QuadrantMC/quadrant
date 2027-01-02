@@ -1,13 +1,12 @@
 //! What the signed-out see once everybody has the launcher.
 
 use anyhow::Result;
-use gpui::{Pixels, Size, px, size};
 use quadrant_core::{
     events::LauncherAccess,
     launcher::{instance::NewInstance, options::InstanceOptions},
 };
 
-use super::{Camera, Stage, WINDOW, settings::apply};
+use super::{Camera, Stage, WINDOW, play::SMALLEST, settings::apply};
 use crate::{
     backend::Backend,
     color_theme,
@@ -18,9 +17,6 @@ use crate::{
     route::Route,
     sign_in::{self, SignIn},
 };
-
-/// The smallest that the window gets.
-const SMALLEST: Size<Pixels> = size(px(800.), px(500.));
 
 pub async fn to_play(stage: &Stage, camera: &Camera) -> Result<()> {
     stage.sign_out()?;

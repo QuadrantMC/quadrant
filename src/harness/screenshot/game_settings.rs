@@ -12,7 +12,9 @@ use quadrant_core::{
 };
 use quadrant_host::{QuadrantHost, launcher::Profiler};
 
-use super::{Camera, NETWORK_SETTLE, Stage, WINDOW, samples::ALPHA_PACK, settings::apply};
+use super::{
+    Camera, NETWORK_SETTLE, Stage, WINDOW, play::SMALLEST, samples::ALPHA_PACK, settings::apply,
+};
 use crate::{
     backend::Backend,
     color_theme,
@@ -22,8 +24,6 @@ use crate::{
     prefs::Prefs,
     route::Route,
 };
-
-const SMALLEST: Size<Pixels> = size(px(800.), px(500.));
 
 const CARDS: [&str; 2] = ["Intel Iris Xe Graphics", "NVIDIA GeForce RTX 4070 Laptop"];
 /// Each with whether they have played on this computer.

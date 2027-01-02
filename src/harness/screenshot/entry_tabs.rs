@@ -8,7 +8,7 @@ use anyhow::{Context as _, Result};
 use chrono::{TimeDelta, Utc};
 use gpui::{
     AnyView, App, AppContext as _, Context, Entity, FontWeight, IntoElement, ParentElement as _,
-    Pixels, Point, Render, SharedString, Size, Styled as _, Window, div, point, px, rems, size,
+    Pixels, Point, Render, SharedString, Styled as _, Window, div, point, px, rems,
 };
 use gpui_component::{Root, h_flex, v_flex};
 use quadrant_core::{
@@ -21,15 +21,11 @@ use quadrant_core::{
     },
     providers::Provider,
 };
-use quadrant_host::{
-    QuadrantHost,
-    launcher::{GiveUp, Launcher},
-};
+use quadrant_host::launcher::{GiveUp, Launcher};
 
-use super::{Camera, NETWORK_SETTLE, Stage, WINDOW, settings::apply};
+use super::{Camera, NETWORK_SETTLE, SMALLEST, Stage, WINDOW, play::on_host, settings::apply};
 use crate::{
     app::QuadrantApp,
-    backend::Backend,
     color_theme,
     i18n::{Locale, t},
     instances::Instances,
@@ -40,8 +36,6 @@ use crate::{
     prefs::Prefs,
     snackbar, theme, widgets,
 };
-
-const SMALLEST: Size<Pixels> = size(px(800.), px(600.));
 
 /// The first release of Terralith for 1.21.1 that has a newer one.
 const TERRALITH: (&str, &str) = ("terralith", "PcYlKx8w");
@@ -245,16 +239,6 @@ pub fn fill(game: &Path) -> Result<()> {
         take(game, at, seed as u32)?;
     }
     Ok(())
-}
-
-async fn on_host<T: Send + 'static, Fut>(
-    stage: &Stage,
-    f: impl FnOnce(QuadrantHost) -> Fut + Send + 'static,
-) -> Result<T>
-where
-    Fut: Future<Output = Result<T>> + Send + 'static,
-{
-    stage.update(|_, cx| Backend::global(cx).run(cx, f))?.await
 }
 
 async fn clear(stage: &Stage, made: Made) -> Result<()> {

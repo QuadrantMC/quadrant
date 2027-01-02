@@ -78,7 +78,7 @@ const SETTLE: Duration = Duration::from_secs(3);
 /// Long enough for an install page's own requests and its pictures to arrive.
 const NETWORK_SETTLE: Duration = Duration::from_secs(8);
 
-/// The smallest window there is.
+/// As narrow as the window gets, and a little higher than it has to be.
 const SMALLEST: Size<Pixels> = size(px(800.), px(600.));
 
 /// The window most pictures show, the size a run opens it at.

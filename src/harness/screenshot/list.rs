@@ -6,7 +6,7 @@ use std::{path::PathBuf, time::Duration};
 
 use anyhow::Result;
 use chrono::{TimeDelta, Utc};
-use gpui::{Pixels, Point, Size, point, px, size};
+use gpui::{Pixels, Point, point, px, size};
 use quadrant_core::{
     entries::{
         EntryKey,
@@ -18,10 +18,14 @@ use quadrant_core::{
 };
 use quadrant_host::QuadrantHost;
 
-use super::{Camera, NETWORK_SETTLE, Stage, WINDOW, samples::ALPHA_PACK, settings::apply};
+use super::{
+    Camera, NETWORK_SETTLE, Stage, WINDOW,
+    play::{SMALLEST, on_host},
+    samples::ALPHA_PACK,
+    settings::apply,
+};
 use crate::{
     arrangement::Arrangement,
-    backend::Backend,
     color_theme,
     harness::stage::BETA_PACK,
     i18n::Locale,
@@ -34,9 +38,6 @@ use crate::{
     },
     prefs::Prefs,
 };
-
-/// The smallest window there can be.
-const SMALLEST: Size<Pixels> = size(px(800.), px(500.));
 
 /// The button that orders the list, from the right.
 const ORDER: Point<Pixels> = point(px(300.), px(129.));
@@ -301,15 +302,4 @@ fn reread(stage: &Stage) -> Result<()> {
         LocalPacks::changed(cx);
         Instances::changed(cx);
     })
-}
-
-async fn on_host<T: Send + 'static, Fut>(
-    stage: &Stage,
-    f: impl FnOnce(QuadrantHost) -> Fut + Send + 'static,
-) -> Result<T>
-where
-    Fut: Future<Output = Result<T>> + Send + 'static,
-{
-    let task = stage.update(|_, cx| Backend::global(cx).run(cx, f))?;
-    task.await
 }
