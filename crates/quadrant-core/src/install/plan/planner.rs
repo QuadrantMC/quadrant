@@ -151,7 +151,7 @@ impl<'a> Planner<'a> {
                         self.need(needed, &mut wanted);
                     }
                     (DependencyKind::Required, None) => self.miss(
-                        dependency.project_id.clone(),
+                        dependency.project_id,
                         String::new(),
                         vec![name.clone()],
                         reason_of(ErrorCode::NotFound.into()),
