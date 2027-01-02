@@ -34,7 +34,7 @@ const HIDDEN: &str = "••••••";
 
 /// A saved UI scale made valid: anything but a finite number is the default;
 /// numbers are rounded into range.
-pub fn clamp_ui_scale(scale: Option<f64>) -> u32 {
+fn clamp_ui_scale(scale: Option<f64>) -> u32 {
     match scale {
         Some(scale) if scale.is_finite() => scale
             .round()

@@ -53,7 +53,7 @@ impl Locale {
     }
 
     /// Looks up a shipped language by its exact BCP-47 code.
-    pub fn by_code(code: &str) -> Option<Self> {
+    fn by_code(code: &str) -> Option<Self> {
         language::SHIPPED
             .iter()
             .position(|lang| lang.code.eq_ignore_ascii_case(code))

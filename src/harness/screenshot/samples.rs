@@ -209,7 +209,7 @@ pub fn synced_with_packs() -> SyncedModpack {
 }
 
 /// The applied modpack of `scripts/store-screenshots.sh`.
-pub const STORE_PACK: &str = "Optimized 26.4";
+const STORE_PACK: &str = "Optimized 26.4";
 /// The one most of the published pictures are about.
 pub const STORE_FRIENDS_PACK: &str = "Create and Friends";
 

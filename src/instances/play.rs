@@ -306,7 +306,7 @@ fn plays_now(pack: &str, id: &str, cx: &mut App) -> Option<Result<Option<String>
 /// Has the instance `to`, or a new one, ready to play the modpack `pack`, which
 /// is bound to it from now on, and does `then` with it. When the modpack is made
 /// for another game, asks first whether to change the instance's to it.
-pub fn with_modpack(
+fn with_modpack(
     pack: String,
     to: Option<String>,
     then: impl Fn(String, &mut Window, &mut App) + Clone + 'static,
