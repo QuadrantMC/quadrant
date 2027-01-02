@@ -69,6 +69,20 @@ class CheckLocalesTests(unittest.TestCase):
             self.assertEqual(by_code["pl"]["percent"], 100)
             self.assertTrue(by_code["pl"]["shipped"])
 
+    def test_refuses_the_english_keys_crowdin_drops(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_fixture(
+                root,
+                en={
+                    "items": "Items",
+                    "items_zero": "No items",
+                    "items_other": "{{count}} items",
+                },
+            )
+            problems, _ = MOD.check_root(root)
+            self.assertEqual(len(problems), 2, problems)
+
     def test_catches_placeholder_mismatch_and_unknown_key(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

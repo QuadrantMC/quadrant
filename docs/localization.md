@@ -1,7 +1,7 @@
 # Localization
 
 Quadrant is translated by the community on [Crowdin](https://translate.usequadrant.dev).
-Source strings live in [`locales/en.json`](../locales/en.json) in i18next flat JSON format (`{{placeholder}}` variables and `_zero` / `_one` / `_two` / `_few` / `_many` / `_other` CLDR plural suffixes).
+Source strings live in [`locales/en.json`](../locales/en.json) in i18next flat JSON format (`{{placeholder}}` variables and `_one` / `_two` / `_few` / `_many` / `_other` CLDR plural suffixes). Crowdin drops an English `_zero` form, and a bare key beside plural forms, so give each of those a key of its own; `scripts/check-locales.py` refuses them.
 
 ## How languages work in the app
 
@@ -27,23 +27,14 @@ Source strings live in [`locales/en.json`](../locales/en.json) in i18next flat J
 
 ## Setting up Crowdin (maintainers)
 
-Quadrant syncs with Crowdin through [`.github/workflows/crowdin.yml`](../.github/workflows/crowdin.yml) (`crowdin/github-action@v3`) rather than Crowdin's native GitHub branch integration. This avoids Crowdin's branch API limits on Free accounts and keeps credentials in GitHub Actions secrets.
+Quadrant's project is [`quadrant-for-minecraft`](https://crowdin.com/project/quadrant-for-minecraft) (ID `968357`), under [Crowdin's Open Source License](https://crowdin.com/page/open-source-project-setup-request). It syncs with this repository through Crowdin's own GitHub integration (**Integrations → GitHub**, *Source and translation files mode*), which reads [`crowdin.yml`](../crowdin.yml):
 
-1. Create a public **File-based** project on [Crowdin](https://crowdin.com) (Quadrant's is [`quadrant-for-minecraft`](https://crowdin.com/project/quadrant-for-minecraft), project ID `968357`), source language **English**, and apply for [Crowdin's Open Source License](https://crowdin.com/page/open-source-project-setup-request).
-2. Create a Crowdin Personal Access Token at **Account Settings → API** with scopes: *Projects (Read)*, *Translation Status (Read)*, *Source files & strings (Read & Write)*, and *Translations (Read & Write)*.
-3. In GitHub **Settings → Secrets and variables → Actions**, add:
-   - `CROWDIN_PERSONAL_TOKEN` — your Personal Access Token.
-   - `CROWDIN_PROJECT_ID` *(optional)* — overrides `project_id` in [`crowdin.yml`](../crowdin.yml) (`968357`).
-4. In GitHub **Settings → Actions → General → Workflow permissions**, enable **"Allow GitHub Actions to create and approve pull requests"**.
-   - Note: pull requests created with the default `GITHUB_TOKEN` do not auto-trigger CI checks (`validate.yml`). Close and reopen the PR (or switch to a GitHub App token) to run CI on it.
-5. Push these files to `next`, then run the **Crowdin** workflow manually from the Actions tab:
-   - First with **`dryrun: true`** to verify `locales/en.json` and translation paths without touching Crowdin.
-   - Then with **`dryrun: false`** and **`upload_translations: true`** once to seed Crowdin with the existing `locales/uk.json` and `locales/tr.json`.
-6. Under **Resources → Glossaries** in Crowdin, import [`locales/crowdin-glossary.csv`](../locales/crowdin-glossary.csv) (columns: `Term`, `Description`, `Part of speech`).
-7. Under **Settings → QA Checks**, keep *Variables mismatch* and *Empty translation* enabled.
-8. Optionally upload PNGs from `Screenshots/` (or `scripts/screenshots-linux.sh`) under **Screenshots** so translators see UI context.
+- `next` is the translated branch. Crowdin reads `locales/en.json` from it and proposes translations from the `l10n_next` branch, in a pull request it keeps up to date, every 24 hours.
+- Change translations in Crowdin, not in the repository: after the first import, edits made here are not read back.
+- Delete `l10n_next` after merging its pull request; Crowdin makes it again.
+- Every language in the project gets a file in that pull request, with an empty string for what nobody has translated.
 
-> Once Crowdin's Open Source License is approved, unlimited words and languages unlock on project `968357`, and `.github/workflows/crowdin.yml` continues working with zero changes.
+Under **Glossaries**, the project's glossary comes from [`locales/crowdin-glossary.csv`](../locales/crowdin-glossary.csv). Under **Settings → QA Checks**, keep *Variables mismatch* and *Empty translation* enabled.
 
 ## Validating locally
 

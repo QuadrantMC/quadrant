@@ -155,8 +155,14 @@ pub enum Part {
     /// What the game at this place of `absent` doesn't have.
     Absent(usize),
     Sync,
-    /// Over the listed ones of a kind, with how many the search finds.
-    Head(Option<ContentKind>, usize),
+    /// Over the listed ones of a kind.
+    Head {
+        kind: Option<ContentKind>,
+        /// How many the search finds.
+        count: usize,
+        /// `None` while something is searched for, since what is found is shown.
+        folded: Option<bool>,
+    },
     /// The row at this place.
     Mod(usize),
     /// Over the files that nobody listed.
@@ -303,9 +309,21 @@ impl ModsTab {
                     .rows
                     .iter()
                     .any(|row| row.listed.is_some() && row.kind.is_some());
+                let searches = !self.search.read(cx).value().trim().is_empty();
+                let folded = &Prefs::global(cx).folded_content;
                 for of_kind in found[..listed].chunk_by(|a, b| kind(a) == kind(b)) {
-                    parts.extend(has_heads.then(|| Part::Head(kind(&of_kind[0]), of_kind.len())));
-                    parts.extend(of_kind.iter().map(|&place| Part::Mod(place)));
+                    let (kind, count) = (kind(&of_kind[0]), of_kind.len());
+                    let folder = folder_of(kind);
+                    let can_fold = has_heads && !searches;
+                    let folded = can_fold.then(|| folded.iter().any(|it| it == folder));
+                    parts.extend(has_heads.then_some(Part::Head {
+                        kind,
+                        count,
+                        folded,
+                    }));
+                    if folded != Some(true) {
+                        parts.extend(of_kind.iter().map(|&place| Part::Mod(place)));
+                    }
                 }
                 if listed < found.len() {
                     parts.push(Part::UnlistedHead);
@@ -330,7 +348,11 @@ impl ModsTab {
             Part::Bar if self.bar.is_held => return self.bar.space().into_any_element(),
             Part::Bar => return self.render_bar(cx),
             Part::Mod(place) => self.render_mod(place, cx),
-            Part::Head(kind, count) => render_head(kind, count),
+            Part::Head {
+                kind,
+                count,
+                folded,
+            } => render_head(kind, count, folded, cx),
             Part::UnlistedHead => self.render_unlisted_head(cx),
             Part::Update(part) => {
                 let slice = self.render_update_part(part, cx);
@@ -590,22 +612,45 @@ impl ModsTab {
     }
 }
 
-/// Over the `count` listed ones of `kind`.
-fn render_head(kind: Option<ContentKind>, count: usize) -> Div {
+/// The folder that the files of `kind` are in.
+fn folder_of(kind: Option<ContentKind>) -> &'static str {
+    kind.map_or("mods", ContentKind::folder)
+}
+
+/// Over the `count` listed ones of `kind`. A press folds them, unless `folded`
+/// is `None`.
+fn render_head(
+    kind: Option<ContentKind>,
+    count: usize,
+    folded: Option<bool>,
+    cx: &mut Context<ModsTab>,
+) -> Div {
     let p = theme::palette();
-    h_flex()
-        .debug_selector(move || match kind {
-            None => "head-mods".into(),
-            Some(kind) => format!("head-{}", kind.folder()),
-        })
+    let (folder, title) = (folder_of(kind), content_words::heading(kind));
+    let head = h_flex()
+        .id(SharedString::from(format!("head-{folder}")))
+        .debug_selector(move || format!("head-{folder}"))
+        .flex_1()
+        .min_w_0()
+        .h_8()
+        .px_2()
         .gap_2()
-        .pl_2()
-        .pt_2()
-        .pb_1()
+        .rounded(theme::radius(0.5))
         .font_weight(FontWeight::EXTRA_BOLD)
         .text_color(p.text_soft)
-        .child(content_words::heading(kind))
-        .child(div().text_color(p.text_muted).child(count.to_string()))
+        .when_some(folded, |this, folded| {
+            this.role(Role::Button)
+                .aria_label(title.clone())
+                .aria_expanded(!folded)
+                .tab_index(0)
+                .focus_visible(|this| this.bg(p.control))
+                .cursor_pointer()
+                .on_click(cx.listener(move |_, _, _, cx| Prefs::fold_content(folder, !folded, cx)))
+                .child(widgets::fold_arrow("arrow", !folded, rems(1.25)))
+        })
+        .child(title)
+        .child(div().text_color(p.text_muted).child(count.to_string()));
+    h_flex().pt_1().child(head)
 }
 
 /// "No updates", with a lock.
@@ -651,7 +696,7 @@ fn above(content: impl IntoElement) -> AnyElement {
 /// The panel `part` belongs to, by number.
 fn panel_of(part: &Part) -> Option<usize> {
     match part {
-        Part::Mod(_) | Part::Head(..) | Part::UnlistedHead | Part::NoMatch => Some(0),
+        Part::Mod(_) | Part::Head { .. } | Part::UnlistedHead | Part::NoMatch => Some(0),
         Part::Frozen | Part::Missing(_) | Part::Absent(_) => Some(0),
         Part::Update(part) => part.panel(),
         Part::Top | Part::Bar | Part::Sync | Part::Nothing => None,

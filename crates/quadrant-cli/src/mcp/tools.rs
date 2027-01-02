@@ -562,7 +562,7 @@ const fn of_launcher(tool: Offered) -> Offered {
 pub fn without_pictures(result: &mut Value) {
     match result {
         Value::Object(fields) => {
-            for picture in ["thumbnailUrls", "modIconUrl"] {
+            for picture in ["thumbnailUrls", "modIconUrl", "iconUrl"] {
                 fields.remove(picture);
             }
             fields.values_mut().for_each(without_pictures);
@@ -578,6 +578,88 @@ pub fn without_pictures(result: &mut Value) {
         }
         Value::Null | Value::Bool(_) | Value::Number(_) => {}
     }
+}
+
+/// An entry of a modpack or a file keeps its name, ids and file name. The
+/// hashes, the address and the text about the project are most of its room.
+pub fn brief_files(result: &mut Value) {
+    match result {
+        Value::Object(fields) => {
+            if let Some(url) = fields.remove("downloadUrl") {
+                for long in ["sha1", "sha512", "description", "downloadCount", "license"] {
+                    fields.remove(long);
+                }
+                let name = url.as_str().map(crate::modpack::file_name);
+                if let Some(name) = name.filter(|name| !name.is_empty()) {
+                    fields.entry("fileName").or_insert(name.into());
+                }
+            }
+            fields.values_mut().for_each(brief_files);
+        }
+        Value::Array(items) => items.iter_mut().for_each(brief_files),
+        _ => {}
+    }
+}
+
+/// What going back to each point would change grows with every one, and
+/// `point` shows it for the one in question.
+fn without_ways_back(history: &mut Value) {
+    for change in history.as_array_mut().into_iter().flatten() {
+        if let Some(change) = change.as_object_mut() {
+            change.remove("goingBack");
+        }
+    }
+}
+
+/// Only what has a newer file, however the user has the list in Quadrant.
+fn only_newer(updates: &mut Value) {
+    let Some(updates) = updates.as_array_mut() else {
+        return;
+    };
+    updates.retain(|update| !update["newVersion"].is_null());
+    for update in updates.iter_mut().filter_map(Value::as_object_mut) {
+        // `listed` says which file it is.
+        if update.get("listed").is_some_and(|listed| !listed.is_null()) {
+            update.remove("newVersion");
+        }
+        for long in ["description", "downloadCount", "license"] {
+            update.remove(long);
+        }
+    }
+}
+
+/// What the commands say for a terminal, said for the tools.
+pub fn in_tool_words(tool: &str, text: &str) -> String {
+    let related = match tool {
+        "remove_mods" => "with_dependents includes it",
+        _ => "with_related includes it",
+    };
+    let words = [
+        ("`quadrantmc modpack list`", "list_modpacks"),
+        ("`quadrantmc modpack create`", "create_modpack"),
+        ("`quadrantmc modpack install`", "install_modpack"),
+        ("`quadrantmc instance list`", "list_instances"),
+        ("`quadrantmc instance create`", "create_instance"),
+        ("`modpack go-back`", "go_back"),
+        ("`modpack history ", "modpack_history for `"),
+        ("pass --with-dependents to include it", related),
+        (
+            "pass --with-deps to turn it on too",
+            "with_related turns it on too",
+        ),
+        ("pass --offset", "pass offset"),
+        (
+            "pass --rename, --version or --loader",
+            "pass new_name, minecraft_version or loader",
+        ),
+        ("pass --version", "edit_modpack sets it"),
+        ("pass --loader", "edit_modpack sets it"),
+        ("\n\nFor more information, try '--help'.", ""),
+    ];
+    let said = words
+        .iter()
+        .fold(text.to_string(), |text, (from, to)| text.replace(from, to));
+    said.trim_end().to_string()
 }
 
 /// The user's variables and commands around a game can have passwords in them.
@@ -629,18 +711,24 @@ pub const ALL: &[Offered] = &[
         Effect::Reads,
         "Show one modpack with every mod, resource pack and shader in it, their ids and sources, and the user's notes.",
     ),
-    tool::<ModpackUpdates>(
-        "check_updates",
-        "Check for updates",
-        Effect::Reads,
-        "List which mods of a modpack have a newer file for its Minecraft version and loader. Installs nothing.",
-    ),
-    tool::<ModpackHistory>(
-        "modpack_history",
-        "Show a modpack's history",
-        Effect::Reads,
-        "List what was changed in a modpack, the latest first, with the points that go_back takes.",
-    ),
+    Offered {
+        trim: only_newer,
+        ..tool::<ModpackUpdates>(
+            "check_updates",
+            "Check for updates",
+            Effect::Reads,
+            "List which mods of a modpack have a newer file for its Minecraft version and loader. Installs nothing.",
+        )
+    },
+    Offered {
+        trim: without_ways_back,
+        ..tool::<ModpackHistory>(
+            "modpack_history",
+            "Show a modpack's history",
+            Effect::Reads,
+            "List what was changed in a modpack, the latest first, with the points that go_back takes. With a point, show what going back there would change.",
+        )
+    },
     tool::<CompareModpacks>(
         "compare_modpacks",
         "Compare modpacks",
@@ -725,12 +813,15 @@ pub const ALL: &[Offered] = &[
         Effect::Changes,
         "Install a mod, resource pack or shader into a modpack, with the mods it needs. Replaces the file the modpack has of it.",
     ),
-    tool::<Update>(
-        "update_mods",
-        "Update mods",
-        Effect::Changes,
-        "Update mods of a modpack, or all of them, to the newest files that fit.",
-    ),
+    Offered {
+        trim: only_newer,
+        ..tool::<Update>(
+            "update_mods",
+            "Update mods",
+            Effect::Changes,
+            "Update mods of a modpack, or all of them, to the newest files that fit.",
+        )
+    },
     tool::<SwitchMods>(
         "switch_mods",
         "Turn mods on or off",
@@ -943,6 +1034,66 @@ mod tests {
             .words(arguments.as_object().unwrap().clone())
             .unwrap_err();
         assert!(error.contains("pack"), "{error}");
+    }
+
+    #[test]
+    fn an_entry_of_a_modpack_is_short() {
+        let mut shown = json!({ "mods": [{ "id": "A", "name": "Sodium", "isOff": true,
+            "downloadUrl": "https://example.com/a/sodium%2B1.jar", "sha512": "ff",
+            "description": "long", "downloadCount": 5, "license": "MIT" }] });
+        brief_files(&mut shown);
+        let expected = json!({ "mods": [{ "id": "A", "name": "Sodium", "isOff": true,
+            "fileName": "sodium+1.jar" }] });
+        assert_eq!(shown, expected);
+    }
+
+    #[test]
+    fn only_mods_with_an_update_are_listed_as_such() {
+        let mut updates = json!([
+            { "id": "A", "newVersion": null, "listed": null },
+            { "id": "B", "newVersion": { "fileName": "b.jar" }, "listed": { "fileName": "b.jar" },
+              "description": "long" },
+        ]);
+        only_newer(&mut updates);
+        assert_eq!(
+            updates,
+            json!([{ "id": "B", "listed": { "fileName": "b.jar" } }])
+        );
+    }
+
+    #[test]
+    fn a_history_leaves_the_ways_back_to_the_point_asked_for() {
+        let mut history = json!([{ "point": 1, "changed": {}, "goingBack": {} }]);
+        without_ways_back(&mut history);
+        assert_eq!(history, json!([{ "point": 1, "changed": {} }]));
+    }
+
+    #[test]
+    fn a_hint_names_the_tool_and_its_argument() {
+        for (tool, said, meant) in [
+            (
+                "switch_mods",
+                "A needs B; pass --with-dependents to include it.",
+                "A needs B; with_related includes it.",
+            ),
+            (
+                "remove_mods",
+                "A needs B; pass --with-dependents to include it.",
+                "A needs B; with_dependents includes it.",
+            ),
+            (
+                "show_modpack",
+                "There is none. `quadrantmc modpack list` shows those there are.",
+                "There is none. list_modpacks shows those there are.",
+            ),
+            (
+                "create_modpack",
+                "error: invalid value\n\nFor more information, try '--help'.\n",
+                "error: invalid value",
+            ),
+        ] {
+            assert_eq!(in_tool_words(tool, said), meant);
+        }
     }
 
     #[test]

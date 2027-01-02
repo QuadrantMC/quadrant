@@ -369,6 +369,9 @@ settings! {
             ProxyChoice::Own(own) => own.is_usable(),
             ProxyChoice::System | ProxyChoice::None => true,
         });
+    /// Whether Quadrant's own launcher is there for whoever has it: see
+    /// quadrant-host's `launcher::gate`. Never synced, as the next one.
+    LAUNCHER: bool = Setting::new("launcher", || true).left_unset();
     /// Whether modpacks are only played in Quadrant: see quadrant-host's `places`.
     LAUNCHER_ONLY: bool = Setting::new("launcherOnly", || false).left_unset();
     /// Whether the user was asked for that.
@@ -385,6 +388,8 @@ settings! {
     /// The groups in that list and what is in them, for `entries::groups`. This
     /// and the next name what is on this computer, so they may never be synced.
     ENTRY_GROUPS: Values = Setting::new("entryGroups", Values::new).left_unset();
+    /// The folders of the kinds of content that are folded on a modpack's page.
+    FOLDED_CONTENT: Vec<String> = Setting::new("foldedContent", Vec::new).left_unset();
     /// The icons chosen for what is in the list, for `entries::icons`.
     ENTRY_ICONS: Values = Setting::new("entryIcons", Values::new).left_unset();
     /// Where each modpack goes, which `launcher::places` reads. It names what is

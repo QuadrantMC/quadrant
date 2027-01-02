@@ -8,13 +8,16 @@ use httpmock::Method::GET;
 use quadrant_core::{
     models::{ModSource, PrereleaseChoice},
     modpacks::items::PackItem,
+    settings::FOLDED_CONTENT,
 };
 use serde_json::json;
 
 use super::ModsTab;
 use crate::{
+    backend::Backend,
     local_packs::LocalPacks,
     pages::{content_words, mod_install::tests::from_host},
+    prefs::Prefs,
     snackbar,
     test_app::{self, click, wait_for},
 };
@@ -215,6 +218,47 @@ fn resource_packs_and_shaders_are_under_headings_of_their_own(cx: &mut TestAppCo
     cx.simulate_input("glow");
     assert!(has(&mut cx, "head-shaderpacks") && has(&mut cx, "mod-Glow"));
     assert!(!has(&mut cx, "head-mods") && !has(&mut cx, "head-resourcepacks"));
+}
+
+#[gpui::test]
+fn each_kind_folds_and_stays_folded(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    write_mixed(dir.path());
+    let (tab, mut cx) = open(dir.path(), cx);
+    cx.simulate_resize(gpui::size(gpui::px(900.), gpui::px(1400.)));
+    click(&mut cx, "head-mods");
+    assert!(has(&mut cx, "head-mods") && !has(&mut cx, "mod-Sodium"));
+    for other in ["mod-Look", "mod-Glow", "mod-Mine.zip"] {
+        assert!(has(&mut cx, other), "{other}");
+    }
+
+    // The search finds what is folded, and it is folded again after it.
+    tab.update_in(&mut cx, |tab, window, cx| tab.focus_search(window, cx));
+    cx.simulate_input("sod");
+    assert!(has(&mut cx, "mod-Sodium"));
+    cx.simulate_keystrokes("escape");
+    assert!(has(&mut cx, "mod-Look") && !has(&mut cx, "mod-Sodium"));
+
+    // So it is at the next start.
+    wait_for(&mut cx, "the setting to be saved", |cx| {
+        cx.update(|_, cx| {
+            let saved = Backend::global(cx).host().setting(&FOLDED_CONTENT);
+            saved.unwrap() == ["mods"]
+        })
+    });
+    click(&mut cx, "head-shaderpacks");
+    click(&mut cx, "head-mods");
+    assert!(has(&mut cx, "mod-Sodium") && !has(&mut cx, "mod-Glow"));
+}
+
+/// Without a heading there is no way to unfold them.
+#[gpui::test]
+fn a_modpack_of_mods_alone_is_never_folded(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    write_pack(dir.path());
+    let (_, mut cx) = open(dir.path(), cx);
+    cx.update(|_, cx| Prefs::fold_content("mods", true, cx));
+    assert!(has(&mut cx, "mod-Sodium") && !has(&mut cx, "head-mods"));
 }
 
 #[gpui::test]

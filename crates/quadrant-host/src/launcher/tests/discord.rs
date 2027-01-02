@@ -100,7 +100,7 @@ impl Games {
 
     fn wants_discord(&self, wanted: bool) {
         self.folders.set(&DISCORD, wanted);
-        self.launcher.settings_changed().unwrap();
+        self.launcher.settings_changed();
     }
 }
 

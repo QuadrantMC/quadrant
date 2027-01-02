@@ -177,6 +177,8 @@ pub enum LauncherAccess {
     /// Quadrant looks and acts as if it had none.
     #[default]
     Hidden,
+    /// As hidden, but because the user turned it off, who can turn it on again.
+    TurnedOff,
     /// Everybody has it, but nobody is signed in. All of it can be seen, and
     /// what is there already can be looked at and tidied up. Playing and making
     /// an instance need a Quadrant ID.
@@ -188,7 +190,7 @@ pub enum LauncherAccess {
 impl LauncherAccess {
     /// Whether there is anything of it to see.
     pub fn is_shown(self) -> bool {
-        self != Self::Hidden
+        matches!(self, Self::NeedsQuadrantId | Self::Shown)
     }
 }
 

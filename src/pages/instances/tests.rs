@@ -53,6 +53,7 @@ use crate::{
 mod entry;
 mod games_import;
 mod listed;
+mod off;
 mod offered;
 mod only;
 mod options;

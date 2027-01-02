@@ -107,6 +107,9 @@ pub async fn pages(stage: &Stage, camera: &Camera) -> Result<()> {
         camera.take(stage, "pack-content/mods.png").await?;
         stage.resize_height(1200.)?;
         camera.take(stage, "pack-content/mods-all.png").await?;
+        stage.update(|_, cx| Prefs::fold_content("mods", true, cx))?;
+        camera.take(stage, "pack-content/mods-folded.png").await?;
+        stage.update(|_, cx| Prefs::fold_content("mods", false, cx))?;
         press(Press::Select(&["Fresh Animations", "Sodium"]))?;
         camera.take(stage, "pack-content/selection.png").await?;
         press(Press::Delete(&["Fresh Animations", "Sodium"]))?;

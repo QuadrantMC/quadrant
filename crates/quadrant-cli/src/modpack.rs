@@ -14,6 +14,7 @@ use quadrant_core::{
 };
 use quadrant_host::QuadrantHost;
 use serde::Serialize;
+use serde_json::Value;
 
 use crate::{
     Ctx, args,
@@ -227,19 +228,21 @@ pub async fn run(command: ModpackCommand, ctx: &Ctx) -> Result<Report> {
             let mut modpack = find_modpack(host, &name).await?;
             modpack.server = modpack.server.filter(|_| host.shows_launcher());
             if no_details {
-                return Report::new(&modpack, |modpack| {
+                let report = Report::new(&modpack, |modpack| {
                     let mods: Vec<_> = modpack.mods.iter().map(Project::from).collect();
                     describe_modpack(modpack, &mods)
-                });
+                })?;
+                return Ok(report.with_data(|shown| mark_states(shown, &modpack)));
             }
             let lookups = join_all(modpack.mods.iter().map(project_of)).await;
             let (found, _) = answered(ctx, &modpack, |label| format!("look up {label}"), lookups);
             let mut mods: Vec<Project> = found.into_iter().map(|(_, project)| project).collect();
             mods.sort_by_key(|mod_| std::cmp::Reverse(mod_.download_count));
             let shown = ModpackWithMods { modpack, mods };
-            Report::new(&shown, |shown| {
+            let report = Report::new(&shown, |shown| {
                 describe_modpack(&shown.modpack, &shown.mods)
-            })
+            })?;
+            Ok(report.with_data(|value| mark_states(value, &shown.modpack)))
         }
         ModpackCommand::Create {
             name,
@@ -774,6 +777,26 @@ fn contents(mods: &[InstalledMod]) -> String {
         return "0 mods".to_string();
     }
     counts.join(", ")
+}
+
+/// Says in `shown` which of its mods are off or locked.
+fn mark_states(shown: &mut Value, modpack: &LocalModpack) {
+    let mods = shown.get_mut("mods").and_then(Value::as_array_mut);
+    for mod_ in mods.into_iter().flatten() {
+        let entry = modpack
+            .mods
+            .iter()
+            .find(|entry| mod_["id"] == entry.id.as_str());
+        let Some(state) = entry.map(|entry| modpack.state_of(entry)) else {
+            continue;
+        };
+        if state.is_off {
+            mod_["isOff"] = true.into();
+        }
+        if state.locked {
+            mod_["locked"] = true.into();
+        }
+    }
 }
 
 /// A mod of the pack, with the file it was installed from, which says more

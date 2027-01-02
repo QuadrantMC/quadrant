@@ -58,6 +58,8 @@ pub struct Prefs {
     pub native_decorations: bool,
     /// Who the account and its modpacks' members are stays off the screen.
     pub streamer_mode: bool,
+    /// The kinds of a modpack's content that are folded, by their folders.
+    pub folded_content: Vec<String>,
     /// As saved, which may name a theme this machine doesn't have.
     pub color_theme: ThemeId,
     /// The family in place of the theme's, as saved: it may not be installed.
@@ -89,6 +91,7 @@ impl Prefs {
             clip_icons: settings::CLIP_ICONS.read(values),
             native_decorations: settings::NATIVE_DECORATIONS.read(values),
             streamer_mode: settings::STREAMER_MODE.read(values),
+            folded_content: settings::FOLDED_CONTENT.read(values),
             color_theme: settings::COLOR_THEME
                 .read(values)
                 .map_or_else(ThemeId::default, ThemeId::new),
@@ -194,6 +197,19 @@ impl Prefs {
             &settings::LOCALE,
             chosen.map(|locale| locale.code().to_string()),
         );
+    }
+
+    /// Folds the content that is in `folder` on the page of every modpack, or
+    /// unfolds it.
+    pub fn fold_content(folder: &str, folded: bool, cx: &mut App) {
+        let mut prefs = Self::global(cx).clone();
+        prefs.folded_content.retain(|it| it != folder);
+        if folded {
+            prefs.folded_content.push(folder.to_string());
+        }
+        let saved = prefs.folded_content.clone();
+        prefs.apply(cx);
+        save(cx, &settings::FOLDED_CONTENT, saved);
     }
 
     /// Clamps, applies and saves the UI scale.
@@ -364,6 +380,8 @@ mod tests {
         host.set_config_value("streamerMode", true.into()).unwrap();
         host.set_config_value("nativeDecorations", true.into())
             .unwrap();
+        host.set_config_value("foldedContent", vec!["mods"].into())
+            .unwrap();
         host.set_config_value("font", "Comic Neue".into()).unwrap();
         #[cfg(feature = "launcher")]
         host.set_config_value("logFont", "Hack".into()).unwrap();
@@ -377,6 +395,7 @@ mod tests {
                 clip_icons: false,
                 native_decorations: true,
                 streamer_mode: true,
+                folded_content: vec!["mods".into()],
                 color_theme: ThemeId::default(),
                 font: Some("Comic Neue".into()),
                 #[cfg(feature = "launcher")]

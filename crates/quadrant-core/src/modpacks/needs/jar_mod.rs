@@ -13,7 +13,7 @@ use crate::{
         about::{About, Format},
         inner::{Budget, inner_jars},
     },
-    models::ModLoader,
+    models::{ModLoader, Side},
 };
 
 /// Fabric API has some fifty jars inside.
@@ -29,13 +29,15 @@ pub(super) struct JarMod {
     /// The lowercase ids that the jar itself has.
     #[cfg(feature = "launcher")]
     pub own: Vec<String>,
-    /// Those and what the jars inside it have.
+    /// Those and what the jars inside it have that a player's game loads.
     pub brings: Vec<String>,
+    /// What it brings to a dedicated server.
+    #[cfg(feature = "launcher")]
+    pub server_brings: Vec<String>,
     pub needs: Vec<Need>,
     #[cfg(feature = "launcher")]
     pub server_needs: Vec<Need>,
     /// Where the mod does something, if it says so.
-    #[cfg(feature = "launcher")]
     pub side: Option<crate::models::Side>,
     /// See [`About`].
     #[cfg(feature = "launcher")]
@@ -85,6 +87,11 @@ impl JarMod {
         need.0.iter().any(|id| self.brings.contains(id))
     }
 
+    #[cfg(feature = "launcher")]
+    pub fn brings_to_server(&self, need: &Need) -> bool {
+        need.0.iter().any(|id| self.server_brings.contains(id))
+    }
+
     /// What to call it: the name in the pack's list, or else the jar's own.
     pub fn name_or(&self, listed: &str, fallback: &str) -> String {
         let own = self.name.as_deref().unwrap_or(fallback);
@@ -104,6 +111,8 @@ impl From<About> for JarMod {
         Self {
             brings: own.clone(),
             #[cfg(feature = "launcher")]
+            server_brings: own.clone(),
+            #[cfg(feature = "launcher")]
             own,
             #[cfg(feature = "launcher")]
             versions: (about.versions.into_iter())
@@ -116,7 +125,6 @@ impl From<About> for JarMod {
             server_needs: (about.server_needs.into_iter())
                 .filter_map(Need::new)
                 .collect(),
-            #[cfg(feature = "launcher")]
             side: about.side,
             #[cfg(feature = "launcher")]
             seems_client: about.seems_client,
@@ -165,8 +173,14 @@ fn read_archive(
     let mut jar = About::read(archive, loader).map_or_else(JarMod::default, JarMod::from);
     if depth < MAX_DEPTH {
         for mut inner in inner_jars(archive, budget) {
-            jar.brings
-                .extend(read_archive(&mut inner, loader, budget, depth + 1).brings);
+            let inner = read_archive(&mut inner, loader, budget, depth + 1);
+            #[cfg(feature = "launcher")]
+            jar.server_brings.extend(inner.server_brings);
+            // One for servers only can stand in for a mod that a player needs,
+            // which the game doesn't load.
+            if inner.side != Some(Side::Server) {
+                jar.brings.extend(inner.brings);
+            }
         }
     }
     let mut needs = std::mem::take(&mut jar.needs);
@@ -175,7 +189,7 @@ fn read_archive(
     #[cfg(feature = "launcher")]
     {
         let mut needs = std::mem::take(&mut jar.server_needs);
-        needs.retain(|need| !jar.brings(need));
+        needs.retain(|need| !jar.brings_to_server(need));
         jar.server_needs = needs;
     }
     jar
@@ -220,6 +234,31 @@ mod tests {
         assert_eq!(jar.needs[0].name(), "else");
         assert_eq!(jar.name_or("", "file.jar"), "Out");
         assert_eq!(jar.name_or("Listed", "file.jar"), "Listed");
+    }
+
+    #[test]
+    fn a_stand_in_for_servers_brings_a_player_nothing() {
+        let stand_in = zip_of(&[(
+            "fabric.mod.json",
+            br#"{"id":"stand-in","environment":"server","provides":["sodium"]}"#,
+        )]);
+        let jar = read(
+            &zip_of(&[
+                (
+                    "fabric.mod.json",
+                    br#"{"id":"voxy","depends":{"sodium":"*"}}"#,
+                ),
+                ("META-INF/jars/stand-in.jar", &stand_in),
+            ]),
+            ModLoader::Fabric,
+        );
+        assert_eq!(jar.brings, ["voxy"]);
+        assert_eq!(jar.needs[0].name(), "sodium");
+        #[cfg(feature = "launcher")]
+        {
+            assert_eq!(jar.server_brings, ["voxy", "stand-in", "sodium"]);
+            assert!(jar.server_needs.is_empty());
+        }
     }
 
     #[test]
