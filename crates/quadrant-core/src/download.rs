@@ -104,7 +104,7 @@ pub(crate) async fn get_file(
         return Err(anyhow::Error::from(ErrorCode::Checksum));
     }
 
-    if let Some(cached_file) = cache::get_cache_index(file.sha1.clone()).await? {
+    if let Some(cached_file) = cache::get_cache_index(&file.sha1) {
         log::info!("Cache hit for {} (sha1={})", file.file_name, file.sha1);
         let cached_path = PathBuf::from(&cached_file.file_name);
         let hashed = {

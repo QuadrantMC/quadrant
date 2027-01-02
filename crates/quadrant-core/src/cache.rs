@@ -63,7 +63,7 @@ fn write_index(cache_dir: &Path, entries: &[CacheIndex]) -> Result<(), anyhow::E
 }
 
 /// Held around every index read-modify-write, after [`CACHE_WRITE_LOCK`]:
-/// Quadrant-Native and the CLI share the cache folder.
+/// the app and the CLI share the cache folder.
 fn lock_index(cache_dir: &Path) -> Result<std::fs::File, anyhow::Error> {
     std::fs::create_dir_all(cache_dir)?;
     Ok(crate::fs::lock_file(&cache_dir.join(INDEX_LOCK_FILE))?)
@@ -141,10 +141,10 @@ pub fn file_hash(file_bytes: &[u8]) -> String {
 
 /// Looks up a cached file by content hash. Read-only: the index is written
 /// atomically, so it needs no lock.
-pub async fn get_cache_index(file_hash: String) -> Result<Option<CacheIndex>, anyhow::Error> {
-    Ok(read_index(&cache_dir())
+pub fn get_cache_index(file_hash: &str) -> Option<CacheIndex> {
+    read_index(&cache_dir())
         .into_iter()
-        .find(|index| index.file_hash == file_hash && Path::new(&index.file_name).is_file()))
+        .find(|index| index.file_hash == file_hash && Path::new(&index.file_name).is_file())
 }
 
 /// Stores a file in the shared cache, for tests to install from.
@@ -277,16 +277,11 @@ mod tests {
         assert!(path.exists());
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
 
-        let entry = get_cache_index(hash.clone()).await.unwrap().unwrap();
+        let entry = get_cache_index(&hash).unwrap();
         assert_eq!(entry.file_hash, hash);
         assert_eq!(entry.file_name, path.to_string_lossy());
 
-        assert!(
-            get_cache_index("0000000000000000000000000000000000000000".to_string())
-                .await
-                .unwrap()
-                .is_none()
-        );
+        assert!(get_cache_index("0000000000000000000000000000000000000000").is_none());
     }
 
     #[tokio::test]
@@ -328,18 +323,8 @@ mod tests {
 
         assert!(fresh.exists());
         assert!(!stale.exists());
-        assert!(
-            get_cache_index(file_hash(b"stale"))
-                .await
-                .unwrap()
-                .is_none()
-        );
-        assert!(
-            get_cache_index(file_hash(b"fresh"))
-                .await
-                .unwrap()
-                .is_some()
-        );
+        assert!(get_cache_index(&file_hash(b"stale")).is_none());
+        assert!(get_cache_index(&file_hash(b"fresh")).is_some());
     }
 
     #[tokio::test]
@@ -354,7 +339,7 @@ mod tests {
         let stray = dir.join("fresh-stray.jar");
         std::fs::write(&stray, b"stray").unwrap();
 
-        assert!(get_cache_index(file_hash(b"old")).await.unwrap().is_none());
+        assert!(get_cache_index(&file_hash(b"old")).is_none());
         let added = add_cache_index("new.jar".to_string(), b"new", file_hash(b"new"))
             .await
             .unwrap();
@@ -363,7 +348,7 @@ mod tests {
         assert!(!forgotten.exists());
         assert!(stray.exists(), "a recent file may be mid-indexing");
         assert!(added.exists());
-        assert!(get_cache_index(file_hash(b"new")).await.unwrap().is_some());
+        assert!(get_cache_index(&file_hash(b"new")).is_some());
     }
 
     fn age_file(path: &std::path::Path, days: u64) {
@@ -396,7 +381,7 @@ mod tests {
         assert!(path.exists());
         init_cache(30).await.unwrap();
         assert!(!path.exists());
-        assert!(get_cache_index(file_hash(b"mod")).await.unwrap().is_none());
+        assert!(get_cache_index(&file_hash(b"mod")).is_none());
     }
 
     #[tokio::test]
@@ -409,13 +394,8 @@ mod tests {
         let index_file = super::cache_dir().join("cacheIndex.json");
         let before = std::fs::read(&index_file).unwrap();
 
-        assert!(get_cache_index(file_hash(b"mod")).await.unwrap().is_some());
-        assert!(
-            get_cache_index(file_hash(b"other"))
-                .await
-                .unwrap()
-                .is_none()
-        );
+        assert!(get_cache_index(&file_hash(b"mod")).is_some());
+        assert!(get_cache_index(&file_hash(b"other")).is_none());
 
         assert_eq!(std::fs::read(&index_file).unwrap(), before);
         assert!(path.exists());
@@ -429,7 +409,7 @@ mod tests {
             .unwrap();
         std::fs::remove_file(&path).unwrap();
 
-        assert!(get_cache_index(file_hash(b"mod")).await.unwrap().is_none());
+        assert!(get_cache_index(&file_hash(b"mod")).is_none());
         let again = add_cache_index("mod.jar".to_string(), b"mod", file_hash(b"mod"))
             .await
             .unwrap();
@@ -490,10 +470,7 @@ mod tests {
                             .await
                             .unwrap();
                             init_cache(30).await.unwrap();
-                            let entry = get_cache_index(hash)
-                                .await
-                                .unwrap()
-                                .expect("entry was lost");
+                            let entry = get_cache_index(&hash).expect("entry was lost");
                             assert_eq!(std::fs::read(file).unwrap(), bytes.as_bytes());
                             assert!(std::path::Path::new(&entry.file_name).is_file());
                         }
