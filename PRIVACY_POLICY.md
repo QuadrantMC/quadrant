@@ -343,7 +343,7 @@ If you use the app's Play page, it keeps the following on your computer too. Non
 - **usequadrant.dev** counts its visits with Cloudflare Web Analytics. We set no cookies there and use no advertising. Fonts are served from our own server.
   - Cloudflare adds a small script to the pages. It reports the address of the page you visit, the page that linked you there, how fast the page loaded, and your browser and operating system. Cloudflare also sees your IP address, as on every request to the site, and shows us the country. We only see totals.
   - The script stores nothing on your device: no cookies and no local storage.
-  - It does not run on `usequadrant.dev/usage/<installation ID>` or on the checkout page. On a page for a shared modpack, the address it reports contains the share code.
+  - It does not run on `usequadrant.dev/usage/<installation ID>`, on the checkout page, on a page for a shared modpack, or on a play invite.
   - You can block `static.cloudflareinsights.com` in your browser. The site works the same without it.
   - To offer the right installer, the download button checks your browser's reported operating system and architecture on your device.
   - Modpack pages load pictures from Modrinth and CurseForge, which receive your IP address. If you download mods there, files on Modrinth come directly from Modrinth. Files on CurseForge come through our server, so CurseForge doesn't receive your IP address for those.
