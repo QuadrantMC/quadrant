@@ -22,7 +22,10 @@ use crate::{
     pages::{
         modpacks::menu,
         recently_deleted,
-        search::{controls::option_chip, logic::ContentType},
+        search::{
+            controls::{option_in, option_row},
+            logic::ContentType,
+        },
     },
     theme::{self, Tone},
     widgets,
@@ -327,21 +330,25 @@ impl InstalledContentPage {
         places::ask_add(self.listed().to_vec(), window, cx);
     }
 
-    pub(super) fn render_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let tabs = Tab::ALL.map(|tab| {
+    pub(super) fn render_tabs(&self, window: &gpui::Window, cx: &mut Context<Self>) -> gpui::Div {
+        let each = |index: usize, colors, raised| {
+            let tab = Tab::ALL[index];
             let (name, icon) = match tab {
                 Tab::All => ("packsAll", None),
                 Tab::ResourcePacks => ("contentResourcePacks", Some(MdIcon::GridView)),
                 Tab::Shaders => ("contentShaders", Some(MdIcon::WbSunny)),
             };
-            option_chip(name, t(name), icon, tab == self.shown.tab, false)
+            option_in(name, t(name), icon, colors, raised)
                 .debug_selector(move || name.into())
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.shown.tab = tab;
                     this.relist(cx);
                 }))
-        });
-        h_flex().mx_8().my_3().flex_wrap().gap_2().children(tabs)
+        };
+        let picked = Tab::ALL.iter().position(|tab| *tab == self.shown.tab);
+        option_row(&self.ride, picked, Tab::ALL.len(), each, window, cx)
+            .mx_8()
+            .my_3()
     }
 }
 

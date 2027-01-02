@@ -189,6 +189,9 @@ enum Scene {
     Panels,
     /// Frames of the pages and of what comes in on them, slowed down.
     Pages,
+    /// Frames of the tabs of a modpack's page and of what they show, slowed down.
+    #[cfg(feature = "launcher")]
+    Tabs,
     /// Frames of the mod cards, an install page and the filters, slowed down.
     Cards,
     /// Frames of one install page over another in a see-through window.
@@ -259,6 +262,8 @@ impl Scene {
         Scene::Buttons,
         Scene::Panels,
         Scene::Pages,
+        #[cfg(feature = "launcher")]
+        Scene::Tabs,
         Scene::Cards,
         Scene::Glass,
         #[cfg(feature = "updater")]
@@ -325,6 +330,8 @@ impl Scene {
             Scene::Buttons => "buttons",
             Scene::Panels => "panels",
             Scene::Pages => "pages",
+            #[cfg(feature = "launcher")]
+            Scene::Tabs => "tabs",
             Scene::Cards => "cards",
             Scene::Glass => "glass",
             #[cfg(feature = "updater")]
@@ -338,6 +345,7 @@ impl Scene {
         return matches!(
             self,
             Scene::Play
+                | Scene::Tabs
                 | Scene::GameSettings
                 | Scene::Start
                 | Scene::Log
@@ -432,6 +440,8 @@ impl Scene {
             Scene::Buttons => motion::buttons(stage, camera).await,
             Scene::Panels => motion::panels(stage, camera).await,
             Scene::Pages => motion::pages(stage, camera).await,
+            #[cfg(feature = "launcher")]
+            Scene::Tabs => play::tabs(stage, camera).await,
             Scene::Cards => motion::cards(stage, camera).await,
             Scene::Glass => motion::see_through(stage, camera).await,
             #[cfg(feature = "updater")]

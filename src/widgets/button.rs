@@ -239,6 +239,14 @@ impl Glow {
         }
     }
 
+    /// Without them, where something else draws what is behind it.
+    pub fn flat(self) -> Self {
+        Self {
+            raised: false,
+            ..self
+        }
+    }
+
     /// While `still` it leaves the pointer alone, as what is disabled.
     pub fn still(self, still: bool) -> Self {
         Self { still, ..self }

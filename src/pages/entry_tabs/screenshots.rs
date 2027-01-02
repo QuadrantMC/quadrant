@@ -24,7 +24,7 @@ use crate::{
     launcher,
     loadable::{Loadable, Reload},
     local_images::{Filling, LocalImages, Source},
-    motion::{Coming, PART},
+    motion::{Coming, PART, Play},
     ops::{Ended, InFlight},
     pages::{
         mod_grid::{HintedList, WidthProbe, auto_fill_columns},
@@ -141,8 +141,8 @@ impl Screenshots {
     }
 
     /// Has all but the head come in, as another tab was shown until now.
-    pub fn come_in(&mut self) {
-        self.coming.come((), PART);
+    pub fn come_in(&mut self, play: Play) {
+        self.coming.come((), play);
     }
 
     /// Reads them again, as whenever the tab is shown again.

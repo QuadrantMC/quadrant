@@ -41,7 +41,7 @@ use crate::{
     loadable::Reload,
     local_packs::LocalPacks,
     mod_catalog::ModCatalog,
-    motion::{Coming, PART},
+    motion::{Coming, PART, Play},
     ops::{Ended, InFlight},
     pages::{
         content_words,
@@ -495,8 +495,8 @@ impl ModsTab {
     }
 
     /// Has all but the head come in, as another tab was shown until now.
-    pub fn come_in(&mut self) {
-        self.coming.come(self.newest(), PART);
+    pub fn come_in(&mut self, play: Play) {
+        self.coming.come(self.newest(), play);
     }
 
     /// Shows what can be done with the modpack's copy in Quadrant Sync, above

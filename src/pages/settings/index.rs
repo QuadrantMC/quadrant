@@ -1,13 +1,12 @@
 //! The sections of the Settings page, the index of them at its side, and the
 //! search through what they have.
 
-use std::{cell::RefCell, rc::Rc};
+use std::cell::RefCell;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, Div, Entity, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, Point, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, accesskit::Role, div,
-    prelude::FluentBuilder as _, px, rems,
+    AnyElement, App, AppContext as _, Context, Div, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, Point, ScrollHandle, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, accesskit::Role, div, prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{
     Icon, h_flex,
@@ -20,7 +19,7 @@ use super::SettingsPage;
 use crate::{
     assets::MdIcon,
     i18n::t,
-    motion::{self, Ramp, SCROLL},
+    motion::{Ramp, Ride, SCROLL},
     pages::{
         mod_grid,
         setting_rows::{self, Query, Row},
@@ -111,11 +110,9 @@ pub struct Index {
     /// page would tell which it is at. It counts until the page is scrolled or
     /// searched.
     gone_to: RefCell<Option<GoneTo>>,
-    /// Where the places in the index were drawn last.
-    places: Places,
+    /// The tile of the section that the page is at.
+    ride: Ride,
 }
-
-type Places = Rc<RefCell<Vec<Bounds<Pixels>>>>;
 
 struct GoneTo {
     section: Section,
@@ -155,7 +152,7 @@ impl Index {
             search,
             scroll: ScrollHandle::new(),
             gone_to: RefCell::default(),
-            places: Places::default(),
+            ride: Ride::default(),
         }
     }
 
@@ -264,7 +261,7 @@ impl Index {
             widgets::empty_state(MdIcon::Search, t("settingsNotFound"), "".into())
                 .debug_selector(|| "settings-not-found".into())
         });
-        let places = is_wide.then(|| self.render_places(&shown, current, cx));
+        let places = is_wide.then(|| self.render_places(&shown, current, window, cx));
         let side = v_flex()
             .id("settings-index")
             .flex_none()
@@ -303,30 +300,32 @@ impl Index {
             )
     }
 
-    /// A button per section in `shown`. The tile of the `current` one glides to
+    /// A button per section in `shown`. The tile of the `current` one rides to
     /// the next, and at rest lies under no other.
     fn render_places(
         &self,
         shown: &[Section],
         current: Option<Section>,
+        window: &Window,
         cx: &mut Context<SettingsPage>,
-    ) -> impl IntoElement + use<> {
-        let buttons: Vec<_> = shown
-            .iter()
-            .map(|section| place_button(*section, current, cx))
-            .collect();
+    ) -> Div {
         let place = shown.iter().position(|section| Some(*section) == current);
-        // A search changes which section has which place, and nothing glides then.
-        let sections = shown
-            .iter()
-            .fold(0_usize, |all, section| all | 1 << *section as usize);
-        let places = self.places.clone();
-        motion::gliding(
-            div().relative(),
-            ("places", sections),
-            place.unwrap_or(0) as f32,
-            move |column, at| draw_places(column, buttons, places, at),
-        )
+        let riding = self.ride.frame(place, shown.len(), window, cx);
+        let fill = theme::palette().rail_button_active;
+        let tile = || div().rounded(theme::radius(1.25));
+        let on_its_way = tile().debug_selector(|| "settings-place".into()).bg(fill);
+        let buttons = shown.iter().enumerate().map(|(index, section)| {
+            let is_open = !riding.moves() && place == Some(index);
+            tile()
+                .flex_none()
+                .when(is_open, |this| this.bg(fill))
+                .child(place_button(*section, current, cx))
+        });
+        let buttons: Vec<_> = buttons.collect();
+        div()
+            .relative()
+            .children(riding.tile(on_its_way))
+            .child(self.ride.over(v_flex().gap_0p5()).children(buttons))
     }
 
     fn render_search(&self) -> Div {
@@ -346,47 +345,6 @@ impl Index {
             .mb_2()
             .child(theme::field(field))
     }
-}
-
-/// The `buttons` in `column`, with the current one's tile `at` this place among
-/// them. A long name can make one higher than the others, so the tile goes by
-/// where they were drawn last.
-fn draw_places(column: Div, buttons: Vec<AnyElement>, places: Places, at: f32) -> Div {
-    let fill = theme::palette().rail_button_active;
-    let tile = || div().rounded(theme::radius(1.25));
-    let is_gliding = at.fract() != 0.;
-    let riding = is_gliding.then(|| {
-        let places = places.borrow();
-        // It may pass the first and the last one a little.
-        let index = (at.max(0.) as usize).min(places.len().saturating_sub(2));
-        let (here, next) = (places.get(index)?, places.get(index + 1)?);
-        let share = at - index as f32;
-        let between = |here: Pixels, next: Pixels| here + (next - here) * share;
-        Some(
-            tile()
-                .debug_selector(|| "settings-place".into())
-                .absolute()
-                .left_0()
-                .w_full()
-                .top(between(here.top(), next.top()) - places[0].top())
-                .h(between(here.size.height, next.size.height))
-                .bg(fill),
-        )
-    });
-    let buttons = buttons.into_iter().enumerate().map(|(index, button)| {
-        let is_open = !is_gliding && at == index as f32;
-        tile()
-            .flex_none()
-            .when(is_open, |this| this.bg(fill))
-            .child(button)
-    });
-    let buttons = v_flex()
-        .gap_0p5()
-        .on_children_prepainted(move |drawn, _, _| {
-            places.replace(drawn);
-        })
-        .children(buttons);
-    column.children(riding.flatten()).child(buttons)
 }
 
 fn place_button(

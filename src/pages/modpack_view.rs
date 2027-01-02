@@ -3,13 +3,14 @@
 //! the Apply page opens it. What the pack is and the tabs stand over its
 //! [`ModsTab`] and its [`Manage`], and scroll away with either.
 
-use std::sync::Arc;
+use std::{cell::Cell, rc::Rc, sync::Arc};
 
 use chrono::{DateTime, Utc};
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, ScrollHandle,
-    SharedString, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div, point, px,
+    SharedString, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, canvas, div,
+    point, px,
 };
 use gpui_component::scroll::ScrollableElement as _;
 use quadrant_core::models::LocalModpack;
@@ -17,7 +18,7 @@ use quadrant_core::models::LocalModpack;
 use crate::{
     loadable::Loadable,
     local_packs::LocalPacks,
-    motion,
+    motion::{BESIDE, Coming, Leaving, Ramp, Ride},
     ops::{Ended, InFlight},
     pages::{
         entry_tabs::mods::ModsTab,
@@ -106,13 +107,19 @@ pub struct ModpackView {
     /// Whether the list had the modpack, which is gone if it hasn't any more.
     seen: bool,
     part: Part,
-    /// Whether another tab was chosen, so that this one comes in.
-    changed_part: bool,
+    /// The tile of the open tab.
+    ride: Ride,
+    /// The tab that was open before, until it has made way for this one.
+    leaving: Leaving<Part>,
+    /// What the Manage tab shows, as that is opened.
+    coming: Coming<()>,
     /// The tabs' own. Each part draws them in a view of its own, which would
     /// forget who had the focus.
     tab_focus: [FocusHandle; 2],
-    /// The header and the tabs.
-    top: AnyView,
+    /// The header and the tabs, as each [`Part`] has them.
+    tops: [AnyView; 2],
+    /// How high they were drawn last.
+    top_height: Rc<Cell<Pixels>>,
     mods: Entity<ModsTab>,
     /// Made once its tab is opened.
     manage: Option<Entity<Manage>>,
@@ -167,9 +174,15 @@ impl ModpackView {
             renamed: None,
             seen: false,
             part: Part::Mods,
-            changed_part: false,
+            ride: Ride::default(),
+            leaving: Leaving::default(),
+            coming: Coming::default(),
             tab_focus: std::array::from_fn(|_| cx.focus_handle()),
-            top: cx.new(|_| Top(page)).into(),
+            tops: Part::ALL.map(|of| {
+                let page = page.clone();
+                cx.new(|_| Top { page, of }).into()
+            }),
+            top_height: Rc::default(),
             mods,
             manage: None,
             scroll: ScrollHandle::new(),
@@ -183,7 +196,7 @@ impl ModpackView {
     fn head_mods(&mut self, cx: &mut Context<Self>) {
         let panel = self.elsewhere.as_ref();
         let panel = panel.and_then(|it| it.sync_panel.clone());
-        let top = self.top.clone();
+        let top = self.tops[Part::Mods as usize].clone();
         self.mods.update(cx, |mods, cx| {
             mods.show_sync_panel(panel, cx);
             mods.set_top(top, cx);
@@ -245,15 +258,21 @@ impl ModpackView {
         }
         let scrolled = self.top_scrolled(cx);
         self.hidden(cx);
+        let is_left = (part as usize) < self.part as usize;
+        let goes = BESIDE.from_left_if(!is_left);
+        let comes = BESIDE.from_left_if(is_left);
+        (self.leaving).leave(self.part, Ramp::resting(true), goes, cx);
         self.part = part;
-        self.changed_part = true;
         self.fill(window, cx);
         match part {
             Part::Mods => self.mods.update(cx, |mods, _| {
                 mods.list().start_into_first(scrolled);
-                mods.come_in();
+                mods.come_in(comes);
             }),
-            Part::Manage => self.scroll.set_offset(point(px(0.), -scrolled)),
+            Part::Manage => {
+                self.coming.come((), comes);
+                self.scroll.set_offset(point(px(0.), -scrolled));
+            }
         }
         cx.notify();
     }
@@ -330,20 +349,42 @@ impl ModpackView {
     }
 }
 
-/// What the pack is, and the tabs under it.
-struct Top(WeakEntity<ModpackView>);
+/// What the pack is, and the tabs under it, over the part `of` the page while
+/// that is the open one. Over one that leaves there is as much space.
+struct Top {
+    page: WeakEntity<ModpackView>,
+    of: Part,
+}
 
 impl Render for Top {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let top = self.0.update(cx, |page, cx| {
-            let header = page.render_header(cx).into_any_element();
-            [header, page.render_tabs(cx)]
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let page = self.page.upgrade();
+        if let Some(page) = page.filter(|page| page.read(cx).part != self.of) {
+            return div().h(page.read(cx).top_height.get());
+        }
+        let (top, height) = (self.page)
+            .update(cx, |page, cx| {
+                let header = page.render_header(cx).into_any_element();
+                let tabs = page.render_tabs(window, cx);
+                ([header, tabs], page.top_height.clone())
+            })
+            .ok()
+            .unzip();
+        let measure = height.map(|height| {
+            canvas(
+                move |bounds, _, _| height.set(bounds.size.height),
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0()
         });
         div()
+            .relative()
             .px_4()
             .pt_4()
             .pb_4()
             .children(top.into_iter().flatten())
+            .children(measure)
     }
 }
 
@@ -359,24 +400,26 @@ impl ModpackView {
             .children(header_notes(unreadable_notice(&self.modpack)))
     }
 
-    fn render_tabs(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_tabs(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let tabs = Part::ALL.map(|part| (part, part.names(), &self.tab_focus[part as usize]));
-        tab_row(tabs, self.part, Self::show_part, cx).into_any_element()
+        tab_row(tabs, self.part, Self::show_part, &self.ride, window, cx).into_any_element()
     }
 
     /// The page with the Manage tab open, which scrolls as one.
     fn render_manage(&self, manage: Entity<Manage>) -> Div {
         let body = div().w_full().child(manage);
-        let body = match self.changed_part {
-            true => motion::entering(body, "manage", motion::PART).into_any_element(),
-            false => body.into_any_element(),
-        };
+        let body = self.coming.place(body, |_| true);
         let page = div()
             .id("manage-scroll")
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .child(div().flex_none().w_full().child(self.top.clone()))
+            .child(
+                div()
+                    .flex_none()
+                    .w_full()
+                    .child(self.tops[Part::Manage as usize].clone()),
+            )
             .child(body);
         div()
             .size_full()
@@ -386,10 +429,25 @@ impl ModpackView {
 }
 
 impl Render for ModpackView {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        match (self.part, self.manage.clone()) {
-            (Part::Manage, Some(manage)) => self.render_manage(manage),
-            _ => div().size_full().child(self.mods.clone()),
-        }
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.coming.frame(window, cx);
+        let leaving = self.leaving.frame(window, cx);
+        let leaving = leaving.map(|(part, placed)| (*part, placed));
+        // One that is opened again meanwhile is not two pages.
+        let leaving = leaving.filter(|(part, _)| *part != self.part);
+        let page = |part: Part| {
+            let shown = match (part, self.manage.clone()) {
+                (Part::Manage, Some(manage)) => self.render_manage(manage),
+                _ => div().size_full().child(self.mods.clone()),
+            };
+            let page = div().id(("part", part as usize)).absolute().inset_0();
+            page.child(shown)
+        };
+        div()
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .child(page(self.part))
+            .children(leaving.map(|(part, placed)| placed.apply(page(part))))
     }
 }

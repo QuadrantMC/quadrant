@@ -1066,6 +1066,7 @@ fn everything_fits_the_page() {
         app.cx.simulate_resize(size(page, px(5000.)));
         let fits = |app: &mut App, part: &'static str| {
             app.wait_shown(part);
+            test_app::at_rest(&mut app.cx);
             let bounds = app.cx.debug_bounds(part).unwrap();
             let inside = px(0.) <= bounds.left() && bounds.right() <= page;
             assert!(inside, "{locale:?} {page}: {part} is at {bounds:?}");

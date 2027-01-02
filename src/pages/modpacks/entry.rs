@@ -28,7 +28,7 @@ use crate::{
     launcher,
     loadable::Loadable,
     local_packs::LocalPacks,
-    motion,
+    motion::{self, Coming, Leaving, Ride},
     ops::{Ended, InFlight},
     pages::{
         entry_tabs::{LogTab, Screenshots, Worlds, mods::ModsTab},
@@ -56,6 +56,15 @@ pub enum Tab {
 }
 
 impl Tab {
+    const ALL: [Self; 6] = [
+        Self::Manage,
+        Self::Mods,
+        Self::Worlds,
+        Self::Screenshots,
+        Self::GameSettings,
+        Self::Log,
+    ];
+
     /// What the tests call it, and what the locales do.
     fn names(self) -> (&'static str, &'static str) {
         match self {
@@ -84,11 +93,15 @@ pub struct EntryPage {
     /// The name that the modpack has now, until the list has it too.
     renamed: Option<String>,
     tab: Tab,
-    /// Whether another tab was chosen, so that this one comes in. The first one
-    /// comes with the page.
-    changed_tab: bool,
-    /// The header and the tabs.
-    top: AnyView,
+    /// The tile of the open tab.
+    ride: Ride,
+    /// The tab that was open before, until it has made way for this one.
+    leaving: Leaving<Tab>,
+    /// The open tab, where nothing of its own brings in what it shows. The first
+    /// one comes with the page.
+    coming: Coming<()>,
+    /// The header and the tabs, as each [`Tab`] has them.
+    tops: [AnyView; 6],
     /// The tabs' own, by [`Tab`]. Each tab draws them in a view of its own, which
     /// would forget who had the focus.
     tab_focus: [FocusHandle; 6],
@@ -151,14 +164,19 @@ impl EntryPage {
         let prism = list.read(cx).cards.prism.clone();
         cx.observe(&prism, |_, _, cx| cx.notify()).detach();
         let page = cx.entity().downgrade();
-        let top = cx.new(|_| Top(page)).into();
+        let tops = Tab::ALL.map(|of| {
+            let page = page.clone();
+            cx.new(|_| Top { page, of }).into()
+        });
         let mut this = Self {
             of,
             seen: false,
             renamed: None,
             tab,
-            changed_tab: false,
-            top,
+            ride: Ride::default(),
+            leaving: Leaving::default(),
+            coming: Coming::default(),
+            tops,
             tab_focus: std::array::from_fn(|_| cx.focus_handle()),
             scroll: Scroll::default(),
             list,
@@ -290,7 +308,7 @@ impl EntryPage {
     pub fn show_tab(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
         let is_other = self.tab != tab;
         let scrolled = self.top_scrolled(cx);
-        self.changed_tab |= is_other;
+        let before = self.tab;
         if is_other {
             self.hidden(cx);
         }
@@ -298,7 +316,7 @@ impl EntryPage {
         self.revalidate(cx);
         self.fill_tab(window, cx);
         if is_other {
-            self.begin_at(scrolled, cx);
+            self.take_turns(before, scrolled, cx);
         }
         cx.notify();
     }
@@ -307,7 +325,6 @@ impl EntryPage {
     /// made before.
     fn fill_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.tabs().contains(&self.tab) {
-            self.changed_tab = true;
             self.tab = match self.of {
                 Of::Pack(..) => Tab::Mods,
                 Of::Own(..) => self.tabs()[0],
@@ -325,7 +342,7 @@ impl EntryPage {
                 let pack = self.modpack().map(|modpack| modpack.name.clone());
                 let whose = cx.new(|cx| Whose::new(pack.clone(), id.clone(), cx));
                 self.whose = Some(whose.clone());
-                let top = self.top.clone();
+                let top = self.top(Tab::Worlds);
                 self.worlds = id.map(|id| {
                     cx.new(|cx| {
                         let worlds = Worlds::new(id, window, cx).of(pack);
@@ -334,7 +351,7 @@ impl EntryPage {
                 });
             }
             (Tab::Screenshots, Some(id)) if self.screenshots.is_none() => {
-                let top = self.top.clone();
+                let top = self.top(Tab::Screenshots);
                 self.screenshots = Some(cx.new(|cx| Screenshots::new(id, window, cx).below(top)));
             }
             (Tab::GameSettings, Some(id)) if self.settings.is_none() => {
@@ -363,7 +380,8 @@ impl EntryPage {
             Of::Own(..) => self.follow_own(window, cx),
         };
         if let Some(mods) = self.mods() {
-            mods.update(cx, |mods, cx| mods.set_top(self.top.clone(), cx));
+            let top = self.top(Tab::Mods);
+            mods.update(cx, |mods, cx| mods.set_top(top, cx));
         }
         if is_listed {
             self.follow_instance(cx);
@@ -552,19 +570,19 @@ impl EntryPage {
         broken.into_iter().chain(mods).collect()
     }
 
-    fn render_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn render_tabs(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let tabs = self.tabs().iter();
         let tabs = tabs.map(|&tab| (tab, tab.names(), &self.tab_focus[tab as usize]));
-        tab_row(tabs, self.tab, Self::show_tab, cx)
+        tab_row(tabs, self.tab, Self::show_tab, &self.ride, window, cx)
     }
 
     /// The header and the tabs, once the entry is known.
-    fn render_top(&self, cx: &mut Context<Self>) -> Option<Div> {
+    fn render_top(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         let head = self.head(cx)?;
         let notes = self.render_notes(cx);
         let top = v_flex()
             .child(self.render_header(head, notes, cx))
-            .child(self.render_tabs(cx));
+            .child(self.render_tabs(window, cx));
         Some(top)
     }
 }
@@ -574,7 +592,7 @@ impl Render for EntryPage {
         div()
             .debug_selector(|| "entry-page".into())
             .size_full()
-            .child(self.render_scrolling(window, cx))
+            .child(self.render_tab_pages(window, cx))
     }
 }
 

@@ -869,9 +869,37 @@ fn a_new_entry_a_tab_and_an_install_come_in(cx: &mut TestAppContext) {
 
     app.report("Vanilla", InstanceChange::Installing(assets()));
     comes_in("filled", &mut app.cx);
-    app.show("Vanilla", Tab::Worlds);
-    let chip = app.cx.debug_bounds("tabGameSettings").unwrap();
-    app.cx.simulate_click(chip.center(), Default::default());
-    app.cx.run_until_parked();
-    comes_in("game-settings", &mut app.cx);
+}
+
+#[gpui::test]
+fn the_pages_of_two_tabs_slide_past_each_other_under_the_header(cx: &mut TestAppContext) {
+    use crate::test_app::{at_rest, frame};
+    const MS: std::time::Duration = std::time::Duration::from_millis(1);
+    let (mut app, _) = App::details(InstanceOptions::default(), Tab::Screenshots, cx);
+    app.cx.update(|_, cx| cx.set_reduce_motion(false));
+    at_rest(&mut app.cx);
+    let left = |app: &mut App, name| app.cx.debug_bounds(name).map(|it| it.left());
+    let header = app.cx.debug_bounds("entry-header");
+    let pages = ["screenshots-folder", "game-settings"];
+    // Of the first page's button, and then of the second page.
+    let mut rest = [left(&mut app, pages[0]), None];
+    for (tab, from, to, way) in [("tabGameSettings", 0, 1, 1.), ("tabScreenshots", 1, 0, -1.)] {
+        let chip = app.cx.debug_bounds(tab).unwrap();
+        app.cx.simulate_click(chip.center(), Default::default());
+        app.cx.run_until_parked();
+        let start = pages.map(|page| left(&mut app, page).expect("both are drawn"));
+        assert_eq!(Some(start[from]), rest[from], "it leaves from its place");
+        assert!(frame(&mut app.cx, 60 * MS));
+        let midway = pages.map(|page| left(&mut app, page).expect("both are drawn"));
+        for page in [from, to] {
+            assert!((start[page] - midway[page]) * way > px(0.), "{tab} {page}");
+        }
+        assert_eq!(app.cx.debug_bounds("entry-header"), header);
+        at_rest(&mut app.cx);
+        assert_eq!(left(&mut app, pages[from]), None, "it is gone");
+        assert_eq!(app.cx.debug_bounds("entry-header"), header);
+        rest[to] = rest[to].or(left(&mut app, pages[to]));
+        assert_eq!(left(&mut app, pages[to]), rest[to]);
+        assert!((start[to] - rest[to].unwrap()) * way > px(0.));
+    }
 }

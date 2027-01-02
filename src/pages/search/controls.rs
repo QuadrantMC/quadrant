@@ -10,7 +10,7 @@ use gpui_component::{Icon, h_flex};
 use crate::{
     assets::MdIcon,
     i18n::t,
-    motion,
+    motion::{self, Ride},
     theme::{self, Colors, Tone, mix},
     widgets::{self, Button, Glow},
 };
@@ -24,6 +24,54 @@ fn option_colors(picked: bool) -> Colors {
         label: theme::palette().text_badge,
         ..Tone::Control.colors()
     }
+}
+
+/// Those of an option while the tile of the picked one rides, which covers
+/// `share` of it. Only its label and what the pointer adds are its own then.
+fn option_colors_under(share: f32) -> Colors {
+    let (plain, picked) = (option_colors(false), option_colors(true));
+    // What the pointer adds makes way for the edge of the tile.
+    let hover = match 2. * share - 1. {
+        over if over > 0. => picked.hover.alpha(picked.hover.a * over),
+        over => plain.hover.alpha(plain.hover.a * -over),
+    };
+    Colors {
+        fill: hover.alpha(0.),
+        hover,
+        label: mix(plain.label, picked.label, share),
+        hover_label: mix(plain.hover_label, picked.hover_label, share),
+    }
+}
+
+/// The options in a row, of which one is picked. `each` makes the one at an
+/// index, in the colors it gets. The tile of the picked one rides to the next.
+pub fn option_row<E: Styled + IntoElement>(
+    ride: &Ride,
+    picked: Option<usize>,
+    count: usize,
+    each: impl Fn(usize, Colors, bool) -> E,
+    window: &Window,
+    cx: &App,
+) -> Div {
+    let riding = ride.frame(picked, count, window, cx);
+    let pill = |picked: bool| {
+        let fill = option_colors(picked).fill;
+        let pill = div().rounded(theme::radius_pill()).bg(fill);
+        theme::raise(pill, fill, 0.)
+    };
+    let options = (0..count).map(|index| match riding.moves() {
+        // As high over its lower edge as on a raised button.
+        true => {
+            each(index, option_colors_under(riding.share(index)), false).pb(px(theme::lip_height()))
+        }
+        false => each(index, option_colors(picked == Some(index)), true),
+    });
+    let options: Vec<_> = options.collect();
+    div()
+        .relative()
+        .children(riding.places(|| pill(false)))
+        .children(riding.tile(pill(true)))
+        .child(ride.over(h_flex().flex_wrap().gap_2()).children(options))
 }
 
 /// An `h-8` option on `button`.
@@ -53,6 +101,18 @@ pub fn option_chip(
 ) -> Glow {
     let button = widgets::filled_light(id, option_colors(picked), disabled);
     option(button, label, icon)
+}
+
+/// An [`option_chip`] of an [`option_row`], in the colors that it gets there.
+pub fn option_in(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    icon: Option<MdIcon>,
+    colors: Colors,
+    raised: bool,
+) -> Glow {
+    let button = widgets::filled_light(id, colors, false);
+    option(if raised { button } else { button.flat() }, label, icon)
 }
 
 /// A source toggle: a brand dot and the provider's name, outlined blue
@@ -162,40 +222,35 @@ pub fn filter_switch(id: impl Into<ElementId>, on: bool) -> impl IntoElement {
     })
 }
 
-/// One of a few tabs, which is `picked`. It looks as [`option_chip`] does, and
-/// the keyboard reaches it.
-pub fn option_tab(
-    id: &'static str,
-    label: impl Into<SharedString>,
-    picked: bool,
-    cx: &App,
-) -> Button {
-    let button = widgets::filled(id, option_colors(picked), cx).tab(picked);
-    option(button, label, None)
-}
-
 /// The tabs of a page, of which `open` is the one that is open. Each comes with
-/// what the tests and the locales call it and what keeps its focus.
+/// what the tests and the locales call it and what keeps its focus. They look as
+/// [`option_chip`] does, and the keyboard reaches them.
 pub fn tab_row<'a, V: 'static, T: Copy + PartialEq + 'static>(
     tabs: impl IntoIterator<Item = (T, (&'static str, &'static str), &'a FocusHandle)>,
     open: T,
     show: fn(&mut V, T, &mut Window, &mut Context<V>),
+    ride: &Ride,
+    window: &Window,
     cx: &mut Context<V>,
 ) -> Stateful<Div> {
-    let tabs = tabs.into_iter().map(|(tab, (name, label), focus)| {
-        option_tab(name, t(label), tab == open, cx)
+    let tabs: Vec<_> = tabs.into_iter().collect();
+    let picked = tabs.iter().position(|(tab, ..)| *tab == open);
+    let each = |index: usize, colors: Colors, raised: bool| {
+        let (tab, (name, label), focus) = tabs[index];
+        let button = match raised {
+            true => widgets::filled(name, colors, cx),
+            false => widgets::colored(name, colors, cx),
+        };
+        option(button.tab(picked == Some(index)), t(label), None)
             .keep_focus(focus)
             .debug_selector(move || name.into())
             .on_click(cx.listener(move |view, _, window, cx| show(view, tab, window, cx)))
-    });
-    h_flex()
+    };
+    option_row(ride, picked, tabs.len(), each, window, cx)
         .id("tabs")
         .role(Role::TabList)
         .ml_2()
         .mr_4()
-        .flex_wrap()
-        .gap_2()
-        .children(tabs)
 }
 
 /// A round pager button for the first and last page.

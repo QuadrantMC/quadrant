@@ -599,7 +599,7 @@ pub fn raise<E: Styled>(element: E, fill: Rgba, sunk: f32) -> E {
     if bevel == 0. {
         return element;
     }
-    let height = 3. * bevel;
+    let height = lip_height();
     let edge = |on_dark: f32, on_light: f32, offset| {
         let strength = on_dark + (on_light - on_dark) * lightness(fill);
         inner_line(hex(0xffffff).alpha(strength * (1. - sunk)), 0., offset)
@@ -609,6 +609,11 @@ pub fn raise<E: Styled>(element: E, fill: Rgba, sunk: f32) -> E {
         edge(0.1, 0.4, (-bevel, -bevel - height)),
         inner_line(lip(fill), 0., (0., -height)),
     ])
+}
+
+/// How high that is, in pixels: none without a bevel.
+pub fn lip_height() -> f32 {
+    3. * look().bevel
 }
 
 /// What is under a raised button's face. A light fill needs less of a shade.

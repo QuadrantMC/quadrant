@@ -204,6 +204,7 @@ fn it_is_the_first_tab_but_the_page_opens_on_the_mods(cx: &mut TestAppContext) {
         assert!(app.shows("mod-Sodium") && !app.shows("manage"));
         app.click("tabManage");
         app.wait_shown("manage-about");
+        at_rest(&mut app.cx);
         assert!(!app.shows("mod-Sodium"));
         assert_eq!(app.shows("manage-servers"), !features.is_empty());
         assert_eq!(app.shows("tabWorlds"), !features.is_empty());

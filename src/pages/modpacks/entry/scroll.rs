@@ -4,12 +4,14 @@
 //! top, as the bar over the mods does ([`PinnedBar`]). The log is as long as a game made it and is read
 //! from its end, so over it they fold away instead ([`Folding`]).
 //!
-//! Whichever tab is opened next has them where the last one had them.
+//! Whichever tab is opened next has them where the last one had them, so they
+//! stay as the two pages under them slide. Each tab has a [`Top`] of its own, and
+//! only the open one's is filled.
 
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    AnyElement, App, Bounds, Context, DispatchPhase, Div, Entity, Hitbox, HitboxBehavior,
+    AnyElement, AnyView, App, Bounds, Context, DispatchPhase, Div, Entity, Hitbox, HitboxBehavior,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, ScrollEvent,
     ScrollHandle, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, canvas, div,
     point, px,
@@ -18,20 +20,29 @@ use gpui_component::{scroll::ScrollableElement as _, v_flex};
 
 use super::{EntryPage, Tab};
 use crate::{
-    motion,
+    motion::{BESIDE, Ramp},
     pages::entry_tabs::{
         LogTab,
         pinned::{self, PinnedBar},
     },
 };
 
-/// The header and the tabs, drawn wherever the open tab scrolls them.
-pub(super) struct Top(pub WeakEntity<EntryPage>);
+/// The header and the tabs, drawn wherever the tab `of` scrolls them while it is
+/// the open one. Under one that leaves there is as much space.
+pub(super) struct Top {
+    pub page: WeakEntity<EntryPage>,
+    pub of: Tab,
+}
 
 impl Render for Top {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let page = self.0.update(cx, |page, cx| {
-            (page.render_top(cx), page.scroll.folding.height.clone())
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let page = self.page.upgrade();
+        if let Some(page) = page.filter(|page| page.read(cx).tab != self.of) {
+            return div().h(page.read(cx).scroll.folding.height.get());
+        }
+        let page = self.page.update(cx, |page, cx| {
+            let height = page.scroll.folding.height.clone();
+            (page.render_top(window, cx), height)
         });
         let (top, height) = page.ok().unzip();
         // Whichever tab is opened next has to know.
@@ -59,18 +70,23 @@ impl Render for Top {
 /// How far they are scrolled over the tabs without a list.
 #[derive(Default)]
 pub(super) struct Scroll {
-    /// Of the page, where the tab scrolls with it.
-    page: ScrollHandle,
+    /// Of the page, for each [`Tab`] that scrolls with it.
+    pages: [ScrollHandle; 6],
     folding: Folding,
     /// The search of the game settings.
     bar: PinnedBar,
 }
 
 impl Scroll {
-    /// Whether the header and the tabs are so far gone that what is under them
-    /// is at the top of the screen.
+    fn page(&self, tab: Tab) -> &ScrollHandle {
+        &self.pages[tab as usize]
+    }
+
+    /// Whether the header and the tabs are so far gone that the search of the game
+    /// settings is at the top of the screen.
     fn is_past_top(&self) -> impl Fn(&Window) -> bool + 'static {
-        let (page, height) = (self.page.clone(), self.folding.height.clone());
+        let page = self.page(Tab::GameSettings).clone();
+        let height = self.folding.height.clone();
         move |window| -page.offset().y > height.get() - pinned::over(window)
     }
 
@@ -78,7 +94,8 @@ impl Scroll {
     pub(super) fn leave_top(&self, window: &Window) {
         if self.bar.is_held {
             let top = self.folding.height.get() - pinned::over(window);
-            self.page.set_offset(point(px(0.), -top.max(px(0.))));
+            let page = self.page(Tab::GameSettings);
+            page.set_offset(point(px(0.), -top.max(px(0.))));
         }
     }
 }
@@ -160,7 +177,7 @@ impl EntryPage {
                 screenshots.update(cx, |screenshots, _| screenshots.list().first_scrolled())
             }),
             Tab::Manage | Tab::Worlds | Tab::GameSettings => {
-                let scrolled = -self.scroll.page.offset().y;
+                let scrolled = -self.scroll.page(self.tab).offset().y;
                 match scrolled < self.scroll.folding.height.get() {
                     true => scrolled,
                     false => px(0.),
@@ -170,38 +187,68 @@ impl EntryPage {
         }
     }
 
-    /// Has the tab that was opened just now begin with them scrolled so far, and
-    /// what it shows come in.
-    pub(super) fn begin_at(&mut self, scrolled: Pixels, cx: &mut Context<Self>) {
+    /// Has the tab that was opened just now begin with them `scrolled` so far, and
+    /// what it shows come in from its side as that of the one `before` leaves.
+    pub(super) fn take_turns(&mut self, before: Tab, scrolled: Pixels, cx: &mut Context<Self>) {
+        let is_left = (self.tab as usize) < before as usize;
+        let goes = BESIDE.from_left_if(!is_left);
+        self.leaving.leave(before, Ramp::resting(true), goes, cx);
+        let comes = BESIDE.from_left_if(is_left);
+        self.coming.come((), comes);
         match (self.tab, &self.worlds, &self.screenshots) {
             (Tab::Mods, ..) => {
                 if let Some(mods) = self.mods().cloned() {
                     mods.update(cx, |mods, _| {
                         mods.list().start_into_first(scrolled);
-                        mods.come_in();
+                        mods.come_in(comes);
                     });
                 }
             }
             (Tab::Worlds, Some(worlds), _) => worlds.update(cx, |worlds, cx| {
                 worlds.with_list(cx, |list| list.start_into_first(scrolled));
-                worlds.come_in();
+                worlds.come_in(comes);
             }),
             (Tab::Screenshots, _, Some(screenshots)) => screenshots.update(cx, |screenshots, _| {
                 screenshots.list().start_into_first(scrolled);
-                screenshots.come_in();
+                screenshots.come_in(comes);
             }),
             (Tab::Log, ..) => self.scroll.folding.folded.set(scrolled),
-            _ => self.scroll.page.set_offset(point(px(0.), -scrolled)),
+            _ => {
+                let page = self.scroll.page(self.tab);
+                page.set_offset(point(px(0.), -scrolled));
+            }
         }
     }
 
-    /// The page with the open tab on it.
-    pub(super) fn render_scrolling(
+    /// The page with the open tab on it, and over that the one that leaves.
+    pub(super) fn render_tab_pages(&mut self, window: &Window, cx: &mut Context<Self>) -> Div {
+        self.coming.frame(window, cx);
+        let leaving = self.leaving.frame(window, cx);
+        let leaving = leaving.map(|(tab, placed)| (*tab, placed));
+        // One that is opened again meanwhile is not two pages.
+        let leaving = leaving.filter(|(tab, _)| *tab != self.tab);
+        let open = self.render_scrolling(self.tab, window, cx);
+        let page = |tab: Tab| div().id(("tab", tab as usize)).absolute().inset_0();
+        let leaving = leaving.map(|(tab, placed)| {
+            let left = self.render_scrolling(tab, window, cx);
+            placed.apply(page(tab).child(left))
+        });
+        div()
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .child(page(self.tab).child(open))
+            .children(leaving)
+    }
+
+    /// The page with `tab` on it.
+    fn render_scrolling(
         &mut self,
+        tab: Tab,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let list = match self.tab {
+        let list = match tab {
             Tab::Mods => self.mods().cloned().map(IntoElement::into_any_element),
             Tab::Worlds => self.worlds.clone().map(IntoElement::into_any_element),
             Tab::Screenshots => self.screenshots.clone().map(IntoElement::into_any_element),
@@ -210,17 +257,17 @@ impl EntryPage {
         if let Some(list) = list {
             return list;
         }
-        if let (Tab::Log, Some(log)) = (self.tab, &self.log) {
+        if let (Tab::Log, Some(log)) = (tab, &self.log) {
             return self.render_folding(log, window, cx);
         }
-        let shown = match self.tab {
+        let shown = match tab {
             Tab::Manage => self.manage.clone().map(IntoElement::into_any_element),
             Tab::Worlds => self.whose.clone().map(IntoElement::into_any_element),
             Tab::GameSettings => self.settings.clone().map(IntoElement::into_any_element),
             _ => None,
         };
         let settings = self.settings.as_ref();
-        let bar = settings.filter(|_| self.tab == Tab::GameSettings);
+        let bar = settings.filter(|_| tab == Tab::GameSettings);
         let bar = bar.map(|settings| {
             let bar = settings.read(cx).search_bar(cx);
             self.scroll.bar.measured(bar, cx.entity_id())
@@ -232,15 +279,15 @@ impl EntryPage {
             true => (bar, Some(self.scroll.bar.space())),
             false => (None, bar),
         };
-        let page = &self.scroll.page;
+        let page = self.scroll.page(tab);
         let body = div().w_full().children(in_place).children(shown);
         let body = div()
             .id("entry-scroll")
             .size_full()
             .overflow_y_scroll()
             .track_scroll(page)
-            .child(self.top_in_place())
-            .child(self.coming_in(body));
+            .child(self.top_in_place(tab))
+            .child(self.coming_in(tab, body));
         let wheel = page.clone();
         self.scroll
             .bar
@@ -275,23 +322,22 @@ impl EntryPage {
             .size_full()
             .overflow_hidden()
             .child(folding.follow_wheel(cx.entity(), log.clone()))
-            .child(self.top_in_place().mt(-folding.folded.get()))
-            .child(self.coming_in(body.child(log.clone())))
+            .child(self.top_in_place(Tab::Log).mt(-folding.folded.get()))
+            .child(self.coming_in(Tab::Log, body.child(log.clone())))
             .into_any_element()
     }
 
-    fn top_in_place(&self) -> Div {
-        div().flex_none().w_full().child(self.top.clone())
+    /// The header and the tabs of `tab`.
+    pub(super) fn top(&self, tab: Tab) -> AnyView {
+        self.tops[tab as usize].clone()
     }
 
-    /// `body`, which comes in unless the page does, with the tab on it.
-    fn coming_in(&self, body: Div) -> AnyElement {
-        match self.changed_tab {
-            true => {
-                let id = ("tab", self.tab as usize);
-                motion::entering(body, id, motion::PART).into_any_element()
-            }
-            false => body.into_any_element(),
-        }
+    fn top_in_place(&self, tab: Tab) -> Div {
+        div().flex_none().w_full().child(self.top(tab))
+    }
+
+    /// The `body` of `tab`, which comes in if that was opened just now.
+    fn coming_in(&self, tab: Tab, body: Div) -> impl IntoElement + use<> {
+        self.coming.place(body, |_| tab == self.tab)
     }
 }

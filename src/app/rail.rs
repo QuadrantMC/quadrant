@@ -2,22 +2,22 @@
 //!
 //! The buttons are see-through until the pointer is on one. Each has a tile
 //! behind it, the open page's in a color of its own. On the way to another page
-//! all of them are alike and a tile in that color glides over them, so that at
-//! rest no tile lies over another and a see-through color stays as the theme
-//! has it. The theme's marker rides on the open tile, and with a bevel each
-//! button sinks as far as that is on it.
+//! all of them are alike and a tile in that color rides over them, longer than
+//! they are as its front edge goes ahead. At rest no tile lies over another, so
+//! a see-through color stays as the theme has it. The theme's marker rides on
+//! the open tile, and with a bevel each button sinks as far as that is on it.
 //!
 //! A click opens a page as it was left, and a double click as it first opens.
 
 use gpui::{
     ClickEvent, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _, Rgba,
-    Styled as _, div, prelude::FluentBuilder as _, px, relative, rems,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::{Icon, h_flex, v_flex};
 
 use super::{QuadrantApp, remember_page};
 use crate::{
-    motion,
+    motion::{Ride, Riding},
     route::Route,
     theme::{self, Colors},
     widgets::{self, Button},
@@ -25,15 +25,19 @@ use crate::{
 
 /// The rail with `open` as the open page, and room `below_controls` for the
 /// window buttons macOS draws over it.
-pub fn rail(open: Route, below_controls: bool, cx: &mut Context<QuadrantApp>) -> impl IntoElement {
+pub fn rail(
+    open: Route,
+    below_controls: bool,
+    ride: &Ride,
+    window: &Window,
+    cx: &mut Context<QuadrantApp>,
+) -> impl IntoElement {
     let p = theme::palette();
     let routes: Vec<_> = Route::offered(cx).collect();
     let place = routes.iter().position(|route| *route == open).unwrap_or(0);
-    let column = v_flex().relative().gap_2();
+    let riding = ride.frame(Some(place), routes.len(), window, cx);
     let buttons: Vec<_> = routes.iter().map(|route| button(*route, cx)).collect();
-    let pages = motion::gliding(column, "pages", place as f32, |column, at| {
-        draw(column, buttons, at)
-    });
+    let pages = draw(ride, &riding, buttons);
     let line = div()
         .w(px(theme::look().divider_width))
         .h_full()
@@ -50,13 +54,10 @@ pub fn rail(open: Route, below_controls: bool, cx: &mut Context<QuadrantApp>) ->
         .child(line)
 }
 
-/// The `buttons` in `column`, with the open tile `at` this place among them.
-fn draw(column: Div, buttons: Vec<Button>, at: f32) -> Div {
+/// The `buttons` in a column, with the open tile where it is `riding`.
+fn draw(ride: &Ride, riding: &Riding, buttons: Vec<Button>) -> Div {
     let p = theme::palette();
-    let gliding = at.fract() != 0.;
-    // How far the open tile is on the button at `index`.
-    let share = |index: usize| (1. - (at - index as f32).abs()).max(0.);
-    let open = |index: usize| !gliding && share(index) == 1.;
+    let open = |index: usize| !riding.moves() && riding.share(index) == 1.;
     let tiles = (0..buttons.len()).map(|index| {
         tile(match open(index) {
             true => p.rail_button_active,
@@ -67,26 +68,23 @@ fn draw(column: Div, buttons: Vec<Button>, at: f32) -> Div {
         div()
             .relative()
             .flex_none()
-            .child(button.shadow(theme::edges(share(index))))
+            .child(button.shadow(theme::edges(riding.share(index))))
             .children(marker().filter(|_| open(index)))
     });
-    // What rides between two buttons, which are 3.5 rems apart.
-    let riding = || div().absolute().left_0().top(rems(3.5 * at)).size_12();
-    column
+    div()
+        .relative()
         .child(v_flex().absolute().inset_0().gap_2().children(tiles))
-        .when(gliding, |this| {
-            this.child(riding().child(tile(p.rail_button_active)))
-        })
-        .children(buttons)
-        .when(gliding, |this| this.child(riding().children(marker())))
+        .children(riding.tile(pill(p.rail_button_active)))
+        .child(ride.over(v_flex().gap_2()).children(buttons))
+        .children(riding.tile(div()).map(|over| over.children(marker())))
+}
+
+fn pill(fill: Rgba) -> Div {
+    div().rounded(theme::radius_pill()).bg(fill)
 }
 
 fn tile(fill: Rgba) -> Div {
-    div()
-        .flex_none()
-        .size_12()
-        .rounded(theme::radius_pill())
-        .bg(fill)
+    pill(fill).flex_none().size_12()
 }
 
 /// The bar at the left of the open tile, inside its edge, where the theme has

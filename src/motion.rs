@@ -6,7 +6,8 @@
 //! window, [`PANEL`] for what drops from a button, [`PART`] for a part of a
 //! page, [`FADE`] for what only appears, [`CARD`] for the mod cards, [`GROW`]
 //! for the install page out of its card, [`FOLD`] for what folds away,
-//! [`SCROLL`] for a page on its way to a part of it.
+//! [`SCROLL`] for a page on its way to a part of it, [`BESIDE`] for the page of
+//! another tab.
 //!
 //! What plays them:
 //!
@@ -28,6 +29,13 @@
 //!   from 0 to 1. It mounts at rest, and may pass its value a little.
 //!
 //!   `gliding(thumb, "thumb", f32::from(on), |thumb, at| thumb.ml(way * at))`
+//!
+//! - [`Ride`]: the tile of the open one of several places, such as tabs, on its
+//!   way to the next. Its front edge goes ahead and the one behind follows. The
+//!   view keeps it.
+//!
+//!   `let riding = self.ride.frame(open, tabs.len(), window, cx);`, and then
+//!   `riding.tile(..)` under `self.ride.over(h_flex()).children(tabs)`
 //!
 //! - [`lively`]: an element built from how much the pointer is on it and
 //!   presses it, from 0 to 1 each.
@@ -89,6 +97,7 @@
 //! over however far the theme lets it bounce; opacity never bounces.
 
 mod flight;
+mod ride;
 
 use std::{
     cell::{Cell, RefCell},
@@ -101,9 +110,10 @@ use gpui::{
     AnimationExt as _, AnyElement, App, Bounds, ContentMask, DispatchPhase, Element, ElementId,
     GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, InteractiveElement, IntoElement,
     LayoutId, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    SpringAnimation, SpringConfig, SpringPlayback, SpringState, Styled, Svg, TimedTransformation,
-    Transformation, Window, point, px,
+    Point, SpringAnimation, SpringConfig, SpringPlayback, SpringState, Styled, Svg,
+    TimedTransformation, Transformation, Window, point, px,
 };
+pub use ride::{Ride, Riding};
 
 use crate::theme::{self, Motion};
 
@@ -151,6 +161,8 @@ pub struct Play {
     /// How far below its place it starts, as a share of the theme's `travel`;
     /// below 0 it starts above.
     travel: f32,
+    /// Whether that is to the right of its place and not below it.
+    sideways: bool,
     /// Its share of the theme's `bounce`. What goes never bounces.
     bounce: f32,
 }
@@ -161,6 +173,7 @@ pub const PAGE: Play = Play {
     go: Beat::leave(1.),
     travel: 1.,
     bounce: 1.,
+    sideways: false,
 };
 
 /// What the next of its kind waits for, as a snackbar that is replaced.
@@ -175,6 +188,7 @@ pub const PANEL: Play = Play {
     go: Beat::leave(1.),
     travel: -2. / 3.,
     bounce: 1.,
+    sideways: false,
 };
 
 /// A part of a page: what a spinner stood for, what was folded, a title.
@@ -183,6 +197,7 @@ pub const PART: Play = Play {
     go: Beat::leave(1.),
     travel: 1. / 3.,
     bounce: 1.,
+    sideways: false,
 };
 
 /// What appears where it is: an icon, a spinner.
@@ -191,6 +206,7 @@ pub const FADE: Play = Play {
     go: Beat::leave(1.),
     travel: 0.,
     bounce: 0.,
+    sideways: false,
 };
 
 /// A mod card, which [`Entrance`] plays.
@@ -199,6 +215,7 @@ pub const CARD: Play = Play {
     go: Beat::leave(1.),
     travel: 1.,
     bounce: 1.,
+    sideways: false,
 };
 
 /// A mod's or a modpack's page out of its card, and back in the same time. Its
@@ -208,6 +225,17 @@ pub const GROW: Play = Play {
     go: Beat::enter(1.),
     travel: 2. / 3.,
     bounce: 0.24,
+    sideways: false,
+};
+
+/// A tab's page beside another one, which makes way for it to the other side. At
+/// no time are both easy to see, so neither is read through the other.
+pub const BESIDE: Play = Play {
+    come: Beat::enter(1.),
+    go: Beat::enter(1.),
+    travel: 3.,
+    sideways: true,
+    bounce: 0.,
 };
 
 /// What folds away and back, as Search's filters.
@@ -216,6 +244,7 @@ pub const FOLD: Play = Play {
     go: Beat::glide(1.),
     travel: 0.,
     bounce: 0.,
+    sideways: false,
 };
 
 /// A page scrolling to a part of it that was asked for. It can't go past its
@@ -243,6 +272,7 @@ const HOVER: Play = Play {
     go: Beat::hover(1.33),
     travel: 0.,
     bounce: 0.,
+    sideways: false,
 };
 const PRESS: Play = Play {
     come: Beat::hover(0.4),
@@ -267,19 +297,33 @@ impl Play {
         }
     }
 
+    /// The same, from the left when `left`: a tab's page [`BESIDE`] the one of a
+    /// tab further right.
+    #[expect(clippy::wrong_self_convention, reason = "it says where from")]
+    pub const fn from_left_if(self, left: bool) -> Self {
+        self.from_above_if(left)
+    }
+
     /// Where something is that is `share` of the way from gone, 0, to there,
     /// 1, as a [`Ramp`] says. Opaque a little before it is there, since the
     /// bounciest theme springs back by a fifth of the way.
     pub fn at(self, share: f32) -> Placed {
         Placed {
             offset: self.way() * (1. - share),
-            opacity: (share / 0.8).clamp(0., 1.),
+            opacity: match self.sideways {
+                true => (1.5 * share - 0.5).clamp(0., 1.),
+                false => (share / 0.8).clamp(0., 1.),
+            },
             reachable: true,
         }
     }
 
-    fn way(self) -> Pixels {
-        theme::look().motion.travel * self.travel
+    fn way(self) -> Point<Pixels> {
+        let way = theme::look().motion.travel * self.travel;
+        match self.sideways {
+            true => point(way, px(0.)),
+            false => point(px(0.), way),
+        }
     }
 
     fn bounce(self) -> f32 {
@@ -325,25 +369,25 @@ pub fn longest() -> Duration {
     // A glide ends when it is within a thousandth, not when its time is over.
     let glide = GLIDE.come.time() * 2;
     let plays = [
-        PAGE, PANEL, PART, FADE, CARD, GROW, FOLD, SCROLL, RING, HOVER, PRESS,
+        PAGE, PANEL, PART, FADE, CARD, GROW, BESIDE, FOLD, SCROLL, RING, HOVER, PRESS,
     ];
     plays
         .into_iter()
         .flat_map(|play| [play.come.time(), play.go.time()])
-        .fold(last_card.max(glide), Duration::max)
+        .fold(last_card.max(glide).max(ride::longest()), Duration::max)
 }
 
 /// Where a moving element is and how opaque.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Placed {
-    offset: Pixels,
+    offset: Point<Pixels>,
     opacity: f32,
     reachable: bool,
 }
 
 impl Placed {
     pub const THERE: Self = Self {
-        offset: Pixels::ZERO,
+        offset: Point::new(Pixels::ZERO, Pixels::ZERO),
         opacity: 1.,
         reachable: true,
     };
@@ -383,15 +427,15 @@ pub fn without_keys<E: InteractiveElement>(element: E) -> E {
 /// An element drawn away from where it is laid out.
 pub struct Moved {
     child: AnyElement,
-    offset: Pixels,
+    offset: Point<Pixels>,
     reachable: bool,
 }
 
-/// `child` drawn `offset` below its place.
-pub fn lowered(child: AnyElement, offset: Pixels) -> Moved {
+/// `child` drawn `by` so much below its place.
+pub fn lowered(child: AnyElement, by: Pixels) -> Moved {
     Moved {
         child,
-        offset,
+        offset: point(px(0.), by),
         reachable: true,
     }
 }
@@ -430,7 +474,7 @@ impl Element for Moved {
         // The pointer finds nothing of what is laid out in an empty mask. It is
         // painted under the mask around it all the same.
         let mask = (!self.reachable).then(ContentMask::default);
-        window.with_element_offset(point(px(0.), self.offset), |window| {
+        window.with_element_offset(self.offset, |window| {
             window.with_content_mask(mask, |window| self.child.prepaint(window, cx));
         });
     }
@@ -998,8 +1042,8 @@ impl Entrance {
     }
 }
 
-/// What came last among the rows of a list, which is to say `T`. It comes from
-/// above: a row on a panel paints its slice of that over the row before it, and
+/// What came last among the rows of a list, which is to say `T`. What doesn't come
+/// from a side comes from above: a row on a panel paints its slice of that over the row before it, and
 /// would cover what comes from below.
 pub struct Coming<T>(Option<(T, Play, Ramp, Placed)>);
 
@@ -1013,7 +1057,11 @@ impl<T> Coming<T> {
     /// Brings `new` in from the next frame on. What came before it is in its
     /// place at once.
     pub fn come(&mut self, new: T, play: Play) {
-        let play = play.from_above_if(true);
+        let play = if play.sideways {
+            play
+        } else {
+            play.from_above_if(true)
+        };
         self.0 = Some((new, play, Ramp::default(), play.at(0.)));
     }
 
@@ -1196,19 +1244,23 @@ mod tests {
     #[test]
     fn a_play_comes_from_its_side() {
         let travel = theme::look().motion.travel;
-        for (play, from) in [
-            (PAGE, travel),
-            (PAGE.from_above_if(true), -travel),
-            (PANEL, travel * (-2. / 3.)),
-            (FADE, px(0.)),
+        let still = px(0.);
+        for (play, (right, down)) in [
+            (PAGE, (still, travel)),
+            (PAGE.from_above_if(true), (still, -travel)),
+            (PANEL, (still, travel * (-2. / 3.))),
+            (BESIDE, (travel * 3., still)),
+            (BESIDE.from_left_if(true), (travel * -3., still)),
+            (FADE, (still, still)),
         ] {
+            let from = point(right, down);
             let gone = Placed {
                 offset: from,
                 opacity: 0.,
                 reachable: true,
             };
             let near = |placed: Placed, to: Placed| {
-                (placed.offset - to.offset).abs() < px(0.01)
+                (placed.offset - to.offset).magnitude() < 0.01
                     && (placed.opacity - to.opacity).abs() < 1e-3
             };
             assert!(near(play.coming(Duration::ZERO, 100 * MS), gone));
@@ -1480,7 +1532,7 @@ mod tests {
         assert!(!frame(cx, MS));
 
         change(&view, cx, |entrance| entrance.play(4));
-        assert_eq!(placed(cx, 4).offset, px(24.));
+        assert_eq!(placed(cx, 4).offset.y, px(24.));
         assert!(frame(cx, 30 * MS));
         assert_eq!(
             placed(cx, 3),
@@ -1489,7 +1541,7 @@ mod tests {
         );
         assert!(placed(cx, 4).opacity > placed(cx, 5).opacity);
         assert!(placed(cx, 5).opacity > placed(cx, 6).opacity);
-        assert_eq!(placed(cx, 6).offset, px(24.), "it still waits");
+        assert_eq!(placed(cx, 6).offset.y, px(24.), "it still waits");
         assert_eq!(placed(cx, 10), placed(cx, 60), "the rest come together");
 
         cx.executor().advance_clock(longest() - 30 * MS);
@@ -1563,7 +1615,7 @@ mod tests {
         assert!(frame(cx, 60 * MS));
         let (_, placed) = seen(cx).unwrap();
         assert!(placed.opacity > 0.1 && placed.opacity < 0.9, "{placed:?}");
-        assert!(placed.offset > px(4.) && placed.offset < px(20.));
+        assert!(placed.offset.y > px(4.) && placed.offset.y < px(20.));
         at_rest(cx);
         assert_eq!(seen(cx), None);
         assert!(view.read_with(cx, |view, _| view.state.leaving.0.is_none()));

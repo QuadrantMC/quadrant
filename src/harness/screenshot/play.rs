@@ -28,7 +28,10 @@ use quadrant_host::{
     launcher::{InstanceInfo, InstanceInfos, InstanceState, PackGame},
 };
 
-use super::{Camera, NETWORK_SETTLE, Stage, WINDOW, samples::ALPHA_PACK, settings::apply};
+use super::{
+    Camera, NETWORK_SETTLE, Stage, WINDOW, motion::slowed_down, samples::ALPHA_PACK,
+    settings::apply,
+};
 use crate::{
     backend::Backend,
     color_theme,
@@ -88,6 +91,57 @@ pub async fn page(stage: &Stage, camera: &Camera) -> Result<()> {
     details(stage, camera, &made, "").await?;
     looks(stage, camera, &made).await?;
 
+    let ids = made.instances.iter().map(|info| info.instance.id());
+    let ids: Vec<_> = ids.map(str::to_string).collect();
+    on_host(stage, |host| async move {
+        for id in ids {
+            host.launcher().erase(&id).await?;
+        }
+        Ok(())
+    })
+    .await?;
+    stage.update(|_, cx| Instances::changed(cx))
+}
+
+/// In the default theme and in one with a bevel, slowed down: the tile of the
+/// open tab on its way to another one as their pages slide past each other, the
+/// same back, and turned around midway.
+pub async fn tabs(stage: &Stage, camera: &Camera) -> Result<()> {
+    let made = on_host(stage, |host| async move { make(&host).await }).await?;
+    show_states(stage, &made)?;
+    print_log(stage, made.instances[0].instance.id())?;
+    let base = stage.update(|_, cx| Prefs::global(cx).clone())?;
+    let id = made.instances[0].instance.id().to_string();
+    let open = |tab| {
+        let id = id.clone();
+        move |stage: &Stage| {
+            stage.modpacks(|page, window, cx| page.open_instance(id, tab, window, cx))
+        }
+    };
+    for theme in ["quadrant", "launcher"] {
+        open(Tab::Mods)(stage)?;
+        slowed_down(stage, theme, &base)?;
+        let name = |what: &str| format!("tabs/{theme}-{what}");
+        camera.take(stage, &name("rest.png")).await?;
+        let whole = [300, 700, 1200, 1800, 2600, 7000];
+        for (tab, what) in [(Tab::GameSettings, "right"), (Tab::Mods, "left")] {
+            camera
+                .timeline(stage, &name(what), open(tab), &whole)
+                .await?;
+        }
+        camera
+            .timeline(stage, &name("log"), open(Tab::Log), &[900])
+            .await?;
+        camera
+            .timeline(
+                stage,
+                &name("turned"),
+                open(Tab::Worlds),
+                &[300, 1200, 7000],
+            )
+            .await?;
+    }
+    stage.update(|_, cx| base.apply(cx))?;
     let ids = made.instances.iter().map(|info| info.instance.id());
     let ids: Vec<_> = ids.map(str::to_string).collect();
     on_host(stage, |host| async move {

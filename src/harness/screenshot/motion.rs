@@ -72,7 +72,7 @@ pub async fn buttons(stage: &Stage, camera: &Camera) -> Result<()> {
 
 /// Shows `theme` with every kind of motion taking four seconds, so that a
 /// picture takes a small share of it.
-fn slowed_down(stage: &Stage, theme: &str, base: &Prefs) -> Result<()> {
+pub(super) fn slowed_down(stage: &Stage, theme: &str, base: &Prefs) -> Result<()> {
     let prefs = Prefs {
         color_theme: ThemeId::new(theme),
         ..base.clone()

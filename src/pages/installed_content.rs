@@ -20,7 +20,7 @@ use crate::{
     dialog::{self, Ask},
     i18n::{describe, t, t_count, t_with},
     loadable::{Loadable, Reload},
-    motion::{Coming, PART},
+    motion::{Coming, PART, Ride},
     ops::{Ended, InFlight},
     pages::{add_files, mod_grid::HintedList, recently_deleted},
     prefs::Prefs,
@@ -83,6 +83,8 @@ pub struct InstalledContentPage {
     rows: Vec<Row>,
     list: HintedList,
     coming: Coming<New>,
+    /// The tile of the open tab.
+    ride: Ride,
     /// A menu was open when the mouse was pressed last, so that press closes it
     /// and does nothing to the row under it.
     closes_a_menu: bool,
@@ -147,6 +149,7 @@ impl InstalledContentPage {
             rows: Vec::new(),
             list: HintedList::new(ROW_HINT),
             coming: Coming::default(),
+            ride: Ride::default(),
             closes_a_menu: false,
         };
         page.reload(cx);
@@ -493,7 +496,7 @@ impl Render for InstalledContentPage {
                 this.closes_a_menu = GlobalState::is_in_deferred_context(cx);
             }))
             .child(self.render_bar(is_roomy, cx))
-            .child(self.render_tabs(cx))
+            .child(self.render_tabs(window, cx))
             .child(content.flex_1().min_h_0())
     }
 }

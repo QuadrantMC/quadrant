@@ -21,7 +21,7 @@ use crate::{
     backend::Backend,
     deep_link,
     i18n::t,
-    motion::{self, PAGE},
+    motion::{self, PAGE, Ride},
     notifications::panel::NotificationsPanel,
     oobe,
     pages::{
@@ -364,6 +364,8 @@ pub struct QuadrantApp {
     /// Whether the open page is further up the rail than the one before it, and
     /// so comes from above.
     from_above: bool,
+    /// The tile of the open page in the rail.
+    rail: Ride,
     title: Title,
 }
 
@@ -402,6 +404,7 @@ impl QuadrantApp {
             notifications: cx.new(NotificationsPanel::new),
             entrances: 0,
             from_above: false,
+            rail: Ride::default(),
             title: Title::new((start, false)),
         }
     }
@@ -679,7 +682,13 @@ impl Render for QuadrantApp {
                     this.step(NavigationDirection::Forward, window, cx)
                 }),
             )
-            .child(rail::rail(self.history.current(), below_controls, cx))
+            .child(rail::rail(
+                self.history.current(),
+                below_controls,
+                &self.rail,
+                window,
+                cx,
+            ))
             .child(
                 v_flex()
                     .flex_1()
