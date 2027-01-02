@@ -374,7 +374,7 @@ mod tests {
     use super::*;
     use crate::testing::{Fixture, Folders, PACK};
     use httpmock::Method::GET;
-    use quadrant_core::{entries::Kept, models::modpack_path, modpacks::FREE_MODPACK};
+    use quadrant_core::{entries::Kept, models::modpack_path};
     use serde_json::json;
     use std::time::Instant;
 
@@ -398,7 +398,8 @@ mod tests {
         assert!(
             packs
                 .iter()
-                .all(|pack| pack.name != FREE_MODPACK && !pack.name.starts_with("mods-backup-")),
+                .all(|pack| pack.name != quadrant_core::modpacks::FREE_MODPACK
+                    && !pack.name.starts_with("mods-backup-")),
             "{packs:?}"
         );
     }
