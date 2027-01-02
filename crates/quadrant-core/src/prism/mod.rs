@@ -370,7 +370,6 @@ mod tests {
     use crate::models::modpack_path;
     use serde_json::json;
     use tempfile::{TempDir, tempdir};
-    #[cfg(not(target_os = "windows"))]
     use {
         super::components::tests::{component, uids},
         crate::{
@@ -528,7 +527,6 @@ mod tests {
         assert_eq!(instances[0].name, "nameless");
     }
 
-    #[cfg(not(target_os = "windows"))]
     #[test]
     fn list_instances_reads_the_applied_modpack_from_a_legacy_game_dir() {
         let (_dir, mc_folder, instances_dir) = setup_dirs();
@@ -542,13 +540,13 @@ mod tests {
         .unwrap();
         let modpack_dir = modpack_path(&mc_folder, "alpha");
         std::fs::create_dir_all(&modpack_dir).unwrap();
-        std::os::unix::fs::symlink(&modpack_dir, instance.join(".minecraft").join("mods")).unwrap();
+        crate::fs::folders::create_link(&modpack_dir, &instance.join(".minecraft").join("mods"))
+            .unwrap();
 
         let instances = list_instances(&instances_dir, &mc_folder).unwrap();
         assert_eq!(instances[0].applied_modpack.as_deref(), Some("alpha"));
     }
 
-    #[cfg(not(target_os = "windows"))]
     #[test]
     fn apply_and_detach_link_and_restore_the_instance_mods_folder() {
         let (_dir, mc_folder, instances_dir) = setup_dirs();
@@ -674,7 +672,6 @@ mod tests {
         assert_ne!(std::fs::read(&manifest).unwrap(), original);
     }
 
-    #[cfg(not(target_os = "windows"))]
     #[test]
     fn unlinking_restores_the_components_the_instance_came_with() {
         let (_dir, mc_folder, instances_dir) = setup_dirs();
@@ -715,7 +712,6 @@ mod tests {
     }
 
     /// Something is in the way of its shaders.
-    #[cfg(not(target_os = "windows"))]
     #[test]
     fn a_modpack_whose_files_cant_be_put_there_is_applied_all_the_same() {
         let (_dir, mc_folder, instances_dir) = setup_dirs();
@@ -755,7 +751,6 @@ mod tests {
         assert_eq!(std::fs::read(&manifest).unwrap(), original);
     }
 
-    #[cfg(not(target_os = "windows"))]
     #[test]
     fn games_with_the_same_folder_all_have_what_is_applied_to_them() {
         let (dir, mc_folder, instances_dir) = setup_dirs();
@@ -764,7 +759,7 @@ mod tests {
         let components = pack_with(json!([{ "uid": MINECRAFT_UID, "version": "1.21.1" }]));
         let instance = write_instance(&instances_dir, "alpha", "Alpha", &components);
         for root in [&mc_folder, &instance.join("minecraft")] {
-            std::os::unix::fs::symlink(&shared, root.join("resourcepacks")).unwrap();
+            crate::fs::folders::create_link(&shared, &root.join("resourcepacks")).unwrap();
         }
         game_with_packs(&mc_folder, &[("Look.zip", "look")]);
         let pack = ("of-game", "1.21.1", ModLoader::Unknown);
@@ -778,7 +773,6 @@ mod tests {
         assert!(!shared.join("Look.zip").exists());
     }
 
-    #[cfg(not(target_os = "windows"))]
     #[test]
     fn an_apply_that_changes_no_components_saves_no_manifest() {
         let (_dir, mc_folder, instances_dir) = setup_dirs();
@@ -848,7 +842,6 @@ mod tests {
     }
 
     /// An instance that "pack" is applied to.
-    #[cfg(not(target_os = "windows"))]
     fn setup_applied_pack() -> (TempDir, PathBuf, PathBuf, PathBuf) {
         let (dir, mc_folder, instances_dir) = setup_dirs();
         std::fs::create_dir_all(modpack_path(&mc_folder, "pack")).unwrap();
@@ -859,7 +852,6 @@ mod tests {
         (dir, mc_folder, instances_dir, instance)
     }
 
-    #[cfg(not(target_os = "windows"))]
     fn rename_pack(mc_folder: &Path, instances_dir: &Path) -> Result<()> {
         let change = PackChange {
             name: Some("renamed".to_string()),
@@ -868,7 +860,6 @@ mod tests {
         update_modpack(mc_folder, Some(instances_dir), "pack", change)
     }
 
-    #[cfg(not(target_os = "windows"))]
     #[test]
     fn a_renamed_modpack_keeps_its_instances_and_their_components() {
         let (_dir, mc_folder, instances_dir, instance) = setup_applied_pack();
@@ -888,7 +879,6 @@ mod tests {
         );
     }
 
-    #[cfg(not(target_os = "windows"))]
     #[test]
     fn a_renamed_or_deleted_modpack_takes_an_instance_with_damaged_components_along() {
         let (_dir, mc_folder, instances_dir, instance) = setup_applied_pack();
@@ -911,7 +901,7 @@ mod tests {
         assert!(mods.is_dir() && !mods.is_symlink());
     }
 
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(unix)]
     #[test]
     fn an_instance_that_cannot_be_changed_stops_neither_a_rename_nor_a_delete() {
         use std::os::unix::fs::PermissionsExt;
@@ -955,7 +945,6 @@ mod tests {
         }
     }
 
-    #[cfg(not(target_os = "windows"))]
     #[test]
     fn a_modpacks_game_dirs_are_every_place_it_is_applied() {
         let (_dir, mc_folder, instances_dir) = setup_dirs();
@@ -999,7 +988,6 @@ mod tests {
         assert_eq!(find_data_dir(Some(dir.path().join("missing"))), None);
     }
 
-    #[cfg(not(target_os = "windows"))]
     #[tokio::test]
     async fn applying_moves_an_instance_to_the_version_and_loader_the_modpack_has_now() {
         let server = ProviderServer::start().await;

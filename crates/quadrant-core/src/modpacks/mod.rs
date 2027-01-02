@@ -389,7 +389,6 @@ mod tests {
         assert!(!pack.unknown_mods);
     }
 
-    #[cfg(not(target_os = "windows"))]
     #[test]
     fn apply_modpack_creates_symlink() {
         let (_dir, mc_folder) = setup_mc_folder();
@@ -398,7 +397,6 @@ mod tests {
         assert!(mc_folder.join("mods").is_symlink());
     }
 
-    #[cfg(not(target_os = "windows"))]
     #[test]
     fn apply_modpack_replaces_dangling_symlink() {
         let (_dir, mc_folder) = setup_mc_folder();
@@ -423,7 +421,6 @@ mod tests {
         );
     }
 
-    #[cfg(not(target_os = "windows"))]
     #[test]
     fn apply_modpack_backs_up_real_mods_directory() {
         let (_dir, mc_folder) = setup_mc_folder();
@@ -454,7 +451,6 @@ mod tests {
         );
     }
 
-    #[cfg(not(target_os = "windows"))]
     #[test]
     fn deleting_the_applied_pack_puts_the_mods_folder_back() {
         let (_dir, mc_folder) = setup_mc_folder();
@@ -476,7 +472,6 @@ mod tests {
         );
     }
 
-    #[cfg(not(target_os = "windows"))]
     #[test]
     fn clearing_puts_the_mods_folder_back() {
         let (_dir, mc_folder) = setup_mc_folder();
@@ -492,7 +487,6 @@ mod tests {
         assert!(mc_folder.join("modpacks").join("alpha").is_dir());
     }
 
-    #[cfg(not(target_os = "windows"))]
     #[test]
     fn apply_modpack_switches_between_applied_modpacks() {
         let (_dir, mc_folder) = setup_mc_folder();

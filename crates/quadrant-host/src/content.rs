@@ -593,12 +593,9 @@ impl QuadrantHost {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(not(target_os = "windows"))]
     use crate::testing::write_components;
     use crate::testing::{Folders, PACK};
-    #[cfg(not(target_os = "windows"))]
     use quadrant_core::modpacks::items::PackItem;
-    #[cfg(not(target_os = "windows"))]
     use serde_json::json;
     use std::fs;
 
@@ -824,7 +821,6 @@ mod tests {
         }
     }
 
-    #[cfg(not(target_os = "windows"))]
     #[tokio::test]
     async fn the_games_of_a_modpack_are_where_it_is_applied() {
         let folders = Folders::new();
@@ -852,7 +848,6 @@ mod tests {
 
     /// The game folder of an instance that is for the modpack already, so nobody
     /// is asked for a build of the loader.
-    #[cfg(not(target_os = "windows"))]
     fn write_fabric_instance(folders: &Folders) -> PathBuf {
         let instance = folders.write_instance("alpha", "Alpha");
         write_components(
@@ -865,7 +860,6 @@ mod tests {
         instance.join("minecraft")
     }
 
-    #[cfg(not(target_os = "windows"))]
     #[tokio::test]
     async fn what_changes_in_a_modpack_changes_in_its_games() {
         let folders = Folders::new();
@@ -972,7 +966,6 @@ mod tests {
     }
 
     /// As it is when another program had the file open.
-    #[cfg(not(target_os = "windows"))]
     #[tokio::test]
     async fn what_a_modpack_left_in_a_game_is_taken_back_later() {
         let folders = Folders::new();
@@ -984,7 +977,11 @@ mod tests {
             .unwrap();
         let look = instance.join("resourcepacks/Look.zip");
         assert!(look.exists());
-        fs::remove_file(instance.join("mods")).unwrap();
+        let link = instance.join("mods");
+        #[cfg(target_os = "windows")]
+        fs::remove_dir(link).unwrap();
+        #[cfg(not(target_os = "windows"))]
+        fs::remove_file(link).unwrap();
         folders.use_prism(false);
         settle_games(&folders.config);
         assert!(!look.exists());
@@ -1117,12 +1114,9 @@ mod tests {
         };
         let vanilla = (Some("1.21.1".to_string()), None);
         assert_eq!(made_for(), [(None, None), vanilla.clone()]);
-        #[cfg(not(target_os = "windows"))]
-        {
-            host.frontend_apply_modpack("pack".to_string()).unwrap();
-            assert_eq!(version("minecraft").as_deref(), Some("1.21.1"));
-            let fabric = (vanilla.0.clone(), Some(ModLoader::Fabric));
-            assert_eq!(made_for(), [fabric, vanilla]);
-        }
+        host.frontend_apply_modpack("pack".to_string()).unwrap();
+        assert_eq!(version("minecraft").as_deref(), Some("1.21.1"));
+        let fabric = (vanilla.0.clone(), Some(ModLoader::Fabric));
+        assert_eq!(made_for(), [fabric, vanilla]);
     }
 }

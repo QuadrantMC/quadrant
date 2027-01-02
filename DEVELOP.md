@@ -66,7 +66,7 @@ cargo run -- --data-dir "$env:TEMP\quadrant-gpui-sandbox\data" --mc-folder "$env
 cargo run --features screenshot -- --data-dir "$env:TEMP\quadrant-gpui-sandbox\data" --mc-folder "$env:TEMP\quadrant-gpui-sandbox\mc" --screenshot "$env:TEMP\quadrant-gpui-shots"
 ```
 
-Applying a modpack links `mods` to its folder. On Windows that needs Developer Mode or an elevated shell.
+Applying a modpack links `mods` to its folder. On Windows the link is a junction, which needs neither Developer Mode nor an elevated shell. Only a modpack folder in the network gets a symlink there, which needs one of the two.
 
 Screenshot mode takes its pictures scene by scene, and `QUADRANT_NATIVE_SCREENSHOT_ONLY=<scene>` takes only one of them, such as `themes`; a wrong name lists them all. A scene that fails leaves the others alone, but the run then exits with code 1. The first scene, `title-bar`, also checks on Windows that the window controls take clicks while the rest of the bar drags: it sends the hidden window `WM_NCHITTEST` and fails the run on a wrong answer.
 

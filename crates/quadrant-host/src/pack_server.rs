@@ -41,7 +41,7 @@ impl QuadrantHost {
     }
 }
 
-#[cfg(all(test, feature = "launcher", not(target_os = "windows")))]
+#[cfg(all(test, feature = "launcher"))]
 mod tests {
     use quadrant_core::{install::modpack::PackImport, launcher::servers::Server};
 

@@ -799,14 +799,13 @@ mod tests {
         }
     }
 
-    #[cfg(not(target_os = "windows"))]
     #[test]
     fn delete_content_files_unlinks_a_linked_pack_without_touching_its_target() {
         let (temp_dir, dir, _to_dir) = pack_folders();
         let elsewhere = temp_dir.path().join("elsewhere");
         std::fs::create_dir_all(elsewhere.join("assets")).unwrap();
         std::fs::write(elsewhere.join("pack.mcmeta"), "meta").unwrap();
-        std::os::unix::fs::symlink(&elsewhere, dir.join("Linked")).unwrap();
+        crate::fs::folders::create_link(&elsewhere, &dir.join("Linked")).unwrap();
 
         assert_eq!(delete(&dir, &["Linked".to_string()]).unwrap(), 1);
         assert!(list(&dir).is_empty());

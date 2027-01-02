@@ -10,9 +10,37 @@ use std::{
 
 use super::is_half_written;
 
+/// Makes `link` lead to the folder `target`, which is an absolute path. On
+/// Windows that is a junction, since a symlink needs Developer Mode or an
+/// administrator there. A junction can't lead to another computer, so a folder in
+/// the network still gets a symlink.
 #[cfg(target_os = "windows")]
 pub(crate) fn create_link(target: &Path, link: &Path) -> Result<()> {
-    std::os::windows::fs::symlink_dir(target, link)
+    match create_junction(target, link) {
+        Err(error) if error.kind() != ErrorKind::AlreadyExists => {
+            log::info!("No junction to {}: {error}", target.display());
+            std::os::windows::fs::symlink_dir(target, link)
+        }
+        made => made,
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn create_junction(target: &Path, link: &Path) -> Result<()> {
+    if link.symlink_metadata().is_ok() {
+        return Err(ErrorKind::AlreadyExists.into());
+    }
+    // Windows makes one to a network drive too, and then can't open it.
+    let made =
+        junction::create(target, link).and_then(|()| match target.is_dir() && !link.is_dir() {
+            true => Err(Error::other("it leads nowhere")),
+            false => Ok(()),
+        });
+    if made.is_err() {
+        // What is left is an empty folder or a junction.
+        let _ = std::fs::remove_dir(link);
+    }
+    made
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -23,8 +51,17 @@ pub(crate) fn create_link(target: &Path, link: &Path) -> Result<()> {
 /// Makes `to` a link to `target`, for a folder or a file as the link `from` is.
 pub(crate) fn copy_link(from: &Path, target: &Path, to: &Path) -> Result<()> {
     #[cfg(target_os = "windows")]
-    if !from.is_dir() {
-        return std::os::windows::fs::symlink_file(target, to);
+    {
+        use std::os::windows::fs::{FileTypeExt as _, symlink_dir, symlink_file};
+        // One that leads nowhere still says which of the two it is.
+        let is_folder_link = |link: std::fs::Metadata| link.file_type().is_symlink_dir();
+        if !from.is_dir() && !from.symlink_metadata().is_ok_and(is_folder_link) {
+            return symlink_file(target, to);
+        }
+        // A junction can't be relative.
+        if !target.is_absolute() {
+            return symlink_dir(target, to);
+        }
     }
     #[cfg(not(target_os = "windows"))]
     let _ = from;
@@ -304,6 +341,33 @@ mod tests {
         assert!(move_across(&to, &nowhere).is_err());
         assert!(to.join("region/r.0.0.mca").is_file());
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_link_to_a_folder_needs_no_permission_and_replaces_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("Мій пак");
+        std::fs::create_dir(&target).unwrap();
+        std::fs::write(target.join("mod.jar"), "jar").unwrap();
+        let link = dir.path().join("mods");
+        #[cfg(target_os = "windows")]
+        create_junction(&target, &link).unwrap();
+        #[cfg(not(target_os = "windows"))]
+        create_link(&target, &link).unwrap();
+        assert!(link.is_symlink() && link.join("mod.jar").is_file());
+        assert_eq!(link.read_link().unwrap(), target);
+        assert!(create_link(&target, &link).is_err());
+        assert!(link.join("mod.jar").is_file());
+
+        // A copy of a link whose folder is gone is such a link too.
+        std::fs::rename(&target, dir.path().join("gone")).unwrap();
+        let copy = dir.path().join("copy");
+        copy_link(&link, &target, &copy).unwrap();
+        std::fs::rename(dir.path().join("gone"), &target).unwrap();
+        assert!(copy.join("mod.jar").is_file());
+        remove_any(&link).unwrap();
+        remove_any(&copy).unwrap();
+        assert!(target.join("mod.jar").is_file());
     }
 
     #[cfg(unix)]

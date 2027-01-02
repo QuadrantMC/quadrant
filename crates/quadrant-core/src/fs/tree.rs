@@ -245,8 +245,8 @@ impl<'a> Tree<'a> {
     }
 }
 
-/// Whether Windows doesn't let this user make links. Other programs make
-/// junctions, which need no permission, and those look like links here.
+/// Whether Windows doesn't let this user make this link: only a junction needs no
+/// permission, and it can't be relative or lead to a file.
 fn may_not_link(error: &std::io::Error) -> bool {
     const PRIVILEGE_NOT_HELD: i32 = 1314;
     cfg!(windows) && error.raw_os_error() == Some(PRIVILEGE_NOT_HELD)

@@ -90,7 +90,11 @@ impl GameDir {
             return None;
         }
         let target = mods.read_link().ok()?;
-        if target.parent() != Some(&mc_folder.join("modpacks")) || !target.is_dir() {
+        let packs = mc_folder.join("modpacks");
+        // A junction has the path without `.` and `..` in it.
+        #[cfg(target_os = "windows")]
+        let packs = std::path::absolute(&packs).unwrap_or(packs);
+        if target.parent() != Some(&packs) || !target.is_dir() {
             return None;
         }
         Some(target.file_name()?.to_str()?.to_string())
@@ -241,9 +245,9 @@ pub(crate) fn remove_link(link: &Path) -> std::io::Result<()> {
 /// Puts a `mods` directory that was set aside back when creating the link
 /// failed, and reports the original failure.
 ///
-/// Creating a symlink needs a privilege Windows does not grant by default, and
-/// without this the jars are left under a backup name with no `mods` folder at
-/// all.
+/// Not every drive can have links, and on Windows one to another computer needs
+/// a privilege. Without this the jars are left under a backup name with no
+/// `mods` folder at all.
 fn put_back_on_error(
     linked: std::io::Result<()>,
     set_aside: Option<&Path>,
@@ -268,7 +272,6 @@ mod tests {
     use super::*;
     use crate::models::ModType;
     use crate::models::modpack_path;
-    #[cfg(not(target_os = "windows"))]
     use crate::pack_dir::lock_packs;
     use tempfile::{TempDir, tempdir};
 
@@ -312,7 +315,6 @@ mod tests {
         }
     }
 
-    #[cfg(not(target_os = "windows"))]
     #[test]
     fn the_applied_pack_is_an_existing_pack_of_that_minecraft_folder() {
         let (dir, mc_folder) = setup_mc_folder();
@@ -335,7 +337,6 @@ mod tests {
         assert!(!game_dir.is_linked());
     }
 
-    #[cfg(not(target_os = "windows"))]
     #[test]
     fn unlinking_removes_neither_the_pack_nor_a_real_mods_folder() {
         let (_dir, mc_folder) = setup_mc_folder();

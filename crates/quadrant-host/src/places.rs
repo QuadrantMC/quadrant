@@ -82,7 +82,6 @@ impl Places {
 mod tests {
     use std::fs;
 
-    #[cfg(not(target_os = "windows"))]
     use quadrant_core::{
         content::ContentLocationKind, pack_export::ExportFormat, prism::PrismInstance,
     };
@@ -115,7 +114,6 @@ mod tests {
         ErrorCode::classify(&result.unwrap_err()).unwrap()
     }
 
-    #[cfg(not(target_os = "windows"))]
     fn kinds(host: &QuadrantHost) -> Vec<ContentLocationKind> {
         let locations = host.get_installed_content(false).unwrap().into_iter();
         locations.map(|location| location.kind).collect()
@@ -160,7 +158,6 @@ mod tests {
         );
     }
 
-    #[cfg(not(target_os = "windows"))]
     #[tokio::test]
     async fn the_other_launchers_are_no_places_until_it_is_off_again() {
         use ContentLocationKind::{Instance, Minecraft, Prism};
@@ -281,7 +278,6 @@ mod tests {
     }
 
     /// Its links are kept right, as they are while Prism is switched off.
-    #[cfg(not(target_os = "windows"))]
     #[tokio::test]
     async fn a_modpack_renamed_meanwhile_is_still_applied_elsewhere() {
         let folders = Folders::new();

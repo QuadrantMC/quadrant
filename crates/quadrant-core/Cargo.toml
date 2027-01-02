@@ -79,6 +79,8 @@ rustix = { workspace = true }
 [target.'cfg(target_os = "windows")'.dependencies]
 # The same, and with the launcher the addresses of game servers.
 windows-sys = { workspace = true }
+# Links to folders without Developer Mode.
+junction = { version = "2.1.0", default-features = false }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Asks for the graphics cards.

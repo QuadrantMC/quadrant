@@ -926,14 +926,13 @@ mod tests {
     }
 
     /// The pack was applied, but `mods` is a real folder again.
-    #[cfg(not(target_os = "windows"))]
     #[test]
     fn renaming_or_deleting_a_pack_leaves_a_real_mods_folder_alone() {
         let (_dir, mc_folder) = setup_mc_folder();
         create_modpack(&mc_folder, "alpha", "1.20.1", ModLoader::Fabric).unwrap();
         apply_modpack(&mc_folder, "alpha").unwrap();
         let mods = mc_folder.join("mods");
-        std::fs::remove_file(&mods).unwrap();
+        crate::fs::folders::remove_any(&mods).unwrap();
         std::fs::create_dir(&mods).unwrap();
         std::fs::write(mods.join("own.jar"), b"jar").unwrap();
 
@@ -945,7 +944,6 @@ mod tests {
         assert!(!modpack_path(&mc_folder, "beta").exists());
     }
 
-    #[cfg(not(target_os = "windows"))]
     #[test]
     fn a_deleted_modpack_comes_back_applied_and_with_its_places() {
         let (_dir, mc_folder) = setup_mc_folder();
@@ -1006,7 +1004,6 @@ mod tests {
         assert!(PackDir::open(&mc_folder, "alpha").is_ok());
     }
 
-    #[cfg(not(target_os = "windows"))]
     #[test]
     fn a_modpack_that_cannot_be_deleted_stays_applied() {
         let (_dir, mc_folder) = setup_mc_folder();
@@ -1019,7 +1016,6 @@ mod tests {
         assert!(GameDir::minecraft(&mc_folder).runs(&pack));
     }
 
-    #[cfg(not(target_os = "windows"))]
     #[tokio::test]
     async fn delete_applied_modpack_removes_mods_link() {
         let (_dir, mc_folder) = setup_mc_folder();

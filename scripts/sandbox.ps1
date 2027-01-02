@@ -59,9 +59,8 @@ function New-ModList([int]$Count, [string]$Tag) {
 if ($Large) { $alphaMods = New-ModList 500 "a" }
 New-FixtureModpack "Alpha Pack" "1.21.1" "Fabric" $alphaMods
 New-FixtureModpack "Beta Pack" "1.20.1" "Forge" @("jei")
-# Applied the way Quadrant applies a pack: `mods` links to its folder. Needs
-# Developer Mode (or admin) on Windows to create the link.
-New-Item -ItemType SymbolicLink -Path (Join-Path $Root "mc\mods") -Target (Join-Path $modpacks "Alpha Pack") | Out-Null
+# Applied the way Quadrant applies a pack: `mods` is a junction to its folder.
+New-Item -ItemType Junction -Path (Join-Path $Root "mc\mods") -Target (Join-Path $modpacks "Alpha Pack") | Out-Null
 # Resource packs and shaders: some in the Minecraft folder and in one Prism Launcher
 # instance, so that their page has two locations to copy between.
 function New-FixtureFiles([string]$Dir, [hashtable]$Files) {
@@ -88,7 +87,7 @@ if (-not $Large) {
     # its `mods` links to the modpack's folder and its components match.
     $linked = New-FixtureInstance "Modded" '{"uid":"net.minecraft","version":"1.21.1"},{"uid":"net.fabricmc.fabric-loader","version":"0.16.5"}'
     New-Item -ItemType Directory -Force (Join-Path $linked "minecraft") | Out-Null
-    New-Item -ItemType SymbolicLink -Path (Join-Path $linked "minecraft\mods") -Target (Join-Path $modpacks "Alpha Pack") | Out-Null
+    New-Item -ItemType Junction -Path (Join-Path $linked "minecraft\mods") -Target (Join-Path $modpacks "Alpha Pack") | Out-Null
 }
 
 if ($Large) {

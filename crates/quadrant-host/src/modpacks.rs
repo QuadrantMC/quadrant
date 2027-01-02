@@ -378,7 +378,6 @@ mod tests {
     use serde_json::json;
     use std::time::Instant;
 
-    #[cfg(not(target_os = "windows"))]
     #[tokio::test]
     async fn clearing_puts_back_the_mods_that_applying_set_aside() {
         let fixture = Fixture::new();
@@ -433,7 +432,6 @@ mod tests {
         );
     }
 
-    #[cfg(not(target_os = "windows"))]
     #[tokio::test]
     async fn deleting_a_modpack_gives_its_prism_instances_their_mods_back() {
         let folders = Folders::new();
@@ -463,7 +461,7 @@ mod tests {
         assert!(!modpack_path(&folders.mc_folder, "pack").exists());
     }
 
-    #[cfg(all(feature = "launcher", not(target_os = "windows")))]
+    #[cfg(feature = "launcher")]
     #[tokio::test]
     async fn a_deleted_modpack_comes_back_to_the_instances_that_had_it() {
         use quadrant_core::launcher::{instance::NewInstance, options::InstanceOptions};
@@ -519,7 +517,6 @@ mod tests {
 
     /// Before Quadrant knew Prism, the way to use both was to choose an
     /// instance's folder as the Minecraft folder.
-    #[cfg(not(target_os = "windows"))]
     #[tokio::test]
     async fn deleting_a_modpack_keeps_the_mods_of_an_instance_that_is_the_minecraft_folder() {
         let folders = Folders::new();
