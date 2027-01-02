@@ -202,16 +202,20 @@ pub async fn plan(
 
     let (found, jars): (Vec<_>, Vec<_>) = found.into_iter().unzip();
     let sha1s: Vec<_> = jars.iter().map(|jar| jar.sha1.as_str()).collect();
+    let curseforge = async {
+        if Provider::CurseForge.is_available() {
+            on_curseforge(&jars).await
+        } else if format == ExportFormat::CurseForge {
+            Err(ErrorCode::CurseforgeDisabled.into())
+        } else {
+            Ok(HashMap::new())
+        }
+    };
+    let (modrinth, curseforge) = futures::join!(on_modrinth(&sha1s), curseforge);
     let sites = Sites {
         format,
-        modrinth: on_modrinth(&sha1s).await?,
-        curseforge: if Provider::CurseForge.is_available() {
-            on_curseforge(&jars).await?
-        } else if format == ExportFormat::CurseForge {
-            return Err(ErrorCode::CurseforgeDisabled.into());
-        } else {
-            HashMap::new()
-        },
+        modrinth: modrinth?,
+        curseforge: curseforge?,
     };
     let mut files: Vec<_> = found
         .into_iter()

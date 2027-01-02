@@ -285,8 +285,23 @@ pub(crate) async fn identify_jars(
     if jars.is_empty() {
         return found;
     }
-    if curseforge_enabled && Provider::CurseForge.is_available() {
-        match curseforge_fingerprint::identify(jars).await {
+    let curseforge = async {
+        if curseforge_enabled && Provider::CurseForge.is_available() {
+            Some(curseforge_fingerprint::identify(jars).await)
+        } else {
+            None
+        }
+    };
+    let modrinth = async {
+        if modrinth_enabled {
+            Some(modrinth::identify(jars).await)
+        } else {
+            None
+        }
+    };
+    let (curseforge, modrinth) = futures::join!(curseforge, modrinth);
+    if let Some(answer) = curseforge {
+        match answer {
             Ok((mods, barred)) => {
                 found.mods = mods;
                 found.barred_on_curseforge = barred;
@@ -297,8 +312,8 @@ pub(crate) async fn identify_jars(
             }
         }
     }
-    if modrinth_enabled {
-        match modrinth::identify(jars).await {
+    if let Some(answer) = modrinth {
+        match answer {
             Ok(mut mods) => found.mods.append(&mut mods),
             Err(error) => found.modrinth_error = Some(error),
         }
