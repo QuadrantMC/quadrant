@@ -43,4 +43,4 @@ python3 scripts/check-locales.py
 python3 scripts/test_check_locales.py
 ```
 
-CI runs both on every pull request (including Crowdin sync PRs) and posts a translation coverage table to the GitHub Actions job summary.
+A pull request with only translations, such as Crowdin's, gets the first of them alone (`locales.yml`), with a table of the coverage in the job summary. The app's own tests run on it once it is merged into `next`, and on a pull request that changes `en.json` or `languages.json`.

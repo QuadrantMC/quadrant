@@ -19,7 +19,8 @@ docs/                    The CLI and the backend, for people who build on them
 Screenshots/, public/    Pictures and logos that released versions, the API and the websites
                          load from the next branch: don't move or rename them
 .github/workflows/       release.yml and the stores' flatpak.yml, aur.yml, winget.yml and msstore.yml;
-                         validate.yml lints and tests, screenshots.yml takes the published pictures,
+                         validate.yml lints and tests, locales.yml checks translations, codeql.yml looks
+                         for security problems, screenshots.yml takes the published pictures,
                          takeover.yml checks that the packages
                          install over the Tauri app
 ```

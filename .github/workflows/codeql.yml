@@ -1,0 +1,47 @@
+name: CodeQL
+
+# Looks for security problems in the code. GitHub's default setup would start
+# once for each of Crowdin's commits, one per language, and never cancel one.
+on:
+  pull_request:
+    branches:
+      - next
+    paths-ignore:
+      - "locales/**"
+  push:
+    branches:
+      - next
+    paths-ignore:
+      - "locales/**"
+  schedule:
+    - cron: "23 4 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [actions, javascript-typescript, python, rust]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: "/language:${{ matrix.language }}"

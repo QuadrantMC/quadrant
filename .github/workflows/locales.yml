@@ -1,0 +1,23 @@
+name: Check translations
+
+# The only check of a pull request with nothing but translations, as Crowdin's
+# are. validate.yml tests them with the app once they are merged.
+on:
+  pull_request:
+    paths:
+      - "locales/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - run: python3 scripts/check-locales.py --summary
