@@ -72,7 +72,7 @@ pub fn install(window: Option<WindowHandle<Root>>, cx: &mut App) {
 }
 
 /// Whether a job is under way.
-#[cfg(feature = "launcher")]
+#[cfg(any(feature = "launcher", feature = "updater"))]
 pub fn is_busy(cx: &App) -> bool {
     cx.try_global::<Taskbar>()
         .is_some_and(|taskbar| taskbar.jobs.shown().is_some())

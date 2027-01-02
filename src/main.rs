@@ -182,7 +182,9 @@ impl UserRun {
         only_offer::install(cx);
         #[cfg(feature = "updater")]
         if !self.args.no_updater {
-            updater::Updater::start(self.args.relaunch(Relaunch::Replace), cx);
+            // A link or a game that this launch is for would be lost.
+            let by_itself = self.args.message() == Message::default();
+            updater::Updater::start(self.args.relaunch(Relaunch::Replace), by_itself, cx);
         }
         startup::start_background_jobs(&self.args, cx);
 
@@ -256,11 +258,12 @@ struct Launched {
 
 /// `None` when another instance took the launch and this one is done.
 fn launch(raw_args: Vec<OsString>, launched: Launch) -> Result<Option<Launched>> {
-    let args = Args::parse(raw_args, |key| std::env::var_os(key))?.absolute()?;
+    let mut args = Args::parse(raw_args, |key| std::env::var_os(key))?.absolute()?;
+    args.autostart |= launched == Launch::HandoffToTray;
     let data_dir = startup::data_folder(args.data_dir.as_deref())?;
     // Before the host starts, so a launch handed on leaves the config alone.
     let claim = args.interactive().then(|| {
-        let handoff = launched == Launch::Handoff;
+        let handoff = launched != Launch::Direct;
         single_instance::claim(&data_dir, &args.message(), handoff)
     });
     let primary = match claim.transpose() {

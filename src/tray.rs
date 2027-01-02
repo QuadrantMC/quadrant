@@ -121,6 +121,12 @@ fn quit(window: &mut Window, cx: &mut App) -> bool {
     true
 }
 
+/// Whether the app waits in the tray, without a window to be seen.
+#[cfg(feature = "updater")]
+pub fn is_hidden(cx: &App) -> bool {
+    cx.try_global::<Tray>().is_some_and(|tray| tray.hidden)
+}
+
 /// Hides the window into the tray, if there is one. Returns whether it is
 /// hidden now and wasn't before.
 #[cfg(feature = "launcher")]

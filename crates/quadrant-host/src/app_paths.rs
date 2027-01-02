@@ -27,6 +27,9 @@ pub enum Launch {
     /// instance claim takes the socket over rather than handing its links to
     /// the app that started it.
     Handoff,
+    /// [`Self::Handoff`] by an app whose window was in the tray, where this
+    /// one starts too.
+    HandoffToTray,
 }
 
 impl Launch {
@@ -37,6 +40,7 @@ impl Launch {
     pub fn take() -> Launch {
         let launch = match std::env::var(LAUNCH).as_deref() {
             Ok("handoff") => Launch::Handoff,
+            Ok("handoff-to-tray") => Launch::HandoffToTray,
             _ => Launch::Direct,
         };
         // SAFETY: called before other threads read or write the environment.
@@ -48,6 +52,7 @@ impl Launch {
         match self {
             Launch::Direct => None,
             Launch::Handoff => Some("handoff"),
+            Launch::HandoffToTray => Some("handoff-to-tray"),
         }
     }
 

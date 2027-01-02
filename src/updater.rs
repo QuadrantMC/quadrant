@@ -1,7 +1,12 @@
 //! The self-updater (feature `updater`): it downloads the newest release on the
 //! `channel` setting's channel (quadrant-host's `updates`), checks it against
-//! its minisign signature in the background, and the title bar then offers to
-//! install it, which starts the installed app and quits this one.
+//! its minisign signature in the background, and installs it, which starts the
+//! installed app and quits this one.
+//!
+//! It does that by itself only for what it finds as the app starts, within
+//! [`STARTING`] or while the app waits in the tray, only when nothing would be
+//! interrupted ([`is_busy`]), and once for each version. Otherwise the title
+//! bar offers it.
 //!
 //! The app can sit in the tray for days, so an idle updater asks again every
 //! [`updates::RECHECK_EVERY`], and after downloads that failed only once
@@ -16,18 +21,19 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Div, Entity, Global, IntoElement as _, Task, Window,
 };
+use gpui_component::{Root, WindowExt as _};
 use quadrant_core::{
     events::Progress,
-    settings::{CHANNEL, Channel},
+    settings::{CHANNEL, Channel, UPDATE_TRIED},
 };
 use quadrant_host::{
-    app_paths,
+    app_paths::{self, Launch},
     updates::{self, Update},
 };
 use tokio::sync::watch;
@@ -37,9 +43,11 @@ use crate::{
     assets::MdIcon,
     backend::Backend,
     i18n::{describe, t},
+    ops,
     snackbar::{self, SnackbarKind},
     taskbar::{self, Job},
     theme::Tone,
+    tray,
     widgets::{self, Button, Choice, Picker},
 };
 
@@ -50,6 +58,10 @@ const PACKAGE: &str = "quadrant";
 /// Debug builds only: an update server to ask instead of Quadrant's, for
 /// testing the whole update against a local one. Plain http is allowed then.
 const ENDPOINT_OVERRIDE: &str = "QUADRANT_NATIVE_UPDATE_ENDPOINT";
+
+/// How long after its start the app may still quit for an update by itself.
+/// Later the user is in the middle of something.
+const STARTING: Duration = Duration::from_secs(60);
 
 /// What the title bar shows. Checking and failures show nothing; they are
 /// logged.
@@ -80,6 +92,9 @@ pub struct Updater {
     /// What the installed release is started with.
     relaunch_args: Vec<OsString>,
     status: Status,
+    /// Until when what the check at the start finds is installed by itself.
+    /// `None` once it has answered, or where the user decides.
+    starting_until: Option<Instant>,
     work: Task<()>,
     /// Asks for a release again every [`updates::RECHECK_EVERY`], but not
     /// before `retry_at`.
@@ -104,8 +119,9 @@ impl Updater {
     /// replace itself, rather than a build in `target/` or a package a
     /// package manager updates, and records where it lives so a
     /// Quadrant-Native left behind can start it. The installed release is
-    /// started with `relaunch_args`.
-    pub fn start(relaunch_args: Vec<OsString>, cx: &mut App) {
+    /// started with `relaunch_args`. `by_itself` is whether what the first
+    /// check finds may be installed without asking.
+    pub fn start(relaunch_args: Vec<OsString>, by_itself: bool, cx: &mut App) {
         let Some(bundle) = updates::detect(PACKAGE) else {
             log::info!("Not an installed copy; the updater stays off");
             return;
@@ -127,6 +143,7 @@ impl Updater {
         let updater = cx.new(|cx| {
             let mut updater = Self {
                 relaunch_args,
+                starting_until: by_itself.then(|| cx.background_executor().now() + STARTING),
                 ..Self::new(check, Status::Idle)
             };
             updater.load_channel(cx);
@@ -142,6 +159,7 @@ impl Updater {
             check: Arc::new(check),
             relaunch_args: Vec::new(),
             status,
+            starting_until: None,
             work: Task::ready(()),
             timer: Task::ready(()),
             failed_downloads: 0,
@@ -232,8 +250,11 @@ impl Updater {
                     this.forget_failures();
                 }
                 this.status = match result {
-                    Ok(Some(update)) => Status::Ready(Arc::new(update)),
-                    Ok(None) => Status::Idle,
+                    Ok(Some(update)) => return this.downloaded(Arc::new(update), cx),
+                    Ok(None) => {
+                        this.starting_until = None;
+                        Status::Idle
+                    }
                     Err(error) => {
                         log::error!("Update failed: {error:#}");
                         Status::Idle
@@ -242,6 +263,48 @@ impl Updater {
                 cx.notify();
             });
         });
+    }
+
+    /// Offers `update`, or installs it when the app has only just started.
+    fn downloaded(&mut self, update: Arc<Update>, cx: &mut Context<Self>) {
+        let by_itself = self.installs_by_itself(&update, cx);
+        self.starting_until = None;
+        let version = update.version.clone();
+        self.status = Status::Ready(update);
+        cx.notify();
+        if !by_itself {
+            return;
+        }
+        let is_first = Arc::new(AtomicBool::new(false));
+        let noted = Backend::global(cx).change_settings(cx, {
+            let is_first = is_first.clone();
+            move |values| {
+                if UPDATE_TRIED.read(values).as_ref() != Some(&version) {
+                    UPDATE_TRIED.write(values, Some(version));
+                    is_first.store(true, Ordering::SeqCst);
+                }
+            }
+        });
+        cx.spawn(async move |this, cx| match noted.await {
+            Ok(()) if is_first.load(Ordering::SeqCst) => {
+                let _ = this.update(cx, |this, cx| this.install(cx));
+            }
+            Ok(()) => log::info!("Not installing the update by itself a second time"),
+            Err(error) => log::warn!("Not installing the update by itself: {error:#}"),
+        })
+        .detach();
+    }
+
+    fn installs_by_itself(&self, update: &Update, cx: &mut App) -> bool {
+        let Some(until) = self.starting_until else {
+            return false;
+        };
+        let in_time = match tray::is_hidden(cx) {
+            // Nobody would know what the password is for.
+            true => !update.asks_for_password(),
+            false => cx.background_executor().now() < until,
+        };
+        in_time && updates::is_newer(&self.check.current_version, &update.version) && !is_busy(cx)
     }
 
     fn forget_failures(&mut self) {
@@ -265,6 +328,7 @@ impl Updater {
     /// Saves the channel and checks it for a release.
     fn set_channel(&mut self, channel: Channel, cx: &mut Context<Self>) {
         self.channel = Some(channel);
+        self.starting_until = None;
         let restarts = self.status.restarts_on_channel_change();
         if restarts {
             // What was found or is downloading belongs to the old channel.
@@ -301,13 +365,17 @@ impl Updater {
             .try_global::<SingleInstance>()
             .map(|single| single.serving.clone());
         let released = Arc::new(AtomicBool::new(false));
+        let launch = match tray::is_hidden(cx) {
+            true => Launch::HandoffToTray,
+            false => Launch::Handoff,
+        };
         let job = Backend::global(cx).run(cx, {
             let update = update.clone();
             let released = released.clone();
             let args = self.relaunch_args.clone();
             move |_| async move {
                 tokio::task::spawn_blocking(move || {
-                    update.install(&args, || {
+                    update.install(launch, &args, || {
                         if let Some(serving) = serving {
                             serving.release();
                             released.store(true, Ordering::SeqCst);
@@ -344,6 +412,26 @@ impl Updater {
         });
         cx.set_global(GlobalUpdater(updater));
     }
+}
+
+/// Whether quitting now would break something off: a change, a download, a game,
+/// a world with friends, or what a dialog asks.
+fn is_busy(cx: &mut App) -> bool {
+    #[cfg(feature = "launcher")]
+    if crate::while_playing::has_games(cx) || crate::play_together::is_under_way(cx) {
+        return true;
+    }
+    let windows = cx.windows();
+    let mut windows = windows
+        .iter()
+        .filter_map(|window| window.downcast::<Root>());
+    taskbar::is_busy(cx)
+        || ops::any_runs(cx)
+        || windows.any(|window| {
+            window
+                .update(cx, |_, window, cx| window.has_active_dialog(cx))
+                .unwrap_or(false)
+        })
 }
 
 /// Checks against Quadrant's update server for this copy.
@@ -513,6 +601,75 @@ mod tests {
             let config = std::fs::read_to_string(&config).unwrap();
             config.contains(r#""channel": "preview""#)
         });
+    }
+
+    fn starting(cx: &mut Context<Updater>) -> Updater {
+        Updater {
+            starting_until: Some(cx.background_executor().now() + STARTING),
+            ..Updater::new(check_for(updates::Bundle::AppImage), Status::Idle)
+        }
+    }
+
+    #[gpui::test]
+    fn an_update_found_at_the_start_is_installed_once(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, mut cx) = crate::test_app::open(dir.path(), cx, |_, _| Blank);
+        let installs = Arc::new(AtomicUsize::new(0));
+        for (version, expected) in [
+            ("99.1.0-stable", 1),
+            ("99.1.0-stable", 1),
+            ("99.1.1-stable", 2),
+        ] {
+            let updater = cx.update(|_, cx| cx.new(starting));
+            cx.update(|_, cx| {
+                let installs = installs.clone();
+                cx.observe(&updater, move |updater, cx| {
+                    if matches!(updater.read(cx).status, Status::Installing) {
+                        installs.fetch_add(1, Ordering::SeqCst);
+                    }
+                })
+                .detach();
+                updater.update(cx, |updater, cx| {
+                    updater.downloaded(Arc::new(Update::preview(version)), cx)
+                });
+            });
+            crate::test_app::wait_for(&mut cx, "the end", |cx| {
+                crate::test_app::has_answers(cx)
+                    && updater.read_with(cx, |updater, _| {
+                        matches!(updater.status, Status::Ready(_)) && updater.work.is_ready()
+                    })
+            });
+            assert_eq!(installs.load(Ordering::SeqCst), expected, "{version}");
+        }
+    }
+
+    #[gpui::test]
+    fn an_update_waits_for_a_press_when_it_would_interrupt(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, mut cx) = crate::test_app::open(dir.path(), cx, |_, _| Blank);
+        let updater = cx.update(|_, cx| cx.new(starting));
+        // Outside the window, which is asked whether it has a dialog.
+        let installs = |version, cx: &mut gpui::VisualTestContext| {
+            cx.cx.update(|cx| {
+                updater.update(cx, |updater, cx| {
+                    updater.installs_by_itself(&Update::preview(version), cx)
+                })
+            })
+        };
+        assert!(installs("99.1.0-stable", &mut cx));
+        assert!(!installs("26.1.0-stable", &mut cx), "an older one");
+
+        cx.update(|window, cx| {
+            crate::dialog::Ask::show("A question", |_, _| gpui::div(), window, cx)
+        });
+        cx.run_until_parked();
+        assert!(!installs("99.1.0-stable", &mut cx), "a dialog is open");
+        cx.update(|window, cx| window.close_dialog(cx));
+        cx.run_until_parked();
+        assert!(installs("99.1.0-stable", &mut cx));
+
+        cx.executor().advance_clock(STARTING);
+        assert!(!installs("99.1.0-stable", &mut cx), "the app is in use");
     }
 
     #[gpui::test]

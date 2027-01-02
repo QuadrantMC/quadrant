@@ -628,7 +628,17 @@ At launch, and whenever the channel changes in Settings, it asks
 https://api.usequadrant.dev/api/any/quadrant/updates/{channel}/{target}/{arch}/{version}?variant={bundle}
 ```
 
-with Tauri's names (`windows`, `linux`, `darwin`; `x86_64`, `aarch64`) and its install kind (`nsis`, `appimage`, `deb`, `rpm`, `app`). The answer is Tauri's updater JSON. A version of the running one's kind (`stable` or `preview`) counts as an update when it is newer. One of the other kind always counts, as a switch of channel. The download is checked against the minisign signature in the answer with Quadrant's updater public key (`updates::PUBKEY`), before anything is kept. The title bar then shows "Install an update". Pressing it runs the NSIS setup passively (it starts the installed app), writes the AppImage or unpacks the `.app` over this one, or installs the deb or rpm through `pkexec`, then starts the installed app and quits.
+with Tauri's names (`windows`, `linux`, `darwin`; `x86_64`, `aarch64`) and its install kind (`nsis`, `appimage`, `deb`, `rpm`, `app`). The answer is Tauri's updater JSON. A version of the running one's kind (`stable` or `preview`) counts as an update when it is newer. One of the other kind always counts, as a switch of channel. The download is checked against the minisign signature in the answer with Quadrant's updater public key (`updates::PUBKEY`), before anything is kept. The release is then installed: the app runs the NSIS setup passively (it starts the installed app), writes the AppImage or unpacks the `.app` over this one, or installs the deb or rpm through `pkexec`, then starts the installed app and quits. An app that was in the tray starts there again.
+
+What the check at launch finds is installed without asking, as long as it is ready within a minute of the start or the app waits in the tray. Otherwise the title bar shows "Install an update", and pressing that installs it. So it does when
+
+- the launch was for a link or a game,
+- a dialog is open, or a change, a download, a game or a world with friends is under way,
+- the release isn't newer than the running version, as after a switch of channel,
+- it needs an administrator's password (deb and rpm) and the app waits in the tray, or
+- that version was installed this way before. The setting `updateTried` names it, so an install that fails isn't repeated at every start.
+
+What a later check finds is only offered too.
 
 Each install records its path in the shared config's `appPaths.quadrant` (machine-local, never synced). A leftover Quadrant-Native starts it from there.
 

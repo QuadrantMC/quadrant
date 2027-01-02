@@ -64,6 +64,19 @@ pub struct InFlight<O: Op> {
     started: usize,
 }
 
+/// How many ops of all kinds run.
+#[derive(Default)]
+struct Running(usize);
+
+impl Global for Running {}
+
+/// Whether an op of any kind runs.
+#[cfg(feature = "updater")]
+pub fn any_runs(cx: &App) -> bool {
+    cx.try_global::<Running>()
+        .is_some_and(|running| running.0 > 0)
+}
+
 struct GlobalInFlight<O: Op>(Entity<InFlight<O>>);
 
 impl<O: Op> Global for GlobalInFlight<O> {}
@@ -136,6 +149,7 @@ impl<O: Op> InFlight<O> {
             cx.notify();
             ops.started
         });
+        cx.default_global::<Running>().0 += 1;
         let task = Backend::global(cx).run(cx, {
             let op = op.clone();
             move |host| op.perform(host)
@@ -144,6 +158,7 @@ impl<O: Op> InFlight<O> {
             let result = task.await.map_err(describe);
             cx.update(|cx| HostEvents::received(cx)).await;
             cx.update(|cx| {
+                cx.global_mut::<Running>().0 -= 1;
                 ops.update(cx, |ops, cx| {
                     ops.running.retain(|(running, _)| *running != id);
                     cx.notify();

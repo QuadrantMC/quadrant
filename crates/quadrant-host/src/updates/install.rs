@@ -41,37 +41,44 @@ pub fn detect(package: &str) -> Option<Bundle> {
     }
 }
 
-/// Installs `bytes`, the verified artifact for `bundle`, and starts it, on
-/// Linux with `args`. `release` runs just before the installed app can start,
+/// Installs `bytes`, the verified artifact for `bundle`, and starts it as
+/// `launch`, with `args` except on Windows. `release` runs just before the installed app can start,
 /// to let go of the single instance socket it is going to claim.
 pub(super) fn install(
     bundle: Bundle,
     bytes: &[u8],
+    launch: Launch,
     args: &[OsString],
     release: impl FnOnce(),
 ) -> Result<()> {
     // Before the install, which can unlink the running binary.
     let current = env::current_exe()?;
     match bundle {
-        Bundle::Nsis => run_nsis(bytes, release),
+        Bundle::Nsis => run_nsis(bytes, launch, release),
         Bundle::AppImage => {
             let current = PathBuf::from(env::var_os("APPIMAGE").context("APPIMAGE isn't set")?);
             write_appimage(&current, bytes)?;
             release();
-            launch(&current, args)
+            start(&current, launch, args)
         }
         Bundle::Deb | Bundle::Rpm => {
             install_package(bytes, bundle)?;
             release();
-            launch(&current, args)
+            start(&current, launch, args)
         }
         Bundle::App => {
             let current = app_bundle(&current).context("not running from an .app")?;
             replace_app(&current, bytes)?;
             release();
             // LaunchServices doesn't pass the environment on, so the new app
-            // starts without the handoff marker; the release covers it.
-            let status = Command::new("open").arg("-n").arg(&current).status()?;
+            // starts without the handoff marker; the release covers it, and
+            // the login item's argument the tray.
+            let mut command = Command::new("open");
+            command.arg("-n").arg(&current).arg("--args").args(args);
+            if launch == Launch::HandoffToTray {
+                command.arg("--autostart");
+            }
+            let status = command.status()?;
             ensure!(status.success(), "couldn't start Quadrant ({status})");
             Ok(())
         }
@@ -81,7 +88,7 @@ pub(super) fn install(
 /// Runs the setup passively (`/P`); `/R` starts the installed app when it is
 /// done, and `/UPDATE`, as from Tauri's updater, keeps the user's shortcuts
 /// as they are. The setup closes the app if it is still running.
-fn run_nsis(bytes: &[u8], release: impl FnOnce()) -> Result<()> {
+fn run_nsis(bytes: &[u8], launch: Launch, release: impl FnOnce()) -> Result<()> {
     let setup = env::temp_dir().join(format!("quadrant-update-{}-setup.exe", std::process::id()));
     fs::write(&setup, bytes).with_context(|| format!("couldn't write {}", setup.display()))?;
     // Start-Process goes through ShellExecute, so a setup that needs
@@ -89,7 +96,8 @@ fn run_nsis(bytes: &[u8], release: impl FnOnce()) -> Result<()> {
     let quoted = setup.display().to_string().replace('\'', "''");
     release();
     let mut command = Command::new("powershell.exe");
-    Launch::Handoff.mark(&mut command);
+    // The setup hands its environment on to the app.
+    launch.mark(&mut command);
     command.args([
         "-NoProfile",
         "-NonInteractive",
@@ -181,8 +189,8 @@ fn app_bundle(exe: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-fn launch(program: &Path, args: &[OsString]) -> Result<()> {
-    Launch::Handoff
+fn start(program: &Path, launch: Launch, args: &[OsString]) -> Result<()> {
+    launch
         .mark(&mut Command::new(program))
         .args(args)
         .spawn()

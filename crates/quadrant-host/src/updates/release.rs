@@ -11,6 +11,7 @@ use reqwest::StatusCode;
 use serde::Deserialize;
 
 use super::{Bundle, Platform, arch, install, target};
+use crate::app_paths::Launch;
 
 /// The minisign public key releases are signed with, base64 of the
 /// public key file as Tauri's signer writes it. A build can swap it
@@ -150,20 +151,26 @@ impl Updater {
 }
 
 impl Update {
-    /// Puts the release in place and starts it in the running app's, with
-    /// `args` on Linux; the Windows and macOS installers start it without
+    /// Whether installing it asks for an administrator's password.
+    pub fn asks_for_password(&self) -> bool {
+        self.bundle.asks_for_password()
+    }
+
+    /// Puts the release in place and starts it in the running app's as
+    /// `launch`, with `args` except on Windows, whose setup starts it without
     /// arguments. `release` lets go of the single instance socket
     /// (`Serving::release`) just before the installed app can start and claim
     /// it. Blocks; the caller quits once it returns.
-    pub fn install(&self, args: &[OsString], release: impl FnOnce()) -> Result<()> {
-        install::install(self.bundle, &self.bytes, args, release)
+    pub fn install(&self, launch: Launch, args: &[OsString], release: impl FnOnce()) -> Result<()> {
+        install::install(self.bundle, &self.bytes, launch, args, release)
     }
 
-    /// A ready update without a download, for screenshots and tests.
+    /// A ready update without a download, for screenshots and tests. Its
+    /// install fails before it touches anything.
     pub fn preview(version: &str) -> Update {
         Update {
             version: version.to_string(),
-            bundle: Bundle::Nsis,
+            bundle: Bundle::AppImage,
             bytes: Vec::new(),
         }
     }

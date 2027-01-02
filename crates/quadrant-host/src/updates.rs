@@ -76,6 +76,22 @@ pub fn is_update(current: &str, candidate: &str) -> bool {
     }
 }
 
+/// Whether `candidate` is newer than `current` whatever their lines are, where
+/// a stable release is newer than the previews of its number. [`is_update`]
+/// lets a channel switch go back to an older one, which only the user may ask
+/// for: the preview channel answers with a stable release too, when its own
+/// feed can't be read.
+pub fn is_newer(current: &str, candidate: &str) -> bool {
+    let order = |version| {
+        parse_release_version(version)
+            .map(|(numbers, line, counter)| (numbers, line == "stable", counter))
+    };
+    match (order(current), order(candidate)) {
+        (Some(current), Some(candidate)) => candidate > current,
+        _ => false,
+    }
+}
+
 /// Quadrant on the update server.
 const APP: &str = "quadrant";
 
@@ -156,6 +172,11 @@ pub enum Bundle {
 }
 
 impl Bundle {
+    /// Whether installing one asks for an administrator's password.
+    pub const fn asks_for_password(self) -> bool {
+        matches!(self, Bundle::Deb | Bundle::Rpm)
+    }
+
     pub const fn variant(self) -> &'static str {
         match self {
             Bundle::Nsis => "nsis",
@@ -221,6 +242,26 @@ mod tests {
         ] {
             assert_eq!(
                 is_update(current, candidate),
+                expected,
+                "{current} -> {candidate}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_newer_release_is_newer_in_any_line() {
+        for (current, candidate, expected) in [
+            ("27.1.1-stable", "27.1.2-stable", true),
+            ("27.1.1-stable", "27.1.2-preview.1", true),
+            ("27.1.2-preview.1", "27.1.2-preview.2", true),
+            ("27.1.2-preview.9", "27.1.2-stable", true),
+            ("27.1.2-preview.1", "27.1.1-stable", false),
+            ("27.1.2-stable", "27.1.2-preview.9", false),
+            ("27.1.2-stable", "27.1.2-stable", false),
+            ("dev", "27.1.2-stable", false),
+        ] {
+            assert_eq!(
+                is_newer(current, candidate),
                 expected,
                 "{current} -> {candidate}"
             );

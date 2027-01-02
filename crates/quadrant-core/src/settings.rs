@@ -279,6 +279,9 @@ settings! {
     /// Left unset at first, because an old Quadrant kept it in a file of its
     /// own, which the app reads while this is unset.
     CHANNEL: Channel = Setting::new("channel", Channel::default).left_unset();
+    /// The version that the updater last installed without being asked. It
+    /// does that once for each, or one that fails would be tried at every start.
+    UPDATE_TRIED: Option<String> = Setting::new("updateTried", || None);
     /// Where Quadrant is installed on this computer, under `quadrant`.
     APP_PATHS: Values = Setting::new("appPaths", Values::new).left_unset();
     /// Whether usage may be reported and modpacks shared. Off unless something
@@ -611,6 +614,7 @@ mod tests {
             "lastSettingsUpdated",
             "syncSettings",
             "channel",
+            "updateTried",
             "appPaths",
             "searchFilters",
             "oauthState",
