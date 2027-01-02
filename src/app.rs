@@ -23,6 +23,7 @@ use crate::{
     i18n::t,
     motion::{self, PAGE},
     notifications::panel::NotificationsPanel,
+    oobe,
     pages::{
         ChooseModpack, Page, SearchPage, Target,
         add_files::{self, AddFiles},
@@ -373,12 +374,16 @@ impl QuadrantApp {
         #[cfg(feature = "launcher")]
         crate::launcher::observe_in(window, cx, |this, window, cx| {
             this.leave_what_is_gone(window, cx);
+            oobe::look(window, cx);
             cx.notify();
         });
         social::observe_in(window, cx, |this, window, cx| {
             this.leave_what_is_gone(window, cx);
+            oobe::hide_gone(cx);
+            oobe::look(window, cx);
             cx.notify();
         });
+        oobe::observe_in(window, cx);
         snackbar::speak_in_main(window, cx);
         let start = match start.is_offered(cx) {
             true => start,
@@ -707,7 +712,8 @@ impl Render for QuadrantApp {
             }))
             .child(self.snackbar.clone())
             .child(self.add_files.clone())
-            .child(zoom_wheel());
+            .child(zoom_wheel())
+            .children(oobe::overlay(cx));
         #[cfg(feature = "perf")]
         let root = root.child(crate::harness::perf::paint_marker());
         root

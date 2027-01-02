@@ -142,6 +142,16 @@ impl<L: log::Log> log::Log for WithoutAddresses<L> {
     }
 }
 
+/// A data folder that was empty still has the introduction to show. One that
+/// already had settings skips it, so an update doesn't put it in front of
+/// somebody who has been using Quadrant.
+fn remember_introduction(store: &ConfigStore, first_start: bool) -> Result<()> {
+    if store.get_value(settings::INTRODUCTION_DONE.key)?.is_some() {
+        return Ok(());
+    }
+    store.set(&settings::INTRODUCTION_DONE, !first_start)
+}
+
 fn start_logging() {
     let logger = colog::default_builder().build();
     let most = logger.filter();
@@ -258,7 +268,10 @@ impl QuadrantHost {
         quadrant_core::http::set_backend_base_url_override(options.api_base_url.as_deref())?;
 
         let config_store = ConfigStore::open(options.data_dir.join(&options.config_store_name))?;
+        // Before the defaults, which fill an empty file.
+        let first_start = config_store.entries()?.is_empty();
         config_store.initialize()?;
+        remember_introduction(&config_store, first_start)?;
 
         network::apply(&config_store, &options.keyring_service_name);
 
@@ -790,6 +803,40 @@ mod tests {
             Some(json!(true))
         );
         assert_eq!(host.get_minecraft_folder().unwrap(), mc_folder);
+    }
+
+    #[test]
+    fn a_first_start_still_has_the_introduction_to_show() {
+        let folders = Folders::new();
+        let options =
+            QuadrantHostOptions::new(folders.path().join("fresh"), "client", "secret", "api-key");
+        let host = QuadrantHost::new(options).unwrap();
+
+        assert!(!host.setting(&settings::INTRODUCTION_DONE).unwrap());
+        assert!(!host.setting(&settings::FRIENDS_INTRODUCTION_DONE).unwrap());
+    }
+
+    #[test]
+    fn an_existing_data_folder_skips_the_introduction() {
+        let folders = Folders::new();
+        let host = folders.host();
+
+        assert!(host.setting(&settings::INTRODUCTION_DONE).unwrap());
+        assert!(!host.setting(&settings::FRIENDS_INTRODUCTION_DONE).unwrap());
+    }
+
+    #[test]
+    fn a_later_start_keeps_whether_the_introduction_was_shown() {
+        let folders = Folders::new();
+        let data = folders.path().join("fresh");
+        let options = || QuadrantHostOptions::new(data.clone(), "client", "secret", "api-key");
+        let host = QuadrantHost::new(options()).unwrap();
+        host.set_config_value("introductionDone", json!(true))
+            .unwrap();
+        drop(host);
+
+        let host = QuadrantHost::new(options()).unwrap();
+        assert!(host.setting(&settings::INTRODUCTION_DONE).unwrap());
     }
 
     #[test]

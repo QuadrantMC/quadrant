@@ -405,6 +405,15 @@ settings! {
     LIBRARY_OF: LibraryOf = Setting::new("libraryOf", LibraryOf::default).left_unset();
     SEARCH_FILTERS: SavedFilters =
         Setting::new("searchFilters", SavedFilters::default).left_unset();
+    /// Whether the introduction to Quadrant was shown or skipped. Unset until
+    /// the host decides it: a new data folder has it to come, one that was
+    /// already in use does not. Only for this computer.
+    INTRODUCTION_DONE: bool = Setting::new("introductionDone", || false).left_unset();
+    /// Whether the introduction to friends and how they connect was shown or
+    /// skipped. Shown the first time friends are, including on a computer that
+    /// already had Quadrant. Only for this computer.
+    FRIENDS_INTRODUCTION_DONE: bool =
+        Setting::new("friendsIntroductionDone", || false).left_unset();
 }
 
 /// From what Java starts with to the 2 TB no computer has.

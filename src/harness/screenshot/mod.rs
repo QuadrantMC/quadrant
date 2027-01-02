@@ -24,6 +24,7 @@ mod game_settings;
 #[cfg(windows)]
 mod hit_test;
 mod installed_content;
+mod introduction;
 #[cfg(feature = "launcher")]
 mod launcher_only;
 #[cfg(feature = "launcher")]
@@ -135,6 +136,8 @@ enum Scene {
     /// The Friends page, the dialogs about playing together, and friends
     /// wherever else they are.
     Friends,
+    /// The introduction on a first start, and the one about friends.
+    Introduction,
     /// The Play page and what it opens, with games made for it.
     #[cfg(feature = "launcher")]
     Play,
@@ -224,6 +227,7 @@ impl Scene {
         Scene::Moves,
         Scene::Account,
         Scene::Friends,
+        Scene::Introduction,
         #[cfg(feature = "launcher")]
         Scene::Play,
         #[cfg(feature = "launcher")]
@@ -289,6 +293,7 @@ impl Scene {
             Scene::Moves => "moves",
             Scene::Account => "account",
             Scene::Friends => "friends",
+            Scene::Introduction => "introduction",
             #[cfg(feature = "launcher")]
             Scene::Play => "play",
             #[cfg(feature = "launcher")]
@@ -395,6 +400,7 @@ impl Scene {
             Scene::Moves => moves::dialogs(stage, camera).await,
             Scene::Account => account::page(stage, camera).await,
             Scene::Friends => friends::page(stage, camera).await,
+            Scene::Introduction => introduction::pages(stage, camera).await,
             #[cfg(feature = "launcher")]
             Scene::Play => play::page(stage, camera).await,
             #[cfg(feature = "launcher")]

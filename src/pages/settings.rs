@@ -31,7 +31,6 @@ use quadrant_core::{
 };
 use quadrant_host::{LibraryState, QuadrantHost};
 
-#[cfg(feature = "launcher")]
 use crate::social;
 use crate::{
     assets::MdIcon,
@@ -45,7 +44,7 @@ use crate::{
     loadable::Loadable,
     local_packs::LocalPacks,
     motion::{PART, arriving},
-    notifications,
+    notifications, oobe,
     ops::{self, Ended, InFlight},
     pages::{
         account::TERMS_URL,
@@ -367,7 +366,6 @@ impl SettingsPage {
             this.games_import
                 .update(cx, |import, cx| import.refresh(cx));
         });
-        #[cfg(feature = "launcher")]
         social::observe(cx, |_: &mut Self, cx| cx.notify());
         let ops = InFlight::follow(cx);
         cx.subscribe(&ops, |this: &mut Self, _, ended: &Ended<Op>, cx| {
@@ -723,6 +721,10 @@ impl SettingsPage {
                 }
                 rows.push(toggle(Toggle::ExperimentalFeatures, cx));
                 rows.push(toggle(Toggle::DevMode, cx));
+                rows.push(introduction_row(cx));
+                if social::is_shown(cx) {
+                    rows.push(friends_introduction_row(cx));
+                }
                 rows
             }
             Section::Usage => self.render_usage(settings, cx),
@@ -1051,6 +1053,29 @@ fn row(label: SharedString, hint: Option<SharedString>, control: impl IntoElemen
     let words = [label.clone()].into_iter().chain(hint.clone());
     let hint = hint.map(setting_rows::hint);
     Row::new(words, setting_rows::row(label, hint, control))
+}
+
+fn introduction_row(cx: &App) -> Row {
+    let button = setting_rows::button(
+        "show-introduction",
+        Tone::Control,
+        t("showIntroduction"),
+        cx,
+    )
+    .debug_selector(|| "show-introduction".into())
+    .on_click(|_, _, cx| oobe::show_first_run(cx));
+    row(
+        t("showIntroduction"),
+        Some(t("showIntroductionHint")),
+        button,
+    )
+}
+
+fn friends_introduction_row(cx: &App) -> Row {
+    let button = setting_rows::button("how-friends-work", Tone::Control, t("howFriendsWork"), cx)
+        .debug_selector(|| "how-friends-work".into())
+        .on_click(|_, _, cx| oobe::show_friends(cx));
+    row(t("howFriendsWork"), Some(t("howFriendsWorkHint")), button)
 }
 
 /// Puts a folder back to where it is by default.

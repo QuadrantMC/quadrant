@@ -39,6 +39,7 @@ mod motion;
 mod notifications;
 #[cfg(feature = "launcher")]
 mod only_offer;
+mod oobe;
 mod ops;
 mod pages;
 mod platform;
@@ -174,6 +175,9 @@ impl UserRun {
             snackbar::show(cx, snackbar::SnackbarKind::Error, text);
         }
         notifications::fetch_news(cx);
+        if !self.args.background {
+            oobe::install(cx);
+        }
         #[cfg(feature = "launcher")]
         only_offer::install(cx);
         #[cfg(feature = "updater")]
