@@ -1851,6 +1851,8 @@
   "errorPlayGuestMissing": "This person is no longer in the list.",
   "errorPlayFull": "This world is full. Try again when somebody leaves.",
   "errorPlayCodeUnknown": "This code doesn't lead to a world. Ask your friend for a new link.",
+  "errorPlayDirectOnly": "This world only works with a direct connection. Try again to allow one.",
+  "errorPlayNoDirectWay": "No direct connection could be made, and the game in this world can't go through Quadrant's server. Another network may help, or a world of a friend who has access to the server.",
   "errorPlayRefused": "The host didn't let you into this world.",
   "errorWorldNotOpen": "The world isn't open to LAN. Open it in the game's menu with “Open to LAN”.",
   "errorNotHosting": "Your world isn't open to friends any more. Invite them again to go on.",

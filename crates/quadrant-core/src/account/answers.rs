@@ -29,6 +29,7 @@ fn code(name: &str) -> Option<ErrorCode> {
         "play_guest_not_found" => ErrorCode::PlayGuestMissing,
         "play_session_full" => ErrorCode::PlayFull,
         "play_code_unknown" => ErrorCode::PlayCodeUnknown,
+        "play_direct_only" => ErrorCode::PlayDirectOnly,
         _ => return None,
     })
 }
@@ -58,27 +59,36 @@ impl<S: SecretStore> AccountClient<S> {
         unknown: ErrorCode,
         build: impl Fn(RequestBuilder) -> RequestBuilder,
     ) -> Result<Response> {
-        let response = self.send(method, path, build).await?;
-        let status = response.status();
-        if status.is_success() {
-            return Ok(response);
-        }
-        let header = response.headers().get(ERROR_CODE_HEADER);
-        let named = header.and_then(|name| name.to_str().ok().map(str::to_string));
-        let body = bounded(response).await?;
-        let refused = refusal(path, status, &String::from_utf8_lossy(&body));
-        let code = match named.as_deref() {
-            Some(name) => code(name),
-            None => (status == StatusCode::NOT_FOUND).then_some(unknown),
-        };
-        Err(match code {
-            Some(code) => refused.context(code),
-            None => refused,
-        })
+        accepted(path, unknown, self.send(method, path, build).await?).await
     }
 }
 
-async fn bounded(mut response: Response) -> Result<Vec<u8>> {
+/// `response`, or why the API refused. Without a name for the reason, a missing
+/// route is refused as `unknown`.
+pub(super) async fn accepted(
+    path: &str,
+    unknown: ErrorCode,
+    response: Response,
+) -> Result<Response> {
+    let status = response.status();
+    if status.is_success() {
+        return Ok(response);
+    }
+    let header = response.headers().get(ERROR_CODE_HEADER);
+    let named = header.and_then(|name| name.to_str().ok().map(str::to_string));
+    let body = bounded(response).await?;
+    let refused = refusal(path, status, &String::from_utf8_lossy(&body));
+    let code = match named.as_deref() {
+        Some(name) => code(name),
+        None => (status == StatusCode::NOT_FOUND).then_some(unknown),
+    };
+    Err(match code {
+        Some(code) => refused.context(code),
+        None => refused,
+    })
+}
+
+pub(super) async fn bounded(mut response: Response) -> Result<Vec<u8>> {
     let mut body = Vec::new();
     while let Some(part) = response.chunk().await? {
         if body.len() + part.len() > MAX_ANSWER {

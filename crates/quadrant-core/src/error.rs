@@ -194,6 +194,11 @@ error_codes! {
     PlayGuestMissing => "errorPlayGuestMissing",
     PlayFull => "errorPlayFull",
     PlayCodeUnknown => "errorPlayCodeUnknown",
+    /// The server lets no game of this world through its relay, and the user
+    /// didn't agree to connect directly.
+    PlayDirectOnly => "errorPlayDirectOnly",
+    /// Such a world, and no direct way was found.
+    PlayNoDirectWay => "errorPlayNoDirectWay",
     /// The host didn't let the user in, or took them out.
     PlayRefused => "errorPlayRefused",
     /// The world isn't open to LAN, or not any more.
