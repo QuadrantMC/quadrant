@@ -261,10 +261,7 @@ impl Import {
 impl Render for Import {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let about = match &self.source {
-            Source::Modpack(pack) => {
-                let pack = pack.clone();
-                self.render_modpack(&pack, cx)
-            }
+            Source::Modpack(pack) => self.render_modpack(pack, cx),
             Source::Instance(_) => v_flex()
                 .gap_4()
                 .child(t("filesPrism"))

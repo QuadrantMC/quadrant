@@ -312,9 +312,10 @@ impl Row {
 impl Render for MissingFiles {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let is_done = self.rows.iter().all(|row| row.is_added);
-        let rows: Vec<_> = self.rows.iter().enumerate().collect();
-        let rows: Vec<_> = rows
-            .into_iter()
+        let rows: Vec<_> = self
+            .rows
+            .iter()
+            .enumerate()
             .map(|(index, row)| self.render_row(index, row, cx))
             .collect();
         let button = |id: &'static str, label: &str, tone: Tone, icon: MdIcon| -> Button {

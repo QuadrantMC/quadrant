@@ -270,8 +270,8 @@ impl FavoritesView {
     /// ticked. What isn't shown stays as it is.
     fn toggle_shown(&mut self, cx: &mut Context<Self>) {
         let shown = self.shown(cx).into_iter();
-        let shown: Vec<_> = shown.map(|ix| self.cards[ix].project.clone()).collect();
-        let (chosen, new): (Vec<_>, Vec<_>) = shown.into_iter().partition(|it| self.is_chosen(it));
+        let shown = shown.map(|ix| self.cards[ix].project.clone());
+        let (chosen, new): (Vec<_>, Vec<_>) = shown.partition(|it| self.is_chosen(it));
         let Some(selection) = &mut self.selection else {
             return;
         };
