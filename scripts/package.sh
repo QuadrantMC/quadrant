@@ -61,6 +61,12 @@ case "$triple" in
     # Its strip can't read a newer distribution's libraries, which come
     # stripped, as the build does. VERSION goes into the AppImage's desktop file.
     APPIMAGE_EXTRACT_AND_RUN=1 NO_STRIP=1 VERSION="$version" packager deb,appimage
+    # cargo-packager only writes gzip; xz takes a third off the download.
+    for deb in target/release/quadrant_next_"$version"_*.deb; do
+      rm -rf target/deb
+      dpkg-deb -R "$deb" target/deb
+      dpkg-deb --root-owner-group -Zxz -b target/deb "$deb"
+    done
     collect target/release/quadrant_next_"$version"_*.deb target/release/quadrant_next_"$version"_*.AppImage
 
     # rpm versions can't contain '-': as in the Tauri app's rpm, the
