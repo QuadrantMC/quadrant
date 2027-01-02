@@ -164,8 +164,8 @@ impl Record {
         }
         let version_file = record.version_file.as_ref()?;
         let version_file = version_file.job(shared.version_file(id).ok()?).ok()?;
-        let mut jobs = record.files.iter().map(|file| file.job(shared));
-        let mut jobs = jobs.by_ref().collect::<Result<Vec<_>>>().ok()?;
+        let jobs = record.files.iter().map(|file| file.job(shared));
+        let mut jobs = jobs.collect::<Result<Vec<_>>>().ok()?;
         if let Some(jar) = &record.game_jar {
             jobs.push(jar.job(shared.client_jar(id).ok()?).ok()?);
         }

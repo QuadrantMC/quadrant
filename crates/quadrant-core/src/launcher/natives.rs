@@ -1,10 +1,7 @@
 //! The folder the game loads its own programs from. Versions before 1.19 need
 //! theirs unpacked there, later ones unpack into it themselves.
 
-use std::{
-    io::{Read as _, Write as _},
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;
 use sha1::{Digest, Sha1};
@@ -91,14 +88,7 @@ fn unpack_jar(jar: &NativesJar, folder: &Path) -> Result<()> {
             std::fs::create_dir_all(parent)?;
         }
         let mut file = std::fs::File::create(path)?;
-        let mut buffer = vec![0; 64 * 1024];
-        loop {
-            let read = entry.read(&mut buffer)?;
-            if read == 0 {
-                break;
-            }
-            file.write_all(&buffer[..read])?;
-        }
+        std::io::copy(&mut entry, &mut file)?;
     }
     Ok(())
 }
@@ -177,6 +167,7 @@ mod tests {
         library::LibraryFile,
         platform::{Arch, Os},
     };
+    use std::io::Write as _;
     use tempfile::tempdir;
 
     fn jar(folder: &Path, files: &[&str]) -> NativesJar {

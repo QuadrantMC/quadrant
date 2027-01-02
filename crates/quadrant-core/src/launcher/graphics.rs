@@ -10,7 +10,6 @@
 
 use std::{
     collections::HashSet,
-    io::Read as _,
     path::{Path, PathBuf},
 };
 
@@ -263,7 +262,7 @@ fn unpack_mesa(archive: &Path, folder: &Path) -> Result<()> {
             } else {
                 // Files are packed together, so what isn't wanted has to be
                 // read all the same.
-                std::io::copy(&mut contents.take(u64::MAX), &mut std::io::sink())?;
+                std::io::copy(contents, &mut std::io::sink())?;
             }
             Ok(true)
         })

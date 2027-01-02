@@ -410,9 +410,9 @@ fn loader(id: &str, file: &VersionFile) -> Option<(InstanceLoader, Option<String
         return exact(kind, version, None);
     }
 
-    let arguments: Vec<_> = file.arguments.game.iter().collect();
+    let arguments = &file.arguments.game;
     let argument = |name: &str| {
-        let place = arguments.iter().position(|argument| *argument == name)?;
+        let place = arguments.iter().position(|argument| argument == name)?;
         arguments.get(place + 1)?.as_str()
     };
     let neoforge = argument("--fml.neoForgeVersion");

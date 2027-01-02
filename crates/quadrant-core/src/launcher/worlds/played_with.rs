@@ -133,9 +133,9 @@ impl Setups {
             return None;
         }
         let next = starts.clone().skip(1).map(Some).chain([None]);
-        let mut games = self.0.iter().zip(starts).zip(next);
+        let games = self.0.iter().zip(starts).zip(next);
         let mut then = Vec::new();
-        for ((game, start), next) in &mut games {
+        for ((game, start), next) in games {
             let end = game.until.map(|end| end.timestamp_millis()).or(next);
             if start <= time && end.is_none_or(|end| time <= end) {
                 then.push(&game.setup);

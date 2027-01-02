@@ -91,16 +91,12 @@ impl Names {
         let mut rest = argument;
         while let Some((before, after)) = rest.split_once("${") {
             filled.push_str(before);
-            match after.split_once('}') {
-                Some((name, after)) if self.get(name).is_some() => {
-                    filled.push_str(self.get(name).unwrap_or_default());
-                    rest = after;
-                }
-                _ => {
-                    filled.push_str("${");
-                    rest = after;
-                }
-            }
+            let known = after
+                .split_once('}')
+                .and_then(|(name, after)| Some((self.get(name)?, after)));
+            let (value, after) = known.unwrap_or(("${", after));
+            filled.push_str(value);
+            rest = after;
         }
         filled + rest
     }
