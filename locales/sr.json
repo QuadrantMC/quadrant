@@ -270,6 +270,8 @@
   "errorCloudSyncNewer": "",
   "errorUnreadableCloudModpack": "",
   "errorCloudLinkNotSaved": "",
+  "launcher": "",
+  "launcherHint": "",
   "launcherOnly": "",
   "launcherOnlyHint": "",
   "launcherOnlyOffer": "",
