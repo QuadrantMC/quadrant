@@ -7,6 +7,7 @@ mod meter;
 
 use std::{
     collections::HashSet,
+    panic::resume_unwind,
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
@@ -139,7 +140,8 @@ fn missing(mut jobs: Vec<FileJob>, check: Check) -> Vec<FileJob> {
             .collect();
         threads
             .into_iter()
-            .flat_map(|thread| thread.join().unwrap_or_default())
+            // Files that weren't checked must not pass for files that are there.
+            .flat_map(|thread| thread.join().unwrap_or_else(|panic| resume_unwind(panic)))
             .collect()
     })
 }
