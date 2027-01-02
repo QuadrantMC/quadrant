@@ -114,7 +114,7 @@ jobs:
       - name: Test
         shell: bash
         run: |
-          tests='cargo test --locked --workspace --no-fail-fast && cargo test --locked --workspace --no-fail-fast --features updater && cargo test --locked --workspace --no-fail-fast --no-default-features --features curseforge'
+          tests='cargo test --locked --workspace --no-fail-fast --features updater && cargo test --locked --workspace --no-fail-fast --no-default-features --features curseforge'
           if [ "$RUNNER_OS" = "Linux" ]; then
             # The session tests use the OS keyring; Linux runners have no Secret Service.
             dbus-run-session -- sh -c "printf '' | gnome-keyring-daemon --unlock --components=secrets >/dev/null && $tests"
