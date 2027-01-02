@@ -260,7 +260,6 @@ pub fn preview_question(modpack: &str, change: &PastChange, window: &mut Window,
     ask(op, change, window, cx);
 }
 
-/// What the locales call it.
 /// "Yesterday, 11:21"
 fn when(change: &PastChange) -> String {
     let day = dates::day(dates::day_of(change.made));
@@ -272,6 +271,7 @@ pub fn in_words(change: &PastChange) -> String {
     format!("{} · {}", t(words(change.reason)), when(change))
 }
 
+/// What the locales call it.
 fn words(reason: Reason) -> &'static str {
     match reason {
         Reason::Installed => "historyInstalled",
