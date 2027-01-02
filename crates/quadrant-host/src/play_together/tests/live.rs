@@ -119,9 +119,15 @@ impl Player {
         }
     }
 
-    async fn open_to(&self, instance: &str, visibility: Visibility) -> OpenSession {
+    async fn open_world(&self, instance: &str) -> OpenWorld {
+        let launcher = self.quadrant.launcher();
+        launcher.play(instance, demo()).await.unwrap();
+        until("the world", || self.quadrant.open_worlds().pop()).await
+    }
+
+    async fn open_to(&self, instance: &str, visibility: Visibility, agrees: bool) -> OpenSession {
         self.quadrant
-            .host_world(instance, visibility, false)
+            .host_world(instance, visibility, agrees)
             .unwrap();
         until("the session", || self.open()).await
     }
@@ -176,6 +182,21 @@ impl Player {
 
     fn way(&self) -> Option<WayTaken> {
         self.quadrant.joining().unwrap().way
+    }
+
+    async fn until_relayed(&self, is: bool) {
+        let begun = Instant::now();
+        until("the relay's part to change", || {
+            (self.open()?.relayed == is).then_some(())
+        })
+        .await;
+        println!("   the relay carries games: {is}, {:?}", begun.elapsed());
+    }
+
+    /// `None` for somebody who never answered.
+    fn setting(&self) -> Option<Value> {
+        let values = self.quadrant.config_values().unwrap();
+        values.get(PLAY_DIRECTLY.key).cloned()
     }
 
     async fn stop(&self, instance: &str) {
@@ -308,10 +329,19 @@ exec '{}' -Xmx1G -jar server.jar nogui
 }
 
 /// Alex hosts, Sam is a friend, and Kim is a stranger with the code.
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "scripts/play-together-linux.sh runs it with what it needs"]
-async fn friends_play_together() {
-    let fixture = Fixture::new();
+struct Everybody {
+    alex: Player,
+    sam: Player,
+    kim: Player,
+    /// Of Alex and Sam.
+    friend: String,
+    /// Alex's.
+    instance: String,
+    port: u16,
+    announces: JoinHandle<()>,
+}
+
+async fn everybody(fixture: &Fixture) -> Everybody {
     unsafe { env::set_var("QUADRANT_API_BASE_URL", given("API")) };
     serve_version(&fixture.server);
     let games = fixture.server.base_url();
@@ -347,7 +377,6 @@ async fn friends_play_together() {
     });
     assert_eq!(accepted.await, friend);
 
-    step("Alex opens a world and invites Sam");
     let launcher = alex.quadrant.launcher();
     let new = NewInstance {
         name: "a".to_string(),
@@ -357,14 +386,36 @@ async fn friends_play_together() {
     };
     let made = launcher.create_with_modpack(new, PACK, false).await;
     let instance = made.unwrap().id().to_string();
-    let host = alex.quadrant.clone();
-    let open_world = async || {
-        host.launcher().play(&instance, demo()).await.unwrap();
-        until("the world", || host.open_worlds().pop()).await
-    };
-    let world = open_world().await;
+    Everybody {
+        alex,
+        sam,
+        kim,
+        friend,
+        instance,
+        port,
+        announces,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "scripts/play-together-linux.sh runs it with what it needs"]
+async fn friends_play_together() {
+    let fixture = Fixture::new();
+    let Everybody {
+        mut alex,
+        mut sam,
+        kim,
+        friend,
+        instance,
+        port,
+        announces,
+    } = everybody(&fixture).await;
+
+    step("Alex opens a world and invites Sam");
+    let world = alex.open_world(&instance).await;
     assert_eq!(world.port, port);
-    let first = alex.open_to(&instance, Visibility::Invited).await;
+    assert!(alex.quadrant.look_at_play(None).await.unwrap());
+    let first = alex.open_to(&instance, Visibility::Invited, false).await;
     let seen = sam.quadrant.friends().await.unwrap();
     assert_eq!(seen.friends[0].playing, None);
     alex.quadrant.invite_to_world(&friend).await.unwrap();
@@ -488,8 +539,8 @@ async fn friends_play_together() {
 
     step("both agreed, so Sam comes directly to a world for all friends");
     alex.connects_directly(true);
-    open_world().await;
-    alex.open_to(&instance, Visibility::Friends).await;
+    alex.open_world(&instance).await;
+    alex.open_to(&instance, Visibility::Friends, false).await;
     let come_in = async || {
         let seen = sam.quadrant.friends().await.unwrap();
         let playing = seen.friends[0].playing.clone().unwrap();
@@ -547,7 +598,7 @@ async fn friends_play_together() {
 
     step("Sam comes to the next world directly and loses the privilege");
     alex.quadrant.stop_playing_together().await;
-    alex.open_to(&instance, Visibility::Friends).await;
+    alex.open_to(&instance, Visibility::Friends, false).await;
     let (address, _connection) = come_in_directly().await;
     outside(&["take", "sam", "p2p"]);
     until_world(&address, false).await;
@@ -578,6 +629,106 @@ async fn friends_play_together() {
     })
     .await;
     sam.stop(&sams_game).await;
+    alex.stop(&instance).await;
+    announces.abort();
+}
+
+/// The relay may not carry Alex's games at first, as for most hosts.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "scripts/play-together-linux.sh runs it with what it needs"]
+async fn friends_play_without_the_relay() {
+    let fixture = Fixture::new();
+    let Everybody {
+        alex,
+        mut sam,
+        kim,
+        friend,
+        instance,
+        announces,
+        ..
+    } = everybody(&fixture).await;
+
+    step("Alex opens a world only after they agreed");
+    alex.open_world(&instance).await;
+    assert!(!alex.quadrant.look_at_play(None).await.unwrap());
+    let host = |agrees| {
+        let host = &alex.quadrant;
+        host.host_world(&instance, Visibility::Invited, agrees)
+            .unwrap();
+    };
+    host(false);
+    assert_eq!(alex.until_not_hosting().await, ErrorCode::PlayDirectOnly);
+    let first = alex.open_to(&instance, Visibility::Invited, true).await;
+    assert!(!first.relayed);
+
+    step("Sam and Kim are asked too");
+    alex.quadrant.invite_to_world(&friend).await.unwrap();
+    let session = sam.told("the invitation", invitation).await;
+    let by = JoinBy::Session(session);
+    let code = JoinBy::Code(first.code);
+    for (player, by) in [(&sam, &by), (&kim, &code)] {
+        assert!(!player.quadrant.look_at_play(Some(by)).await.unwrap());
+        player.quadrant.join_world(by.clone(), false).unwrap();
+        assert_eq!(player.until_out().await, ErrorCode::PlayDirectOnly);
+    }
+    // Nobody hears of somebody who only looked.
+    let guests = alex.open().unwrap().guests;
+    let names: Vec<_> = guests.iter().map(|it| &*it.person.username).collect();
+    assert_eq!(names, ["sam"]);
+
+    step("Sam agrees, gets the modpack and comes directly");
+    sam.quadrant.join_world(by.clone(), true).unwrap();
+    let plan = sam.until_ready().await;
+    assert_eq!(plan.modpack.unwrap().here, PackHere::Missing);
+    let (sams_game, address) = sam.play().await;
+    assert_is_the_world(&address).await;
+    assert_eq!(sam.way(), Some(WayTaken::Direct));
+    assert_eq!((alex.setting(), sam.setting()), (None, None));
+
+    step("Alex gets the relay and loses it, and the direct game goes on");
+    for relayed in [true, false] {
+        // A server ends one that says nothing for 30 seconds.
+        let mut connection = assert_is_the_world(&address).await;
+        outside(&[if relayed { "give" } else { "take" }, "alex", "relay"]);
+        alex.until_relayed(relayed).await;
+        let mut rest = [0];
+        let silent = tokio::time::timeout(Duration::from_secs(3), connection.read(&mut rest));
+        assert!(silent.await.is_err(), "the game ended");
+        assert_is_the_world(&address).await;
+    }
+    assert_eq!(sam.way(), Some(WayTaken::Direct));
+    sam.stop(&sams_game).await;
+    sam.quadrant.leave_world();
+
+    step("Alex has the relay, and Sam comes through it until Alex loses it");
+    outside(&["give", "alex", "relay"]);
+    alex.until_relayed(true).await;
+    // Whoever leaves needs another invitation.
+    sam.forget_events();
+    alex.quadrant.invite_to_world(&friend).await.unwrap();
+    sam.told("the invitation", invitation).await;
+    assert!(sam.quadrant.look_at_play(Some(&by)).await.unwrap());
+    sam.quadrant.join_world(by.clone(), false).unwrap();
+    sam.until_ready().await;
+    let (sams_game, address) = sam.play().await;
+    assert_is_the_world(&address).await;
+    assert_eq!(sam.way(), Some(WayTaken::Relay));
+    outside(&["take", "alex", "relay"]);
+    assert_eq!(sam.until_out().await, ErrorCode::PlayDirectOnly);
+    until_world(&address, false).await;
+    // Alex agreed for this world, so it stays open.
+    alex.until_relayed(false).await;
+    sam.stop(&sams_game).await;
+
+    step("Alex opens the next one without agreeing and loses the relay");
+    alex.quadrant.stop_playing_together().await;
+    outside(&["give", "alex", "relay"]);
+    assert!(alex.quadrant.look_at_play(None).await.unwrap());
+    let next = alex.open_to(&instance, Visibility::Invited, false).await;
+    assert!(next.relayed);
+    outside(&["take", "alex", "relay"]);
+    assert_eq!(alex.until_not_hosting().await, ErrorCode::PlayDirectOnly);
+    assert_eq!((alex.setting(), sam.setting()), (None, None));
     alex.stop(&instance).await;
     announces.abort();
 }

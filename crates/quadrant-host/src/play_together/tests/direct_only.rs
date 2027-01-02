@@ -74,7 +74,10 @@ async fn ends(player: &mut TcpStream) -> bool {
 async fn is_shut(address: &str) {
     let begun = Instant::now();
     while TcpStream::connect(address).await.is_ok() {
-        assert!(begun.elapsed() < Duration::from_secs(2), "{address} is open");
+        assert!(
+            begun.elapsed() < Duration::from_secs(2),
+            "{address} is open"
+        );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }

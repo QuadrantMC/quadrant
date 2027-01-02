@@ -35,7 +35,7 @@ use tokio::{
 };
 
 use super::{
-    WayTaken,
+    OpenWorld, WayTaken,
     direct::{bound, tests::CERTIFICATE},
     hosting::{HostStep, OpenSession},
     joining::{JoinStep, PackHere, Plan},

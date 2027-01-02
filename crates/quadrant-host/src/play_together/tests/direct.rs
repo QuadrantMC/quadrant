@@ -8,7 +8,7 @@ use std::{env, path::PathBuf, process::Command, sync::OnceLock};
 
 use mjolnir::{
     PublicKey,
-    tunnel::{Event, Events, iroh::SecretKey},
+    tunnel::{Event, Events, Origin, iroh::SecretKey},
 };
 use quadrant_core::account::play::{DirectHost, MeetingPoint, Relay, Way};
 
@@ -60,9 +60,13 @@ fn outside(words: &[&str]) -> String {
 struct Seen {
     /// Packets from one home to the other, also those that were dropped.
     between_homes: u64,
-    /// Bytes to and from the relay, in tunnels and for iroh.
+    /// Bytes to and from the relay, in tunnels and for iroh, which can have
+    /// the game too.
     tunnels: u64,
     iroh: u64,
+    /// The questions how the outside sees a home, which the relay passes on to
+    /// nobody.
+    asks: u64,
 }
 
 impl Seen {
@@ -74,6 +78,7 @@ impl Seen {
             between_homes: next(),
             tunnels: next(),
             iroh: next(),
+            asks: next(),
         }
     }
 
@@ -82,8 +87,14 @@ impl Seen {
             between_homes: self.between_homes - before.between_homes,
             tunnels: self.tunnels - before.tunnels,
             iroh: self.iroh - before.iroh,
+            asks: self.asks - before.asks,
         }
     }
+}
+
+/// Whether the relay may not carry the game.
+fn is_only_direct() -> bool {
+    given("CASE").starts_with("only")
 }
 
 /// Lets in the guest whom the file names.
@@ -96,7 +107,10 @@ impl Authorize for ByFile {
         let key = fs::read_to_string(file("guest.key")).ok();
         let key = key.and_then(|key| key.parse::<PublicKey>().ok());
         let mut permits = Permits::default();
-        permits.open = vec![self.world.parse()?];
+        // As `hosting` has it.
+        if !is_only_direct() || matches!(question.from, Origin::Named(_)) {
+            permits.open = vec![self.world.parse()?];
+        }
         Ok((key == Some(question.key)).then_some(permits))
     }
 }
@@ -121,6 +135,7 @@ async fn world() -> u16 {
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move {
         while let Ok((mut player, _)) = listener.accept().await {
+            tell("world.entered", "");
             tokio::spawn(async move {
                 let (mut hears, mut says) = player.split();
                 let _ = tokio::io::copy(&mut hears, &mut says).await;
@@ -267,35 +282,103 @@ async fn until(otherwise: &str, at_most: Duration, is_so: impl Fn() -> bool) -> 
     begun.elapsed()
 }
 
-/// Bytes that iroh's relay may see in ten seconds without a game: that somebody
-/// is there, and from each side the question how the outside sees it, which is
-/// 10 KB every 20 seconds or so. Relayed, the game is 7 MB.
-const WITHOUT_GAME: u64 = 30_000;
+/// Bytes that iroh's relay may see in ten seconds without a game. Without any, it
+/// saw up to 57 KB at once after a way was lost, when each side looks at its
+/// network anew. Relayed, the game is 7 MB.
+const WITHOUT_GAME: u64 = 100_000;
 
-/// A game of ten seconds that only the two homes carry.
-async fn is_between_homes(game: &Game) {
+/// Plays for ten seconds. Most of them iroh's relay hears next to nothing, which
+/// can't be if it has the game: even the slowest it lets through is 2 KB a second.
+async fn plays_beside_iroh(game: &Game) -> (Seen, u64) {
     // What was on its way.
     tokio::time::sleep(Duration::from_secs(1)).await;
     let (before, had) = (Seen::now(), game.bytes());
-    let waited = game.plays_for(Duration::from_secs(10)).await;
-    let (seen, came) = (Seen::now().since(before), game.bytes() - had);
-    println!("== {came} bytes back in 10 s, at most {waited:?} apart: {seen:?}");
+    let (mut last, mut heard, mut waited) = (before, Vec::new(), Duration::ZERO);
+    for _ in 0..10 {
+        waited = waited.max(game.plays_for(Duration::from_secs(1)).await);
+        let now = Seen::now();
+        heard.push(now.since(last).iroh);
+        last = now;
+    }
+    let (seen, came) = (last.since(before), game.bytes() - had);
+    println!("== {came} bytes back in 10 s, at most {waited:?} apart: {seen:?}, iroh {heard:?}");
+    heard.sort_unstable();
+    assert!(heard[5] < 1_000, "{heard:?}");
+    assert!(seen.iroh < WITHOUT_GAME, "{seen:?}");
     assert!(came > 500_000, "{came}");
+    (seen, came)
+}
+
+/// A game of ten seconds that only the two homes carry.
+async fn is_between_homes(game: &Game) {
+    let (seen, _) = plays_beside_iroh(game).await;
     assert!(seen.between_homes > 500, "{seen:?}");
     assert!(seen.tunnels < 1_000, "{seen:?}");
-    assert!(seen.iroh < WITHOUT_GAME, "{seen:?}");
 }
 
 /// The same through Quadrant's relay.
 async fn is_relayed(game: &Game) {
-    tokio::time::sleep(Duration::from_secs(1)).await;
-    let (before, had) = (Seen::now(), game.bytes());
-    let waited = game.plays_for(Duration::from_secs(10)).await;
-    let (seen, came) = (Seen::now().since(before), game.bytes() - had);
-    println!("== {came} bytes back in 10 s, at most {waited:?} apart: {seen:?}");
-    assert!(came > 500_000, "{came}");
+    let (seen, came) = plays_beside_iroh(game).await;
     assert!(seen.tunnels > came * 2, "{seen:?}");
-    assert!(seen.iroh < WITHOUT_GAME, "{seen:?}");
+}
+
+/// Nothing but a direct way, so there can be none at all.
+async fn guest_without_relay(case: &str, direct: Direct) {
+    let (begun, before) = (Instant::now(), Seen::now());
+    let door = Door::new(None, Some(direct));
+    let address = door.address().await;
+    let waited = begun.elapsed();
+    println!("== {case}: {:?} after {waited:?}", door.way());
+    if case == "only-symmetric" {
+        let code = ErrorCode::classify(&address.unwrap_err());
+        assert_eq!(code, Some(ErrorCode::PlayNoDirectWay));
+        let expected = Duration::from_secs(44)..Duration::from_secs(47);
+        assert!(expected.contains(&waited), "{waited:?}");
+        let met = file("met.over.iroh").exists();
+        println!("== they met over iroh: {met}, all in all {:?}", Seen::now());
+        assert!(met);
+        assert!(!file("world.entered").exists(), "somebody got to the world");
+        door.close().await;
+        return;
+    }
+    let address = address.unwrap();
+    assert_eq!(door.way(), Some(WayTaken::Direct));
+    assert!(waited < Duration::from_secs(15), "{waited:?}");
+    let game = Game::start(&address).await;
+    is_between_homes(&game).await;
+
+    if case == "only-break" {
+        outside(&["cut"]);
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        outside(&["mend"]);
+        let mended = Instant::now();
+        game.goes_on(Duration::from_secs(10)).await;
+        println!("== the same game goes on {:?} after it", mended.elapsed());
+        is_between_homes(&game).await;
+        assert!(!game.task.is_finished());
+    }
+    if case == "only-dies" {
+        outside(&["cut"]);
+        let cut = Instant::now();
+        let ended = || game.task.is_finished();
+        until("the game still stands", Duration::from_secs(40), ended).await;
+        println!("== the game ended {:?} after the cut", cut.elapsed());
+        assert_eq!(door.way(), Some(WayTaken::Lost));
+        // Longer than one connection looks for a direct way.
+        tokio::time::sleep(Duration::from_secs(15)).await;
+        assert!(TcpStream::connect(&address).await.is_err());
+        assert_eq!(door.way(), Some(WayTaken::Lost));
+        outside(&["mend"]);
+        let is_back = || door.way() == Some(WayTaken::Direct);
+        let took = until("it isn't back", Duration::from_secs(40), is_back).await;
+        println!("== direct again {took:?} after packets pass");
+        assert_eq!(door.address().await.unwrap(), address);
+        is_between_homes(&Game::start(&address).await).await;
+    }
+    let seen = Seen::now().since(before);
+    println!("== all in all {seen:?}");
+    assert!(seen.tunnels < 20_000, "{seen:?}");
+    door.close().await;
 }
 
 /// Sockets for UDP in this home, whoever has them.
@@ -326,6 +409,9 @@ async fn guest(case: &str) {
             at: meeting(),
         };
         direct = Some(Direct::read(id, &host, &relayed).unwrap());
+    }
+    if is_only_direct() {
+        return guest_without_relay(case, direct.unwrap()).await;
     }
     let begun = Instant::now();
     let door = Door::new(Some(relayed), direct);

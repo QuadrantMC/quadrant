@@ -10,12 +10,15 @@
 #
 # Both homes have the same addresses on purpose. The routers drop what nobody asked for, or an early
 # packet would take the port that the answer needs.
+# The cases that begin with "only" are of a world whose game the relay may not carry: it gives such
+# homes its slow rates, and there is no other way than the direct one.
 # Needs unshare, nsenter, ip, ss, nft, jq and python3, and a checkout of quadrant_api, whose relay is
 # built. It is looked for beside this one unless API_CHECKOUT says where it is.
 # Usage: scripts/play-direct-linux.sh <new folder> [case]
 set -euo pipefail
 
-cases=(plain symmetric no-udp dies relay-gone all-gone no-consent quit-guest quit-host)
+cases=(plain symmetric no-udp dies relay-gone all-gone no-consent quit-guest quit-host
+  only-plain only-symmetric only-break only-dies)
 cd "$(dirname "$0")/.."
 self=$PWD/scripts/play-direct-linux.sh
 
@@ -46,10 +49,10 @@ case ${1:-} in
   # The test calls this script again to do something to the network.
   do)
     case $2 in
-      seen) # packets between the homes, bytes of tunnels at the relay and of iroh, by both routers together
+      seen) # packets between the homes, bytes of tunnels at the relay, of iroh and of its questions, by both routers together
         for router in router-a router-b; do in_net $router nft -j list counters; done |
           jq -rs '[.[].nftables[].counter // empty] | group_by(.name) | map({(.[0].name): .}) | add
-            | "\(.homes | map(.packets) | add) \(.play | map(.bytes) | add) \(.iroh | map(.bytes) | add)"' ;;
+            | "\(.homes | map(.packets) | add) \(.play | map(.bytes) | add) \(.iroh | map(.bytes) | add) \(.asks | map(.bytes) | add)"' ;;
       cut)
         in_net router-a nft 'add rule ip home cut ip saddr 203.0.113.2 drop; add rule ip home cut ip daddr 203.0.113.2 drop'
         in_net router-b nft 'add rule ip home cut ip saddr 203.0.113.1 drop; add rule ip home cut ip daddr 203.0.113.1 drop' ;;
@@ -104,7 +107,7 @@ case ${1:-} in
       in_net "$2" ip link set eth0 up
       in_net "$2" ip route add default via 192.168.1.1
       local masquerade=masquerade rule=
-      [ "$name" != symmetric ] || masquerade='masquerade random,fully-random'
+      [[ "$name" != *symmetric ]] || masquerade='masquerade random,fully-random'
       # Names go on to be answered, as in a home whose network blocks UDP.
       [ "$name" != no-udp ] || rule='udp dport != 53 udp sport != 53 drop'
       in_net "$1" nft -f - <<NFT
@@ -112,11 +115,13 @@ table ip home {
   counter homes { }
   counter play { }
   counter iroh { }
+  counter asks { }
   chain comes {
     type filter hook prerouting priority mangle; policy accept;
     ip saddr $4 counter name homes
     ip saddr 203.0.113.10 th sport 7780 ct mark 1 counter name play
-    ip saddr 203.0.113.10 th sport 7780 ct mark != 1 counter name iroh
+    ip saddr 203.0.113.10 tcp sport 7780 ct mark != 1 counter name iroh
+    ip saddr 203.0.113.10 udp sport 7780 counter name asks
   }
   chain goes {
     type filter hook forward priority filter - 1; policy accept;
@@ -124,7 +129,9 @@ table ip home {
     # Both are on one port. A tunnel begins with MJLN, and all before that counts as iroh's.
     ip daddr 203.0.113.10 tcp dport 7780 @ih,0,32 0x4d4a4c4e ct mark set 1
     ip daddr 203.0.113.10 th dport 7780 ct mark 1 counter name play
-    ip daddr 203.0.113.10 th dport 7780 ct mark != 1 counter name iroh
+    ip daddr 203.0.113.10 tcp dport 7780 ct mark != 1 counter name iroh
+    # How the outside sees them is asked by UDP, which the relay never passes on.
+    ip daddr 203.0.113.10 udp dport 7780 counter name asks
     iifname "out" ct state new drop
   }
   chain cut {
@@ -159,26 +166,31 @@ while True:
     in_net wan python3 -c '
 import http.server, pathlib, sys, urllib.parse
 files, secret = pathlib.Path(sys.argv[1]), sys.argv[2]
+relayed, host = not files.name.startswith("only"), "0123456789abcdef" * 2
 def wrote(name):
     file = files / name
     return file.read_text() if file.exists() else None
 class Api(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_): pass
-    def answer(self, path, text):
+    def answer(self, path, text, headers={}):
         known = self.headers["Authorization"] == f"Bearer {secret}"
         status = 401 if not known else 200 if urllib.parse.urlsplit(self.path).path == path else 404
         self.send_response(status)
         self.send_header("Content-Length", str(len(text)))
+        for header in headers.items():
+            self.send_header(*header)
         self.end_headers()
         self.wfile.write(text.encode())
     def do_GET(self):
         key = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)["key"][0]
         ports = lambda name: "[20001]" if key == wrote(name) else "[]"
-        keys = "{\"listen\": %s, \"open\": %s}" % (ports("host.key"), ports("guest.key"))
+        keys = "{\"listen\": %s, \"open\": %s, \"relayed\": %s, \"host\": %s}" % (
+            ports("host.key"), ports("guest.key"), *(("true", "null") if relayed else ("false", f"\"{host}\"")))
         self.answer("/api/v3/play/relay/keys", keys)
     def do_POST(self):
         known = self.headers["X-Iroh-Endpoint-Id"] in (wrote("host.id"), wrote("guest.id"))
-        self.answer("/api/v3/play/relay/endpoints", "true" if known else "false")
+        kind = {"X-Play-Relayed": "true"} if relayed else {"X-Play-Relayed": "false", "X-Play-Host": host}
+        self.answer("/api/v3/play/relay/endpoints", "true" if known else "false", kind if known else {})
 http.server.ThreadingHTTPServer(("127.0.0.1", 6000), Api).serve_forever()' "$files" "$secret" &
     until in_net wan ss -Hltn sport = :6000 | grep -q .; do sleep 0.05; done
 
