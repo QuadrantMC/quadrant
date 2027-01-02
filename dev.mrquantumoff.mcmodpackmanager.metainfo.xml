@@ -52,6 +52,17 @@
 
   <releases>
 
+    <release date="2027-01-02" version="27.1.1~preview.17" type="development">
+      <description>
+        <p>Stop using a modpack, and Quadrant puts your own mods folder back. The folders it set aside are no longer listed as modpacks</p>
+        <p>If worlds couldn't be backed up before a game starts, Quadrant says so. The game still starts</p>
+        <p>quadrantmc and AI assistants can search, install and inspect several mods or modpacks at once</p>
+        <p>The quadrantmc command shows its lists as the rows come, and says when there is nothing to show</p>
+        <p>The Linux deb is about a third smaller to download</p>
+        <p>Help translate Quadrant at translate.usequadrant.dev</p>
+      </description>
+    </release>
+
     <release date="2027-01-02" version="27.1.1~preview.16" type="development">
       <description>
         <p>On a modpack's page, press Mods, Resource packs or Shaders to collapse them. Quadrant remembers it</p>
