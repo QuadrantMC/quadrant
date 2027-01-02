@@ -35,30 +35,22 @@ mod nobody {
     }
 }
 
-/// Resolves the base directory used to derive the Minecraft folder.
-fn get_config_dir() -> Result<Option<PathBuf>> {
-    #[cfg(target_os = "windows")]
+/// The folder that Minecraft's is in.
+fn parent_of_mc_folder() -> Option<PathBuf> {
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
     {
-        // The same as its config folder: the roaming one.
-        Ok(data_dir())
-    }
-    #[cfg(target_os = "macos")]
-    {
-        Ok(data_dir())
+        // On Windows the same as its config folder: the roaming one.
+        data_dir()
     }
     #[cfg(target_os = "linux")]
     {
-        Ok(home_dir())
+        home_dir()
     }
 }
 
 /// Resolves the default Minecraft folder for the current platform.
 pub fn get_mc_folder() -> Result<Option<PathBuf>> {
-    let mut path = get_config_dir()?;
-    if path.is_none() {
-        path = Some(PathBuf::from(".minecraft"));
-    }
-    let mut path = path.expect("mc folder path should always resolve");
+    let mut path = parent_of_mc_folder().unwrap_or_else(|| PathBuf::from(".minecraft"));
     #[cfg(target_os = "macos")]
     path.push("minecraft");
     #[cfg(not(target_os = "macos"))]
