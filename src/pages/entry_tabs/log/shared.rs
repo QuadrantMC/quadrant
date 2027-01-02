@@ -156,7 +156,7 @@ impl Render for SharedLogs {
                         let Loadable::Ready(logs) = &this.logs else {
                             return Vec::new();
                         };
-                        let logs: Vec<_> = logs.get(range).unwrap_or_default().to_vec();
+                        let logs = logs.get(range).unwrap_or_default();
                         logs.iter().map(|log| this.row(log, cx)).collect()
                     }),
                 )

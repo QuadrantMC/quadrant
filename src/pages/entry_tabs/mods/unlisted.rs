@@ -158,9 +158,9 @@ impl ModsTab {
         row: &ModRow,
         cx: &mut Context<Self>,
     ) -> Vec<impl IntoElement + use<>> {
-        let proposals: Vec<_> = self.unlisted.of(row).cloned().collect();
-        proposals
-            .into_iter()
+        self.unlisted
+            .of(row)
+            .cloned()
             .map(|proposal| {
                 let site = source_label(&proposal.source);
                 let id: SharedString = format!("take-{site}-{}", proposal.file_name).into();

@@ -137,8 +137,8 @@ impl ModRow {
             version.unwrap_or_default(),
             source,
         ];
-        let facts: Vec<_> = facts.iter().filter(|fact| !fact.is_empty()).collect();
-        let facts: Vec<&str> = facts.into_iter().map(|fact| fact.as_ref()).collect();
+        let facts = facts.iter().map(|fact| &fact[..]);
+        let facts: Vec<_> = facts.filter(|fact| !fact.is_empty()).collect();
         facts.join(" · ").into()
     }
 }

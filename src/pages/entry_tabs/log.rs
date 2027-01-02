@@ -154,9 +154,7 @@ impl LogTab {
         cx: &mut Context<Self>,
     ) -> Self {
         let this = Self::new(id, window, cx);
-        this.text
-            .clone()
-            .update(cx, |text, cx| text.focus(window, cx));
+        this.text.update(cx, |text, cx| text.focus(window, cx));
         Self {
             is_window: true,
             wanted: name,
