@@ -381,6 +381,24 @@ pub(super) async fn json<T: DeserializeOwned>(response: Response) -> Result<T> {
         .context(ErrorCode::BadResponse)
 }
 
+/// The API's name for why it refused, where it sent one.
+pub(super) fn error_code(response: &Response) -> Option<String> {
+    let header = response.headers().get(ERROR_CODE_HEADER)?;
+    header.to_str().ok().map(str::to_string)
+}
+
+/// `text` as the API takes it: without what it refuses, and not too long. It is
+/// `other` when nothing is left.
+#[cfg(feature = "launcher")]
+pub(super) fn said(text: &str, max: usize, other: &str) -> String {
+    let text: String = text.chars().filter(|c| !c.is_control()).collect();
+    let text: String = text.trim().chars().take(max).collect();
+    match text.trim_end() {
+        "" => other.to_string(),
+        text => text.to_string(),
+    }
+}
+
 /// What a refused request is shown as. Being told to slow down and a failing
 /// server always get their code, whoever wrote the body. For any other status
 /// the server's own sentence says more than a code could, such as that the

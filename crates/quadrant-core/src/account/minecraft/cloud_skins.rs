@@ -11,7 +11,7 @@ use serde_json::{Map, Value};
 use super::skin_image::{MAX_FILE, SkinImage, SkinModel};
 use crate::{
     Result,
-    account::client::{AccountClient, ERROR_CODE_HEADER, json, refusal},
+    account::client::{AccountClient, error_code, json, refusal, said},
     error::ErrorCode,
     ports::SecretStore,
 };
@@ -61,12 +61,7 @@ pub struct CloudSkins {
 
 /// `name` as the API takes it: without what it refuses, and not too long.
 pub fn name_to_send(name: &str) -> String {
-    let name: String = name.chars().filter(|c| !c.is_control()).collect();
-    let name: String = name.trim().chars().take(MAX_NAME).collect();
-    match name.trim_end() {
-        "" => "Skin".to_string(),
-        name => name.to_string(),
-    }
+    said(name, MAX_NAME, "Skin")
 }
 
 /// Each of these fails with [`ErrorCode::SkinSyncUnavailable`] at an API from
@@ -168,8 +163,7 @@ impl<S: SecretStore> AccountClient<S> {
         if status.is_success() {
             return Ok(Some(response));
         }
-        let header = response.headers().get(ERROR_CODE_HEADER);
-        let named = header.and_then(|code| code.to_str().ok().map(str::to_string));
+        let named = error_code(&response);
         let body = response.text().await?;
         let code = match (status, named.as_deref()) {
             (_, Some("skin_not_found")) => return Ok(None),

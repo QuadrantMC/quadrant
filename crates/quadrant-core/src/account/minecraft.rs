@@ -35,7 +35,7 @@ use serde_json::{Value, json};
 use url::Url;
 use uuid::Uuid;
 
-use super::client::{AccountClient, ERROR_CODE_HEADER, refusal};
+use super::client::{AccountClient, error_code, refusal};
 use crate::{error::ErrorCode, ports::SecretStore};
 use envelope::Envelope;
 pub use failure::MinecraftError;
@@ -332,8 +332,7 @@ async fn accepted(response: Response) -> Result<Response> {
         return Ok(response);
     }
     let path = response.url().path().to_string();
-    let header = response.headers().get(ERROR_CODE_HEADER);
-    let code = header.and_then(|code| code.to_str().ok().map(str::to_string));
+    let code = error_code(&response);
     let body = response.text().await?;
     Err(match (status, code.as_deref()) {
         (_, Some("minecraft_not_connected")) => MinecraftError::NotConnected,

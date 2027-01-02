@@ -12,7 +12,7 @@ use serde_json::Value;
 use super::item::Key;
 use crate::{
     Result,
-    account::client::{AccountClient, ERROR_CODE_HEADER, refusal},
+    account::client::{AccountClient, error_code, refusal},
     error::ErrorCode,
     ports::SecretStore,
 };
@@ -175,8 +175,7 @@ async fn accepted(response: Response) -> Result<Result<Response, Refused>> {
     if status.is_success() {
         return Ok(Ok(response));
     }
-    let named = response.headers().get(ERROR_CODE_HEADER);
-    let named = named.and_then(|code| code.to_str().ok().map(str::to_string));
+    let named = error_code(&response);
     match (status, named.as_deref()) {
         (_, Some("library_full")) => Ok(Err(Refused::Full)),
         (_, Some("invalid_library_item")) => Ok(Err(Refused::Invalid)),

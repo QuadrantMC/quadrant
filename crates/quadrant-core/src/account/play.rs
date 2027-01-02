@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use super::{
     answers::{accepted, bounded},
-    client::{AccountClient, ERROR_CODE_HEADER},
+    client::{AccountClient, ERROR_CODE_HEADER, said},
 };
 use crate::{Result, error::ErrorCode, links::PlayCode, models::Person, ports::SecretStore};
 
@@ -196,17 +196,6 @@ impl Join {
             host_key: self.host_key.clone()?,
             direct: self.direct.clone(),
         })
-    }
-}
-
-/// `text` as the API takes it: without what it refuses, and not too long. It is
-/// `other` when nothing is left.
-fn said(text: &str, max: usize, other: &str) -> String {
-    let text: String = text.chars().filter(|c| !c.is_control()).collect();
-    let text: String = text.trim().chars().take(max).collect();
-    match text.trim_end() {
-        "" => other.to_string(),
-        text => text.to_string(),
     }
 }
 

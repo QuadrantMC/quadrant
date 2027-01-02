@@ -5,7 +5,7 @@ use anyhow::Context as _;
 use reqwest::{Method, RequestBuilder, Response, StatusCode};
 use serde::de::DeserializeOwned;
 
-use super::client::{AccountClient, ERROR_CODE_HEADER, refusal};
+use super::client::{AccountClient, error_code, refusal};
 use crate::{Result, error::ErrorCode, ports::SecretStore};
 
 /// More than any answer needs: 200 friends with what they play, or a session
@@ -74,8 +74,7 @@ pub(super) async fn accepted(
     if status.is_success() {
         return Ok(response);
     }
-    let header = response.headers().get(ERROR_CODE_HEADER);
-    let named = header.and_then(|name| name.to_str().ok().map(str::to_string));
+    let named = error_code(&response);
     let body = bounded(response).await?;
     let refused = refusal(path, status, &String::from_utf8_lossy(&body));
     let code = match named.as_deref() {
