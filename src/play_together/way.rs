@@ -270,6 +270,32 @@ fn ask_directly_with(plays: Plays, then: Then, window: &mut Window, cx: &mut App
     Together::global(cx).update(cx, |together, _| together.question.dialog = opened);
 }
 
+/// What is shown before a world is opened, or joined with `by`, once the server
+/// said whether its relay carries the game, or why it didn't say. Nothing comes
+/// after it.
+#[cfg(feature = "screenshot")]
+pub fn preview(
+    by: Option<JoinBy>,
+    relayed: Result<bool, ErrorCode>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let plays = by.map_or(Plays::WithGuests, Plays::InTheirWorld);
+    let then: Then = Box::new(|_, _, _| {});
+    match relayed {
+        Ok(true) => ask(plays, then, window, cx),
+        Ok(false) => ask_directly_with(plays, then, window, cx),
+        Err(error) => {
+            let failed = Failed {
+                may_work_again: guest::may_work_again(error),
+                why: describe(error.into()),
+                then: Cell::new(Some(then)),
+            };
+            show_look(plays, Some(failed), window, cx);
+        }
+    }
+}
+
 struct DirectForm {
     plays: Plays,
     /// Whether the answer is kept for other worlds.

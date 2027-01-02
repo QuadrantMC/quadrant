@@ -39,6 +39,9 @@ pub mod guest;
 pub mod host;
 mod way;
 
+#[cfg(feature = "screenshot")]
+pub use way::preview as preview_question;
+
 #[cfg(test)]
 mod tests;
 
