@@ -383,7 +383,8 @@ impl DataPacks {
         let busy = self.is_busy(cx);
 
         let update = known.filter(|known| known.update.is_some());
-        let update = update.map(|known| self.update_button(known, project, &running, busy, cx));
+        let running = running.as_ref();
+        let update = update.map(|known| self.update_button(known, project, running, busy, cx));
         let switch = {
             let act = self.act(Act::Switch {
                 file: file.clone(),
@@ -404,7 +405,7 @@ impl DataPacks {
                 })
                 .when(busy, |this| this.cursor_default().opacity(0.6))
         };
-        let more = self.pack_menu(&file, &name, known, running.as_ref(), busy, cx);
+        let more = self.pack_menu(&file, &name, known, running, busy, cx);
         let icon = project.map_or("", |project| &project.icon_url);
         let round = Prefs::global(cx).clip_icons;
         let icon = mod_icon(icon, &name, rems(3.), round);
@@ -448,7 +449,7 @@ impl DataPacks {
         &self,
         known: &LooseFile,
         project: Option<&LooseProject>,
-        running: &Option<Act>,
+        running: Option<&Act>,
         busy: bool,
         cx: &App,
     ) -> widgets::Button {

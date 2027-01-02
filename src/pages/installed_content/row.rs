@@ -1,6 +1,6 @@
 //! A game's heading and a pack's row, with their menus.
 
-use gpui::accesskit::{Role, Toggled};
+use gpui::accesskit::Role;
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, ElementId, FontWeight, InteractiveElement as _,
     IntoElement, ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _,
@@ -230,14 +230,10 @@ impl InstalledContentPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = theme::palette();
-        let state = match is_chosen {
-            true => Toggled::True,
-            false => Toggled::False,
-        };
         let row = row
             .role(Role::CheckBox)
             .aria_label(name)
-            .aria_toggled(state)
+            .aria_toggled(is_chosen.into())
             .tab_index(0)
             .cursor_pointer()
             .focus_visible(|this| this.bg(p.card_hover));

@@ -139,8 +139,9 @@ impl Worlds {
         };
         let works = InFlight::<Op>::is_any(cx, |op| {
             let on = match &op.act {
-                Act::EditServer { row, .. } | Act::MoveServer { row, .. } => Some(row),
-                Act::RemoveServer(row) => Some(row),
+                Act::EditServer { row, .. }
+                | Act::MoveServer { row, .. }
+                | Act::RemoveServer(row) => Some(row),
                 _ => None,
             };
             op.of == self.id && on == Some(&row)
