@@ -19,7 +19,7 @@ use quadrant_core::{
 
 use crate::{
     assets::MdIcon,
-    backend::Backend,
+    backend::{Backend, then_in},
     dialog::{Ask, Ready},
     i18n::{describe, t, t_count, t_with},
     instances::Instances,
@@ -148,16 +148,13 @@ impl Folder {
             let plan = launcher.plan_move(folder.clone()).await?;
             Ok((folder, plan, games))
         });
-        cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.doing = Doing::Nothing;
-                cx.notify();
-                match result {
-                    Ok((folder, plan, games)) => this.ask(folder, plan, games, window, cx),
-                    Err(error) => snackbar::show(cx, SnackbarKind::Error, describe(error)),
-                }
-            });
+        then_in(task, window, cx, |this, result, window, cx| {
+            this.doing = Doing::Nothing;
+            cx.notify();
+            match result {
+                Ok((folder, plan, games)) => this.ask(folder, plan, games, window, cx),
+                Err(error) => snackbar::show(cx, SnackbarKind::Error, describe(error)),
+            }
         })
         .detach();
     }

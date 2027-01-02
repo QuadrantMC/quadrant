@@ -24,7 +24,7 @@ use quadrant_host::launcher::{InstanceInfo, InstanceInfos, InstanceState, Profil
 
 use crate::{
     arrangement::Arrangement,
-    backend::Backend,
+    backend::{Backend, then},
     game_crash,
     i18n::t_with,
     launcher,
@@ -420,33 +420,30 @@ impl Instances {
             };
             Ok((host.launcher().list(), places.ok(), profilers))
         });
-        self.reading.start(cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                let (list, places, profilers) = match result {
-                    Ok(read) => read,
-                    Err(error) => (Err(error), None, Vec::new()),
-                };
-                this.profilers = profilers;
-                if let Some(mut places) = places {
-                    for pack in this.placed.keys() {
-                        if let Some(used) = this.places.remove(pack) {
-                            places.insert(pack.clone(), used);
-                        }
+        self.reading.start(then(task, cx, |this, result, cx| {
+            let (list, places, profilers) = match result {
+                Ok(read) => read,
+                Err(error) => (Err(error), None, Vec::new()),
+            };
+            this.profilers = profilers;
+            if let Some(mut places) = places {
+                for pack in this.placed.keys() {
+                    if let Some(used) = this.places.remove(pack) {
+                        places.insert(pack.clone(), used);
                     }
-                    this.places = places;
                 }
-                this.read = Loadable::from_result(list.map(|list| this.found = list));
-                for (id, state) in std::mem::take(&mut this.meanwhile) {
-                    this.set_state(&id, state);
-                }
-                this.arrange(cx);
-                if this.reading.landed() {
-                    this.start_read(cx);
-                } else {
-                    this.remember_games(cx);
-                }
-            });
+                this.places = places;
+            }
+            this.read = Loadable::from_result(list.map(|list| this.found = list));
+            for (id, state) in std::mem::take(&mut this.meanwhile) {
+                this.set_state(&id, state);
+            }
+            this.arrange(cx);
+            if this.reading.landed() {
+                this.start_read(cx);
+            } else {
+                this.remember_games(cx);
+            }
         }));
     }
 

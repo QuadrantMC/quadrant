@@ -4,6 +4,7 @@
 use gpui::{App, AppContext as _, Context, SharedString, Window};
 
 use crate::{
+    backend::then_in,
     color_theme::Themes,
     fonts,
     i18n::{t, t_with},
@@ -35,12 +36,9 @@ impl Fonts {
 
         let text = cx.text_system().clone();
         let families = cx.background_spawn(async move { fonts::families(&text) });
-        cx.spawn_in(window, async move |this, cx| {
-            let families = families.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.families = Some(families);
-                this.offer(window, cx);
-            });
+        then_in(families, window, cx, |this, families, window, cx| {
+            this.families = Some(families);
+            this.offer(window, cx);
         })
         .detach();
 

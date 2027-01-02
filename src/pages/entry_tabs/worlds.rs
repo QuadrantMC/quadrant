@@ -19,7 +19,7 @@ use quadrant_core::{
 
 use super::ui;
 use crate::{
-    backend::Backend,
+    backend::{Backend, then},
     events::HostEvents,
     i18n::{describe, t},
     instances::{self, Instances},
@@ -263,22 +263,19 @@ impl Worlds {
                 futures::future::join(launcher.describe_worlds(&id), launcher.servers(&id)).await;
             Ok((worlds?, servers))
         });
-        self.reading.start(cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                if !matches!(this.game, Loadable::Ready(_)) {
-                    this.coming.come((), PART);
-                }
-                let game = result.map(|(worlds, servers)| Game {
-                    worlds,
-                    servers: servers.map_err(describe),
-                });
-                this.game = Loadable::from_result(game);
-                if this.reading.landed() {
-                    this.read(cx);
-                }
-                cx.notify();
+        self.reading.start(then(task, cx, |this, result, cx| {
+            if !matches!(this.game, Loadable::Ready(_)) {
+                this.coming.come((), PART);
+            }
+            let game = result.map(|(worlds, servers)| Game {
+                worlds,
+                servers: servers.map_err(describe),
             });
+            this.game = Loadable::from_result(game);
+            if this.reading.landed() {
+                this.read(cx);
+            }
+            cx.notify();
         }));
         cx.notify();
     }

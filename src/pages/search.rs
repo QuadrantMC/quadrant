@@ -32,7 +32,7 @@ use self::{
 };
 use crate::{
     assets::MdIcon,
-    backend::Backend,
+    backend::{Backend, then_in},
     favorites::FavoriteStore,
     i18n::{describe, t},
     local_packs::{LocalPacks, Watch},
@@ -220,14 +220,11 @@ impl SearchPage {
                 cx,
                 move |_| async move { source.provider()?.project(&id).await },
             );
-        cx.spawn_in(window, async move |this, cx| {
-            let found = task.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                if let Err(error) = &found {
-                    log::warn!("No mod {} at {:?}: {error:#}", link.id, link.source);
-                }
-                this.show_linked(found, link.file_id, window, cx);
-            });
+        then_in(task, window, cx, move |this, found, window, cx| {
+            if let Err(error) = &found {
+                log::warn!("No mod {} at {:?}: {error:#}", link.id, link.source);
+            }
+            this.show_linked(found, link.file_id, window, cx);
         })
         .detach();
     }

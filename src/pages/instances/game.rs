@@ -17,7 +17,7 @@ use quadrant_core::{
 
 use super::ui;
 use crate::{
-    backend::Backend,
+    backend::{Backend, then},
     i18n::{describe, t, t_with},
     loadable::{Loadable, Reload},
     theme::Tone,
@@ -175,25 +175,22 @@ impl GameForm {
         let task = Backend::global(cx).run(cx, |host| async move {
             VersionList::load(host.launcher().shared(), RECENT).await
         });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.versions = Loadable::from_result(result);
-                let mut first = false;
-                if let Loadable::Ready(list) = &this.versions {
-                    first = this.game.minecraft_version.is_empty();
-                    if first {
-                        this.game.minecraft_version = list.latest.release.clone();
-                    }
-                    // The one that is chosen has to be in the list.
-                    let chosen = list.find(&this.game.minecraft_version);
-                    this.snapshots |= chosen.is_ok_and(|v| v.kind != VersionKind::Release);
-                }
+        then(task, cx, |this, result, cx| {
+            this.versions = Loadable::from_result(result);
+            let mut first = false;
+            if let Loadable::Ready(list) = &this.versions {
+                first = this.game.minecraft_version.is_empty();
                 if first {
-                    this.read_loaders(cx);
+                    this.game.minecraft_version = list.latest.release.clone();
                 }
-                this.changed(cx);
-            });
+                // The one that is chosen has to be in the list.
+                let chosen = list.find(&this.game.minecraft_version);
+                this.snapshots |= chosen.is_ok_and(|v| v.kind != VersionKind::Release);
+            }
+            if first {
+                this.read_loaders(cx);
+            }
+            this.changed(cx);
         })
         .detach();
         self.changed(cx);
@@ -211,9 +208,7 @@ impl GameForm {
             let shared = host.launcher().shared().clone();
             Ok(loaders::available(&shared, &minecraft, RELAXED).await)
         });
-        self.reading_loaders.start(cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
+        self.reading_loaders.start(then(task, cx, |this, result, cx| {
                 this.loaders = Loadable::from_result(result.map(|loaders| {
                     let loaders = loaders.into_iter();
                     loaders
@@ -222,8 +217,7 @@ impl GameForm {
                         .collect()
                 }));
                 this.changed(cx);
-            });
-        }));
+            }));
     }
 
     /// What is known of the chosen loader's versions.

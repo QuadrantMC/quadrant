@@ -2,7 +2,7 @@ use std::{cell::Cell, future::Future, path::PathBuf, pin::Pin, sync::Arc, time::
 
 use anyhow::ensure;
 use gpui::{
-    App, Global, Task,
+    App, Context, Global, Task, Window,
     http_client::{AsyncBody, HttpClient, Method, Request, Response, Url, http::HeaderValue},
 };
 use quadrant_core::events::HostEvent;
@@ -18,6 +18,32 @@ use tokio::{
     runtime::{Handle, Runtime},
     sync::{broadcast, oneshot},
 };
+
+/// Hands what `task` gives to the view that `cx` is of, if that is still there.
+/// Dropping the returned task drops `task` with it.
+pub fn then<T: 'static, R: 'static>(
+    task: impl Future<Output = R> + 'static,
+    cx: &mut Context<T>,
+    then: impl FnOnce(&mut T, R, &mut Context<T>) + 'static,
+) -> Task<()> {
+    cx.spawn(async move |this, cx| {
+        let result = task.await;
+        let _ = this.update(cx, |this, cx| then(this, result, cx));
+    })
+}
+
+/// [`then`] for what needs the window of the view too.
+pub fn then_in<T: 'static, R: 'static>(
+    task: impl Future<Output = R> + 'static,
+    window: &Window,
+    cx: &mut Context<T>,
+    then: impl FnOnce(&mut T, R, &mut Window, &mut Context<T>) + 'static,
+) -> Task<()> {
+    cx.spawn_in(window, async move |this, cx| {
+        let result = task.await;
+        let _ = this.update_in(cx, |this, window, cx| then(this, result, window, cx));
+    })
+}
 
 /// The Quadrant host and the tokio runtime it runs on, shared by every view.
 pub struct Backend {

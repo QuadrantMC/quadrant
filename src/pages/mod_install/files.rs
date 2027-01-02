@@ -16,7 +16,7 @@ use quadrant_core::{
 use super::ModInstallView;
 use crate::{
     assets::MdIcon,
-    backend::Backend,
+    backend::{Backend, then},
     i18n::{compact_count, describe, t, t_with},
     loadable::Loadable,
     pages::{
@@ -242,31 +242,28 @@ impl ModInstallView {
         let task = Backend::global(cx).run(cx, move |_| async move {
             source.provider()?.files(&id, query).await
         });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                let files = &mut this.files;
-                if files.asked != asked {
-                    return;
-                }
-                match (result, &mut files.list) {
-                    (Ok(page), list) => {
-                        let found = page.files.into_iter().map(Arc::new);
-                        match list {
-                            Loadable::Ready(list) => list.extend(found),
-                            _ => *list = Loadable::Ready(found.collect()),
-                        }
-                        files.rest = page.next.map_or(Rest::Nothing, Rest::From);
+        then(task, cx, move |this, result, cx| {
+            let files = &mut this.files;
+            if files.asked != asked {
+                return;
+            }
+            match (result, &mut files.list) {
+                (Ok(page), list) => {
+                    let found = page.files.into_iter().map(Arc::new);
+                    match list {
+                        Loadable::Ready(list) => list.extend(found),
+                        _ => *list = Loadable::Ready(found.collect()),
                     }
-                    // What is listed already stays, to ask for the rest again.
-                    (Err(error), Loadable::Ready(_)) => {
-                        files.rest = Rest::From(offset);
-                        snackbar::show(cx, SnackbarKind::Error, describe(error));
-                    }
-                    (Err(error), list) => *list = Loadable::Failed(describe(error)),
+                    files.rest = page.next.map_or(Rest::Nothing, Rest::From);
                 }
-                cx.notify();
-            });
+                // What is listed already stays, to ask for the rest again.
+                (Err(error), Loadable::Ready(_)) => {
+                    files.rest = Rest::From(offset);
+                    snackbar::show(cx, SnackbarKind::Error, describe(error));
+                }
+                (Err(error), list) => *list = Loadable::Failed(describe(error)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();

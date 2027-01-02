@@ -23,7 +23,7 @@ use quadrant_core::{
 use super::Back;
 use crate::{
     assets::MdIcon,
-    backend::Backend,
+    backend::{Backend, then},
     events::HostEvents,
     i18n::{t, t_with},
     instances::{self, Instances},
@@ -175,17 +175,14 @@ impl DataPacks {
         let task = Backend::global(cx).run(cx, |host| async move {
             host.launcher().data_packs(&id, &world).await
         });
-        self.reading.start(cx.spawn(async move |this, cx| {
-            let packs = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.packs = Loadable::from_result(packs);
-                if this.reading.landed() {
-                    this.read(cx);
-                } else if std::mem::take(&mut this.wants_check) && this.checking.ask() {
-                    this.check(cx);
-                }
-                cx.notify();
-            });
+        self.reading.start(then(task, cx, |this, packs, cx| {
+            this.packs = Loadable::from_result(packs);
+            if this.reading.landed() {
+                this.read(cx);
+            } else if std::mem::take(&mut this.wants_check) && this.checking.ask() {
+                this.check(cx);
+            }
+            cx.notify();
         }));
         cx.notify();
     }
@@ -200,21 +197,18 @@ impl DataPacks {
         let task = Backend::global(cx).run(cx, |host| async move {
             host.launcher().check_data_packs(&id, &world, files).await
         });
-        self.checking.start(cx.spawn(async move |this, cx| {
-            let checked = task.await;
-            let _ = this.update(cx, |this, cx| {
-                match checked {
-                    Ok(checked) => this.learn(checked),
-                    Err(error) => {
-                        log::warn!("Can't check the data packs: {error:#}");
-                        this.is_unsure = true;
-                    }
+        self.checking.start(then(task, cx, |this, checked, cx| {
+            match checked {
+                Ok(checked) => this.learn(checked),
+                Err(error) => {
+                    log::warn!("Can't check the data packs: {error:#}");
+                    this.is_unsure = true;
                 }
-                if this.checking.landed() {
-                    this.check(cx);
-                }
-                cx.notify();
-            });
+            }
+            if this.checking.landed() {
+                this.check(cx);
+            }
+            cx.notify();
         }));
     }
 

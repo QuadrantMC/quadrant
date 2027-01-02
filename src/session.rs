@@ -13,7 +13,7 @@ use quadrant_host::QuadrantHost;
 use tokio::sync::watch;
 
 use crate::{
-    backend::Backend,
+    backend::{Backend, then},
     events::HostEvents,
     loadable::{Loadable, Reload},
 };
@@ -118,14 +118,11 @@ impl Session {
         let task = Backend::global(cx).run(cx, |host| async move {
             signed_in(host.get_account_info().await)
         });
-        self.checking.start(cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.show(result, cx);
-                if this.checking.landed() {
-                    this.check(cx);
-                }
-            });
+        self.checking.start(then(task, cx, |this, result, cx| {
+            this.show(result, cx);
+            if this.checking.landed() {
+                this.check(cx);
+            }
         }));
     }
 

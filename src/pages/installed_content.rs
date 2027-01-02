@@ -16,7 +16,7 @@ use quadrant_core::{content::ContentLocation, loose::LooseFile, settings};
 
 use crate::{
     assets::MdIcon,
-    backend::Backend,
+    backend::{Backend, then},
     dialog::{self, Ask},
     i18n::{describe, t, t_count, t_with},
     loadable::{Loadable, Reload},
@@ -166,31 +166,28 @@ impl InstalledContentPage {
             let prereleases = host.setting(&settings::MOD_PRERELEASES)?;
             Ok((host.get_installed_content(true)?, prereleases))
         });
-        self.listing.start(cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                if !matches!(this.locations, Loadable::Ready(_)) {
-                    this.coming.come(New::All, PART);
-                }
-                this.locations = Loadable::from_result(result.map(|(locations, prereleases)| {
-                    this.prereleases = prereleases;
-                    this.known.compare(&locations);
-                    if let Some(selection) = &mut this.selection
-                        && !selection.is_empty()
-                    {
-                        selection.keep_listed(&locations);
-                        // What was chosen is dealt with.
-                        if selection.is_empty() {
-                            this.selection = None;
-                        }
+        self.listing.start(then(task, cx, |this, result, cx| {
+            if !matches!(this.locations, Loadable::Ready(_)) {
+                this.coming.come(New::All, PART);
+            }
+            this.locations = Loadable::from_result(result.map(|(locations, prereleases)| {
+                this.prereleases = prereleases;
+                this.known.compare(&locations);
+                if let Some(selection) = &mut this.selection
+                    && !selection.is_empty()
+                {
+                    selection.keep_listed(&locations);
+                    // What was chosen is dealt with.
+                    if selection.is_empty() {
+                        this.selection = None;
                     }
-                    locations
-                }));
-                if this.listing.landed() {
-                    this.reload(cx);
                 }
-                this.relist(cx);
-            });
+                locations
+            }));
+            if this.listing.landed() {
+                this.reload(cx);
+            }
+            this.relist(cx);
         }));
         cx.notify();
     }

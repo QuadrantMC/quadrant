@@ -19,7 +19,7 @@ use quadrant_core::{
 
 use super::ui;
 use crate::{
-    backend::Backend,
+    backend::{Backend, then_in},
     events::{HostEvents, SettingsChanged},
     i18n::t,
     instances::{self, Change, Group, Instances, Op},
@@ -131,25 +131,22 @@ impl OptionsForm {
 
     fn read_defaults(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let task = Backend::global(cx).run(cx, |host| async move { host.config_values() });
-        cx.spawn_in(window, async move |this, cx| {
-            let values = task.await;
-            let _ = this.update_in(cx, |this, window, cx| match values {
-                Ok(values) => {
-                    let defaults = InstanceOptions::defaults(&values);
-                    // What the user types here has come back as a setting, and
-                    // is ahead of it.
-                    if this.subject == Subject::Settings && this.defaults == this.own {
-                        this.own = defaults.clone();
-                        this.fill(window, cx);
-                    }
-                    this.defaults = defaults;
-                    if matches!(this.subject, Subject::Instance(_)) && this.complete() {
-                        this.fill(window, cx);
-                    }
-                    cx.notify();
+        then_in(task, window, cx, |this, values, window, cx| match values {
+            Ok(values) => {
+                let defaults = InstanceOptions::defaults(&values);
+                // What the user types here has come back as a setting, and
+                // is ahead of it.
+                if this.subject == Subject::Settings && this.defaults == this.own {
+                    this.own = defaults.clone();
+                    this.fill(window, cx);
                 }
-                Err(error) => instances::fail(error, cx),
-            });
+                this.defaults = defaults;
+                if matches!(this.subject, Subject::Instance(_)) && this.complete() {
+                    this.fill(window, cx);
+                }
+                cx.notify();
+            }
+            Err(error) => instances::fail(error, cx),
         })
         .detach();
     }

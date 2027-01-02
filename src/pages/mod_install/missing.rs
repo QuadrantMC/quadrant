@@ -13,7 +13,7 @@ use quadrant_core::pack_file::missing::MissingFile;
 
 use crate::{
     assets::MdIcon,
-    backend::Backend,
+    backend::{Backend, then, then_in},
     dialog::{Ask, Ready},
     i18n::{describe, t, t_count, t_with},
     pages::dialog_choice,
@@ -123,23 +123,20 @@ impl MissingFiles {
         });
         self.is_looking = true;
         cx.notify();
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.is_looking = false;
-                match result {
-                    Ok(looked) => {
-                        this.added(&looked.taken);
-                        if let Some(error) = looked.refused {
-                            snackbar::show(cx, SnackbarKind::Error, describe(error));
-                        } else if looked.taken.is_empty() && asked {
-                            snackbar::show(cx, SnackbarKind::Neutral, t("missingNotFound"));
-                        }
+        then(task, cx, move |this, result, cx| {
+            this.is_looking = false;
+            match result {
+                Ok(looked) => {
+                    this.added(&looked.taken);
+                    if let Some(error) = looked.refused {
+                        snackbar::show(cx, SnackbarKind::Error, describe(error));
+                    } else if looked.taken.is_empty() && asked {
+                        snackbar::show(cx, SnackbarKind::Neutral, t("missingNotFound"));
                     }
-                    Err(error) => snackbar::show(cx, SnackbarKind::Error, describe(error)),
                 }
-                cx.notify();
-            });
+                Err(error) => snackbar::show(cx, SnackbarKind::Error, describe(error)),
+            }
+            cx.notify();
         })
         .detach();
     }
@@ -197,22 +194,19 @@ impl MissingFiles {
         });
         self.is_looking = true;
         cx.notify();
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.is_looking = false;
-                let refused = match result {
-                    Ok((taken, refused)) => {
-                        this.added(&taken);
-                        refused
-                    }
-                    Err(error) => Some(error),
-                };
-                if let Some(error) = refused {
-                    snackbar::show(cx, SnackbarKind::Error, describe(error));
+        then(task, cx, |this, result, cx| {
+            this.is_looking = false;
+            let refused = match result {
+                Ok((taken, refused)) => {
+                    this.added(&taken);
+                    refused
                 }
-                cx.notify();
-            });
+                Err(error) => Some(error),
+            };
+            if let Some(error) = refused {
+                snackbar::show(cx, SnackbarKind::Error, describe(error));
+            }
+            cx.notify();
         })
         .detach();
     }
@@ -225,16 +219,18 @@ impl MissingFiles {
         let task = Backend::global(cx).run(cx, move |host| async move {
             host.leave_out_missing_files(&modpack, &keys)
         });
-        cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
-            let _ = this.update_in(cx, |this, window, cx| match result {
+        then_in(
+            task,
+            window,
+            cx,
+            move |this, result, window, cx| match result {
                 Ok(()) => {
                     this.rows.retain(|row| !left_out.contains(&row.file.key));
                     window.close_dialog(cx);
                 }
                 Err(error) => snackbar::show(cx, SnackbarKind::Error, describe(error)),
-            });
-        })
+            },
+        )
         .detach();
     }
 

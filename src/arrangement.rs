@@ -20,7 +20,7 @@ use quadrant_core::{
 };
 
 use crate::{
-    backend::Backend,
+    backend::{Backend, then},
     i18n::describe,
     loadable::Reload,
     snackbar::{self, SnackbarKind},
@@ -124,17 +124,14 @@ impl Arrangement {
             this.changes += 1;
             this.unsaved += 1;
             let task = Backend::global(cx).change_settings(cx, change);
-            cx.spawn(async move |this, cx| {
-                let saved = task.await;
-                let _ = this.update(cx, |this, cx| {
-                    this.unsaved -= 1;
-                    if let Err(error) = saved {
-                        snackbar::show(cx, SnackbarKind::Error, describe(error));
-                    }
-                    if this.unsaved == 0 {
-                        this.refresh(cx);
-                    }
-                });
+            then(task, cx, |this, saved, cx| {
+                this.unsaved -= 1;
+                if let Err(error) = saved {
+                    snackbar::show(cx, SnackbarKind::Error, describe(error));
+                }
+                if this.unsaved == 0 {
+                    this.refresh(cx);
+                }
             })
             .detach();
         });
@@ -149,23 +146,20 @@ impl Arrangement {
     fn start_read(&mut self, cx: &mut Context<Self>) {
         let changes = self.changes;
         let task = Backend::global(cx).run(cx, |host| async move { host.config_values() });
-        self.reading.start(cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                // The end of the last change has it read again.
-                let is_current = this.unsaved == 0 && this.changes == changes;
-                match result {
-                    Ok(values) if is_current => this.show(values, cx),
-                    Ok(_) => {}
-                    Err(error) => log::warn!("Couldn't read how the list is arranged: {error:#}"),
-                }
-                if !std::mem::replace(&mut this.were_read, true) {
-                    cx.notify();
-                }
-                if this.reading.landed() {
-                    this.start_read(cx);
-                }
-            });
+        self.reading.start(then(task, cx, move |this, result, cx| {
+            // The end of the last change has it read again.
+            let is_current = this.unsaved == 0 && this.changes == changes;
+            match result {
+                Ok(values) if is_current => this.show(values, cx),
+                Ok(_) => {}
+                Err(error) => log::warn!("Couldn't read how the list is arranged: {error:#}"),
+            }
+            if !std::mem::replace(&mut this.were_read, true) {
+                cx.notify();
+            }
+            if this.reading.landed() {
+                this.start_read(cx);
+            }
         }));
     }
 

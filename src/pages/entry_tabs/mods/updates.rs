@@ -32,7 +32,7 @@ use super::{
 };
 use crate::{
     assets::MdIcon,
-    backend::Backend,
+    backend::{Backend, then},
     events::{HostEvents, SettingsChanged},
     i18n::{describe, t, t_count, t_with},
     loadable::Loadable,
@@ -271,15 +271,12 @@ impl ModsTab {
                 lists_all: host.setting(&SHOW_UNUPGRADEABLE_MODS)?,
             })
         });
-        cx.spawn(async move |this, cx| {
-            let read = task.await;
-            let _ = this.update(cx, |this, cx| match read {
-                Ok(settings) => {
-                    this.updates.settings = settings;
-                    cx.notify();
-                }
-                Err(error) => log::warn!("Couldn't read the settings of updates: {error:#}"),
-            });
+        then(task, cx, |this, read, cx| match read {
+            Ok(settings) => {
+                this.updates.settings = settings;
+                cx.notify();
+            }
+            Err(error) => log::warn!("Couldn't read the settings of updates: {error:#}"),
         })
         .detach();
     }
@@ -321,19 +318,16 @@ impl ModsTab {
             check.boxed().await
         });
         let about = items.clone();
-        let task = cx.spawn(async move |this, cx| {
-            let checked = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.updates.checking = None;
-                match (checked, &this.pack) {
-                    (Ok(checked), Some(pack)) => {
-                        this.updates.take(about.as_deref(), checked, pack);
-                    }
-                    (Ok(_), None) => {}
-                    (Err(error), _) => this.updates.error = Some(describe(error)),
+        let task = then(task, cx, move |this, checked, cx| {
+            this.updates.checking = None;
+            match (checked, &this.pack) {
+                (Ok(checked), Some(pack)) => {
+                    this.updates.take(about.as_deref(), checked, pack);
                 }
-                cx.notify();
-            });
+                (Ok(_), None) => {}
+                (Err(error), _) => this.updates.error = Some(describe(error)),
+            }
+            cx.notify();
         });
         self.updates.checking = Some((items, task));
         cx.notify();
@@ -638,14 +632,11 @@ impl ModsTab {
         let offered = release(checked).map(|release| release.listed.id.clone());
         let task = changelog::ask(self, checked.entry.clone(), offered, cx);
         let of = item.clone();
-        let task = cx.spawn(async move |this, cx| {
-            let text = task.await;
-            let _ = this.update(cx, |this, cx| {
-                if let Some(news) = this.updates.news.get_mut(&of) {
-                    news.text = Loadable::from_result(text);
-                    cx.notify();
-                }
-            });
+        let task = then(task, cx, move |this, text, cx| {
+            if let Some(news) = this.updates.news.get_mut(&of) {
+                news.text = Loadable::from_result(text);
+                cx.notify();
+            }
         });
         let news = News {
             is_open: true,

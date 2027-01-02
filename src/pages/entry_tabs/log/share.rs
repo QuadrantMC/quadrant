@@ -13,7 +13,7 @@ use quadrant_core::launcher::{logs, share::Preview};
 
 use super::op::Op;
 use crate::{
-    backend::Backend,
+    backend::{Backend, then},
     dialog::{Ask, Ready},
     i18n::{t, t_count},
     loadable::Loadable,
@@ -98,15 +98,12 @@ impl ShareForm {
             let lines = logs::lines(preview.text());
             Ok((Arc::new(preview), lines))
         });
-        self.reading = cx.spawn(async move |this, cx| {
-            let read = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.preview = Loadable::from_result(read.map(|(preview, lines)| {
-                    this.text.update(cx, |text, cx| text.show_start(lines, cx));
-                    preview
-                }));
-                cx.notify();
-            });
+        self.reading = then(task, cx, |this, read, cx| {
+            this.preview = Loadable::from_result(read.map(|(preview, lines)| {
+                this.text.update(cx, |text, cx| text.show_start(lines, cx));
+                preview
+            }));
+            cx.notify();
         });
     }
 

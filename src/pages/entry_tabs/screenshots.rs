@@ -18,7 +18,7 @@ use quadrant_core::{
 use super::{dates, ui};
 use crate::{
     assets::MdIcon,
-    backend::Backend,
+    backend::{Backend, then},
     events::HostEvents,
     i18n::{t, t_with},
     launcher,
@@ -163,18 +163,15 @@ impl Screenshots {
                 cx,
                 |host| async move { host.launcher().screenshots(&id).await },
             );
-        self.reading.start(cx.spawn(async move |this, cx| {
-            let days = task.await;
-            let _ = this.update(cx, |this, cx| {
-                if !matches!(this.days, Loadable::Ready(_)) {
-                    this.coming.come((), PART);
-                }
-                this.days = Loadable::from_result(days);
-                if this.reading.landed() {
-                    this.read(cx);
-                }
-                cx.notify();
-            });
+        self.reading.start(then(task, cx, |this, days, cx| {
+            if !matches!(this.days, Loadable::Ready(_)) {
+                this.coming.come((), PART);
+            }
+            this.days = Loadable::from_result(days);
+            if this.reading.landed() {
+                this.read(cx);
+            }
+            cx.notify();
         }));
         cx.notify();
     }

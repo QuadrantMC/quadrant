@@ -14,7 +14,7 @@ use quadrant_core::launcher::recording::Recorded;
 use super::{op::Op, runs::when};
 use crate::{
     assets::MdIcon,
-    backend::Backend,
+    backend::{Backend, then},
     dialog::{Ask, text},
     i18n::{t, t_with},
     loadable::{Loadable, Reload},
@@ -62,12 +62,9 @@ impl Recordings {
         let id = self.id.clone();
         let task =
             Backend::global(cx).run(cx, |host| async move { host.launcher().recordings(&id) });
-        self.reading.start(cx.spawn(async move |this, cx| {
-            let found = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.found = Loadable::from_result(found);
-                cx.notify();
-            });
+        self.reading.start(then(task, cx, |this, found, cx| {
+            this.found = Loadable::from_result(found);
+            cx.notify();
         }));
     }
 

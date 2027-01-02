@@ -22,7 +22,7 @@ use quadrant_host::QuadrantHost;
 
 use crate::{
     assets::MdIcon,
-    backend::Backend,
+    backend::{Backend, then},
     dialog::{self, Ask},
     i18n::{describe, t, t_with},
     loadable::Loadable,
@@ -414,26 +414,23 @@ impl UnknownModUploads {
             )?;
             Ok(Listing { unknown, uploads })
         });
-        self.listing_task = cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                match (result, &this.listing) {
-                    (Err(error), Loadable::Ready(_)) => {
-                        this.refresh_failed = Some(t_with(
-                            "uploadRefreshFailed",
-                            &[("error", &describe(error))],
-                        ));
-                    }
-                    (result, _) => {
-                        this.listing = Loadable::from_result(result);
-                        this.refresh_failed = None;
-                    }
+        self.listing_task = then(task, cx, |this, result, cx| {
+            match (result, &this.listing) {
+                (Err(error), Loadable::Ready(_)) => {
+                    this.refresh_failed = Some(t_with(
+                        "uploadRefreshFailed",
+                        &[("error", &describe(error))],
+                    ));
                 }
-                if let Loadable::Ready(listing) = &this.listing {
-                    this.states.keep_listed(&listing.unknown.files);
+                (result, _) => {
+                    this.listing = Loadable::from_result(result);
+                    this.refresh_failed = None;
                 }
-                cx.notify();
-            });
+            }
+            if let Loadable::Ready(listing) = &this.listing {
+                this.states.keep_listed(&listing.unknown.files);
+            }
+            cx.notify();
         });
         cx.notify();
     }

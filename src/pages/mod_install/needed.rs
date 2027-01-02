@@ -23,7 +23,7 @@ use quadrant_core::{
 use super::{InstallViewEvent, ModInstallView, OpenInstall, OpenedFrom};
 use crate::{
     assets::MdIcon,
-    backend::Backend,
+    backend::{Backend, then},
     i18n::{describe, t, t_with},
     installs::clash_text,
     loadable::Loadable,
@@ -222,25 +222,22 @@ impl ModInstallView {
         let task = Backend::global(cx).run(cx, move |host| async move {
             host.plan_install(&modpack, &wishes).await
         });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                if this.needed.asked != asked {
-                    return;
+        then(task, cx, move |this, result, cx| {
+            if this.needed.asked != asked {
+                return;
+            }
+            match result {
+                Ok(plan) => this.needed.plan = Loadable::Ready(Plan::new(plan)),
+                // One of the ticked mods may be what can't be had, and the
+                // last one was the only new one.
+                Err(error) if with_extras => {
+                    this.needed.extras.pop();
+                    snackbar::show(cx, SnackbarKind::Error, describe(error));
+                    this.keep_plan(cx);
                 }
-                match result {
-                    Ok(plan) => this.needed.plan = Loadable::Ready(Plan::new(plan)),
-                    // One of the ticked mods may be what can't be had, and the
-                    // last one was the only new one.
-                    Err(error) if with_extras => {
-                        this.needed.extras.pop();
-                        snackbar::show(cx, SnackbarKind::Error, describe(error));
-                        this.keep_plan(cx);
-                    }
-                    Err(error) => this.needed.plan = Loadable::Failed(describe(error)),
-                }
-                cx.notify();
-            });
+                Err(error) => this.needed.plan = Loadable::Failed(describe(error)),
+            }
+            cx.notify();
         })
         .detach();
     }

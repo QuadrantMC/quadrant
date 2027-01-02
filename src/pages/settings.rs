@@ -36,7 +36,7 @@ use crate::social;
 use crate::{
     assets::MdIcon,
     autostart::Autostart,
-    backend::Backend,
+    backend::{Backend, then},
     color_theme::{self, ThemeId, Themes},
     dialog::{self, Ask},
     events::{HostEvents, SettingsChanged},
@@ -546,16 +546,13 @@ impl SettingsPage {
             color_theme::prepare_folder(&folder)?;
             Ok((Themes::scan(&folder), folder))
         });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |_, cx| match result {
-                Ok((themes, folder)) => {
-                    rescanned(themes, cx);
-                    cx.open_with_system(&folder);
-                    cx.notify();
-                }
-                Err(error) => snackbar::show(cx, SnackbarKind::Error, describe(error)),
-            });
+        then(task, cx, |_, result, cx| match result {
+            Ok((themes, folder)) => {
+                rescanned(themes, cx);
+                cx.open_with_system(&folder);
+                cx.notify();
+            }
+            Err(error) => snackbar::show(cx, SnackbarKind::Error, describe(error)),
         })
         .detach();
     }

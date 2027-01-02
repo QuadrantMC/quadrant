@@ -16,7 +16,7 @@ use quadrant_core::{
 use quadrant_host::QuadrantHost;
 
 use crate::{
-    backend::Backend,
+    backend::{Backend, then},
     dialog::{self, Ask},
     i18n::{t, t_count, t_with},
     installs::{ModOp, UndoInstall},
@@ -154,12 +154,9 @@ impl PackHistory {
         let name = self.name.clone();
         let task =
             Backend::global(cx).run(cx, |host| async move { host.modpack_history(&name).await });
-        self.reading.start(cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.changes = Loadable::from_result(result);
-                cx.notify();
-            });
+        self.reading.start(then(task, cx, |this, result, cx| {
+            this.changes = Loadable::from_result(result);
+            cx.notify();
         }));
         cx.notify();
     }

@@ -9,7 +9,7 @@ use quadrant_core::{
 
 use super::{OptionsForm, on_pick};
 use crate::{
-    backend::Backend,
+    backend::{Backend, then},
     loadable::Loadable,
     widgets::{Choice, Picker},
 };
@@ -76,14 +76,11 @@ impl OptionsForm {
             let shared = host.launcher().shared().clone();
             java::releases(&shared, vendor, major, Platform::current()).await
         });
-        cx.spawn(async move |form, cx| {
-            let listed = task.await;
-            let _ = form.update(cx, |form, cx| {
-                if form.java.releases.of == of {
-                    form.java.releases.listed = Loadable::from_result(listed);
-                    cx.notify();
-                }
-            });
+        then(task, cx, move |form, listed, cx| {
+            if form.java.releases.of == of {
+                form.java.releases.listed = Loadable::from_result(listed);
+                cx.notify();
+            }
         })
         .detach();
     }

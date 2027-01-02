@@ -14,7 +14,7 @@ use super::{
 };
 use crate::{
     assets::MdIcon,
-    backend::Backend,
+    backend::{Backend, then},
     dialog::{Ask, text},
     i18n::{t, t_with},
     loadable::{Loadable, Reload},
@@ -60,12 +60,9 @@ impl SharedLogs {
 
     fn read(&mut self, cx: &mut Context<Self>) {
         let task = Backend::global(cx).run(cx, |host| async move { host.launcher().shared_logs() });
-        self.reading.start(cx.spawn(async move |this, cx| {
-            let logs = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.logs = Loadable::from_result(logs);
-                cx.notify();
-            });
+        self.reading.start(then(task, cx, |this, logs, cx| {
+            this.logs = Loadable::from_result(logs);
+            cx.notify();
         }));
     }
 

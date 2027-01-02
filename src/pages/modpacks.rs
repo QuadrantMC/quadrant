@@ -27,7 +27,7 @@ use quadrant_core::{
 use crate::launcher;
 use crate::{
     app,
-    backend::Backend,
+    backend::{Backend, then_in},
     dialog::{self, Ask},
     i18n::{self, t, t_with},
     local_packs::{LocalPacks, Watch},
@@ -302,13 +302,15 @@ impl ModpacksPage {
     pub fn open_named(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
         let modpack =
             Backend::global(cx).run(cx, |host| async move { host.get_modpack(&name).await });
-        cx.spawn_in(window, async move |this, cx| {
-            let modpack = modpack.await;
-            let _ = this.update_in(cx, |this, window, cx| match modpack {
+        then_in(
+            modpack,
+            window,
+            cx,
+            |this, modpack, window, cx| match modpack {
                 Ok(modpack) => this.open_details(Arc::new(modpack), window, cx),
                 Err(error) => snackbar::show(cx, SnackbarKind::Error, i18n::describe(error)),
-            });
-        })
+            },
+        )
         .detach();
     }
 

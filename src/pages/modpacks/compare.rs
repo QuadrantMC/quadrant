@@ -25,7 +25,7 @@ use quadrant_host::PackRef;
 use super::cloud::CloudPack;
 use crate::{
     assets::MdIcon,
-    backend::Backend,
+    backend::{Backend, then},
     dialog::{self, Ask, Ready},
     i18n::{describe, t, t_count, t_with},
     installs::ModOp,
@@ -198,15 +198,12 @@ impl CompareForm {
         let task = Backend::global(cx).run(cx, move |host| async move {
             host.compare_modpacks(&mine, &other).await
         });
-        self.asking = cx.spawn(async move |this, cx| {
-            let found = task.await;
-            let _ = this.update(cx, |this, cx| {
-                match found {
-                    Ok(compared) => this.show(compared, cx),
-                    Err(error) => this.found = Loadable::Failed(describe(error)),
-                }
-                cx.notify();
-            });
+        self.asking = then(task, cx, |this, found, cx| {
+            match found {
+                Ok(compared) => this.show(compared, cx),
+                Err(error) => this.found = Loadable::Failed(describe(error)),
+            }
+            cx.notify();
         });
     }
 

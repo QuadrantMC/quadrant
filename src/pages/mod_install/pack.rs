@@ -24,7 +24,7 @@ use super::{
 };
 use crate::{
     assets::MdIcon,
-    backend::Backend,
+    backend::{Backend, then_in},
     events::HostEvents,
     favorites::FavoriteStore,
     i18n::t,
@@ -151,16 +151,13 @@ impl PackInstallView {
                 }
             }
         });
-        cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.versions = match Loadable::from_result(result) {
-                    Loadable::Ready(files) => Loadable::Ready(this.offer(files, window, cx)),
-                    Loadable::Failed(error) => Loadable::Failed(error),
-                    Loadable::Idle | Loadable::Loading => Loadable::Loading,
-                };
-                cx.notify();
-            });
+        then_in(task, window, cx, |this, result, window, cx| {
+            this.versions = match Loadable::from_result(result) {
+                Loadable::Ready(files) => Loadable::Ready(this.offer(files, window, cx)),
+                Loadable::Failed(error) => Loadable::Failed(error),
+                Loadable::Idle | Loadable::Loading => Loadable::Loading,
+            };
+            cx.notify();
         })
         .detach();
     }

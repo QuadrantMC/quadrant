@@ -19,7 +19,7 @@ use super::{
 };
 use crate::{
     assets::MdIcon,
-    backend::Backend,
+    backend::{Backend, then},
     events::HostEvents,
     i18n::{t, t_with},
     instances::{self, Instances},
@@ -144,15 +144,12 @@ impl Backups {
                 worlds: launcher.worlds(&id)?,
             })
         });
-        self.reading.start(cx.spawn(async move |this, cx| {
-            let found = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.found = Loadable::from_result(found);
-                if this.reading.landed() {
-                    this.read(cx);
-                }
-                cx.notify();
-            });
+        self.reading.start(then(task, cx, |this, found, cx| {
+            this.found = Loadable::from_result(found);
+            if this.reading.landed() {
+                this.read(cx);
+            }
+            cx.notify();
         }));
         cx.notify();
     }

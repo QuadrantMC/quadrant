@@ -16,7 +16,7 @@ use quadrant_host::QuadrantHost;
 use super::{ModsTab, rows::ModRow};
 use crate::{
     assets::MdIcon,
-    backend::Backend,
+    backend::{Backend, then},
     i18n::{describe, t},
     installs::ModOp,
     mod_catalog::CONCURRENCY,
@@ -95,21 +95,18 @@ impl ModsTab {
     pub(super) fn identify(&mut self, cx: &mut Context<Self>) {
         let name = self.name.clone();
         let task = Backend::global(cx).run(cx, |host| identify(host, name));
-        self.unlisted.looking = Some(cx.spawn(async move |this, cx| {
-            let found = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.unlisted.looking = None;
-                match found {
-                    Ok(found) => {
-                        if found.is_empty() {
-                            snackbar::show(cx, SnackbarKind::Neutral, t("nothingIdentified"));
-                        }
-                        this.unlisted.proposals = found;
+        self.unlisted.looking = Some(then(task, cx, |this, found, cx| {
+            this.unlisted.looking = None;
+            match found {
+                Ok(found) => {
+                    if found.is_empty() {
+                        snackbar::show(cx, SnackbarKind::Neutral, t("nothingIdentified"));
                     }
-                    Err(error) => snackbar::show(cx, SnackbarKind::Error, describe(error)),
+                    this.unlisted.proposals = found;
                 }
-                cx.notify();
-            });
+                Err(error) => snackbar::show(cx, SnackbarKind::Error, describe(error)),
+            }
+            cx.notify();
         }));
         cx.notify();
     }

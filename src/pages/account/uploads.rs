@@ -14,7 +14,7 @@ use quadrant_host::QuadrantHost;
 
 use crate::{
     assets::MdIcon,
-    backend::Backend,
+    backend::{Backend, then},
     dialog::{self, Ask},
     i18n::{describe, t, t_with},
     loadable::Loadable,
@@ -86,12 +86,9 @@ impl UploadsSection {
                 cx,
                 |host| async move { host.account().get_mod_uploads().await },
             );
-        self.listing = cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.show(result);
-                cx.notify();
-            });
+        self.listing = then(task, cx, |this, result, cx| {
+            this.show(result);
+            cx.notify();
         });
         cx.notify();
     }

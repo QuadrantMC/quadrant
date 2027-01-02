@@ -13,8 +13,12 @@ use quadrant_core::{
 
 use super::model::format_date;
 use crate::{
-    backend::Backend, dialog::Ask, i18n::t, loadable::Loadable, pages::pack_ui::muted, theme,
-    widgets,
+    backend::{Backend, then},
+    dialog::Ask,
+    i18n::t,
+    loadable::Loadable,
+    pages::pack_ui::muted,
+    theme, widgets,
 };
 
 /// Asks the website of `project` for it, in a dialog.
@@ -34,12 +38,9 @@ impl ChangelogView {
         let task = Backend::global(cx).run(cx, move |_| async move {
             changelog(project.source.provider()?, &project.id, &file_id).await
         });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.text = Loadable::from_result(result);
-                cx.notify();
-            });
+        then(task, cx, |this, result, cx| {
+            this.text = Loadable::from_result(result);
+            cx.notify();
         })
         .detach();
         Self {

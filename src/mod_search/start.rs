@@ -13,7 +13,7 @@ use super::{
     show,
 };
 use crate::{
-    backend::Backend,
+    backend::{Backend, then},
     dialog::{self, Ask, Ready},
     i18n::{t, t_with},
     loadable::Loadable,
@@ -114,12 +114,9 @@ impl StartForm {
             host.launcher().search_size(&id, world).await
         });
         // The one for another world is dropped with this.
-        self.sizing = cx.spawn(async move |this, cx| {
-            let size = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.size = Loadable::from_result(size);
-                cx.notify();
-            });
+        self.sizing = then(task, cx, |this, size, cx| {
+            this.size = Loadable::from_result(size);
+            cx.notify();
         });
     }
 

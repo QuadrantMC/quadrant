@@ -15,7 +15,7 @@ use quadrant_core::{
 use super::{OptionsForm, described};
 use crate::{
     assets::MdIcon,
-    backend::Backend,
+    backend::{Backend, then},
     i18n::{t, t_with},
     instances,
     loadable::Loadable,
@@ -86,15 +86,12 @@ impl OptionsForm {
             }
             Ok(folders)
         });
-        self.java.folders.reading = cx.spawn(async move |form, cx| {
-            let folders = folders.await;
-            let _ = form.update(cx, |form, cx| match folders {
-                Ok(folders) => {
-                    form.java.folders.known = folders;
-                    cx.notify();
-                }
-                Err(error) => log::warn!("Couldn't tell the folders of Javas: {error:#}"),
-            });
+        self.java.folders.reading = then(folders, cx, |form, folders, cx| match folders {
+            Ok(folders) => {
+                form.java.folders.known = folders;
+                cx.notify();
+            }
+            Err(error) => log::warn!("Couldn't tell the folders of Javas: {error:#}"),
         });
     }
 
@@ -159,14 +156,11 @@ impl OptionsForm {
             folders.retain(|folder| *folder != path);
             JAVA_FOLDERS.write(values, folders);
         });
-        cx.spawn(async move |form, cx| {
-            let removed = change.await;
-            let _ = form.update(cx, |form, cx| {
-                if let Err(error) = removed {
-                    instances::fail(error, cx);
-                }
-                form.read_java_folders(cx);
-            });
+        then(change, cx, |form, removed, cx| {
+            if let Err(error) = removed {
+                instances::fail(error, cx);
+            }
+            form.read_java_folders(cx);
         })
         .detach();
     }

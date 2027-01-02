@@ -19,7 +19,7 @@ use super::{
 };
 use crate::{
     assets::MdIcon,
-    backend::Backend,
+    backend::{Backend, then_in},
     dialog::{self, Ask},
     events::HostEvents,
     i18n::{describe, t, t_with},
@@ -153,40 +153,37 @@ impl Installer {
             };
             Ok((replaces, own_uploads))
         });
-        cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                // An install that started meanwhile made the pack's folder.
-                if ops.read(cx).waits(&op) {
-                    return;
+        then_in(task, window, cx, move |this, result, window, cx| {
+            // An install that started meanwhile made the pack's folder.
+            if ops.read(cx).waits(&op) {
+                return;
+            }
+            let (replaces, own_uploads) = match result {
+                Ok(found) => found,
+                Err(error) => {
+                    return snackbar::show(cx, SnackbarKind::Error, describe(error));
                 }
-                let (replaces, own_uploads) = match result {
-                    Ok(found) => found,
-                    Err(error) => {
-                        return snackbar::show(cx, SnackbarKind::Error, describe(error));
-                    }
-                };
-                let review = Review::of(&modpack.mods, &own_uploads);
-                if (replaces || !review.is_empty()) && this.asked != asked {
-                    return;
-                }
-                if !replaces {
-                    return start_reviewed(op, &name, review, window, cx);
-                }
-                let title = t_with("replaceModpackQuestion", &[("name", &name)]);
-                let packs = LocalPacks::global(cx);
-                let replaced = packs.read(cx).named(&name);
-                let text = match replaced.is_some_and(|it| content_words::holds_packs(it)) {
-                    true => "replaceModpackFilesText",
-                    false => "replaceModpackText",
-                };
-                Ask::destructive(title, t("replace")).open(
-                    dialog::text(t_with(text, &[("name", &name)])),
-                    move |window, cx| start_reviewed(op, &name, review, window, cx),
-                    window,
-                    cx,
-                );
-            });
+            };
+            let review = Review::of(&modpack.mods, &own_uploads);
+            if (replaces || !review.is_empty()) && this.asked != asked {
+                return;
+            }
+            if !replaces {
+                return start_reviewed(op, &name, review, window, cx);
+            }
+            let title = t_with("replaceModpackQuestion", &[("name", &name)]);
+            let packs = LocalPacks::global(cx);
+            let replaced = packs.read(cx).named(&name);
+            let text = match replaced.is_some_and(|it| content_words::holds_packs(it)) {
+                true => "replaceModpackFilesText",
+                false => "replaceModpackText",
+            };
+            Ask::destructive(title, t("replace")).open(
+                dialog::text(t_with(text, &[("name", &name)])),
+                move |window, cx| start_reviewed(op, &name, review, window, cx),
+                window,
+                cx,
+            );
         })
         .detach();
     }

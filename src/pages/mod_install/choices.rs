@@ -16,7 +16,7 @@ use super::{
     last_used::{last_used, remember},
 };
 use crate::{
-    backend::Backend,
+    backend::{Backend, then_in},
     i18n::describe,
     loadable::Loadable,
     pages::{
@@ -67,16 +67,13 @@ impl ModInstallView {
                 cx,
                 move |host| async move { Ok(Choices::read(&host, mod_type)) },
             );
-        self.reading = cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                match result {
-                    Ok(choices) => this.choices = Some(choices),
-                    Err(error) => this.pickers = Loadable::Failed(describe(error)),
-                }
-                this.offer(window, cx);
-                cx.notify();
-            });
+        self.reading = then_in(task, window, cx, |this, result, window, cx| {
+            match result {
+                Ok(choices) => this.choices = Some(choices),
+                Err(error) => this.pickers = Loadable::Failed(describe(error)),
+            }
+            this.offer(window, cx);
+            cx.notify();
         });
     }
 

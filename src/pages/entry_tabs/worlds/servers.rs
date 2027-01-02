@@ -21,7 +21,7 @@ use super::{
 };
 use crate::{
     assets::MdIcon,
-    backend::Backend,
+    backend::{Backend, then},
     i18n::{t, t_with},
     local_images::{Filling, Source},
     motion,
@@ -43,13 +43,10 @@ impl Worlds {
             let address = address.clone();
             |_| async move { ping::ping(&address).await }
         });
-        cx.spawn(async move |this, cx| {
-            let status = task.await;
-            let _ = this.update(cx, |this, cx| {
-                let ping = status.map_or(Ping::Silent, Ping::Online);
-                this.pings.insert(address, ping);
-                cx.notify();
-            });
+        then(task, cx, |this, status, cx| {
+            let ping = status.map_or(Ping::Silent, Ping::Online);
+            this.pings.insert(address, ping);
+            cx.notify();
         })
         .detach();
     }

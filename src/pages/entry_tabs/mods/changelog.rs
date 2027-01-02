@@ -14,7 +14,7 @@ use quadrant_core::{
 
 use super::ModsTab;
 use crate::{
-    backend::Backend,
+    backend::{Backend, then},
     dialog::Ask,
     i18n::{t, t_with},
     loadable::Loadable,
@@ -125,12 +125,9 @@ pub fn open(tab: &mut ModsTab, item: &PackItem, window: &mut Window, cx: &mut Co
     let shown = cx.new(|cx: &mut Context<WhatsNew>| WhatsNew {
         text: Loadable::Loading,
         scroll: ScrollHandle::new(),
-        _task: cx.spawn(async move |this, cx| {
-            let text = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.text = Loadable::from_result(text);
-                cx.notify();
-            });
+        _task: then(task, cx, |this, text, cx| {
+            this.text = Loadable::from_result(text);
+            cx.notify();
         }),
     });
     Ask::show(title, move |_, _| shown.clone(), window, cx);

@@ -19,7 +19,7 @@ use quadrant_core::{
 use super::{OptionsForm, input, on_pick, show};
 use crate::{
     assets::MdIcon,
-    backend::Backend,
+    backend::{Backend, then},
     i18n::{t, t_with},
     instances::{self, Group},
     loadable::Loadable,
@@ -200,12 +200,9 @@ impl OptionsForm {
                 installed,
             })
         });
-        cx.spawn(async move |form, cx| {
-            let javas = task.await;
-            let _ = form.update(cx, |form, cx| {
-                form.java.javas = Loadable::from_result(javas);
-                cx.notify();
-            });
+        then(task, cx, |form, javas, cx| {
+            form.java.javas = Loadable::from_result(javas);
+            cx.notify();
         })
         .detach();
     }
@@ -287,14 +284,11 @@ impl OptionsForm {
         self.java.checked = Loadable::Loading;
         let typed = path.clone();
         let task = Backend::global(cx).run(cx, |_| async move { java::check(path.as_ref()).await });
-        cx.spawn(async move |form, cx| {
-            let checked = task.await;
-            let _ = form.update(cx, |form, cx| {
-                if form.java.path.read(cx).value().trim() == typed {
-                    form.java.checked = Loadable::from_result(checked);
-                    cx.notify();
-                }
-            });
+        then(task, cx, move |form, checked, cx| {
+            if form.java.path.read(cx).value().trim() == typed {
+                form.java.checked = Loadable::from_result(checked);
+                cx.notify();
+            }
         })
         .detach();
         cx.notify();

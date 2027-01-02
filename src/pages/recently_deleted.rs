@@ -12,7 +12,7 @@ use quadrant_host::QuadrantHost;
 
 use crate::{
     assets::MdIcon,
-    backend::Backend,
+    backend::{Backend, then},
     dialog::{self, Ask},
     i18n::{describe, t, t_count, t_with},
     loadable::{Loadable, Reload},
@@ -197,12 +197,9 @@ impl RecentlyDeleted {
     fn load(&mut self, cx: &mut Context<Self>) {
         self.items.reload();
         let task = Backend::global(cx).run(cx, |host| async move { host.recently_deleted().await });
-        self.listing.start(cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.items = Loadable::from_result(result);
-                cx.notify();
-            });
+        self.listing.start(then(task, cx, |this, result, cx| {
+            this.items = Loadable::from_result(result);
+            cx.notify();
         }));
         cx.notify();
     }

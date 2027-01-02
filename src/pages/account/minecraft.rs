@@ -42,7 +42,7 @@ use url::Url;
 
 use crate::{
     assets::MdIcon,
-    backend::Backend,
+    backend::{Backend, then},
     events::HostEvents,
     i18n::{describe, t, t_with},
     instances::Players,
@@ -276,13 +276,10 @@ impl MinecraftSection {
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         self.accounts.reload();
         let task = Backend::global(cx).run(cx, Accounts::read);
-        self.reading = cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.show(result, cx);
-                this.look_at_players(cx);
-                cx.notify();
-            });
+        self.reading = then(task, cx, |this, result, cx| {
+            this.show(result, cx);
+            this.look_at_players(cx);
+            cx.notify();
         });
         cx.notify();
     }

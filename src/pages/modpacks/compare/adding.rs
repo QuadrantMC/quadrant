@@ -17,7 +17,7 @@ use quadrant_core::{
 use super::CompareForm;
 use crate::{
     assets::MdIcon,
-    backend::Backend,
+    backend::{Backend, then_in},
     dialog::Ask,
     i18n::{describe, t, t_with},
     installs::{InstallRequest, ModOp, clash_text},
@@ -92,18 +92,15 @@ impl CompareForm {
             let [wish] = wishes;
             Ok((wish, plan))
         });
-        cx.spawn_in(window, async move |this, cx| {
-            let plan = task.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.planned = None;
-                this.redraw(cx);
-                match plan {
-                    Ok((wish, plan)) => {
-                        ask_to_add(this.mine.clone(), &entry, wish, &plan, window, cx);
-                    }
-                    Err(error) => snackbar::show(cx, SnackbarKind::Error, describe(error)),
+        then_in(task, window, cx, move |this, plan, window, cx| {
+            this.planned = None;
+            this.redraw(cx);
+            match plan {
+                Ok((wish, plan)) => {
+                    ask_to_add(this.mine.clone(), &entry, wish, &plan, window, cx);
                 }
-            });
+                Err(error) => snackbar::show(cx, SnackbarKind::Error, describe(error)),
+            }
         })
         .detach();
     }

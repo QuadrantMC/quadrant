@@ -11,7 +11,7 @@ use quadrant_core::{
 
 use super::op::Op;
 use crate::{
-    backend::Backend,
+    backend::{Backend, then},
     events::HostEvents,
     i18n::{describe, t_with},
     loadable::{Loadable, Reload},
@@ -146,16 +146,13 @@ impl CloudList {
         let task = Backend::global(cx).run(cx, |host| async move {
             host.account().get_synced_modpacks(true, None).await
         });
-        synced.listing.start(cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.show(result, cx);
-                if let Some(synced) = &mut this.synced
-                    && synced.listing.landed()
-                {
-                    this.load(cx);
-                }
-            });
+        synced.listing.start(then(task, cx, |this, result, cx| {
+            this.show(result, cx);
+            if let Some(synced) = &mut this.synced
+                && synced.listing.landed()
+            {
+                this.load(cx);
+            }
         }));
     }
 

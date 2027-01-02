@@ -18,7 +18,7 @@ use quadrant_core::{
 };
 
 use crate::{
-    backend::Backend,
+    backend::{Backend, then},
     i18n::{describe, t},
     pages::setting_rows,
     snackbar::{self, SnackbarKind},
@@ -173,19 +173,16 @@ impl Network {
         let task = Backend::global(cx).run(cx, move |host| async move {
             tokio::task::spawn_blocking(move || host.set_proxy(choice, password.as_deref())).await?
         });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.is_saving = false;
-                match result {
-                    Ok(()) => {
-                        this.saved = Some(wanted);
-                        snackbar::show(cx, SnackbarKind::Success, t("proxySaved"));
-                    }
-                    Err(error) => this.problem = Some(describe(error)),
+        then(task, cx, |this, result, cx| {
+            this.is_saving = false;
+            match result {
+                Ok(()) => {
+                    this.saved = Some(wanted);
+                    snackbar::show(cx, SnackbarKind::Success, t("proxySaved"));
                 }
-                cx.notify();
-            });
+                Err(error) => this.problem = Some(describe(error)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();

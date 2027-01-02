@@ -339,12 +339,9 @@ impl PrismMenus {
                 && let Some(reading) = super::starts::destinations(entry, cx)
             {
                 let entry = entry.clone();
-                self.opening = cx.spawn(async move |this, cx| {
-                    let destinations = reading.await;
-                    let _ = this.update(cx, |this, cx| {
-                        this.destinations = destinations;
-                        this.open(Some(entry), cx);
-                    });
+                self.opening = crate::backend::then(reading, cx, |this, destinations, cx| {
+                    this.destinations = destinations;
+                    this.open(Some(entry), cx);
                 });
                 return;
             }

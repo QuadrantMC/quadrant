@@ -16,7 +16,7 @@ use quadrant_core::{
 };
 
 use crate::{
-    backend::Backend,
+    backend::{Backend, then},
     dialog::{self, Ask, Ready},
     i18n::{describe, t, t_count, t_with},
     installs::{AddSeveral, Chosen, clash_text},
@@ -154,12 +154,9 @@ impl AddForm {
         let task = Backend::global(cx).run(cx, |host| async move {
             host.plan_several(&name, projects).await
         });
-        self.planning = cx.spawn(async move |this, cx| {
-            let plan = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.plan = Loadable::from_result(plan);
-                cx.notify();
-            });
+        self.planning = then(task, cx, |this, plan, cx| {
+            this.plan = Loadable::from_result(plan);
+            cx.notify();
         });
         cx.notify();
     }

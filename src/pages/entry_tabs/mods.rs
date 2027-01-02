@@ -33,7 +33,7 @@ use quadrant_core::{
 use quadrant_host::AbsentIn;
 
 use crate::{
-    backend::Backend,
+    backend::{Backend, then, then_in},
     events::HostEvents,
     favorites::FavoriteStore,
     i18n::{describe, t},
@@ -386,9 +386,8 @@ impl ModsTab {
         let name = self.name.clone();
         let task =
             Backend::global(cx).run(cx, |host| async move { host.absent_content(&name).await });
-        self.reading_absent.start(cx.spawn(async move |this, cx| {
-            let absent = task.await;
-            let _ = this.update(cx, |this, cx| {
+        self.reading_absent
+            .start(then(task, cx, |this, absent, cx| {
                 match absent {
                     Ok(absent) => {
                         if this.absent != absent {
@@ -403,8 +402,7 @@ impl ModsTab {
                 if this.reading_absent.landed() {
                     this.read_absent(cx);
                 }
-            });
-        }));
+            }));
     }
 
     /// Reads what the jars say, for their versions.
@@ -414,21 +412,18 @@ impl ModsTab {
         }
         let name = self.name.clone();
         let task = Backend::global(cx).run(cx, |host| async move { host.mod_needs(&name).await });
-        self.reading_needs.start(cx.spawn(async move |this, cx| {
-            let read = task.await;
-            let _ = this.update(cx, |this, cx| {
-                match read {
-                    Ok(needs) => {
-                        this.needs = Some(Rc::new(needs));
-                        this.stale = true;
-                        cx.notify();
-                    }
-                    Err(error) => log::warn!("Couldn't read the jars of a modpack: {error:#}"),
+        self.reading_needs.start(then(task, cx, |this, read, cx| {
+            match read {
+                Ok(needs) => {
+                    this.needs = Some(Rc::new(needs));
+                    this.stale = true;
+                    cx.notify();
                 }
-                if this.reading_needs.landed() {
-                    this.read_needs(cx);
-                }
-            });
+                Err(error) => log::warn!("Couldn't read the jars of a modpack: {error:#}"),
+            }
+            if this.reading_needs.landed() {
+                this.read_needs(cx);
+            }
         }));
     }
 
@@ -439,9 +434,8 @@ impl ModsTab {
         let name = self.name.clone();
         let task =
             Backend::global(cx).run(cx, |host| async move { host.count_missing_files(&name) });
-        self.reading_missing.start(cx.spawn(async move |this, cx| {
-            let count = task.await;
-            let _ = this.update(cx, |this, cx| {
+        self.reading_missing
+            .start(then(task, cx, |this, count, cx| {
                 match count {
                     Ok(count) if count != this.missing => {
                         this.missing = count;
@@ -453,8 +447,7 @@ impl ModsTab {
                 if this.reading_missing.landed() {
                     this.count_missing(cx);
                 }
-            });
-        }));
+            }));
     }
 
     fn pack_op_ended(
@@ -689,14 +682,11 @@ impl ModsTab {
     ) {
         let name = self.name.clone();
         let task = Backend::global(cx).run(cx, |host| async move { host.mod_needs(&name).await });
-        cx.spawn_in(window, async move |this, cx| {
-            let needs = task.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                if let Err(error) = &needs {
-                    log::warn!("Couldn't read what the mods need: {error:#}");
-                }
-                then(this, needs.ok(), window, cx);
-            });
+        then_in(task, window, cx, |this, needs, window, cx| {
+            if let Err(error) = &needs {
+                log::warn!("Couldn't read what the mods need: {error:#}");
+            }
+            then(this, needs.ok(), window, cx);
         })
         .detach();
     }
@@ -758,15 +748,12 @@ impl ModsTab {
         let name = self.name.clone();
         let task =
             Backend::global(cx).run(cx, |host| async move { host.missing_files(&name).await });
-        cx.spawn_in(window, async move |this, cx| {
-            let files = task.await;
-            let _ = this.update_in(cx, |this, window, cx| match files {
-                Ok(files) => {
-                    let name = this.name.clone();
-                    crate::pages::mod_install::missing::open(name, files, window, cx);
-                }
-                Err(error) => snackbar::show(cx, SnackbarKind::Error, describe(error)),
-            });
+        then_in(task, window, cx, |this, files, window, cx| match files {
+            Ok(files) => {
+                let name = this.name.clone();
+                crate::pages::mod_install::missing::open(name, files, window, cx);
+            }
+            Err(error) => snackbar::show(cx, SnackbarKind::Error, describe(error)),
         })
         .detach();
     }

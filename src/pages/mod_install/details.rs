@@ -17,7 +17,7 @@ use quadrant_core::{
 use super::{InstallViewEvent, ModInstallView, OpenInstall, OpenedFrom, page};
 use crate::{
     assets::MdIcon,
-    backend::Backend,
+    backend::{Backend, then},
     i18n::{t, t_with},
     loadable::Loadable,
     motion::CardId,
@@ -60,24 +60,21 @@ impl ModInstallView {
             related.retain(|it| it.kind != DependencyKind::Incompatible);
             Ok((owners, related))
         });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                if this.item.id != asked {
-                    return;
+        then(task, cx, move |this, result, cx| {
+            if this.item.id != asked {
+                return;
+            }
+            this.details = Loadable::from_result(result.map(|(owners, deps)| {
+                Details {
+                    owners,
+                    deps: deps
+                        .into_iter()
+                        .map(|dep| ModCard::new(dep.project, Offer::Install))
+                        .collect(),
                 }
-                this.details = Loadable::from_result(result.map(|(owners, deps)| {
-                    Details {
-                        owners,
-                        deps: deps
-                            .into_iter()
-                            .map(|dep| ModCard::new(dep.project, Offer::Install))
-                            .collect(),
-                    }
-                }));
-                this.entrance.play(0);
-                cx.notify();
-            });
+            }));
+            this.entrance.play(0);
+            cx.notify();
         })
         .detach();
     }

@@ -11,7 +11,12 @@ use quadrant_core::{
 };
 
 use super::ModInstallView;
-use crate::{backend::Backend, loadable::Loadable, pages::search::controls::source_toggle, theme};
+use crate::{
+    backend::{Backend, then_in},
+    loadable::Loadable,
+    pages::search::controls::source_toggle,
+    theme,
+};
 
 impl ModInstallView {
     /// The page's mod as each provider that has it knows it, its own first.
@@ -32,13 +37,10 @@ impl ModInstallView {
             let twin = host.find_twin(&item).await?;
             Ok((twin, host.enabled_providers()?.first().copied()))
         });
-        cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
-            let _ = this.update_in(cx, |this, window, cx| match result {
-                Ok((Some(twin), preferred)) => this.twin_found(twin, preferred, window, cx),
-                Ok((None, _)) => {}
-                Err(error) => log::warn!("Couldn't look for the mod elsewhere: {error:#}"),
-            });
+        then_in(task, window, cx, |this, result, window, cx| match result {
+            Ok((Some(twin), preferred)) => this.twin_found(twin, preferred, window, cx),
+            Ok((None, _)) => {}
+            Err(error) => log::warn!("Couldn't look for the mod elsewhere: {error:#}"),
         })
         .detach();
     }

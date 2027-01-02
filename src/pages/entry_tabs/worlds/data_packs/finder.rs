@@ -22,7 +22,7 @@ use quadrant_core::{
 use super::{Act, DataPacks, Op};
 use crate::{
     assets::MdIcon,
-    backend::Backend,
+    backend::{Backend, then},
     dialog::{self, Ask, Ready},
     i18n::{t, t_with},
     instances::Instances,
@@ -204,18 +204,15 @@ impl Finder {
             return;
         };
         let asked = self.ask(offsets, cx);
-        self.asking = cx.spawn(async move |this, cx| {
-            let answers = asked.await;
-            let _ = this.update(cx, |this, cx| {
-                let sort = this.sort();
-                if let Loadable::Ready(found) = &mut this.found {
-                    match answers {
-                        Ok((answers, _)) => found.extend(answers, sort),
-                        Err(_) => found.more = More::Available,
-                    }
+        self.asking = then(asked, cx, |this, answers, cx| {
+            let sort = this.sort();
+            if let Loadable::Ready(found) = &mut this.found {
+                match answers {
+                    Ok((answers, _)) => found.extend(answers, sort),
+                    Err(_) => found.more = More::Available,
                 }
-                cx.notify();
-            });
+            }
+            cx.notify();
         });
         cx.notify();
     }

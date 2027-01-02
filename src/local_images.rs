@@ -21,7 +21,10 @@ use gpui::{
 use image::{ImageReader, Limits, RgbaImage};
 use smallvec::smallvec;
 
-use crate::{backend::Backend, motion};
+use crate::{
+    backend::{Backend, then},
+    motion,
+};
 
 /// The most a picture may have, in its file and unpacked. A screenshot of an 8K
 /// screen has half of that.
@@ -191,22 +194,19 @@ impl LocalImages {
             pixels(move || open(&file, Some(within))).await
         });
         let source = source.clone();
-        cx.spawn(async move |this, cx| {
-            let image = task.await;
-            let _ = this.update(cx, |this, cx| {
-                let Some(kept) = this.kept.get_mut(&source) else {
-                    return;
-                };
-                kept.state = State::Read;
-                let image = image
-                    .inspect_err(|error| log::warn!("Can't show the picture {source}: {error:#}"));
-                let before = std::mem::replace(&mut kept.image, image.ok());
-                if let Some(before) = before {
-                    cx.drop_image(before, None);
-                }
-                // One that waited has its turn when it is asked for again.
-                cx.notify();
-            });
+        then(task, cx, move |this, image, cx| {
+            let Some(kept) = this.kept.get_mut(&source) else {
+                return;
+            };
+            kept.state = State::Read;
+            let image =
+                image.inspect_err(|error| log::warn!("Can't show the picture {source}: {error:#}"));
+            let before = std::mem::replace(&mut kept.image, image.ok());
+            if let Some(before) = before {
+                cx.drop_image(before, None);
+            }
+            // One that waited has its turn when it is asked for again.
+            cx.notify();
         })
         .detach();
     }

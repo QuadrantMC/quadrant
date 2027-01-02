@@ -14,7 +14,7 @@ use quadrant_core::{
 use tokio::sync::oneshot;
 
 use crate::{
-    backend::Backend,
+    backend::{Backend, then},
     i18n::{describe, t_with},
     loadable::Reload,
     snackbar::{self, Action, SnackbarKind},
@@ -160,23 +160,20 @@ impl FavoriteStore {
         let task = Backend::global(cx).run(cx, |host| async move {
             Ok(Favorites::read(&host.config_values()?))
         });
-        self.reading.start(cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                // The end of the last change has them read again.
-                let is_current = this.unsaved == 0 && this.changes == changes;
-                match result {
-                    Ok(favorites) if is_current => this.show(favorites, cx),
-                    Ok(_) => {}
-                    Err(error) => log::warn!("Couldn't read the favorites: {error:#}"),
-                }
-                if !std::mem::replace(&mut this.were_read, true) {
-                    cx.notify();
-                }
-                if this.reading.landed() {
-                    this.start_read(cx);
-                }
-            });
+        self.reading.start(then(task, cx, move |this, result, cx| {
+            // The end of the last change has them read again.
+            let is_current = this.unsaved == 0 && this.changes == changes;
+            match result {
+                Ok(favorites) if is_current => this.show(favorites, cx),
+                Ok(_) => {}
+                Err(error) => log::warn!("Couldn't read the favorites: {error:#}"),
+            }
+            if !std::mem::replace(&mut this.were_read, true) {
+                cx.notify();
+            }
+            if this.reading.landed() {
+                this.start_read(cx);
+            }
         }));
     }
 

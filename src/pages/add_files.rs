@@ -21,7 +21,7 @@ use quadrant_core::give_up::GiveUp;
 
 use crate::{
     assets::MdIcon,
-    backend::Backend,
+    backend::{Backend, then_in},
     i18n::{describe, t, t_count, t_with},
     motion::{FADE, Ramp},
     ops::{Ended, InFlight},
@@ -164,16 +164,18 @@ impl AddFiles {
             let (place, paths) = (place.clone(), paths.clone());
             |host| place.look(host, paths)
         });
-        self.looking = Some(cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
-            let _ = this.update_in(cx, |this, window, cx| {
+        self.looking = Some(then_in(
+            task,
+            window,
+            cx,
+            move |this, result, window, cx| {
                 this.end(window, cx);
                 match result {
                     Ok(looked) => ask(paths, place, asks_where, looked, window, cx),
                     Err(error) => snackbar::show(cx, SnackbarKind::Error, describe(error)),
                 }
-            });
-        }));
+            },
+        ));
         cx.notify();
     }
 

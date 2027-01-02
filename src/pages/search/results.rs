@@ -29,7 +29,7 @@ use super::{
 };
 use crate::{
     assets::MdIcon,
-    backend::Backend,
+    backend::{Backend, then},
     favorites::FavoriteStore,
     i18n::{t, t_with},
     installs::{InstallRequest, Installs, ModOp},
@@ -268,12 +268,9 @@ impl SearchResults {
             let preferred = host.enabled_providers()?.first().copied();
             Ok((search_all(requests).await, preferred))
         });
-        self.searching = cx.spawn(async move |this, cx| {
-            let answers = task.await;
-            let _ = this.update(cx, |this, cx| {
-                answered(this, answers, sort);
-                cx.notify();
-            });
+        self.searching = then(task, cx, move |this, answers, cx| {
+            answered(this, answers, sort);
+            cx.notify();
         });
         cx.notify();
     }

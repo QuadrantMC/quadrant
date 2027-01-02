@@ -17,7 +17,7 @@ use super::{
 };
 use crate::{
     assets::MdIcon,
-    backend::Backend,
+    backend::{Backend, then},
     dialog::{Ask, Ready},
     i18n::{describe, t, t_with},
     loadable::Loadable,
@@ -125,29 +125,26 @@ impl Versions {
         let task = Backend::global(cx).run(cx, move |_| async move {
             source.provider()?.files(&id, query).await
         });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                if this.asked != asked {
-                    return;
-                }
-                this.is_loading_more = false;
-                match (result, &mut this.list) {
-                    (Ok(page), list) => {
-                        match list {
-                            Loadable::Ready(list) => list.extend(page.files),
-                            _ => *list = Loadable::Ready(page.files),
-                        }
-                        this.next = page.next;
+        then(task, cx, move |this, result, cx| {
+            if this.asked != asked {
+                return;
+            }
+            this.is_loading_more = false;
+            match (result, &mut this.list) {
+                (Ok(page), list) => {
+                    match list {
+                        Loadable::Ready(list) => list.extend(page.files),
+                        _ => *list = Loadable::Ready(page.files),
                     }
-                    // What is listed already stays, to ask for the rest again.
-                    (Err(error), Loadable::Ready(_)) => {
-                        snackbar::show(cx, SnackbarKind::Error, describe(error));
-                    }
-                    (Err(error), list) => *list = Loadable::Failed(describe(error)),
+                    this.next = page.next;
                 }
-                cx.notify();
-            });
+                // What is listed already stays, to ask for the rest again.
+                (Err(error), Loadable::Ready(_)) => {
+                    snackbar::show(cx, SnackbarKind::Error, describe(error));
+                }
+                (Err(error), list) => *list = Loadable::Failed(describe(error)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();

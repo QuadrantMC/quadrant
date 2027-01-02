@@ -20,7 +20,7 @@ use quadrant_core::{
 use quadrant_host::launcher::{GameChoice, GiveUp};
 
 use crate::{
-    backend::Backend,
+    backend::{Backend, then},
     dialog::{self, Ask, Ready},
     events::HostEvents,
     i18n::{t, t_count, t_with},
@@ -122,21 +122,18 @@ impl GamesImport {
     fn start_read(&mut self, cx: &mut Context<Self>) {
         self.list.reload();
         let task = Backend::global(cx).run(cx, |host| async move { host.launcher().other_games() });
-        self.reading.start(cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.list = Loadable::from_result(result);
-                let can = this.importable();
-                this.ticked.retain(|id| can.contains(id));
-                this.sizes.retain(|id, _| can.contains(id));
-                if this.is_open {
-                    this.measure(cx);
-                }
-                cx.notify();
-                if this.reading.landed() {
-                    this.start_read(cx);
-                }
-            });
+        self.reading.start(then(task, cx, |this, result, cx| {
+            this.list = Loadable::from_result(result);
+            let can = this.importable();
+            this.ticked.retain(|id| can.contains(id));
+            this.sizes.retain(|id, _| can.contains(id));
+            if this.is_open {
+                this.measure(cx);
+            }
+            cx.notify();
+            if this.reading.landed() {
+                this.start_read(cx);
+            }
         }));
         cx.notify();
     }

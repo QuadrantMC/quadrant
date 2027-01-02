@@ -33,7 +33,7 @@ use quadrant_core::{
 };
 
 use crate::{
-    backend::Backend,
+    backend::{Backend, then},
     dialog::{self, Ask, Ready},
     i18n::{describe, t, t_count, t_with},
     loadable::Loadable,
@@ -280,15 +280,12 @@ impl ExportForm {
         let task = Backend::global(cx).run(cx, move |host| async move {
             host.plan_export(&modpack, format).await
         });
-        let asking = cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                let mut plans = this.plans.iter_mut();
-                if let Some(plan) = plans.find(|plan| plan.format == format) {
-                    plan.found = Loadable::from_result(result);
-                    cx.notify();
-                }
-            });
+        let asking = then(task, cx, move |this, result, cx| {
+            let mut plans = this.plans.iter_mut();
+            if let Some(plan) = plans.find(|plan| plan.format == format) {
+                plan.found = Loadable::from_result(result);
+                cx.notify();
+            }
         });
         self.plans.retain(|plan| plan.format != format);
         self.plans.push(Plan {

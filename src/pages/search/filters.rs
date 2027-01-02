@@ -16,7 +16,7 @@ use quadrant_core::{
 
 use super::logic::{Chip, ContentType, Filters, Section, sections};
 use crate::{
-    backend::Backend,
+    backend::{Backend, then, then_in},
     loadable::Loadable,
     local_packs::LocalPacks,
     minecraft_versions::MinecraftVersions,
@@ -162,18 +162,15 @@ impl FiltersPanel {
                 ),
             })
         });
-        cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.boot = Boot::Read(result.unwrap_or_else(|error| {
-                    log::warn!("Couldn't read the search filters: {error:#}");
-                    Saved {
-                        filters: Filters::default(),
-                        open: true,
-                    }
-                }));
-                this.finish_boot(window, cx);
-            });
+        then_in(task, window, cx, |this, result, window, cx| {
+            this.boot = Boot::Read(result.unwrap_or_else(|error| {
+                log::warn!("Couldn't read the search filters: {error:#}");
+                Saved {
+                    filters: Filters::default(),
+                    open: true,
+                }
+            }));
+            this.finish_boot(window, cx);
         })
         .detach();
     }
@@ -468,18 +465,15 @@ impl FiltersPanel {
             );
             Ok(merge_categories(&curseforge, &modrinth))
         });
-        self.loading_categories = cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.categories = Loadable::from_result(result);
-                this.facets = sections(this.categories());
-                // Picked categories gain or lose provider ids with the
-                // taxonomy, which changes the requests.
-                if !this.filters.selected.is_empty() {
-                    cx.emit(FiltersChanged);
-                }
-                cx.notify();
-            });
+        self.loading_categories = then(task, cx, |this, result, cx| {
+            this.categories = Loadable::from_result(result);
+            this.facets = sections(this.categories());
+            // Picked categories gain or lose provider ids with the
+            // taxonomy, which changes the requests.
+            if !this.filters.selected.is_empty() {
+                cx.emit(FiltersChanged);
+            }
+            cx.notify();
         });
     }
 

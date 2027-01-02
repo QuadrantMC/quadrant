@@ -19,7 +19,7 @@ use quadrant_core::{
 use quadrant_host::launcher::GiveUp;
 
 use crate::{
-    backend::Backend,
+    backend::{Backend, then},
     i18n::{describe, t, t_with},
     instances::{Instances, Op, Outcome},
     loadable::Loadable,
@@ -123,10 +123,7 @@ impl PrismParts {
             host.launcher().export_choices(&asked, stop).await
         });
         self.choices = Loadable::Loading;
-        self._looking = cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| this.found(result, cx));
-        });
+        self._looking = then(task, cx, |this, result, cx| this.found(result, cx));
     }
 
     fn found(&mut self, result: anyhow::Result<ExportChoices>, cx: &mut Context<Self>) {

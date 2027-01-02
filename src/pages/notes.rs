@@ -23,7 +23,7 @@ use quadrant_host::NotesPlace;
 
 use crate::{
     assets::MdIcon,
-    backend::Backend,
+    backend::{Backend, then_in},
     dialog::{self, Ask, Ready},
     i18n::{describe, t, t_with},
     local_packs::LocalPacks,
@@ -323,19 +323,16 @@ impl NoteForm {
         let task = Backend::global(cx).run(cx, move |host| async move {
             host.save_note(&modpack, item.as_ref(), &before, &written)
         });
-        cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.saves = false;
-                match result {
-                    Ok(_) => {
-                        LocalPacks::changed(cx);
-                        window.close_dialog_by_id(dialog, cx);
-                    }
-                    Err(error) => snackbar::show(cx, SnackbarKind::Error, describe(error)),
+        then_in(task, window, cx, move |this, result, window, cx| {
+            this.saves = false;
+            match result {
+                Ok(_) => {
+                    LocalPacks::changed(cx);
+                    window.close_dialog_by_id(dialog, cx);
                 }
-                cx.notify();
-            });
+                Err(error) => snackbar::show(cx, SnackbarKind::Error, describe(error)),
+            }
+            cx.notify();
         })
         .detach();
     }

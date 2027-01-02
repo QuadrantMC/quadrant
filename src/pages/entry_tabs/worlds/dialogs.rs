@@ -15,7 +15,7 @@ use super::{
     op::{Act, Op},
 };
 use crate::{
-    backend::Backend,
+    backend::{Backend, then},
     dialog::{self, Ask, Ready},
     i18n::{t, t_count, t_with},
     instances::Instances,
@@ -282,12 +282,9 @@ impl CopyForm {
         let task = Backend::global(cx).run(cx, |host| async move {
             host.launcher().world_fit(&of, &world, &to).await
         });
-        self.checking = cx.spawn(async move |this, cx| {
-            let fit = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.fit = Loadable::from_result(fit);
-                cx.notify();
-            });
+        self.checking = then(task, cx, |this, fit, cx| {
+            this.fit = Loadable::from_result(fit);
+            cx.notify();
         });
     }
 

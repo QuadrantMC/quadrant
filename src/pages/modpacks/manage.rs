@@ -33,7 +33,7 @@ use super::{
 };
 use crate::{
     arrangement::Arrangement,
-    backend::Backend,
+    backend::{Backend, then},
     events::HostEvents,
     i18n::{t, t_with},
     loadable::Reload,
@@ -392,15 +392,12 @@ impl Manage {
                 cx,
                 move |host| async move { host.place_of_notes(&name, None) },
             );
-        self.place.asking.start(cx.spawn(async move |this, cx| {
-            let place = place.await;
-            let _ = this.update(cx, |this, cx| {
-                this.place.known = Some(place.unwrap_or(NotesPlace::OnlyHere));
-                cx.notify();
-                if this.place.asking.landed() {
-                    this.ask_place(cx);
-                }
-            });
+        self.place.asking.start(then(place, cx, |this, place, cx| {
+            this.place.known = Some(place.unwrap_or(NotesPlace::OnlyHere));
+            cx.notify();
+            if this.place.asking.landed() {
+                this.ask_place(cx);
+            }
         }));
     }
 
@@ -411,17 +408,16 @@ impl Manage {
         let name = self.name.clone();
         let changes =
             Backend::global(cx).run(cx, |host| async move { host.modpack_history(&name).await });
-        self.last.asking.start(cx.spawn(async move |this, cx| {
-            let changes = changes.await;
-            let _ = this.update(cx, |this, cx| {
+        self.last
+            .asking
+            .start(then(changes, cx, |this, changes, cx| {
                 // The dialog says why it can't be read.
                 this.last.known = changes.ok().map(|changes| changes.into_iter().next());
                 cx.notify();
                 if this.last.asking.landed() {
                     this.ask_last(cx);
                 }
-            });
-        }));
+            }));
     }
 
     fn version(

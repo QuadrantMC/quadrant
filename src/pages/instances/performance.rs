@@ -16,7 +16,7 @@ use quadrant_host::launcher::{InstanceState, PlayOptions, Profiler};
 use super::ui;
 use crate::{
     assets::MdIcon,
-    backend::Backend,
+    backend::{Backend, then},
     events::{HostEvents, SettingsChanged},
     i18n::{t, t_with},
     instances::{self, Instances, Op, play},
@@ -99,9 +99,8 @@ impl Performance {
             };
             Ok((programs, last))
         });
-        self.reading.start(cx.spawn(async move |this, cx| {
-            let found = task.await;
-            let _ = this.update(cx, |this, cx| match found {
+        self.reading
+            .start(then(task, cx, |this, found, cx| match found {
                 Ok((programs, last)) => {
                     this.programs = programs;
                     if let Some(recorder) = &mut this.recorder {
@@ -110,8 +109,7 @@ impl Performance {
                     cx.notify();
                 }
                 Err(error) => log::warn!("Couldn't look for recordings: {error:#}"),
-            });
-        }));
+            }));
     }
 
     pub fn toggle(&mut self, cx: &mut Context<Self>) {

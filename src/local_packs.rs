@@ -19,7 +19,7 @@ use quadrant_core::{models::LocalModpack, modpacks::FREE_MODPACK, pack_dir::clea
 
 use crate::{
     arrangement::Arrangement,
-    backend::Backend,
+    backend::{Backend, then},
     i18n::t,
     loadable::{Loadable, Reload},
 };
@@ -160,14 +160,11 @@ impl LocalPacks {
             let read = host.get_modpacks(false).await?;
             Ok(news(known, read))
         });
-        self.reading.start(cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.show(result, cx);
-                if this.reading.landed() {
-                    this.start_read(cx);
-                }
-            });
+        self.reading.start(then(task, cx, |this, result, cx| {
+            this.show(result, cx);
+            if this.reading.landed() {
+                this.start_read(cx);
+            }
         }));
     }
 

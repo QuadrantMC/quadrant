@@ -40,7 +40,7 @@ use quadrant_host::launcher::{InstanceState, LAST_RUN};
 use self::runs::{Fate, Row, RunPicker};
 use crate::{
     assets::MdIcon,
-    backend::Backend,
+    backend::{Backend, then},
     events::HostEvents,
     game_crash::{CrashId, CrashNote, Place},
     i18n::{t, t_count, t_with},
@@ -222,17 +222,14 @@ impl LogTab {
         let id = self.id.clone();
         let task =
             Backend::global(cx).run(cx, |host| async move { host.launcher().runs(&id).await });
-        self.reading_runs.start(cx.spawn(async move |this, cx| {
-            let runs = task.await;
-            let _ = this.update(cx, |this, cx| {
-                let runs = runs.map(|runs| runs.into_iter().map(Arc::new).collect());
-                this.runs = Loadable::from_result(runs);
-                this.keep_showing(cx);
-                this.follow(cx);
-                if this.reading_runs.landed() {
-                    this.read_runs(cx);
-                }
-            });
+        self.reading_runs.start(then(task, cx, |this, runs, cx| {
+            let runs = runs.map(|runs| runs.into_iter().map(Arc::new).collect());
+            this.runs = Loadable::from_result(runs);
+            this.keep_showing(cx);
+            this.follow(cx);
+            if this.reading_runs.landed() {
+                this.read_runs(cx);
+            }
         }));
     }
 
@@ -339,30 +336,27 @@ impl LogTab {
                 false => launcher.read_run(&id, &name).await,
             }
         });
-        self.reading = cx.spawn(async move |this, cx| {
-            let lines = task.await;
-            let _ = this.update(cx, |this, cx| {
-                let meanwhile = this.meanwhile.take().unwrap_or_default();
-                this.lines = Loadable::from_result(lines.map(|mut lines| {
-                    append(&mut lines, &meanwhile);
-                    if this.shows_report() {
-                        // Lines without a level are drawn as less than others.
-                        for line in &mut lines {
-                            line.level.get_or_insert(LogLevel::Info);
-                        }
+        self.reading = then(task, cx, |this, lines, cx| {
+            let meanwhile = this.meanwhile.take().unwrap_or_default();
+            this.lines = Loadable::from_result(lines.map(|mut lines| {
+                append(&mut lines, &meanwhile);
+                if this.shows_report() {
+                    // Lines without a level are drawn as less than others.
+                    for line in &mut lines {
+                        line.level.get_or_insert(LogLevel::Info);
                     }
-                    let count = lines.len();
-                    this.narrow(cx);
-                    // A report says at its start what happened.
-                    let is_report = this.shows_report();
-                    this.text.update(cx, |text, cx| match is_report {
-                        true => text.show_start(lines, cx),
-                        false => text.show(lines, cx),
-                    });
-                    count
-                }));
-                cx.notify();
-            });
+                }
+                let count = lines.len();
+                this.narrow(cx);
+                // A report says at its start what happened.
+                let is_report = this.shows_report();
+                this.text.update(cx, |text, cx| match is_report {
+                    true => text.show_start(lines, cx),
+                    false => text.show(lines, cx),
+                });
+                count
+            }));
+            cx.notify();
         });
         self.follow(cx);
     }

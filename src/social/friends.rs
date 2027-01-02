@@ -9,7 +9,7 @@ use quadrant_core::{
 use quadrant_host::QuadrantHost;
 
 use crate::{
-    backend::Backend,
+    backend::{Backend, then},
     events::HostEvents,
     i18n::t,
     loadable::{Loadable, Reload},
@@ -106,20 +106,17 @@ impl FriendList {
 
     fn load(&mut self, cx: &mut Context<Self>) {
         let task = Backend::global(cx).run(cx, |host| async move { host.friends().await });
-        self.asking.start(cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                match result {
-                    Err(error) if this.ready().is_some() => {
-                        log::warn!("Couldn't ask for the friends again: {error:#}");
-                    }
-                    result => this.friends = Loadable::from_result(result),
+        self.asking.start(then(task, cx, |this, result, cx| {
+            match result {
+                Err(error) if this.ready().is_some() => {
+                    log::warn!("Couldn't ask for the friends again: {error:#}");
                 }
-                cx.notify();
-                if this.asking.landed() {
-                    this.load(cx);
-                }
-            });
+                result => this.friends = Loadable::from_result(result),
+            }
+            cx.notify();
+            if this.asking.landed() {
+                this.load(cx);
+            }
         }));
     }
 
