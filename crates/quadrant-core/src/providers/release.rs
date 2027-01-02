@@ -166,10 +166,7 @@ pub(super) async fn releases_between(
 ) -> Result<Vec<Release>> {
     let provider = installed.source.provider()?;
     let releases = provider.releases_for(&installed.id, target).await?;
-    let since = match known_date(provider, installed, &releases) {
-        Some(date) => Some(date),
-        None => published_of(provider, installed).await?,
-    };
+    let since = published_of(provider, installed, &releases).await?;
     let offered = match releases.iter().find(|release| release.listed.id == offered) {
         Some(release) => release.clone(),
         None => provider.release(&installed.id, offered).await?,
@@ -203,10 +200,7 @@ pub async fn newer_release(
     if releases.is_empty() {
         return Err(ErrorCode::NoVersion.into());
     }
-    let published = match known_date(provider, installed, &releases) {
-        Some(date) => Some(date),
-        None => published_of(provider, installed).await?,
-    };
+    let published = published_of(provider, installed, &releases).await?;
     let Some(published) = published else {
         log::info!(
             "{provider:?} doesn't know the installed file of {}",
@@ -229,25 +223,17 @@ pub(crate) fn pick_newer(
     newest_of(candidates)
 }
 
-/// When the file of `installed` was published, if it is one of `releases`.
-fn known_date(
-    provider: Provider,
-    installed: &InstalledMod,
-    releases: &[Release],
-) -> Option<DateTime<Utc>> {
-    let own_id = provider.file_id_in(&installed.download_url);
-    let known = releases.iter().find(|release| {
-        release.file.download_url == installed.download_url
-            || own_id.as_ref() == Some(&release.listed.id)
-    });
-    known.map(|release| release.listed.published)
-}
-
-/// When the file of `installed` was published, by its id or else its hash.
+/// When the file of `installed` was published. One that isn't among `releases` is
+/// looked up by its id or else its hash.
 async fn published_of(
     provider: Provider,
     installed: &InstalledMod,
+    releases: &[Release],
 ) -> Result<Option<DateTime<Utc>>> {
+    let mut releases = releases.iter();
+    if let Some(known) = releases.find(|release| release.is_file_of(provider, installed)) {
+        return Ok(Some(known.listed.published));
+    }
     if let Some(file_id) = provider.file_id_in(&installed.download_url) {
         match provider.release(&installed.id, &file_id).await {
             Ok(release) => return Ok(Some(release.listed.published)),
