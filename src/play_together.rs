@@ -2,7 +2,7 @@
 //! open on this computer, the one that friends are let into, and the one of a
 //! friend that the user is on the way to or in. The host has them; the views read
 //! [`Together`]. [`host`] and [`guest`] are the two dialogs about it, and [`way`]
-//! is what is asked before the first.
+//! is what is asked before anything of it begins.
 
 use std::{mem::discriminant, time::Duration};
 
@@ -51,6 +51,10 @@ pub struct Together {
     installed: Option<Progress>,
     /// How the user came to that world, to try it again.
     joined_by: Option<JoinBy>,
+    /// Whether the user agreed to connect directly for that world alone.
+    agreed_to_join: bool,
+    /// The own world for which the user agreed to that.
+    agreed_to_host: Option<OpenWorld>,
     /// The dialog about that world, while it is open.
     guest_dialog: Option<DialogId>,
     /// The last one about the user's own world, which is gone with its dialog.
@@ -280,7 +284,11 @@ pub fn offer(world: OpenWorld, cx: &mut App) {
 #[derive(Clone, Debug)]
 pub enum Op {
     /// Lets friends into the world of this instance.
-    Host(String),
+    Host {
+        instance: String,
+        /// To direct connections, for this world alone.
+        agrees: bool,
+    },
     StopHosting,
     Show(Visibility),
     Invite(String),
@@ -289,7 +297,10 @@ pub enum Op {
         accept: bool,
     },
     TakeOut(String),
-    Join(JoinBy),
+    Join {
+        by: JoinBy,
+        agrees: bool,
+    },
     Play(PlayOptions),
     /// Takes the way into the world for a game of another launcher.
     CopyAddress,
@@ -323,13 +334,15 @@ impl ops::Op for Op {
     async fn perform(self, host: QuadrantHost) -> anyhow::Result<Outcome> {
         match self {
             // Who sees it is up to the user, and until then only the invited do.
-            Self::Host(instance) => host.host_world(&instance, Visibility::Invited)?,
+            Self::Host { instance, agrees } => {
+                host.host_world(&instance, Visibility::Invited, agrees)?
+            }
             Self::StopHosting => host.stop_hosting(),
             Self::Show(visibility) => host.set_world_visibility(visibility).await?,
             Self::Invite(friend) => host.invite_to_world(&friend).await?,
             Self::Answer { guest, accept } => host.answer_guest(&guest, accept).await?,
             Self::TakeOut(guest) => host.remove_guest(&guest).await?,
-            Self::Join(by) => host.join_world(by)?,
+            Self::Join { by, agrees } => host.join_world(by, agrees)?,
             Self::Play(how) => {
                 let events = host.subscribe_events();
                 // Dropping it leaves off where it is.

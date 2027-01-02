@@ -21,11 +21,23 @@ use crate::{
     test_app::{self, at_rest, click, click_meanwhile, press_at, press_keys, wait_for},
 };
 
+mod direct_only;
+
 const ALL: &[&str] = &["launcher", "social", "p2p"];
 const INSTANCE: &str = "isles";
+const HOSTS: &str = "Host { instance: \"isles\", agrees: false }";
+const JOINS: &str = "Join { by: Session(\"s-sam\"), agrees: false }";
 
+/// With an API that knows nothing of worlds that only go directly.
 fn open(dir: &Path, cx: &mut TestAppContext) -> VisualTestContext {
-    test_app::open_showing(ALL, dir, cx, |_, _| gpui::Empty).1
+    open_as("plays-together", dir, cx)
+}
+
+fn open_as(token: &str, dir: &Path, cx: &mut TestAppContext) -> VisualTestContext {
+    let (_, mut cx) = test_app::open_showing(ALL, dir, cx, |_, _| gpui::Empty);
+    let host = cx.update(|_, cx| Backend::global(cx).host());
+    quadrant_host::test_support::sign_in(&host, token).unwrap();
+    cx
 }
 
 /// Shows these as if the host had them, with the world open.
@@ -111,10 +123,7 @@ fn whoever_plays_together_says_first_how_to_connect(cx: &mut TestAppContext) {
     cx.update(|window, _| window.activate_window());
     show(None, None, &mut cx);
     type Begin = fn(&mut Window, &mut App);
-    let ways: [(Begin, _); 2] = [
-        (invites, "Host(\"isles\")"),
-        (joins, "Join(Session(\"s-sam\"))"),
-    ];
+    let ways: [(Begin, _); 2] = [(invites, HOSTS), (joins, JOINS)];
     for (begin, op) in ways {
         for (choice, directly) in [("way-direct", true), ("way-server", false)] {
             forget_the_answer(&mut cx);
@@ -165,7 +174,7 @@ fn the_keyboard_picks_how_to_connect(cx: &mut TestAppContext) {
         wait_for(&mut cx, "the question", |cx| is_there("play-way", cx));
         at_rest(&mut cx);
         let ran = runs_after(|cx| press_keys(keys, cx), &mut cx);
-        assert_eq!(ran, ["Join(Session(\"s-sam\"))"], "{keys}");
+        assert_eq!(ran, [JOINS], "{keys}");
         assert_eq!(answered(&mut cx), Some(directly));
         cx.update(|window, cx| window.close_all_dialogs(cx));
         at_rest(&mut cx);
@@ -202,7 +211,7 @@ fn an_answer_that_cant_be_kept_stops_nobody(cx: &mut TestAppContext) {
     std::fs::remove_file(&config).unwrap();
     std::fs::create_dir(&config).unwrap();
     let ran = runs("confirm", &mut cx);
-    assert_eq!(ran, ["Join(Session(\"s-sam\"))"]);
+    assert_eq!(ran, [JOINS]);
     assert!(config.is_dir(), "it was kept after all");
 }
 
@@ -221,16 +230,18 @@ fn the_guest_sees_which_way_the_game_goes(cx: &mut TestAppContext) {
         (ready(), Some("127.0.0.1:50123".to_string())),
         (plays, None),
     ] {
-        for (way, direct, server) in [
-            (None, false, false),
-            (Some(WayTaken::Direct), true, false),
-            (Some(WayTaken::Relay), false, true),
+        for (way, direct, server, lost) in [
+            (None, false, false, false),
+            (Some(WayTaken::Direct), true, false, false),
+            (Some(WayTaken::Relay), false, true, false),
+            (Some(WayTaken::Lost), false, false, true),
         ] {
             let mut joining = samples::joining(step.clone());
             (joining.address, joining.way) = (address.clone(), way);
             show(None, Some(joining), &mut cx);
             assert_eq!(is_there("plays-directly", &mut cx), direct);
             assert_eq!(is_there("plays-through-server", &mut cx), server);
+            assert_eq!(is_there("direct-is-lost", &mut cx), lost);
         }
     }
 }
@@ -318,17 +329,19 @@ fn the_host_sees_everybody_and_answers_them(cx: &mut TestAppContext) {
     // Who sees it now is no change.
     assert!(runs("seen-by-invited", &mut cx).is_empty());
 
+    assert!(!is_there("host-only-direct", &mut cx));
     let mut lost = session;
-    lost.is_connected = false;
+    (lost.is_connected, lost.relayed) = (false, false);
     show(Some(HostStep::Open(lost)), None, &mut cx);
     assert!(is_there("host-lost", &mut cx));
+    assert!(is_there("host-only-direct", &mut cx));
     show(
         Some(HostStep::Ended(ErrorCode::RelayUnreachable)),
         None,
         &mut cx,
     );
     assert!(!is_there("play-code", &mut cx));
-    assert_eq!(runs("host-again", &mut cx), ["Host(\"isles\")"]);
+    assert_eq!(runs("host-again", &mut cx), [HOSTS]);
 }
 
 /// Enter closes the dialog, whatever it has in it.
@@ -431,7 +444,7 @@ fn the_guest_has_one_button_for_what_comes_next(cx: &mut TestAppContext) {
     show(None, Some(lost), &mut cx);
     cx.update(guest::show);
     at_rest(&mut cx);
-    assert_eq!(runs("confirm", &mut cx), ["Join(Session(\"s-sam\"))"]);
+    assert_eq!(runs("confirm", &mut cx), [JOINS]);
 }
 
 #[gpui::test]
@@ -615,7 +628,10 @@ fn quitting_waits_for_the_server_to_hear_of_it(cx: &mut TestAppContext) {
     });
     let host = vcx.update(|_, cx| Backend::global(cx).host());
     quadrant_host::test_support::sign_in(&host, token).unwrap();
-    vcx.update(|_, cx| InFlight::start(Op::Join(JoinBy::Session("s-quit".into())), cx));
+    vcx.update(|_, cx| {
+        let by = JoinBy::Session("s-quit".into());
+        InFlight::start(Op::Join { by, agrees: false }, cx)
+    });
     wait_for(&mut vcx, "the question", |_| {
         let joining = host.joining();
         joining.is_some_and(|it| matches!(it.step, JoinStep::Asking))
