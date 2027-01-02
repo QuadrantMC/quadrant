@@ -650,7 +650,7 @@ The Flatpak's permissions, for Flathub's review (`packaging/flatpak`): the game 
 
 - `--socket=x11`: many versions of Minecraft only open their window on X11. `fallback-x11` gives none in a Wayland session, so those games wouldn't start.
 - `--socket=pulseaudio`: the game's sound.
-- `--device=input`: controllers, which mods read from `/dev/input`.
+- `--device=input`: controllers, which mods read from `/dev/input`. With it comes `--device-if=all:!has-input-device`: Flatpak before 1.15.6, as on Ubuntu 24.04, doesn't know `input` and gives all devices instead. Flathub refuses `input` without that or `--require-version`, which would end updates there.
 - `--system-talk-name=net.hadess.SwitcherooControl`: which graphics cards there are, and how a program gets the fast one.
 - `--filesystem=home`: the user's Minecraft folder and Prism Launcher's instances.
 

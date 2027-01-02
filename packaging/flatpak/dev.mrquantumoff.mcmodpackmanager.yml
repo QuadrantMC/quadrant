@@ -17,8 +17,9 @@ finish-args:
   - --socket=pulseaudio
   - --share=network
   - --device=dri
-  # Controllers.
+  # Controllers. Flatpak before 1.15.6 doesn't know `input`, and gives all devices.
   - --device=input
+  - --device-if=all:!has-input-device
   - --filesystem=home
   - --talk-name=org.freedesktop.secrets
   - --talk-name=org.freedesktop.Notifications
