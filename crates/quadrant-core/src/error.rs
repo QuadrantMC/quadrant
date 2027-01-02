@@ -65,6 +65,8 @@ error_codes! {
     /// Everybody has the launcher, but only a Quadrant ID can play and make
     /// instances, and nobody is signed in.
     QuadrantIdNeeded => "errorQuadrantIdNeeded",
+    /// The launcher is hidden or turned off.
+    LauncherUnavailable => "errorLauncherUnavailable",
     /// The user only plays in Quadrant, so there is no other launcher to do it
     /// in.
     LauncherOnly => "errorLauncherOnly",

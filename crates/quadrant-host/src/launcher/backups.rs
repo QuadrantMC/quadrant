@@ -104,6 +104,7 @@ impl Launcher {
         let _ends = give_up.when_dropped();
         let (launcher, job) = (self.clone(), slot.job.clone());
         let instance = instance.clone();
+        let id = instance.id().to_string();
         let work = move || launcher.back_up_now(&instance, &job, wanted, before, &give_up);
         let done = tokio::task::spawn_blocking(work).await;
         *lock(&slot.job.backups) = None;
@@ -111,7 +112,20 @@ impl Launcher {
             .and_then(|done| done)
             .unwrap_or_else(|error| {
                 log::warn!("Couldn't look for worlds to back up: {error:#}");
-                BackedUp::default()
+                self.tell(
+                    &id,
+                    InstanceChange::NotBackedUp(NotBackedUp {
+                        worlds: Vec::new(),
+                        no_room: false,
+                    }),
+                );
+                BackedUp {
+                    notes: vec![(
+                        LogLevel::Warning,
+                        format!("Worlds couldn't be backed up: {error:#}"),
+                    )],
+                    ..BackedUp::default()
+                }
             })
     }
 

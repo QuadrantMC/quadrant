@@ -1,7 +1,7 @@
 //! What the host does with whole modpacks: the ones in the Minecraft folder,
 //! their copies in the cloud and the links that share them.
 
-use std::{path::PathBuf, time::Duration};
+use std::path::PathBuf;
 
 use quadrant_core::{
     Result,
@@ -13,11 +13,10 @@ use quadrant_core::{
         CloudInstall, Replaced, install_modpack, install_synced_modpack, replaced_by_install,
     },
     models::{
-        CloudLink, InstalledModpack, LocalModpack, ModLoader, NO_VERSION,
-        QuadrantShareSubmissionResponse,
+        CloudLink, InstalledModpack, LocalModpack, ModLoader, QuadrantShareSubmissionResponse,
     },
     modpacks::{
-        FREE_MODPACK, PackSummary, apply_modpack,
+        FREE_MODPACK, PackSummary, apply_modpack, clear_applied,
         edit::{
             PackChange, backfill_mod_hashes, create_modpack, delete_modpack, erase_modpack,
             set_modpack_sync_date, update_modpack,
@@ -27,10 +26,8 @@ use quadrant_core::{
     },
     pack_dir::PackDir,
     ports::EventSink as _,
-    providers::get_versions,
     recently_deleted::{DeletedItem, ModpackPlaces},
 };
-use tokio::time::timeout;
 
 use crate::{QuadrantHost, config_store::ConfigStore, content::settle_games, entries};
 
@@ -245,26 +242,15 @@ impl QuadrantHost {
         Ok(())
     }
 
-    /// Applies an empty pack for the newest Minecraft version, so that no mods
-    /// are. The version is only a label, so the pack has none when the
-    /// connection is down or slow.
+    /// Stops applying a modpack to the Minecraft folder and puts back the mods
+    /// that were there before one was applied.
     pub async fn clear_applied_modpack(&self) -> Result<()> {
         self.inner.places.require_others()?;
-        let versions = timeout(Duration::from_secs(3), get_versions())
-            .await
-            .unwrap_or_else(|late| Err(late.into()))
-            .inspect_err(|error| {
-                log::warn!("Couldn't ask for the newest Minecraft version: {error:#}")
-            })
-            .unwrap_or_default();
-        let newest = versions.into_iter().next();
-        let version = newest.map_or_else(|| NO_VERSION.to_string(), |newest| newest.version);
-        // Made anew every time, so one that got mods or is for an old version
-        // still clears the mods folder. There is none the first time.
+        // Older clears left an empty pack applied. There is none the first time.
         let _ = self.erase_free_modpack();
-        self.create_modpack(FREE_MODPACK.to_string(), version, ModLoader::Unknown)
-            .await?;
-        self.frontend_apply_modpack(FREE_MODPACK.to_string())
+        clear_applied(&self.get_minecraft_folder()?)?;
+        settle_games(&self.inner.config_store);
+        Ok(())
     }
 
     /// Exports a modpack without what is turned off and without its server.
@@ -390,55 +376,60 @@ mod tests {
     use httpmock::Method::GET;
     use quadrant_core::{entries::Kept, models::modpack_path, modpacks::FREE_MODPACK};
     use serde_json::json;
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
+    #[cfg(not(target_os = "windows"))]
     #[tokio::test]
-    async fn no_mods_are_applied_after_clearing_with_or_without_a_connection() {
+    async fn clearing_puts_back_the_mods_that_applying_set_aside() {
         let fixture = Fixture::new();
         let host = &fixture.host;
+        let mods = fixture.folders.mc_folder.join("mods");
+        std::fs::create_dir_all(&mods).unwrap();
+        std::fs::write(mods.join("loose.jar"), "jar").unwrap();
         host.frontend_apply_modpack(PACK.to_string()).unwrap();
-        let versions = "/v2/tag/game_version";
-        let mut offline = fixture.server.mock(|when, then| {
-            when.method(GET).path(versions);
-            then.status(503);
-        });
+        assert!(mods.is_symlink());
 
         host.clear_applied_modpack().await.unwrap();
-        let empty = fixture.folders.pack(FREE_MODPACK).await;
-        assert!(empty.is_applied);
-        assert_eq!(empty.version, "-");
 
-        offline.delete();
-        fixture.server.mock(|when, then| {
-            when.method(GET).path(versions);
-            then.status(200).json_body(json!([
-                { "version": "26.1-snapshot-1", "version_type": "snapshot" },
-                { "version": "1.21.11", "version_type": "release" },
-                { "version": "1.21.10", "version_type": "release" },
-            ]));
-        });
-        host.clear_applied_modpack().await.unwrap();
-        let empty = fixture.folders.pack(FREE_MODPACK).await;
-        assert!(empty.is_applied);
-        assert_eq!(empty.version, "1.21.11");
-        assert!(empty.mods.is_empty());
+        assert!(!mods.is_symlink());
+        assert!(mods.join("loose.jar").is_file());
+        let packs = host.get_modpacks(false).await.unwrap();
+        assert!(packs.iter().all(|pack| !pack.is_applied), "{packs:?}");
+        assert!(
+            packs
+                .iter()
+                .all(|pack| pack.name != FREE_MODPACK && !pack.name.starts_with("mods-backup-")),
+            "{packs:?}"
+        );
     }
 
     #[tokio::test]
-    async fn clearing_does_not_wait_for_a_stalled_connection() {
+    async fn clearing_does_not_wait_for_a_connection() {
         let fixture = Fixture::new();
+        fixture
+            .host
+            .frontend_apply_modpack(PACK.to_string())
+            .unwrap();
         fixture.server.mock(|when, then| {
             when.method(GET).path("/v2/tag/game_version");
             then.status(200)
-                .delay(Duration::from_secs(20))
+                .delay(std::time::Duration::from_secs(20))
                 .json_body(json!([]));
         });
 
         let started = Instant::now();
         fixture.host.clear_applied_modpack().await.unwrap();
 
-        assert!(started.elapsed() < Duration::from_secs(10));
-        assert!(fixture.folders.pack(FREE_MODPACK).await.is_applied);
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
+        assert!(
+            fixture
+                .host
+                .get_modpacks(false)
+                .await
+                .unwrap()
+                .iter()
+                .all(|pack| !pack.is_applied)
+        );
     }
 
     #[cfg(not(target_os = "windows"))]

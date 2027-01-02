@@ -82,6 +82,12 @@ Things that are easy to "clean up" and thereby break:
 - **`ProductCode: Quadrant`.** For a Nullsoft installer this is the Add/Remove Programs registry
   subkey name, which cargo-packager derives from `product-name` in `Cargo.toml`.
 
+- **`--version`.** `quadrant_next.exe --version` prints the version and exits. The 27.1.0 WinGet
+  submission failed with `Validation-Executable-Error`, which means the validation VM could not
+  locate or run the installed executable. If a later submission fails the same way, tell the
+  WinGet administrators to run `quadrant_next.exe --version`. Do not resubmit a store package
+  unless asked.
+
 ## Known interaction with the built-in updater
 
 Quadrant's own updater stays enabled in WinGet installs: only `--noupdater` and builds without the

@@ -35,7 +35,7 @@ pub enum Op {
     Apply(String),
     Delete(String),
     Create(NewModpack),
-    /// Replaces the applied modpack with an empty one, for "Stop using".
+    /// Stops applying a modpack and puts the mods folder back, for "Stop using".
     Clear,
     /// Renames a modpack or changes its version or loader.
     Update {
@@ -552,7 +552,8 @@ mod tests {
         );
 
         run(Op::Clear).unwrap();
-        assert_eq!(names(), ["Alpha", "free*"]);
+        assert_eq!(names(), ["Alpha"]);
+        assert!(!mc.join("mods").is_symlink());
 
         run(Op::Update {
             from: "Alpha".into(),
@@ -563,7 +564,7 @@ mod tests {
             },
         })
         .unwrap();
-        assert_eq!(names(), ["Beta", "free*"]);
+        assert_eq!(names(), ["Beta"]);
         let manifest = std::fs::read_to_string(mc.join("modpacks/Beta/modConfigV2.json")).unwrap();
         assert!(manifest.contains("\"modLoader\": \"Forge\""), "{manifest}");
 
@@ -578,11 +579,11 @@ mod tests {
             },
         })
         .unwrap();
-        assert_eq!(names(), ["Beta", "Gamma", "free*"]);
+        assert_eq!(names(), ["Beta", "Gamma"]);
 
         let deleted = run(Op::Delete("Beta".into())).unwrap();
         assert!(matches!(deleted, Outcome::Deleted(item) if item.name == "Beta"));
-        assert_eq!(names(), ["Gamma", "free*"]);
+        assert_eq!(names(), ["Gamma"]);
         assert!(!mc.join("modpacks/Beta").exists());
     }
 

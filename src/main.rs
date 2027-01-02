@@ -320,6 +320,10 @@ fn main() -> ExitCode {
     let launched = Launch::take();
     let restarted_at = crash::take_restart_marker();
     let raw_args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    if raw_args.iter().any(|arg| arg == "--version" || arg == "-V") {
+        println!("Quadrant {}", env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
+    }
     // Before parsing, so a bad argument is reported in the console too.
     let console = Console::setup(raw_args.iter().any(|arg| args::is_debug_flag(arg)));
     let Launched {

@@ -105,7 +105,7 @@ pub fn make_survival(host: &QuadrantHost) {
         loader: None,
         options: InstanceOptions::default(),
     };
-    host.launcher().create(survival).unwrap();
+    host.launcher().create_kept(survival).unwrap();
 }
 
 /// Leaves what the last game of the instance `id` printed, and the report

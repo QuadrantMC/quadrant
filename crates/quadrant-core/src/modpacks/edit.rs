@@ -190,7 +190,9 @@ impl RunningGames {
             }
         }
         if self.minecraft {
-            GameDir::minecraft(mc_folder).unlink(lock)?;
+            let game = GameDir::minecraft(mc_folder);
+            game.unlink(lock)?;
+            game.restore_mods(lock)?;
         }
         Ok(())
     }

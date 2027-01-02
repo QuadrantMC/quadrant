@@ -7,7 +7,7 @@ use crate::{
     error::ErrorCode,
     fs::folders::create_link,
     models::ContentKind,
-    pack_dir::{PackDir, PacksLock},
+    pack_dir::{MODS_BACKUP, PackDir, PacksLock},
 };
 use std::path::{Path, PathBuf};
 #[cfg(feature = "launcher")]
@@ -21,9 +21,6 @@ pub(crate) mod placed;
 #[cfg(feature = "launcher")]
 pub use choose_new::GameVersion;
 pub use placed::AbsentContent;
-
-/// Name prefix of the folder a real `mods` directory is set aside under.
-const MODS_BACKUP_PREFIX: &str = "mods-backup-";
 
 /// The Minecraft folder or the game folder of an instance. A
 /// modpack is applied to one by making its `mods` a link to the pack's folder.
@@ -170,7 +167,7 @@ impl GameDir {
             remove_link(&mods)?;
         } else if mods.exists() {
             let backup = self.backups.join(format!(
-                "{MODS_BACKUP_PREFIX}{}",
+                "{MODS_BACKUP}{}",
                 chrono::Utc::now().format("%Y%m%d-%H%M%S")
             ));
             std::fs::rename(&mods, &backup)?;
@@ -202,16 +199,20 @@ impl GameDir {
             return Ok(false);
         }
         // Backup names end in a sortable timestamp, so the greatest is the newest.
-        let newest_backup = std::fs::read_dir(&self.backups)?
-            .filter_map(|entry| entry.ok())
-            .map(|entry| entry.path())
-            .filter(|path| {
-                path.is_dir()
-                    && path
-                        .file_name()
-                        .is_some_and(|name| name.to_string_lossy().starts_with(MODS_BACKUP_PREFIX))
-            })
-            .max();
+        let newest_backup = match std::fs::read_dir(&self.backups) {
+            Ok(entries) => entries
+                .filter_map(|entry| entry.ok())
+                .map(|entry| entry.path())
+                .filter(|path| {
+                    path.is_dir()
+                        && path
+                            .file_name()
+                            .is_some_and(|name| name.to_string_lossy().starts_with(MODS_BACKUP))
+                })
+                .max(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error.into()),
+        };
         match newest_backup {
             Some(backup) => std::fs::rename(backup, &mods)?,
             None => std::fs::create_dir(&mods)?,

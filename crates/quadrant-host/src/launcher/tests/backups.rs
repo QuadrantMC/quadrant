@@ -171,6 +171,37 @@ async fn a_backup_that_fails_is_told_and_the_game_starts() {
     assert!(warned.any(|line| line.text.contains("couldn't be backed up")));
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_backup_pass_that_fails_is_told_and_the_game_can_start() {
+    let mut games = Games::new();
+    games.plays_world("Home", Utc::now() - TimeDelta::days(1));
+    games.has_mod("one.jar");
+    let slot = games.launcher.claim("a").await.unwrap();
+    let instance = games.launcher.inner.instances.get("a").unwrap();
+    let folder = games.launcher.inner.instances.folder("a").unwrap();
+    fs::remove_file(folder.join("instance.json")).unwrap();
+
+    let backed = games
+        .launcher
+        .back_up_changed(&slot, &instance, true, Default::default())
+        .await;
+
+    assert!(
+        backed
+            .notes
+            .iter()
+            .any(|(_, text)| text.contains("couldn't be backed up"))
+    );
+    assert_eq!(
+        games.not_backed_up(),
+        [NotBackedUp {
+            worlds: Vec::new(),
+            no_room: false,
+        }]
+    );
+    fs::write(folder.join("instance.json"), "{}").unwrap();
+}
+
 /// A world that takes long enough to do something meanwhile.
 fn big_world(games: &Games) {
     games.plays_world("Home", Utc::now() - TimeDelta::days(1));

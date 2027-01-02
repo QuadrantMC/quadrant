@@ -296,8 +296,18 @@ impl Launcher {
     }
 
     pub fn create(&self, new: NewInstance) -> Result<Instance> {
-        self.require_quadrant_id()?;
+        self.require_ready()?;
+        self.create_now(new)
+    }
+
+    fn create_now(&self, new: NewInstance) -> Result<Instance> {
         self.inner.instances.create(new).map(|new| self.as_new(new))
+    }
+
+    /// Plants an instance a later start finds, also while the launcher is hidden.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn create_kept(&self, new: NewInstance) -> Result<Instance> {
+        self.create_now(new)
     }
 
     /// Changes what the instance is and how it starts. A game that runs keeps
@@ -514,10 +524,24 @@ impl Launcher {
     /// Makes an instance of the modpack's name for its game, and gives it the
     /// modpack.
     pub fn new_for_modpack(&self, modpack: &str) -> Result<Instance> {
-        let Inner { instances, .. } = &*self.inner;
         let mc_folder = self.inner.config.minecraft_folder()?;
         let game = PackGame::of(&mc_folder, modpack)?;
-        let instance = self.create(NewInstance {
+        self.require_ready()?;
+        self.new_for_modpack_now(modpack, game)
+    }
+
+    /// [`Self::new_for_modpack`] without asking whether the launcher is shown.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn new_for_modpack_kept(&self, modpack: &str) -> Result<Instance> {
+        let mc_folder = self.inner.config.minecraft_folder()?;
+        let game = PackGame::of(&mc_folder, modpack)?;
+        self.new_for_modpack_now(modpack, game)
+    }
+
+    fn new_for_modpack_now(&self, modpack: &str, game: PackGame) -> Result<Instance> {
+        let Inner { instances, .. } = &*self.inner;
+        let mc_folder = self.inner.config.minecraft_folder()?;
+        let instance = self.create_now(NewInstance {
             name: instance_name(modpack),
             minecraft_version: game.minecraft_version,
             loader: game.loader.map(newest),

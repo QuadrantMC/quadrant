@@ -43,7 +43,7 @@ pub enum ModpackCommand {
         /// tags.
         #[arg(long)]
         query: Option<String>,
-        /// Include the empty "free" modpack that `modpack clear` applies.
+        /// Include the empty "free" modpack that older clears left behind.
         #[arg(long)]
         include_free: bool,
     },
@@ -98,7 +98,7 @@ pub enum ModpackCommand {
     },
     /// Make a modpack the one Minecraft loads.
     Apply { name: String },
-    /// Apply an empty modpack so Minecraft loads no mods.
+    /// Stop applying a modpack and put the mods folder back.
     Clear,
     /// Make a copy of a modpack for another Minecraft version or loader. The
     /// modpack itself stays as it is.
@@ -295,7 +295,7 @@ pub async fn run(command: ModpackCommand, ctx: &Ctx) -> Result<Report> {
         ModpackCommand::Clear => {
             require_others(host)?;
             explain_apply(ctx, host.clear_applied_modpack().await)?;
-            Ok(Report::message("Cleared the mods folder."))
+            Ok(Report::message("No modpack is applied."))
         }
         ModpackCommand::Move(request) => pack_moves::move_modpack(ctx, request).await,
         ModpackCommand::Compare(request) => compare::compare(ctx, request).await,

@@ -938,11 +938,8 @@ async fn a_rollback_waits_for_the_game_that_runs() {
     next_event(&mut games.events, hidden).await;
     assert!(!games.launcher.is_shown() && !next.is_shown());
 
-    // Play was pressed just before it was hidden.
-    games.demo().await.unwrap();
-    assert!(games.launcher.is_shown());
-    games.launcher.stop("a", Stop::ByForce).await.unwrap();
-    next_event(&mut games.events, hidden).await;
+    let refused = games.demo().await.unwrap_err().into();
+    assert_eq!(user_facing(refused).to_string(), "errorLauncherUnavailable");
     assert!(!games.launcher.is_shown());
 }
 
@@ -1011,6 +1008,30 @@ async fn without_a_quadrant_id_nothing_starts_or_is_made() {
         .edit("a", |instance| instance.name = "Isles".into())
         .unwrap();
     launcher.erase("a").await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn hidden_or_turned_off_nothing_starts_or_is_made() {
+    let games = Games::new();
+    let hidden = release(&games);
+    assert!(!hidden.is_shown());
+    let unavailable = |refused: anyhow::Error| {
+        assert_eq!(user_facing(refused).to_string(), "errorLauncherUnavailable");
+    };
+    unavailable(hidden.play("a", demo()).await.unwrap_err().into());
+    unavailable(hidden.create(games.instance("quick")).unwrap_err());
+    let give_up = GiveUp::default();
+    unavailable(
+        hidden
+            .import_games(vec![GameId::Prism("a".into())], give_up)
+            .await
+            .unwrap_err(),
+    );
+
+    games.folders.set(&quadrant_core::settings::LAUNCHER, false);
+    games.launcher.decide();
+    assert_eq!(games.launcher.access(), LauncherAccess::TurnedOff);
+    unavailable(games.launcher.play("a", demo()).await.unwrap_err().into());
 }
 
 /// From the button on, before there is a game or a download to see.

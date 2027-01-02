@@ -479,11 +479,15 @@ fn skip_button(id: &str, cx: &App) -> widgets::Button {
 
 /// Says which worlds the game starts without having backed up.
 pub fn tell_not_backed_up(failed: &NotBackedUp, cx: &mut App) {
-    let key = match failed.no_room {
-        true => "notBackedUpNoRoom",
-        false => "notBackedUp",
+    let text = if failed.worlds.is_empty() {
+        t("notBackedUpUnknown")
+    } else {
+        let key = match failed.no_room {
+            true => "notBackedUpNoRoom",
+            false => "notBackedUp",
+        };
+        t_with(key, &[("names", &failed.worlds.join(", "))])
     };
-    let text = t_with(key, &[("names", &failed.worlds.join(", "))]);
     snackbar::present(cx, snackbar::warning(text));
 }
 

@@ -27,7 +27,7 @@ use crate::{
 mod watch;
 
 pub struct LocalPacks {
-    /// In the host's order, the scratch modpack included. A pack that a read
+    /// In the host's order, a leftover empty pack included. A pack that a read
     /// found unchanged keeps its `Arc`. An `Arc` and not an `Rc`, because the
     /// old packs are compared with the new ones off the UI thread.
     packs: Loadable<Vec<Arc<LocalModpack>>>,
@@ -100,8 +100,8 @@ impl LocalPacks {
         })
     }
 
-    /// Every modpack, with the scratch one "Stop using" applies, or why they can't
-    /// be read now. The other methods go by the last time they could.
+    /// Every modpack, including a leftover empty pack from an older clear, or why
+    /// they can't be read now. The other methods go by the last time they could.
     pub fn packs(&self) -> &Loadable<Vec<Arc<LocalModpack>>> {
         &self.packs
     }

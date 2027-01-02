@@ -121,7 +121,8 @@ impl Launcher {
     }
 
     /// Fails with [`ErrorCode::QuadrantIdNeeded`] while somebody has to sign in
-    /// first. What starts a game or makes an instance begins with it.
+    /// first. [`Self::require_ready`] asks this after it checks that the
+    /// launcher is shown.
     pub(crate) fn require_quadrant_id(&self) -> Result<()> {
         // Another process can have signed in or out.
         self.decide();
@@ -129,6 +130,16 @@ impl Launcher {
             LauncherAccess::NeedsQuadrantId => Err(ErrorCode::QuadrantIdNeeded.into()),
             LauncherAccess::Hidden | LauncherAccess::TurnedOff | LauncherAccess::Shown => Ok(()),
         }
+    }
+
+    /// Fails while the launcher is hidden or turned off, or while it needs a
+    /// Quadrant ID. Playing, making an instance and importing begin with it.
+    pub(crate) fn require_ready(&self) -> Result<()> {
+        self.decide();
+        if !self.access().is_shown() {
+            return Err(ErrorCode::LauncherUnavailable.into());
+        }
+        self.require_quadrant_id()
     }
 
     /// Whether the user only plays in Quadrant, so that there is no other

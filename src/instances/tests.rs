@@ -33,7 +33,7 @@ impl Store {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let created = host.create_modpack("Pack".into(), "1.21.1".into(), ModLoader::Fabric);
         runtime.block_on(created).unwrap();
-        host.launcher().new_for_modpack("Pack").unwrap();
+        host.launcher().new_for_modpack_kept("Pack").unwrap();
         host.launcher().bind_modpack("Pack", Some("Pack")).unwrap();
         let instances = cx.update(|_, cx| Instances::global(cx));
         let mut store = Self { dir, instances, cx };

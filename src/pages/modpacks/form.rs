@@ -389,8 +389,9 @@ mod tests {
 
         offline(&mut cx);
         cx.update(|_, cx| InFlight::start(Op::Clear, cx));
-        let empty = dir.path().join("mc/modpacks/free/modConfigV2.json");
-        wait_for(&mut cx, "the empty modpack", |_| empty.exists());
+        wait_for(&mut cx, "clearing", |cx| {
+            cx.update(|_, cx| !InFlight::<Op>::is_any(cx, |op| matches!(op, Op::Clear)))
+        });
 
         offline(&mut cx);
         cx.update(create);

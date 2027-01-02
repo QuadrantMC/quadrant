@@ -16,7 +16,7 @@ impl Launcher {
     }
 
     async fn copy(&self, id: &str, name: String, with_worlds: bool) -> Result<Instance> {
-        self.require_quadrant_id()?;
+        self.require_ready()?;
         let slot = self.claim(id).await?;
         let instances = self.inner.instances.clone();
         let from = id.to_string();
@@ -47,7 +47,7 @@ impl Launcher {
         name: String,
         with_worlds: bool,
     ) -> Result<Instance> {
-        self.require_quadrant_id()?;
+        self.require_ready()?;
         let of = match plays {
             Some(id) => id.to_string(),
             None => self.for_modpack(pack)?.id().to_string(),

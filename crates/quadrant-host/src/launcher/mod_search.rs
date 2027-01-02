@@ -54,7 +54,7 @@ impl Launcher {
     /// `NoModsOn` if there is nothing to search, and with `DiskFull` before it
     /// copies anything.
     pub async fn start_search(&self, id: &str, world: Option<String>) -> Result<SearchInfo> {
-        self.require_quadrant_id()?;
+        self.require_ready()?;
         // Before looking, as another Quadrant can begin one too.
         let slot = self.claim(id).await?;
         if self.search_of(id)?.is_some() {

@@ -102,6 +102,9 @@ pub fn summarize_modpacks(mc_folder: &Path) -> Result<Vec<PackSummary>> {
 /// other pack.
 pub async fn get_modpack(mc_folder: &Path, name: &str) -> Result<Option<LocalModpack>> {
     validate_modpack_name(name)?;
+    if name.starts_with(crate::pack_dir::MODS_BACKUP) {
+        return Ok(None);
+    }
     let pack = PackDir::at(mc_folder, name);
     if !pack.path().is_dir() {
         return Ok(None);
@@ -223,6 +226,18 @@ pub fn apply_modpack(mc_folder: &Path, name: &str) -> Result<()> {
     let pack = PackDir::open(mc_folder, name)?;
     log::info!("Applying modpack \"{name}\"");
     GameDir::minecraft(mc_folder).link(&pack.lock()?, &pack)
+}
+
+/// Stops applying a modpack to the Minecraft folder and puts back the `mods`
+/// folder that applying set aside, or an empty one if there was none.
+pub fn clear_applied(mc_folder: &Path) -> Result<()> {
+    let lock = crate::pack_dir::lock_packs(mc_folder)?;
+    let game = GameDir::minecraft(mc_folder);
+    if game.is_linked() {
+        game.unlink(&lock)?;
+    }
+    game.restore_mods(&lock)?;
+    Ok(())
 }
 
 /// Fails when the named pack has a manifest that does not parse, so a caller
@@ -430,6 +445,51 @@ mod tests {
             })
             .expect("backup folder should exist");
         assert!(backup.path().join("loose.jar").exists());
+        let listed = summarize_modpacks(&mc_folder).unwrap();
+        assert!(
+            listed
+                .iter()
+                .all(|pack| !pack.name.starts_with("mods-backup-")),
+            "{listed:?}"
+        );
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn deleting_the_applied_pack_puts_the_mods_folder_back() {
+        let (_dir, mc_folder) = setup_mc_folder();
+        create_modpack(&mc_folder, "alpha", "1.21.1", ModLoader::Fabric).unwrap();
+        std::fs::create_dir_all(mc_folder.join("mods")).unwrap();
+        std::fs::write(mc_folder.join("mods").join("loose.jar"), "jar").unwrap();
+
+        apply_modpack(&mc_folder, "alpha").unwrap();
+        crate::modpacks::edit::delete_modpack(&mc_folder, None, "alpha", Default::default())
+            .unwrap();
+
+        assert!(!mc_folder.join("mods").is_symlink());
+        assert!(mc_folder.join("mods").join("loose.jar").is_file());
+        assert!(
+            summarize_modpacks(&mc_folder)
+                .unwrap()
+                .iter()
+                .all(|pack| !pack.name.starts_with("mods-backup-"))
+        );
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn clearing_puts_the_mods_folder_back() {
+        let (_dir, mc_folder) = setup_mc_folder();
+        create_modpack(&mc_folder, "alpha", "1.21.1", ModLoader::Fabric).unwrap();
+        std::fs::create_dir_all(mc_folder.join("mods")).unwrap();
+        std::fs::write(mc_folder.join("mods").join("loose.jar"), "jar").unwrap();
+
+        apply_modpack(&mc_folder, "alpha").unwrap();
+        clear_applied(&mc_folder).unwrap();
+
+        assert!(!mc_folder.join("mods").is_symlink());
+        assert!(mc_folder.join("mods").join("loose.jar").is_file());
+        assert!(mc_folder.join("modpacks").join("alpha").is_dir());
     }
 
     #[cfg(not(target_os = "windows"))]

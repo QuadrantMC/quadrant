@@ -43,6 +43,8 @@ pub(crate) const MISSING_FILES: &str = ".quadrantMissing.json";
 /// What the folder of a pack that is being imported is called at first, which
 /// is no pack yet.
 pub(crate) const IMPORTING: &str = ".quadrant-import-";
+/// The folder a real `mods` directory is set aside under, in `modpacks`.
+pub(crate) const MODS_BACKUP: &str = "mods-backup-";
 /// And that of one that is copied, of which there is only ever one.
 pub(crate) const COPYING: &str = ".quadrant-import-copy";
 
@@ -90,7 +92,7 @@ pub(crate) fn validate_modpack_name(name: &str) -> Result<()> {
 /// The stricter check for a name that is about to become a folder, so a new
 /// or incoming pack can never alias an existing one.
 pub(crate) fn validate_new_modpack_name(name: &str) -> Result<()> {
-    if !is_portable_file_name(name) {
+    if !is_portable_file_name(name) || name.starts_with(MODS_BACKUP) {
         return Err(anyhow::Error::from(ErrorCode::InvalidModpackName));
     }
     Ok(())
@@ -171,7 +173,7 @@ impl PackDir {
                 continue;
             }
             match entry.file_name().into_string() {
-                Ok(name) if name.starts_with(IMPORTING) => {}
+                Ok(name) if name.starts_with(IMPORTING) || name.starts_with(MODS_BACKUP) => {}
                 Ok(name) => packs.push(Self::at(mc_folder, &name)),
                 Err(name) => log::warn!("Skipping the modpack folder {name:?}: not Unicode"),
             }
