@@ -42,13 +42,15 @@ pub fn ui_scale_factor() -> f32 {
 /// size.
 pub fn set_ui_scale(percent: u32, cx: &mut App) {
     UI_SCALE.store(percent, Ordering::Relaxed);
-    let rem = rem();
-    Theme::update(cx, |theme| {
-        theme.font_size = rem;
-        theme.radius = rem;
-        theme.radius_lg = rem * 2.;
-    });
+    Theme::update(cx, size_components);
     cx.refresh_windows();
+}
+
+/// Gives gpui-component's own widgets the UI scale and the look's corners.
+fn size_components(theme: &mut Theme) {
+    theme.font_size = rem();
+    theme.radius = rem() * look().corners;
+    theme.radius_lg = rem() * 2. * look().corners;
 }
 
 /// One color per role the views name. [`QUADRANT`] is built on Tailwind's
@@ -677,9 +679,7 @@ fn apply_component_theme(cx: &mut App) {
     let p = palette();
     Theme::update(cx, |theme| {
         theme.font_family = text_family().into();
-        theme.font_size = rem();
-        theme.radius = rem() * look().corners;
-        theme.radius_lg = rem() * 2. * look().corners;
+        size_components(theme);
         theme.shadow = false;
         // What its dialogs come and go by.
         let motion = look().motion;
@@ -828,6 +828,21 @@ pub mod tests {
         for value in [0x0206174d, 0xffffff0d, 0x00000000, 0xf8717166] {
             assert_eq!(hexa(value), rgba(value));
         }
+    }
+
+    #[gpui::test]
+    fn a_zoom_keeps_the_corners_of_the_look(cx: &mut gpui::TestAppContext) {
+        let look = Look {
+            corners: 0.5,
+            ..*look()
+        };
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            // The scale there is, which other tests share.
+            in_look(look, || set_ui_scale(UI_SCALE.load(Ordering::Relaxed), cx));
+            let theme = Theme::global(cx);
+            assert_eq!((theme.radius, theme.radius_lg), (rem() * 0.5, rem()));
+        });
     }
 
     #[test]
