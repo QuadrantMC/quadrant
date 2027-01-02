@@ -124,7 +124,7 @@ error_codes! {
     NotASkin => "errorNotASkin",
     SkinMissing => "errorSkinMissing",
     /// The account keeps as many skins as it may.
-    SkinLimitReached => "errorSkinLimitReached",
+    SkinLimitReached => "errorSkinsFull",
     /// The API is from before synced skins.
     SkinSyncUnavailable => "errorSkinSyncUnavailable",
     DeletedMissing => "errorDeletedMissing",
