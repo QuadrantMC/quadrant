@@ -1,5 +1,5 @@
 //! Playing only in Quadrant: what is left of the pages without the other
-//! launchers, and the switch for it.
+//! launchers, and the switch for it. The switch for the launcher itself, too.
 
 use std::time::Duration;
 
@@ -8,7 +8,7 @@ use gpui::{px, size};
 use gpui_component::WindowExt as _;
 use quadrant_core::{
     launcher::{instance::NewInstance, options::InstanceOptions},
-    settings::LAUNCHER_ONLY,
+    settings::{LAUNCHER, LAUNCHER_ONLY, Setting},
 };
 
 use super::{
@@ -50,9 +50,13 @@ pub async fn pages(stage: &Stage, camera: &Camera) -> Result<()> {
     stage.timer(Duration::from_secs(1)).await;
     camera.take(stage, "launcher-only/offer-games.png").await?;
     stage.update(|window, cx| window.close_dialog(cx))?;
-    switch(stage, true).await?;
+    switch(stage, &LAUNCHER_ONLY, true).await?;
     let shot = shots(stage, camera).await;
-    switch(stage, false).await?;
+    switch(stage, &LAUNCHER_ONLY, false).await?;
+    shot?;
+    switch(stage, &LAUNCHER, false).await?;
+    let shot = turned_off(stage, camera).await;
+    switch(stage, &LAUNCHER, true).await?;
     shot?;
     stage.show(Route::Modpacks)?;
     camera.take(stage, "launcher-only/after.png").await?;
@@ -65,13 +69,22 @@ pub async fn pages(stage: &Stage, camera: &Camera) -> Result<()> {
 }
 
 /// Changes the setting as the switch does, and gives the pages time to follow.
-async fn switch(stage: &Stage, on: bool) -> Result<()> {
+async fn switch(stage: &Stage, setting: &'static Setting<bool>, on: bool) -> Result<()> {
     on_host(stage, move |host| async move {
-        host.set_config_value(LAUNCHER_ONLY.key, on.into())
+        host.set_config_value(setting.key, on.into())
     })
     .await?;
     stage.timer(Duration::from_secs(1)).await;
     Ok(())
+}
+
+async fn turned_off(stage: &Stage, camera: &Camera) -> Result<()> {
+    stage.show(Route::Modpacks)?;
+    camera.take(stage, "launcher-only/off-list.png").await?;
+    stage.show(Route::Settings)?;
+    stage.resize(size(SMALLEST.width, px(TALL)))?;
+    camera.take(stage, "launcher-only/off-settings.png").await?;
+    stage.resize(WINDOW)
 }
 
 async fn shots(stage: &Stage, camera: &Camera) -> Result<()> {

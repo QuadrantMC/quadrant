@@ -427,7 +427,8 @@ impl QuadrantHost {
     #[cfg(feature = "launcher")]
     pub async fn is_launcher_shown(&self) -> bool {
         let launcher = self.launcher();
-        if !(launcher.is_shown() && launcher.answer_is_fresh())
+        let has_it = launcher.access() != quadrant_core::events::LauncherAccess::Hidden;
+        if !(has_it && launcher.answer_is_fresh())
             && let Err(error) = self.inner.session.ask_for_features().await
         {
             log::warn!("Couldn't ask which features there are: {error:#}");
@@ -532,7 +533,7 @@ impl QuadrantHost {
             self.inner.library.changed();
         }
         #[cfg(feature = "launcher")]
-        self.inner.launcher.settings_changed()?;
+        self.inner.launcher.settings_changed();
         Ok(())
     }
 

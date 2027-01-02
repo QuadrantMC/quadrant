@@ -10,6 +10,8 @@ use clap::{
     error::{ContextKind, ContextValue, ErrorKind},
 };
 use clap_complete::Shell;
+#[cfg(feature = "launcher")]
+use quadrant_core::events::LauncherAccess;
 use quadrant_host::{QuadrantHost, QuadrantHostOptions};
 
 use crate::{Cli, GlobalArgs, host_options, output::Report};
@@ -89,6 +91,13 @@ impl Feature {
             Self::Launcher => host.is_launcher_shown().await,
             Self::Social => host.is_social_shown().await,
         };
+        #[cfg(feature = "launcher")]
+        if self == Self::Launcher && host.launcher().access() == LauncherAccess::TurnedOff {
+            bail!(
+                "you turned playing in Quadrant off; turn it on again with \
+                 `quadrantmc settings set launcher true`"
+            );
+        }
         if !is_shown {
             bail!(
                 "this command isn't available to you yet; Quadrant IDs get it step by step, \
@@ -328,6 +337,22 @@ mod tests {
                 .unwrap()
                 .contains("'instance'")
         );
+    }
+
+    #[test]
+    fn turned_off_the_commands_say_how_to_turn_them_on() {
+        let dir = tempfile::tempdir().unwrap();
+        told(dir.path(), &["launcher"]);
+        let config = dir.path().join("config.json");
+        let text = std::fs::read_to_string(&config).unwrap();
+        let mut values: serde_json::Value = serde_json::from_str(&text).unwrap();
+        values["launcher"] = false.into();
+        std::fs::write(&config, values.to_string()).unwrap();
+        assert!(!names_them(&answer(dir.path(), "--help").unwrap()));
+        for words in ["instance --help", "world", "modpack server --help"] {
+            let refusal = answer(dir.path(), words).unwrap_err().to_string();
+            assert!(refusal.contains("settings set launcher true"), "{refusal}");
+        }
     }
 
     #[test]

@@ -108,6 +108,7 @@ toggles! {
     StreamerMode { setting: STREAMER_MODE, label: t("streamerMode") },
     ShowUnupgradeableMods { setting: SHOW_UNUPGRADEABLE_MODS, label: t("showUnupgradeableMods") },
     ModPrereleases { setting: MOD_PRERELEASES, label: t("modPrereleases") },
+    Launcher { setting: LAUNCHER, label: t("launcher") },
     LauncherOnly { setting: LAUNCHER_ONLY, label: t("launcherOnly") },
     Discord { setting: DISCORD, label: t("discord") },
     PrismLauncher { setting: PRISM_LAUNCHER, label: t("prismLauncher") },
@@ -122,6 +123,7 @@ impl Toggle {
     fn hint(self) -> Option<SharedString> {
         match self {
             Self::StreamerMode => Some(t("streamerModeHint")),
+            Self::Launcher => Some(t("launcherHint")),
             Self::LauncherOnly => Some(t("launcherOnlyHint")),
             Self::Discord => Some(t("discordHint")),
             #[cfg(feature = "launcher")]
@@ -790,12 +792,14 @@ impl SettingsPage {
         row(label, None, buttons)
     }
 
-    /// Whether the page has `toggle`. The one for the only launcher is there
+    /// Whether the page has `toggle`. The one for the launcher is there for
+    /// whoever has that, also while it is off, the one for the only launcher
     /// while it has an effect, Prism Launcher's while that is a launcher,
     /// Discord's with the launcher, whose games it is about, and the one for
     /// direct connections while the user can play with friends.
     fn offers(toggle: Toggle, cx: &App) -> bool {
         match toggle {
+            Toggle::Launcher => launcher::has_switch(cx),
             Toggle::LauncherOnly => launcher::can_play(cx),
             Toggle::PrismLauncher => !launcher::is_only(cx),
             Toggle::Discord => launcher::is_shown(cx),
@@ -862,6 +866,9 @@ impl SettingsPage {
     /// The folders of the launchers and which of those there are.
     fn render_launchers(&self, settings: &Settings, cx: &mut Context<Self>) -> Vec<Row> {
         let mut rows = vec![self.render_minecraft_folder(settings, cx)];
+        if Self::offers(Toggle::Launcher, cx) {
+            rows.push(self.render_toggle(Toggle::Launcher, settings, cx));
+        }
         rows.extend(self.games_folder(cx));
         if Self::offers(Toggle::LauncherOnly, cx) {
             rows.push(self.render_toggle(Toggle::LauncherOnly, settings, cx));
@@ -1204,6 +1211,7 @@ mod tests {
                 Toggle::ModpackUpdateNotifications,
                 Toggle::SyncSettings,
                 Toggle::SyncLibrary,
+                Toggle::Launcher,
                 Toggle::PrismLauncher
             ]
         );
@@ -1293,7 +1301,7 @@ mod tests {
             // These are only there for those who can play or are signed in.
             let is_shown = !matches!(
                 toggle,
-                Toggle::LauncherOnly | Toggle::Discord | Toggle::SyncLibrary
+                Toggle::Launcher | Toggle::LauncherOnly | Toggle::Discord | Toggle::SyncLibrary
             );
             let key = toggle.setting().key;
             let is_shown = is_shown && key != "playDirectly";

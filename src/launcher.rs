@@ -20,6 +20,8 @@ use crate::backend::Backend;
 struct Shown {
     is_shown: bool,
     #[cfg(feature = "launcher")]
+    has_switch: bool,
+    #[cfg(feature = "launcher")]
     needs_sign_in: bool,
     #[cfg(feature = "launcher")]
     is_only: bool,
@@ -48,6 +50,7 @@ pub fn show(access: LauncherAccess, cx: &mut App) {
 fn set(access: LauncherAccess, is_only: bool, cx: &mut App) {
     let shown = Shown {
         is_shown: access.is_shown(),
+        has_switch: access != LauncherAccess::Hidden,
         needs_sign_in: access == LauncherAccess::NeedsQuadrantId,
         is_only,
     };
@@ -58,6 +61,19 @@ fn set(access: LauncherAccess, is_only: bool, cx: &mut App) {
 
 pub fn is_shown(cx: &App) -> bool {
     cx.try_global::<Shown>().is_some_and(|shown| shown.is_shown)
+}
+
+/// Whether the user can turn it on and off, which they can while it is off, too.
+pub fn has_switch(cx: &App) -> bool {
+    #[cfg(feature = "launcher")]
+    return cx
+        .try_global::<Shown>()
+        .is_some_and(|shown| shown.has_switch);
+    #[cfg(not(feature = "launcher"))]
+    {
+        let _ = cx;
+        false
+    }
 }
 
 /// Whether it is shown and plays games and makes instances, too.

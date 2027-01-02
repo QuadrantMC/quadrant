@@ -369,6 +369,9 @@ settings! {
             ProxyChoice::Own(own) => own.is_usable(),
             ProxyChoice::System | ProxyChoice::None => true,
         });
+    /// Whether Quadrant's own launcher is there for whoever has it: see
+    /// quadrant-host's `launcher::gate`. Never synced, as the next one.
+    LAUNCHER: bool = Setting::new("launcher", || true).left_unset();
     /// Whether modpacks are only played in Quadrant: see quadrant-host's `places`.
     LAUNCHER_ONLY: bool = Setting::new("launcherOnly", || false).left_unset();
     /// Whether the user was asked for that.

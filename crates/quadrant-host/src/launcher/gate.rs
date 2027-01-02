@@ -12,7 +12,7 @@ use quadrant_core::{
     events::{HostEvent, LauncherAccess},
     launcher::instance::{InstanceList, Instances},
     ports::{EventSink as _, SettingsStore as _},
-    settings::{INSTANCES_FOLDER, LAUNCHER_ONLY, Values},
+    settings::{INSTANCES_FOLDER, LAUNCHER, LAUNCHER_ONLY, Values},
 };
 
 use super::{
@@ -33,8 +33,18 @@ impl FeaturesOf {
     pub(crate) const ALL: Self = Self("featuresOfAll");
 }
 
-/// What there is of the launcher whatever is under way. Of somebody who is
-/// signed in only the account's own answer counts.
+/// What there is of the launcher whatever is under way: what the user has of it,
+/// unless they turned it off.
+fn wanted(always_shown: bool, values: &Values) -> LauncherAccess {
+    let granted = granted(always_shown, values);
+    if granted.is_shown() && !LAUNCHER.read(values) {
+        return LauncherAccess::TurnedOff;
+    }
+    granted
+}
+
+/// What the user has of the launcher. Of somebody who is signed in only the
+/// account's own answer counts.
 fn granted(always_shown: bool, values: &Values) -> LauncherAccess {
     if always_shown {
         return LauncherAccess::Shown;
@@ -60,7 +70,7 @@ impl QuadrantHostOptions {
         let folder = INSTANCES_FOLDER.read(&values).map(PathBuf::from);
         let chosen = Arc::new(move || Ok(folder.clone()));
         let instances = Instances::in_chosen(&self.data_dir, chosen);
-        granted(names(&self.features, FEATURE), &values).is_shown() || is_busy(&instances)
+        wanted(names(&self.features, FEATURE), &values).is_shown() || is_busy(&instances)
     }
 }
 
@@ -99,7 +109,7 @@ pub(super) fn has_a_game(folder: &Path) -> bool {
 
 impl Launcher {
     /// What there is of the launcher: what the account has or, signed out, what
-    /// everybody has. Something of it that is under way keeps it: a game the
+    /// everybody has, unless the user turned it off. Something of it that is under way keeps it: a game the
     /// page it can be stopped on, and a copy too.
     pub fn access(&self) -> LauncherAccess {
         *lock(&self.inner.access)
@@ -117,7 +127,7 @@ impl Launcher {
         self.decide();
         match self.access() {
             LauncherAccess::NeedsQuadrantId => Err(ErrorCode::QuadrantIdNeeded.into()),
-            LauncherAccess::Hidden | LauncherAccess::Shown => Ok(()),
+            LauncherAccess::Hidden | LauncherAccess::TurnedOff | LauncherAccess::Shown => Ok(()),
         }
     }
 
@@ -158,9 +168,9 @@ impl Launcher {
     pub(crate) fn decide(&self) {
         let mut access = lock(&self.inner.access);
         let values = self.inner.config.entries().unwrap_or_default();
-        let mut now = granted(self.inner.features.is_always_there(FEATURE), &values);
+        let mut now = wanted(self.inner.features.is_always_there(FEATURE), &values);
         let mut is_others = false;
-        if now == LauncherAccess::Hidden {
+        if !now.is_shown() {
             let is_mine = self.has_a_job();
             is_others = !is_mine && is_busy(&self.inner.instances);
             if is_mine || is_others {
@@ -237,7 +247,7 @@ mod tests {
     use tokio::sync::broadcast;
 
     use super::{
-        LauncherAccess::{Hidden, NeedsQuadrantId, Shown},
+        LauncherAccess::{Hidden, NeedsQuadrantId, Shown, TurnedOff},
         *,
     };
     use crate::{
@@ -263,6 +273,62 @@ mod tests {
             _ => None,
         })
         .collect()
+    }
+
+    fn turn(host: &QuadrantHost, on: bool) {
+        host.change_settings(|values| LAUNCHER.write(values, on))
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn who_has_it_can_turn_it_off_and_on() {
+        let fixture = Fixture::new();
+        let host = start(&fixture);
+        let mut events = host.subscribe_events();
+        turn(&host, false);
+        assert_eq!(access(&host), Hidden, "there is nothing to turn off");
+        turn(&host, true);
+
+        let account = fixture.serve_account("access", &["launcher", "social", "p2p"]);
+        host.get_account_info().await.unwrap();
+        assert!(host.shows_play_together());
+        turn(&host, false);
+        for host in [&host, &start(&fixture)] {
+            assert_eq!(access(host), TurnedOff);
+            assert!(!is_shown(host) && !host.options().shows_launcher());
+            assert!(!host.shows_play_together() && host.shows_social());
+            assert!(!host.is_launcher_shown().await);
+        }
+        assert_eq!(account.calls(), 1, "the server has no say in it");
+        turn(&host, true);
+        assert!(is_shown(&start(&fixture)) && host.shows_play_together());
+        assert_eq!(told(&mut events), [Shown, TurnedOff, Shown]);
+    }
+
+    #[tokio::test]
+    async fn turned_off_it_asks_nobody_to_sign_in() {
+        let fixture = Fixture::new();
+        fixture.folders.delete_tokens();
+        fixture.serve_features_of_all(&["launcher"]);
+        let host = start(&fixture);
+        assert!(host.is_launcher_shown().await);
+        turn(&host, false);
+        assert_eq!(access(&host), TurnedOff);
+        turn(&host, true);
+        assert_eq!(access(&host), NeedsQuadrantId);
+    }
+
+    #[test]
+    fn turned_off_it_leaves_nobody_without_the_others() {
+        let folders = Folders::new();
+        let host = folders.host();
+        host.change_settings(|values| LAUNCHER_ONLY.write(values, true))
+            .unwrap();
+        assert!(host.other_launchers().unwrap().is_none());
+        turn(&host, false);
+        assert!(!host.other_launchers().unwrap().is_none());
+        turn(&host, true);
+        assert!(host.other_launchers().unwrap().is_none());
     }
 
     async fn sign_in(host: &QuadrantHost) {

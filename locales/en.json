@@ -270,6 +270,8 @@
   "errorCloudSyncNewer": "The cloud copy of that modpack is newer than the one on this computer.",
   "errorUnreadableCloudModpack": "Quadrant can't read the mods in this modpack's cloud copy. Update Quadrant, or sync the modpack again from a computer that has it.",
   "errorCloudLinkNotSaved": "The modpack was installed, but Quadrant couldn't link it to its cloud copy, so it won't sync. Download it from Quadrant Sync again to link it.",
+  "launcher": "Play in Quadrant",
+  "launcherHint": "Turn this off if you only play in other launchers. Your games and worlds stay.",
   "launcherOnly": "Only play in Quadrant",
   "launcherOnlyHint": "Leaves other launchers out. What you applied there stays.",
   "launcherOnlyOffer": "Only play in Quadrant?",

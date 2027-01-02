@@ -152,7 +152,7 @@ To try it from a build, put both files under a scratch folder's `krunner/dbusplu
 
 A release can contain a feature that only some accounts see. The first is `launcher`: the Play page, which is the Apply page without it, playing, the Minecraft accounts, their settings and `quadrantmc`'s `minecraft`, `instance`, `world`, `server`, `screenshot`, `datapack`, `modpack server` and `modpack export-server`. Who has it is set on Quadrant ID's admin page, through groups and for a share of everybody, and the account that the API answers with names it in `features`. What everybody has, `GET /api/v3/features` says without a sign-in. Names that a build doesn't know are ignored. `social` is friends, and `p2p` is playing together, which needs `launcher` and `social` as well (`crates/quadrant-host/src/features.rs`). `social` works in a build without the Cargo feature `launcher`. Unlike `launcher`, the API refuses both to an account that doesn't have them, and nobody has them while signed out. This decides what Quadrant shows and is no security barrier: anybody can build Quadrant with it shown.
 
-`crates/quadrant-host/src/launcher/gate.rs` decides what there is of the launcher (`LauncherAccess`: `Hidden`, `NeedsQuadrantId` or `Shown`), for the app (`src/launcher.rs`), `quadrantmc` and the host itself:
+`crates/quadrant-host/src/launcher/gate.rs` decides what there is of the launcher (`LauncherAccess`: `Hidden`, `TurnedOff`, `NeedsQuadrantId` or `Shown`), for the app (`src/launcher.rs`), `quadrantmc` and the host itself:
 
 - It is shown to an account that has it, and while a game or an install of an instance is under way, whichever Quadrant process started it. So taking it back hides it at once, except from somebody who plays: then it goes when the game ends. When another process is done, the app notices within seconds, also while signed out. Whether one has started something it looks every 5 minutes.
 - Signed out, it is hidden until everybody has it. Then it is there but needs a Quadrant ID: the host refuses to play, install and make instances, a demo too (`ErrorCode::QuadrantIdNeeded`), and the app asks people to sign in where Play would be. What people already have stays theirs: worlds, folders, logs, export, delete and stopping a game work. Once somebody signs in, only what their account has counts, and giving it to fewer than everybody hides it from the signed-out again.
@@ -360,6 +360,16 @@ Small pictures of screenshots, 480 pixels at the longer side, are in `thumbnails
 The app shows them in two tabs of a game's page, each a view of its own in `src/pages/entry_tabs`: `worlds` with the data packs of a world, and `screenshots`. Servers are asked once per visit, those on screen only. Deleting a world, a data pack or a screenshot puts it into Recently deleted, and the snackbar offers Undo. Removing a server can't be undone, so that asks first. The search for data packs asks the providers for this Minecraft version.
 
 GPUI puts only text on the clipboard of Linux, so `src/platform/clipboard.rs` copies pictures there with the crate `arboard`. It uses the Wayland protocol for clipboard managers where the desktop offers it, and X11 otherwise.
+
+### Turning the launcher off
+
+"Play in Quadrant" on the Settings page (`launcher` in `config.json`, on by default, never synced) is for those who only play in other launchers. Off, the launcher is hidden in the same way as from an account that doesn't have it (see "Rollouts"), and nothing else has to ask for the setting. `gate.rs` calls that `LauncherAccess::TurnedOff` rather than `Hidden`, so that the switch is still there and `quadrantmc` can say how to turn it on.
+
+- Whoever doesn't have the launcher doesn't see the switch.
+- Turned off while a game or an install is under way, the launcher goes when that ends.
+- "Only play in Quadrant" has no effect meanwhile, and its switch is gone. It counts again once the launcher is back.
+- The instances stay on the disk. Playing together goes too, since it needs the launcher. Friends stay.
+- After `quadrantmc settings set launcher`, an app that runs notices within 5 minutes.
 
 ### Playing only in Quadrant
 
