@@ -1,70 +1,56 @@
 //! The install pages opened over Search's results.
 
+use std::rc::Rc;
+
 use gpui::{
     AnyView, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
     SharedString, Styled as _, Subscription, Window, div,
 };
 use quadrant_core::models::ModType;
 
-use crate::pages::mod_install::{InstallViewEvent, ModInstallView, OpenInstall, PackInstallView};
+use crate::pages::mod_install::{
+    InstallPage, InstallViewEvent, ModInstallView, OpenInstall, PackInstallView,
+};
 
-/// The install page of one project.
-#[derive(Clone)]
-enum Page {
-    Mod(Entity<ModInstallView>),
-    Modpack(Entity<PackInstallView>),
+/// The install page of one project, of either kind.
+trait Page {
+    fn closing(&self, cx: &App) -> bool;
+    fn growing(&self, cx: &App) -> bool;
+    /// How opaque what it lies over is.
+    fn beneath(&self, cx: &mut App) -> f32;
+    fn name(&self, cx: &App) -> SharedString;
+    fn reopen(&self, what: &OpenInstall, cx: &mut App) -> bool;
+    fn close(&self, cx: &mut App);
+    fn view(&self) -> AnyView;
 }
 
-impl Page {
+impl<P: InstallPage> Page for Entity<P> {
     fn closing(&self, cx: &App) -> bool {
-        match self {
-            Self::Mod(page) => page.read(cx).closing(),
-            Self::Modpack(page) => page.read(cx).closing(),
-        }
+        self.read(cx).transition().closing()
     }
 
     fn growing(&self, cx: &App) -> bool {
-        match self {
-            Self::Mod(page) => page.read(cx).growing(),
-            Self::Modpack(page) => page.read(cx).growing(),
-        }
+        self.read(cx).transition().growing()
     }
 
-    /// How opaque what it lies over is.
     fn beneath(&self, cx: &mut App) -> f32 {
-        match self {
-            Self::Mod(page) => page.update(cx, |page, cx| page.beneath(cx)),
-            Self::Modpack(page) => page.update(cx, |page, cx| page.beneath(cx)),
-        }
+        self.update(cx, |page, cx| page.transition_mut().beneath(cx))
     }
 
     fn name(&self, cx: &App) -> SharedString {
-        let item = match self {
-            Self::Mod(page) => page.read(cx).item(),
-            Self::Modpack(page) => page.read(cx).item(),
-        };
-        item.name.clone().into()
+        self.read(cx).item().name.clone().into()
     }
 
     fn reopen(&self, what: &OpenInstall, cx: &mut App) -> bool {
-        match self {
-            Self::Mod(page) => page.update(cx, |page, cx| page.reopen(what, cx)),
-            Self::Modpack(page) => page.update(cx, |page, cx| page.reopen(what, cx)),
-        }
+        self.update(cx, |page, cx| page.reopen(what, cx))
     }
 
     fn close(&self, cx: &mut App) {
-        match self {
-            Self::Mod(page) => page.update(cx, |page, cx| page.close(cx)),
-            Self::Modpack(page) => page.update(cx, |page, cx| page.close(cx)),
-        }
+        self.update(cx, |page, cx| page.close(cx));
     }
 
     fn view(&self) -> AnyView {
-        match self {
-            Self::Mod(page) => page.clone().into(),
-            Self::Modpack(page) => page.clone().into(),
-        }
+        self.clone().into()
     }
 }
 
@@ -76,7 +62,7 @@ impl Page {
 #[derive(Default)]
 pub struct InstallStack {
     /// The newest last, those that close after all others.
-    pages: Vec<(Page, Subscription)>,
+    pages: Vec<(Rc<dyn Page>, Subscription)>,
 }
 
 impl InstallStack {
@@ -91,14 +77,22 @@ impl InstallStack {
         self.drop_closing(cx);
         let opened = if what.item.mod_type == ModType::Modpack {
             let page = cx.new(|cx| PackInstallView::new(what, window, cx));
-            let events = cx.subscribe_in(&page, window, Self::page_asked);
-            (Page::Modpack(page), events)
+            Self::listened(page, window, cx)
         } else {
             let page = cx.new(|cx| ModInstallView::new(what, window, cx));
-            let events = cx.subscribe_in(&page, window, Self::page_asked);
-            (Page::Mod(page), events)
+            Self::listened(page, window, cx)
         };
         self.pages.push(opened);
+    }
+
+    /// `page` as the stack keeps it, with what it asks for heard.
+    fn listened<P: InstallPage>(
+        page: Entity<P>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (Rc<dyn Page>, Subscription) {
+        let events = cx.subscribe_in(&page, window, Self::page_asked);
+        (Rc::new(page), events)
     }
 
     fn page_asked<P: 'static>(
@@ -128,17 +122,14 @@ impl InstallStack {
         self.pages.iter().rposition(|(page, _)| !page.closing(cx))
     }
 
-    fn top_page(&self, cx: &App) -> Option<&Page> {
+    fn top_page(&self, cx: &App) -> Option<&Rc<dyn Page>> {
         self.open_one(cx).map(|index| &self.pages[index].0)
     }
 
     /// The page on top, if it is one of a mod or a pack.
     #[cfg(any(test, feature = "screenshot"))]
-    pub(super) fn top(&self, cx: &App) -> Option<&Entity<ModInstallView>> {
-        match self.top_page(cx)? {
-            Page::Mod(page) => Some(page),
-            Page::Modpack(_) => None,
-        }
+    pub(super) fn top(&self, cx: &App) -> Option<Entity<ModInstallView>> {
+        self.top_page(cx)?.view().downcast().ok()
     }
 
     /// The mod the page on top is about.
@@ -326,7 +317,7 @@ mod tests {
                 from: OpenedFrom::Link { file_id: None },
             };
             stack.open(open("Sodium"), window, cx);
-            let left = stack.top(cx).unwrap().clone();
+            let left = stack.top(cx).unwrap();
             stack.open(open("Iris"), window, cx);
             left
         });

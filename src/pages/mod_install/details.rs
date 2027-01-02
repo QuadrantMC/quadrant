@@ -8,27 +8,23 @@ use gpui::{
     Pixels, StatefulInteractiveElement as _, Styled as _, StyledImage as _, div,
     prelude::FluentBuilder as _, px, rems,
 };
-use gpui_component::{Icon, h_flex, v_flex};
+use gpui_component::{Icon, h_flex};
 use quadrant_core::{
     models::ModSource,
     providers::{DependencyKind, FileQuery, Project},
 };
 
-use super::{InstallViewEvent, ModInstallView, OpenInstall, OpenedFrom};
+use super::{InstallViewEvent, ModInstallView, OpenInstall, OpenedFrom, page};
 use crate::{
     assets::MdIcon,
     backend::Backend,
-    i18n::{compact_count, t, t_with},
+    i18n::{t, t_with},
     loadable::Loadable,
     motion::CardId,
     pages::{
-        heart, mod_grid,
-        mod_ui::{
-            self, CardPress, CardStatus, ModCard, Offer, OnCardPress, opening_card, source_label,
-            type_key,
-        },
+        mod_grid,
+        mod_ui::{CardPress, CardStatus, ModCard, Offer, OnCardPress, opening_card},
     },
-    prefs::Prefs,
     remote_images,
     theme::{self, Colors},
     widgets,
@@ -102,110 +98,46 @@ impl ModInstallView {
     /// the reveal paints it.
     pub(super) fn render_details(&self, window_width: Pixels, cx: &mut Context<Self>) -> Div {
         let item = &self.item;
-        let round_icon = Prefs::global(cx).clip_icons;
-        let records = std::iter::once(&self.item).chain(&self.twin);
-        let heart = heart::beside_name(records.cloned().collect(), cx);
-        let source = source_label(&item.source);
-        let type_key = type_key(&item.mod_type);
         let p = theme::palette();
         let chip_colors = Colors::new(p.control, p.control_hover, p.text_badge);
         let owners = match &self.details {
             Loadable::Ready(details) => details.owners.clone(),
             Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => Vec::new(),
         };
+        let license = (item.source == ModSource::Modrinth && !item.license.is_empty())
+            .then(|| t_with("licensedUnder", &[("license", &item.license)]));
+        let owners = (!owners.is_empty()).then(|| {
+            h_flex()
+                .mt_1()
+                .flex_wrap()
+                .gap_1p5()
+                .children(owners.into_iter().enumerate().map(|(index, owner)| {
+                    let site = item.source.site();
+                    let url = site.map(|site| site.user_url(&owner)).unwrap_or_default();
+                    let chip = h_flex()
+                        .id(("owner", index))
+                        .h_7()
+                        .px_2p5()
+                        .gap_1()
+                        .items_center()
+                        .rounded(theme::radius_pill())
+                        .cursor_pointer()
+                        .text_xs()
+                        .font_weight(FontWeight::BOLD);
+                    widgets::glow(chip, chip_colors)
+                        .raised()
+                        .child(Icon::new(MdIcon::Person).size_3p5())
+                        .child(owner)
+                        .on_click(move |_, _, cx| crate::web::open_external(&url, cx))
+                }))
+        });
+        let records = std::iter::once(&self.item).chain(&self.twin);
+        let records = records.cloned().collect();
         widgets::panel()
             .debug_selector(|| "install-details".into())
             .p_5()
             .min_w_0()
-            .child(
-                h_flex()
-                    .items_start()
-                    .gap_4()
-                    .child(mod_ui::mod_icon(
-                        &item.mod_icon_url,
-                        &item.name,
-                        rems(4.),
-                        round_icon,
-                    ))
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .text_xl()
-                                    .font_weight(FontWeight::BLACK)
-                                    .child(item.name.clone()),
-                            )
-                            .child(
-                                h_flex()
-                                    .flex_wrap()
-                                    .items_center()
-                                    .gap_2()
-                                    .text_xs()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(theme::palette().text_muted)
-                                    .child(mod_ui::source_pill(
-                                        t_with(type_key, &[("source", &source)]),
-                                        &item.source,
-                                    ))
-                                    .child(
-                                        h_flex()
-                                            .gap_1()
-                                            .items_center()
-                                            .child(Icon::new(MdIcon::Download).size_3p5())
-                                            .child(compact_count(item.download_count)),
-                                    )
-                                    .when(
-                                        item.source == ModSource::Modrinth
-                                            && !item.license.is_empty(),
-                                        |this| {
-                                            this.child(t_with(
-                                                "licensedUnder",
-                                                &[("license", &item.license)],
-                                            ))
-                                        },
-                                    ),
-                            )
-                            .when(!item.description.trim().is_empty(), |this| {
-                                this.child(
-                                    div()
-                                        .text_sm()
-                                        .text_color(theme::palette().text_soft)
-                                        .child(item.description.clone()),
-                                )
-                            })
-                            .when(!owners.is_empty(), |this| {
-                                this.child(h_flex().mt_1().flex_wrap().gap_1p5().children(
-                                    owners.into_iter().enumerate().map(|(index, owner)| {
-                                        let site = item.source.site();
-                                        let url = site
-                                            .map(|site| site.user_url(&owner))
-                                            .unwrap_or_default();
-                                        let chip = h_flex()
-                                            .id(("owner", index))
-                                            .h_7()
-                                            .px_2p5()
-                                            .gap_1()
-                                            .items_center()
-                                            .rounded(theme::radius_pill())
-                                            .cursor_pointer()
-                                            .text_xs()
-                                            .font_weight(FontWeight::BOLD);
-                                        widgets::glow(chip, chip_colors)
-                                            .raised()
-                                            .child(Icon::new(MdIcon::Person).size_3p5())
-                                            .child(owner)
-                                            .on_click(move |_, _, cx| {
-                                                crate::web::open_external(&url, cx)
-                                            })
-                                    }),
-                                ))
-                            }),
-                    )
-                    .children(heart),
-            )
+            .child(page::about(item, records, license, owners, cx))
             .when(!item.thumbnail_urls.is_empty(), |this| {
                 this.child(
                     div()

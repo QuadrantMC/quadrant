@@ -1321,6 +1321,6 @@ pub mod tests {
 
     /// The install page on top.
     pub fn details(page: &SearchPage, cx: &App) -> Option<Entity<ModInstallView>> {
-        page.install_pages.read(cx).top(cx).cloned()
+        page.install_pages.read(cx).top(cx)
     }
 }

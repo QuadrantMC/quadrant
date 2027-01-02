@@ -10,18 +10,18 @@ pub mod missing;
 mod needed;
 mod pack;
 mod pack_op;
+mod page;
 mod source;
 mod transition;
 
 use std::sync::Arc;
 
 use gpui::{
-    App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, ScrollHandle, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Task, Window, div, prelude::FluentBuilder as _, rems,
+    App, AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render,
+    ScrollHandle, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
+    prelude::FluentBuilder as _, rems,
 };
 use gpui_component::{
-    h_flex,
     select::{SearchableVec, SelectEvent, SelectState},
     v_flex,
 };
@@ -38,10 +38,10 @@ use self::{
 pub use self::{
     last_used::{LastUsed, remember},
     pack::PackInstallView,
+    page::InstallPage,
 };
 use crate::{
     favorites::FavoriteStore,
-    i18n::t,
     installs::{InstallRequest, Installs, ModOp, Progress},
     loadable::Loadable,
     local_packs::LocalPacks,
@@ -52,7 +52,7 @@ use crate::{
         install_location::{Place, is_pack},
         mod_grid,
     },
-    widgets::{self, Choice},
+    widgets::Choice,
 };
 
 /// What an install page is opened for, and from where.
@@ -242,51 +242,6 @@ impl ModInstallView {
         view
     }
 
-    pub fn item(&self) -> &Project {
-        &self.item
-    }
-
-    /// Whether the page is shrinking back into the card it grew out of,
-    /// over what it returns to.
-    pub fn closing(&self) -> bool {
-        self.transition.closing()
-    }
-
-    /// Whether the page is still on its way out of its card.
-    pub fn growing(&self) -> bool {
-        self.transition.growing()
-    }
-
-    /// See [`Transition::beneath`].
-    pub fn beneath(&mut self, cx: &App) -> f32 {
-        self.transition.beneath(cx)
-    }
-
-    /// Leaves the page: one that grew out of a card first shrinks back into it,
-    /// any other leaves at once.
-    pub fn close(&mut self, cx: &mut Context<Self>) {
-        if self.transition.closing() {
-            return;
-        }
-        if !self.transition.close(cx) {
-            cx.emit(InstallViewEvent::Close);
-        }
-        cx.notify();
-    }
-
-    /// Turns the page around if it closes and is what `what` asks for, and
-    /// answers whether it did.
-    pub fn reopen(&mut self, what: &OpenInstall, cx: &mut Context<Self>) -> bool {
-        let same = self.item.id == what.item.id
-            && self.explicit_target == what.target
-            && self.opener_location == what.location;
-        let turns = same && self.transition.reopen(&what.from);
-        if turns {
-            cx.notify();
-        }
-        turns
-    }
-
     fn follow_install(&mut self, cx: &App) {
         if let Some(progress) = self.download(cx) {
             self.progress = progress;
@@ -393,31 +348,36 @@ impl ModInstallView {
     }
 }
 
+impl InstallPage for ModInstallView {
+    fn item(&self) -> &Project {
+        &self.item
+    }
+
+    fn transition(&self) -> &Transition {
+        &self.transition
+    }
+
+    fn transition_mut(&mut self) -> &mut Transition {
+        &mut self.transition
+    }
+
+    /// The same mod picked for another place is another page.
+    fn is_for(&self, what: &OpenInstall) -> bool {
+        self.item.id == what.item.id
+            && self.explicit_target == what.target
+            && self.opener_location == what.location
+    }
+}
+
 impl Render for ModInstallView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let window_width = window.viewport_size().width;
         self.entrance.frame(window, cx);
-        let place = self.transition.frame(window, cx);
-        if self.transition.over() {
-            cx.emit(InstallViewEvent::Close);
-        }
+        let (place, page) = self.open_page("mod-install", window, cx);
         let details = self.render_details(window_width, cx);
         let wide = mod_grid::at_least(window_width, 64.);
-        let cancel = h_flex().child(
-            widgets::cancel_button("cancel", t("cancel"), cx)
-                .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
-        );
-        let page = v_flex()
-            .id("mod-install")
-            .debug_selector(|| "mod-install".into())
-            .size_full()
+        let page = page
             .track_scroll(&self.scroll)
-            .overflow_y_scroll()
-            .gap_3()
-            .px_4()
-            .pt_2()
-            .pb_5()
-            .child(cancel)
             // `lg:grid-cols-[minmax(0,1fr)_22rem]`: the form beside the
             // details from Tailwind's `lg` up, below them before that.
             .child(

@@ -7,7 +7,7 @@ use quadrant_core::{
 
 use super::*;
 use crate::{
-    i18n::t_count,
+    i18n::{t_count, t_with},
     pages::{
         mod_install::tests::{from_host, opened},
         search::logic::tests::result,

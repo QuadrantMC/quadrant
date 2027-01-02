@@ -4,11 +4,11 @@
 use std::sync::Arc;
 
 use gpui::{
-    App, AppContext as _, Context, Div, Entity, EventEmitter, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, rems,
+    App, AppContext as _, Context, Div, Entity, EventEmitter, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div, prelude::FluentBuilder as _,
 };
-use gpui_component::{Icon, h_flex, input::InputState, v_flex};
+use gpui_component::{h_flex, input::InputState, v_flex};
 use quadrant_core::{
     events::{HostEvent, ModStage},
     install::ProjectRef,
@@ -19,6 +19,7 @@ use quadrant_core::{
 use super::{
     InstallViewEvent, OpenInstall, OpenedFrom,
     pack_op::{Got, PackOp},
+    page::{self, InstallPage},
     transition::Transition,
 };
 use crate::{
@@ -26,17 +27,12 @@ use crate::{
     backend::Backend,
     events::HostEvents,
     favorites::FavoriteStore,
-    i18n::{compact_count, t, t_with},
+    i18n::t,
     installs::Progress,
     loadable::Loadable,
     local_packs::LocalPacks,
     ops::{Ended, InFlight, opener},
-    pages::{
-        heart,
-        mod_ui::{self, source_label, type_key},
-        pack_ui::{field, find_free_name, memory_picker, name_field},
-    },
-    prefs::Prefs,
+    pages::pack_ui::{field, find_free_name, memory_picker, name_field},
     theme::{self, Tone},
     widgets::{self, Choice, Picker},
 };
@@ -111,43 +107,6 @@ impl PackInstallView {
         this.load_versions(window, cx);
         find_free_name(&this.name, this.item.name.clone(), window, cx);
         this
-    }
-
-    pub fn item(&self) -> &Project {
-        &self.item
-    }
-
-    pub fn closing(&self) -> bool {
-        self.transition.closing()
-    }
-
-    pub fn growing(&self) -> bool {
-        self.transition.growing()
-    }
-
-    /// See [`Transition::beneath`].
-    pub fn beneath(&mut self, cx: &App) -> f32 {
-        self.transition.beneath(cx)
-    }
-
-    /// See [`ModInstallView::close`](super::ModInstallView::close).
-    pub fn close(&mut self, cx: &mut Context<Self>) {
-        if self.transition.closing() {
-            return;
-        }
-        if !self.transition.close(cx) {
-            cx.emit(InstallViewEvent::Close);
-        }
-        cx.notify();
-    }
-
-    /// See [`ModInstallView::reopen`](super::ModInstallView::reopen).
-    pub fn reopen(&mut self, what: &OpenInstall, cx: &mut Context<Self>) -> bool {
-        let turns = self.item.id == what.item.id && self.transition.reopen(&what.from);
-        if turns {
-            cx.notify();
-        }
-        turns
     }
 
     fn heard(&mut self, event: &HostEvent, cx: &mut Context<Self>) {
@@ -300,65 +259,6 @@ impl PackInstallView {
         }
     }
 
-    fn render_about(&self, cx: &mut Context<Self>) -> Div {
-        let item = &self.item;
-        let clips = Prefs::global(cx).clip_icons;
-        let heart = heart::beside_name(vec![item.clone()], cx);
-        let source = source_label(&item.source);
-        widgets::panel().p_5().min_w_0().child(
-            h_flex()
-                .items_start()
-                .gap_4()
-                .child(mod_ui::mod_icon(
-                    &item.mod_icon_url,
-                    &item.name,
-                    rems(4.),
-                    clips,
-                ))
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap_1()
-                        .child(
-                            div()
-                                .text_xl()
-                                .font_weight(FontWeight::BLACK)
-                                .child(item.name.clone()),
-                        )
-                        .child(
-                            h_flex()
-                                .flex_wrap()
-                                .items_center()
-                                .gap_2()
-                                .text_xs()
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(theme::palette().text_muted)
-                                .child(mod_ui::source_pill(
-                                    t_with(type_key(&item.mod_type), &[("source", &source)]),
-                                    &item.source,
-                                ))
-                                .child(
-                                    h_flex()
-                                        .gap_1()
-                                        .items_center()
-                                        .child(Icon::new(MdIcon::Download).size_3p5())
-                                        .child(compact_count(item.download_count)),
-                                ),
-                        )
-                        .when(!item.description.trim().is_empty(), |this| {
-                            this.child(
-                                div()
-                                    .text_sm()
-                                    .text_color(theme::palette().text_soft)
-                                    .child(item.description.clone()),
-                            )
-                        }),
-                )
-                .children(heart),
-        )
-    }
-
     fn render_form(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let running = self.running(cx);
         let can_install = running.is_none() && self.op(window, cx).is_some();
@@ -474,28 +374,28 @@ fn version_label(file: &ProjectFile) -> String {
         .join(" · ")
 }
 
+impl InstallPage for PackInstallView {
+    fn item(&self) -> &Project {
+        &self.item
+    }
+
+    fn transition(&self) -> &Transition {
+        &self.transition
+    }
+
+    fn transition_mut(&mut self) -> &mut Transition {
+        &mut self.transition
+    }
+}
+
 impl Render for PackInstallView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let place = self.transition.frame(window, cx);
-        if self.transition.over() {
-            cx.emit(InstallViewEvent::Close);
-        }
-        let cancel = h_flex().child(
-            widgets::cancel_button("cancel", t("cancel"), cx)
-                .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
-        );
-        let page = v_flex()
-            .id("pack-install")
-            .debug_selector(|| "pack-install".into())
-            .size_full()
+        let (place, page) = self.open_page("pack-install", window, cx);
+        let item = &self.item;
+        let about = page::about(item, vec![item.clone()], None, None, cx);
+        let page = page
             .track_scroll(&self.scroll)
-            .overflow_y_scroll()
-            .gap_3()
-            .px_4()
-            .pt_2()
-            .pb_5()
-            .child(cancel)
-            .child(self.render_about(cx))
+            .child(widgets::panel().p_5().min_w_0().child(about))
             .child(self.render_form(window, cx));
         self.transition.draw(place.apply(page))
     }
