@@ -50,12 +50,17 @@ fn parent_of_mc_folder() -> Option<PathBuf> {
 
 /// Resolves the default Minecraft folder for the current platform.
 pub fn get_mc_folder() -> Result<Option<PathBuf>> {
-    let mut path = parent_of_mc_folder().unwrap_or_else(|| PathBuf::from(".minecraft"));
-    #[cfg(target_os = "macos")]
-    path.push("minecraft");
-    #[cfg(not(target_os = "macos"))]
-    path.push(".minecraft");
-    Ok(Some(path))
+    Ok(Some(mc_folder_in(parent_of_mc_folder())))
+}
+
+/// Seen from the working folder when the system names no `parent`.
+fn mc_folder_in(parent: Option<PathBuf>) -> PathBuf {
+    let name = if cfg!(target_os = "macos") {
+        "minecraft"
+    } else {
+        ".minecraft"
+    };
+    parent.unwrap_or_default().join(name)
 }
 
 #[cfg(test)]
@@ -75,5 +80,10 @@ mod tests {
         );
         #[cfg(not(target_os = "macos"))]
         assert!(mc_folder.to_string_lossy().ends_with(".minecraft"));
+    }
+
+    #[test]
+    fn without_a_home_folder_the_name_is_there_once() {
+        assert_eq!(mc_folder_in(None).components().count(), 1);
     }
 }
