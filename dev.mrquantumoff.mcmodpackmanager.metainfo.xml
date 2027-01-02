@@ -64,6 +64,15 @@
 
   <releases>
 
+    <release date="2027-01-03" version="27.1.2~preview.2" type="development">
+      <description>
+        <p>Forge installs again while its download server answers that files are missing although it has them. Quadrant asks again, and gets libraries that stay missing from Maven Central if they are the same files</p>
+        <p>If a file that a mod loader needs is missing from its server, Quadrant says so</p>
+        <p>Quadrant installs an update by itself when it starts</p>
+        <p>On Windows, modpacks can be applied without Developer Mode</p>
+      </description>
+    </release>
+
     <release date="2027-01-02" version="27.1.1">
       <description>
         <p>Play Minecraft right from Quadrant: connect your Minecraft account, press Play, and each modpack has its own worlds, screenshots, settings and log</p>
