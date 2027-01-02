@@ -52,6 +52,13 @@
 
   <releases>
 
+    <release date="2027-01-02" version="27.1.1~preview.18" type="development">
+      <description>
+        <p>A new installation starts with a short introduction to modpacks, Search and Quadrant ID</p>
+        <p>The first time you see Friends, Quadrant explains adding them and how you connect when you play together. Both introductions can be opened again from Settings</p>
+      </description>
+    </release>
+
     <release date="2027-01-02" version="27.1.1~preview.17" type="development">
       <description>
         <p>Stop using a modpack, and Quadrant puts your own mods folder back. The folders it set aside are no longer listed as modpacks</p>
