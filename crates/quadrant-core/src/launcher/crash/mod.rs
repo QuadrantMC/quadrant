@@ -17,6 +17,7 @@ mod trace;
 
 use std::{collections::BTreeMap, path::Path};
 
+use regex::Regex;
 use serde::Serialize;
 
 use crate::models::LogLine;
@@ -102,6 +103,10 @@ pub fn explain(report: Option<&[LogLine]>, log: &[LogLine], mods: &Path) -> Expl
 
 fn texts(lines: &[LogLine]) -> Vec<&str> {
     lines.iter().map(|line| line.text.as_str()).collect()
+}
+
+fn pattern(pattern: &str) -> Regex {
+    Regex::new(pattern).expect("a valid pattern")
 }
 
 /// `text` as a line to quote.

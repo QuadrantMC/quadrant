@@ -7,6 +7,7 @@ use serde::Serialize;
 
 use super::{
     jars::Jar,
+    pattern,
     trace::{Frame, Trace},
 };
 
@@ -46,10 +47,6 @@ static FAILED_CHANGE: LazyLock<Regex> =
 /// `handler$zza000$iris$onRender`.
 static ADDED_METHOD: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"^[a-zA-Z]+\$[a-z]{3}\d{3}\$([a-z][a-z0-9_-]{1,63})\$"));
-
-fn pattern(pattern: &str) -> Regex {
-    Regex::new(pattern).expect("a valid pattern")
-}
 
 /// Not mods, or in every crash.
 const NOT_SUSPECT: [&str; 12] = [

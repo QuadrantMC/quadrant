@@ -4,7 +4,7 @@ use std::sync::LazyLock;
 
 use regex::{Captures, Regex, RegexSet};
 
-use super::{causes::CauseKind, quoted};
+use super::{causes::CauseKind, pattern, quoted};
 
 type Read = fn(&Captures<'_>) -> Option<CauseKind>;
 
@@ -112,13 +112,12 @@ const SIGNS: &[(&str, Read)] = &[
 static PATTERNS: LazyLock<(RegexSet, Vec<Regex>)> = LazyLock::new(|| {
     let patterns = SIGNS.iter().map(|(pattern, _)| *pattern);
     let set = RegexSet::new(patterns.clone()).expect("valid patterns");
-    let each = patterns.map(|pattern| Regex::new(pattern).expect("a valid pattern"));
+    let each = patterns.map(pattern);
     (set, each.collect())
 });
 /// Forge's second line about a mod that another one needs.
-static CURRENTLY: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"Currently, ([\w-]+) is (not installed|\S+)").expect("a valid pattern")
-});
+static CURRENTLY: LazyLock<Regex> =
+    LazyLock::new(|| pattern(r"Currently, ([\w-]+) is (not installed|\S+)"));
 
 fn java_of(class_version: &str) -> Option<u32> {
     let version: u32 = class_version.parse().ok()?;

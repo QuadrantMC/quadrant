@@ -4,7 +4,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::quoted;
+use super::{pattern, quoted};
 
 /// More than any trace has. A stack overflow repeats itself.
 const MAX_FRAMES: usize = 256;
@@ -23,10 +23,6 @@ static EXCEPTION: LazyLock<Regex> = LazyLock::new(|| {
         r"^(?:Exception in thread .*? )?(?:Caused by: )?((?:[\w$]+\.)+[\w$]*(?:Exception|Error|Throwable|Crash)\b.*)$",
     )
 });
-
-fn pattern(pattern: &str) -> Regex {
-    Regex::new(pattern).expect("a valid pattern")
-}
 
 /// How the game starts its report, also in its log.
 const REPORT: &str = "---- Minecraft Crash Report ----";
