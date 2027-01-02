@@ -231,7 +231,7 @@ impl GameDir {
 
 /// Removes a link and leaves what it points at. Windows keeps links to folders
 /// apart from links to files, and counts a junction among the first.
-pub(crate) fn remove_link(link: &Path) -> std::io::Result<()> {
+fn remove_link(link: &Path) -> std::io::Result<()> {
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::fs::FileTypeExt;

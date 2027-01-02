@@ -109,7 +109,7 @@ pub fn export_modpack_to(
 /// What an archive meant for other people leaves out: the sync link to this
 /// user's cloud pack, and hidden files, which are the leftovers of an
 /// interrupted atomic write (`.modConfigV2.json.<pid>.<n>.tmp`) or of the OS.
-pub(crate) fn is_exported_file(name: &str) -> bool {
+fn is_exported_file(name: &str) -> bool {
     !name.eq_ignore_ascii_case(SYNC_INFO) && !name.starts_with('.')
 }
 

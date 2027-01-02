@@ -19,25 +19,16 @@ pub enum PluralRule {
     Other,
     /// Ukrainian, Russian, Belarusian, Croatian, Serbian.
     EastSlavic,
-    /// Polish.
     Polish,
     /// Czech, Slovak.
     WestSlavic,
-    /// Romanian.
     Romanian,
-    /// Lithuanian.
     Lithuanian,
-    /// Latvian.
     Latvian,
-    /// Slovenian.
     Slovenian,
-    /// Arabic.
     Arabic,
-    /// Hebrew.
     Hebrew,
-    /// Irish.
     Irish,
-    /// Welsh.
     Welsh,
 }
 
@@ -171,7 +162,7 @@ pub fn for_setting(chosen: Option<&str>) -> &'static str {
 }
 
 /// The language for who has chosen none.
-pub fn of_system() -> &'static str {
+fn of_system() -> &'static str {
     // A test reads the same texts on every computer.
     if cfg!(any(test, feature = "test-support")) {
         return ENGLISH;
@@ -179,11 +170,8 @@ pub fn of_system() -> &'static str {
     first_shipped(sys_locale::get_locales())
 }
 
-fn first_shipped(wanted: impl Iterator<Item = String>) -> &'static str {
-    wanted
-        .into_iter()
-        .find_map(|code| shipped(&code))
-        .unwrap_or(ENGLISH)
+fn first_shipped(mut wanted: impl Iterator<Item = String>) -> &'static str {
+    wanted.find_map(|code| shipped(&code)).unwrap_or(ENGLISH)
 }
 
 /// Matches a BCP-47 or POSIX locale tag against [`SHIPPED`].
