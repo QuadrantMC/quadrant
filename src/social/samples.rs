@@ -132,6 +132,7 @@ mod playing {
             guests: serde_json::from_value(guests).expect("the sample guests"),
             max_guests: 8,
             is_connected: true,
+            relayed: true,
         }
     }
 

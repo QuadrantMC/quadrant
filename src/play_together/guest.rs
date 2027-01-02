@@ -53,24 +53,50 @@ pub fn join_then(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let begin = move |window: &mut Window, cx: &mut App| {
-        start(by, window, cx);
+    let plays = Plays::InTheirWorld(by.clone());
+    let begin = move |agrees, window: &mut Window, cx: &mut App| {
+        let together = Together::global(cx);
+        let open = together.update(cx, |together, _| together.guest_dialog.take());
+        if let Some(open) = open {
+            window.close_dialog_by_id(open, cx);
+        }
+        start(by, agrees, cx);
+        show(window, cx);
         begun(window, cx);
     };
-    way::settle(Plays::InTheirWorld, begin, window, cx);
+    way::settle(plays, begin, window, cx);
 }
 
-fn start(by: JoinBy, window: &mut Window, cx: &mut App) {
-    let together = Together::global(cx);
-    let open = together.update(cx, |together, _| {
+pub(super) fn start(by: JoinBy, agrees: bool, cx: &mut App) {
+    Together::global(cx).update(cx, |together, _| {
         together.joined_by = Some(by.clone());
-        together.guest_dialog.take()
+        together.agreed_to_join = agrees;
+        together.question.may_follow_join = !agrees;
     });
-    if let Some(open) = open {
-        window.close_dialog_by_id(open, cx);
+    InFlight::start(Op::Join { by, agrees }, cx);
+}
+
+/// Tries to get into the same world once more, as the user agreed to for it.
+/// Where the last try ended because they didn't, they are asked.
+fn try_again(window: &mut Window, cx: &mut App) {
+    let together = Together::global(cx).read(cx);
+    let Some(by) = together.joined_by.clone() else {
+        return;
+    };
+    let needs_direct = Some(ErrorCode::PlayDirectOnly) == together.step().and_then(why_out);
+    if !needs_direct {
+        return start(by, together.agreed_to_join, cx);
     }
-    InFlight::start(Op::Join(by), cx);
-    show(window, cx);
+    let plays = Plays::InTheirWorld(by.clone());
+    let begin = move |agrees, _: &mut Window, cx: &mut App| start(by, agrees, cx);
+    way::ask_directly(plays, begin, window, cx);
+}
+
+fn why_out(step: &JoinStep) -> Option<ErrorCode> {
+    match step {
+        JoinStep::Ended(why) => Some(*why),
+        _ => None,
+    }
 }
 
 /// Asks before a link is followed, which anybody can have made: the host learns
@@ -113,7 +139,7 @@ enum Next {
 
 /// Opens the dialog about the world that the user is on the way to.
 pub fn show(window: &mut Window, cx: &mut App) {
-    let view = cx.new(GuestDialog::new);
+    let view = cx.new(|cx| GuestDialog::new(window, cx));
     let (labelled, over, noted, ready, confirmed) = (
         view.clone(),
         view.clone(),
@@ -163,11 +189,7 @@ fn confirm(next: Next, dialog: DialogId, window: &mut Window, cx: &mut App) {
     match next {
         Next::Wait => {}
         Next::Play { .. } => play(PlayOptions::default(), window, cx),
-        Next::TryAgain => {
-            if let Some(by) = Together::global(cx).read(cx).joined_by.clone() {
-                InFlight::start(Op::Join(by), cx);
-            }
-        }
+        Next::TryAgain => try_again(window, cx),
         Next::Close => {
             window.close_dialog_by_id(dialog, cx);
             let is_over = Together::global(cx).update(cx, |together, _| {
@@ -216,7 +238,7 @@ fn play(how: PlayOptions, window: &mut Window, cx: &mut App) {
 }
 
 /// Whether another try can work where the last one ended with `why`.
-fn may_work_again(why: ErrorCode) -> bool {
+pub(super) fn may_work_again(why: ErrorCode) -> bool {
     !matches!(
         why,
         ErrorCode::PlayOver
@@ -249,10 +271,11 @@ struct GuestDialog {
 }
 
 impl GuestDialog {
-    fn new(cx: &mut Context<Self>) -> Self {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let together = Together::global(cx);
-        cx.observe(&together, |this, _, cx| {
+        cx.observe_in(&together, window, |this, _, window, cx| {
             this.look(cx);
+            this.ask_if_refused(window, cx);
             cx.notify();
         })
         .detach();
@@ -279,6 +302,24 @@ impl GuestDialog {
         match &self.joining(cx)?.step {
             JoinStep::Ready(plan) => Some(plan),
             _ => None,
+        }
+    }
+
+    /// The user wanted to come through the server, which says that they can't.
+    /// Who was in the world already isn't asked without pressing anything.
+    fn ask_if_refused(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let starts = InFlight::<Op>::is_any(cx, |op| matches!(op, Op::Join { .. }));
+        let is_refused = self.joining(cx).is_some_and(|joining| {
+            joining.world.is_none() && why_out(&joining.step) == Some(ErrorCode::PlayDirectOnly)
+        });
+        if starts || !is_refused {
+            return;
+        }
+        let may_ask = self.together.update(cx, |together, _| {
+            std::mem::take(&mut together.question.may_follow_join)
+        });
+        if may_ask {
+            window.defer(cx, try_again);
         }
     }
 
@@ -314,7 +355,7 @@ impl GuestDialog {
     }
 
     fn next(&self, cx: &App) -> Next {
-        let starts = InFlight::<Op>::is_any(cx, |op| matches!(op, Op::Join(_) | Op::Play(_)));
+        let starts = InFlight::<Op>::is_any(cx, |op| matches!(op, Op::Join { .. } | Op::Play(_)));
         let Some(joining) = self.joining(cx).filter(|_| !starts) else {
             return if starts { Next::Wait } else { Next::Close };
         };
@@ -423,7 +464,7 @@ impl GuestDialog {
     }
 
     fn render_step(&self, cx: &mut Context<Self>) -> Div {
-        let starts = InFlight::<Op>::is_any(cx, |op| matches!(op, Op::Join(_)));
+        let starts = InFlight::<Op>::is_any(cx, |op| matches!(op, Op::Join { .. }));
         let Some(joining) = self.joining(cx).filter(|_| !starts).cloned() else {
             return match starts {
                 true => waiting(t("guestFinding")),
@@ -453,6 +494,9 @@ impl GuestDialog {
                 let info = instances.read(cx).get(instance);
                 let activity = match info.and_then(|info| play::activity_line(info, cx)) {
                     Some(line) => div().child(line),
+                    None if joining.way.is_none() => {
+                        waiting(t_with("guestConnecting", &[("name", &host)]))
+                    }
                     None => waiting(t("guestStarting")),
                 };
                 v_flex()
@@ -472,6 +516,7 @@ pub fn way_line(way: WayTaken) -> Div {
     let (part, text) = match way {
         WayTaken::Direct => ("plays-directly", "playsDirectly"),
         WayTaken::Relay => ("plays-through-server", "playsThroughServer"),
+        WayTaken::Lost => ("direct-is-lost", "directLost"),
     };
     muted(t(text)).debug_selector(move || part.into())
 }

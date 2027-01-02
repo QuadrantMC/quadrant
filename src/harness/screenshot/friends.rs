@@ -157,7 +157,7 @@ mod together {
     use quadrant_core::{account::play::JoinBy, error::ErrorCode, events::Progress};
     use quadrant_host::play_together::{
         WayTaken,
-        hosting::{HostStep, Hosting},
+        hosting::{HostStep, Hosting, OpenSession},
         joining::{JoinStep, Joining, PackHere},
     };
 
@@ -167,7 +167,7 @@ mod together {
         i18n::t,
         instances::Instances,
         pages::EntryTab,
-        play_together::{Together, guest, host},
+        play_together::{Together, guest, host, preview_question},
         snackbar,
     };
 
@@ -187,7 +187,7 @@ mod together {
         };
         show(stage, None, None)?;
         take("open-world").await?;
-        stage.update(|window, cx| host::open(INSTANCE, window, cx))?;
+        stage.update(|window, cx| preview_question(None, Ok(true), window, cx))?;
         stage.timer(Duration::from_millis(500)).await;
         take("host-way").await?;
         stage.close_dialogs().await?;
@@ -204,7 +204,7 @@ mod together {
             ("host", HostStep::Open(session.clone())),
             (
                 "host-lost",
-                HostStep::Open(quadrant_host::play_together::hosting::OpenSession {
+                HostStep::Open(OpenSession {
                     is_connected: false,
                     guests: Vec::new(),
                     ..session.clone()
@@ -298,8 +298,8 @@ mod together {
         })
     }
 
-    /// The question how to connect, what the guest sees of the way taken, and
-    /// the setting, in every language and at both sizes.
+    /// The questions how to connect, what both see of the way taken, and the
+    /// setting, in every language and at both sizes.
     pub async fn ways(stage: &Stage, camera: &Camera) -> Result<()> {
         let base = stage.update(|_, cx| Prefs::global(cx).clone())?;
         for (locale, name) in [
@@ -320,17 +320,29 @@ mod together {
                     camera.take(stage, &name).await
                 };
                 show(stage, None, None)?;
-                stage.update(|window, cx| host::open(INSTANCE, window, cx))?;
+                stage.update(|window, cx| preview_question(None, Ok(true), window, cx))?;
                 stage.timer(Duration::from_millis(500)).await;
                 take("host").await?;
                 stage.close_dialogs().await?;
-                let by = JoinBy::Code(people::open_session().code);
-                stage.update(|window, cx| guest::join(by, window, cx))?;
+                let by = || Some(JoinBy::Code(people::open_session().code));
+                stage.update(|window, cx| preview_question(by(), Ok(true), window, cx))?;
                 stage.timer(Duration::from_millis(500)).await;
                 // One of the two is there in every language.
                 stage.press(point(window.width / 2., window.height / 2.), 1)?;
                 take("guest-picked").await?;
                 stage.close_dialogs().await?;
+                let unreachable = Err(ErrorCode::Network);
+                let asked = [
+                    ("host-only-direct", None, Ok(false)),
+                    ("guest-only-direct", by(), Ok(false)),
+                    ("look-failed", by(), unreachable),
+                ];
+                for (what, by, relayed) in asked {
+                    stage.update(|window, cx| preview_question(by, relayed, window, cx))?;
+                    stage.timer(Duration::from_millis(500)).await;
+                    take(what).await?;
+                    stage.close_dialogs().await?;
+                }
 
                 let plan = || JoinStep::Ready(people::plan(PackHere::Same));
                 let mut joining = people::joining(plan());
@@ -342,6 +354,34 @@ mod together {
                 joining.way = Some(WayTaken::Direct);
                 show(stage, None, Some(joining))?;
                 take("address-direct").await?;
+                let mut lost = people::joining(JoinStep::Playing {
+                    instance: INSTANCE.into(),
+                });
+                lost.way = Some(WayTaken::Lost);
+                show(stage, None, Some(lost))?;
+                take("lost").await?;
+                let ended = JoinStep::Ended(ErrorCode::PlayDirectOnly);
+                show(stage, None, Some(people::joining(ended)))?;
+                take("guest-refused").await?;
+                let none = JoinStep::Ended(ErrorCode::PlayNoDirectWay);
+                show(stage, None, Some(people::joining(none)))?;
+                take("guest-none").await?;
+                stage.close_dialogs().await?;
+
+                let only_direct = HostStep::Open(OpenSession {
+                    relayed: false,
+                    ..people::open_session()
+                });
+                let steps = [
+                    ("host-open", only_direct),
+                    ("host-refused", HostStep::Ended(ErrorCode::PlayDirectOnly)),
+                    ("host-none", HostStep::Ended(ErrorCode::PlayNoDirectWay)),
+                ];
+                stage.update(|window, cx| host::show(people::world(INSTANCE), window, cx))?;
+                for (what, step) in steps {
+                    show(stage, Some(people::hosting(INSTANCE, step)), None)?;
+                    take(what).await?;
+                }
                 stage.close_dialogs().await?;
                 show(stage, None, None)?;
 

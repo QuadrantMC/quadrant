@@ -52,23 +52,33 @@ pub fn open(instance: &str, window: &mut Window, cx: &mut App) {
     if together.read(cx).hosts(instance) {
         return show(world, window, cx);
     }
-    way::settle(
-        Plays::WithGuests,
-        move |window, cx| start(world, window, cx),
-        window,
-        cx,
-    );
+    let begin = move |agrees, window: &mut Window, cx: &mut App| {
+        start(world.clone(), agrees, cx);
+        show(world, window, cx);
+    };
+    way::settle(Plays::WithGuests, begin, window, cx);
 }
 
-fn start(world: OpenWorld, window: &mut Window, cx: &mut App) {
-    InFlight::start(Op::Host(world.instance.clone()), cx);
-    show(world, window, cx);
+fn start(world: OpenWorld, agrees: bool, cx: &mut App) {
+    let instance = world.instance.clone();
+    Together::global(cx).update(cx, |together, _| {
+        together.agreed_to_host = agrees.then_some(world);
+        together.question.may_follow_host = !agrees;
+    });
+    InFlight::start(Op::Host { instance, agrees }, cx);
+}
+
+/// Asks whether to let friends into the world directly, since nobody gets in
+/// otherwise.
+fn ask_directly(world: OpenWorld, window: &mut Window, cx: &mut App) {
+    let begin = move |agrees, _: &mut Window, cx: &mut App| start(world, agrees, cx);
+    way::ask_directly(Plays::WithGuests, begin, window, cx);
 }
 
 /// The dialog about `world`, which friends are let into or soon will be.
 pub fn show(world: OpenWorld, window: &mut Window, cx: &mut App) {
     let title = t_with("hostTitle", &[("name", &world.name)]);
-    let view = cx.new(|cx| HostDialog::new(world.instance, cx));
+    let view = cx.new(|cx| HostDialog::new(world.instance, window, cx));
     let shown = view.downgrade();
     Together::global(cx).update(cx, |together, _| together.host_dialog = Some(shown));
     Ask::reading(title).about(About::PlayingTogether).open_form(
@@ -88,9 +98,13 @@ pub(super) struct HostDialog {
 }
 
 impl HostDialog {
-    fn new(instance: String, cx: &mut Context<Self>) -> Self {
+    fn new(instance: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let together = Together::global(cx);
-        cx.observe(&together, |_, _, cx| cx.notify()).detach();
+        cx.observe_in(&together, window, |this, _, window, cx| {
+            this.ask_if_refused(window, cx);
+            cx.notify();
+        })
+        .detach();
         let friends = FriendList::global(cx);
         cx.observe(&friends, |_, _, cx| cx.notify()).detach();
         friends.update(cx, |friends, cx| friends.revalidate(cx));
@@ -108,13 +122,47 @@ impl HostDialog {
         (hosting.world.instance == self.instance).then(|| hosting.step.clone())
     }
 
+    fn world(&self, cx: &App) -> Option<OpenWorld> {
+        self.together.read(cx).world_of(&self.instance).cloned()
+    }
+
+    /// The user wanted it through the server, which says that it can't be.
+    fn ask_if_refused(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let starts = InFlight::<Op>::is_any(cx, |op| matches!(op, Op::Host { .. }));
+        let is_refused = self.step(cx) == Some(HostStep::Ended(ErrorCode::PlayDirectOnly));
+        if starts || !is_refused {
+            return;
+        }
+        let may_ask = self.together.update(cx, |together, _| {
+            std::mem::take(&mut together.question.may_follow_host)
+        });
+        if let Some(world) = self.world(cx).filter(|_| may_ask) {
+            window.defer(cx, |window, cx| ask_directly(world, window, cx));
+        }
+    }
+
+    /// Lets friends in again as the user agreed to for this world.
+    fn again(&self, why: Option<ErrorCode>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(world) = self.world(cx) else { return };
+        if why == Some(ErrorCode::PlayDirectOnly) {
+            return ask_directly(world, window, cx);
+        }
+        let agrees = self.together.read(cx).agreed_to_host.as_ref() == Some(&world);
+        start(world, agrees, cx);
+    }
+
     /// What there is once the world isn't shared, or not any more.
     fn render_closed(&self, why: Option<ErrorCode>, cx: &mut Context<Self>) -> Div {
-        let is_open = self.together.read(cx).world_of(&self.instance).is_some();
+        let is_open = self.world(cx).is_some();
         let text = why_closed(why, is_open);
         let again = is_open.then(|| {
             let again = button("host-again", Tone::Control, "shareAgain", cx);
-            op_button(again, Op::Host(self.instance.clone()), ops::start, cx)
+            ops::opener(
+                again,
+                |op| matches!(op, Op::Host { .. }),
+                move |this: &mut Self, window, cx| this.again(why, window, cx),
+                cx,
+            )
         });
         v_flex()
             .gap_4()
@@ -144,6 +192,8 @@ impl HostDialog {
             .child(stop);
         let lost = (!session.is_connected)
             .then(|| widgets::note(t("hostLost")).debug_selector(|| "host-lost".into()));
+        let only_direct = (!session.relayed)
+            .then(|| muted(t("hostOnlyDirect")).debug_selector(|| "host-only-direct".into()));
         let (asking, others): (Vec<_>, Vec<_>) = session
             .guests
             .iter()
@@ -154,6 +204,7 @@ impl HostDialog {
         });
         let parts = [
             Some(state),
+            only_direct,
             lost,
             asking,
             Some(self.render_link(session, cx)),
@@ -362,7 +413,7 @@ fn person_button(part: &str, id: &str, tone: Tone, label: &str, cx: &App) -> But
 
 impl Render for HostDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let starts = InFlight::<Op>::is_any(cx, |op| matches!(op, Op::Host(_)));
+        let starts = InFlight::<Op>::is_any(cx, |op| matches!(op, Op::Host { .. }));
         let step = match self.step(cx) {
             None | Some(HostStep::Ended(_)) if starts => Some(HostStep::Opening),
             step => step,

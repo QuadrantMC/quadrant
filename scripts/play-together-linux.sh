@@ -5,6 +5,8 @@
 # says what happens, and removes the processes and the container again. The world is announced with
 # a TTL of 0, so nobody else on the network hears of it.
 # Needs docker, curl, jq, openssl, python3 and uuidgen. By running it you agree to Minecraft's EULA.
+# WITHOUT_RELAY=1 plays with a host for whom the relay may carry no game at first: without the group
+# relay, whose privilege says so.
 # RELAY_IN_API=1 runs the relay in the API's process, as the API does by default, and not alone.
 # Usage: scripts/play-together-linux.sh <quadrant_api> <server.jar of 1.21.1> <java 21> <new folder>
 set -euo pipefail
@@ -161,7 +163,11 @@ VALUES ('client', 'sha256:$secret_hash', 'Quadrant', '', '', true,
   '{profile:read,profile:write,sync:read,sync:write,share:read,share:write,settings:read,settings:write,notifications:read,minecraft:access}', true);
 SQL
 "$self" do account admin admins
-for name in alex sam kim; do "$self" do account "$name" launcher social p2p; done
+groups=(launcher social p2p)
+for name in sam kim; do "$self" do account "$name" "${groups[@]}"; done
+test=friends_play_without_the_relay
+[ -n "${WITHOUT_RELAY:-}" ] || { test=friends_play_together; groups+=(relay); }
+"$self" do account alex "${groups[@]}"
 
 world_port=$(free_port)
 cp "$jar" "$work/server/server.jar"
@@ -180,4 +186,4 @@ PROPERTIES
 QUADRANT_TEST_PLAY_DO=$self QUADRANT_TEST_PLAY_API=http://127.0.0.1:$api_port/api/v3 \
 QUADRANT_TEST_PLAY_JAVA=$java QUADRANT_TEST_PLAY_WORLD=$world_port \
 QUADRANT_TEST_PLAY_RELAY_IN_API=${RELAY_IN_API:-} \
-  cargo test --locked -p quadrant-host --features launcher play_together::tests::live -- --ignored --nocapture
+  cargo test --locked -p quadrant-host --features launcher "play_together::tests::live::$test" -- --ignored --nocapture

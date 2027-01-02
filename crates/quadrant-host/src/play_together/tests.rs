@@ -35,7 +35,7 @@ use tokio::{
 };
 
 use super::{
-    WayTaken,
+    OpenWorld, WayTaken,
     direct::{bound, tests::CERTIFICATE},
     hosting::{HostStep, OpenSession},
     joining::{JoinStep, PackHere, Plan},
@@ -49,6 +49,7 @@ use crate::{
 };
 
 mod direct;
+mod direct_only;
 mod live;
 
 const ALL: [&str; 3] = ["launcher", "social", "p2p"];
@@ -77,8 +78,12 @@ struct Session {
     direct: Value,
     /// Answers with that whoever agreed, as no API may.
     is_careless: bool,
+    /// Whether the relay may carry the game. An API from before doesn't say.
+    relayed: Option<bool>,
     /// What came, without the keys.
     requests: Vec<String>,
+    /// How often the relay asked about a guest's key.
+    guests_at_relay: usize,
     /// Refuses everything with this code.
     refuses: Option<&'static str>,
     /// Answers nothing for as long.
@@ -94,6 +99,15 @@ struct FakeApi {
 
 fn person(token: &str) -> Value {
     json!({ "username": token, "display_name": token.to_uppercase() })
+}
+
+impl Session {
+    fn with_relayed(&self, mut answer: Value) -> Value {
+        if let Some(relayed) = self.relayed {
+            answer["relayed"] = relayed.into();
+        }
+        answer
+    }
 }
 
 impl FakeApi {
@@ -112,11 +126,11 @@ impl FakeApi {
         let guests = now.guests.iter().map(|(token, (id, key, state))| {
             json!({ "id": id, "person": person(token), "guest_key": key, "state": state })
         });
-        json!({
+        now.with_relayed(json!({
             "id": "s", "relay": self.relay, "relay_port": self.relay_port,
             "visibility": now.visibility, "max_guests": 8, "guests": guests.collect::<Vec<_>>(),
             "direct": self.direct(now, now.endpoints.contains_key("access")),
-        })
+        }))
     }
 
     fn join(&self, now: &Session, token: &str) -> Value {
@@ -131,14 +145,14 @@ impl FakeApi {
             let other = || SecretKey::generate().public().to_string();
             direct["endpoint_id"] = hosts.cloned().unwrap_or_else(other).into();
         }
-        json!({
+        now.with_relayed(json!({
             "id": id, "session_id": "s", "state": state, "host": person("access"),
             "world_name": about("world_name"), "minecraft_version": about("minecraft_version"),
             "loader": about("loader"), "pack_name": about("pack_name"),
             "mod_count": about("mod_count"), "relay": only_in(self.relay.clone()),
             "relay_port": only_in(self.relay_port.into()),
             "host_key": only_in(now.host_key.clone().into()), "direct": only_in(direct),
-        })
+        }))
     }
 
     fn answer(&self, token: &str, method: &str, path: &str, body: &Value) -> (u16, Value) {
@@ -151,7 +165,18 @@ impl FakeApi {
             return (403, code.into());
         }
         let over = (404, json!("play_session_not_found"));
+        let is_strict = now.relayed == Some(false) && !now.is_careless;
+        if (method, path) == ("POST", "/play/look") {
+            return match now.relayed {
+                Some(_) => (200, now.with_relayed(json!({}))),
+                None => (404, Value::Null),
+            };
+        }
         if let ("POST", "/play/sessions" | "/play/joins") = (method, path) {
+            assert_eq!(body["without_relay"], true);
+            if is_strict && body["endpoint_id"].is_null() {
+                return (409, "play_direct_only".into());
+            }
             match body["endpoint_id"].as_str() {
                 Some(id) => now.endpoints.insert(token.into(), id.into()),
                 None => now.endpoints.remove(token),
@@ -167,6 +192,9 @@ impl FakeApi {
             let mut opened = self.session(&now);
             opened["code"] = "01ABCDEFGH".into();
             return (201, opened);
+        }
+        if is_strict && !now.endpoints.contains_key("access") {
+            now.is_open = false;
         }
         if !now.is_open {
             return over;
@@ -250,7 +278,7 @@ impl FakeApi {
 /// What the API tells its relay.
 impl Authorize for FakeApi {
     async fn permits(&self, question: Question) -> anyhow::Result<Option<Permits>> {
-        let now = self.now();
+        let mut now = self.now();
         let key = question.key.to_string();
         let mut permits = Permits::default();
         let port = || vec![super::tunnel::local(self.relay_port).parse().unwrap()];
@@ -261,6 +289,7 @@ impl Authorize for FakeApi {
             permits.listen = port();
             return Ok(Some(permits));
         }
+        now.guests_at_relay += 1;
         let mut guests = now.guests.values();
         let is_in = guests.any(|(_, its, state)| its.as_ref() == Some(&key) && state == "accepted");
         permits.open = port();
@@ -536,7 +565,7 @@ impl Party {
         })
         .await;
         quadrant
-            .host_world(&self.instance, Visibility::Invited)
+            .host_world(&self.instance, Visibility::Invited, false)
             .unwrap();
         until("the session", || self.host.open()).await;
         world
@@ -545,7 +574,10 @@ impl Party {
     /// The guest asks with the code and is let in.
     async fn let_guest_in(&self) -> Plan {
         let code = self.host.open().unwrap().code;
-        self.guest.quadrant.join_world(JoinBy::Code(code)).unwrap();
+        self.guest
+            .quadrant
+            .join_world(JoinBy::Code(code), false)
+            .unwrap();
         until("the question", || {
             matches!(self.guest.joined(), JoinStep::Asking).then_some(())
         })
@@ -648,7 +680,7 @@ async fn a_friend_gets_the_modpack_and_into_the_world() {
 
     let refused = host
         .quadrant
-        .host_world(&party.instance, Visibility::Invited);
+        .host_world(&party.instance, Visibility::Invited, false);
     assert_eq!(
         ErrorCode::classify(&refused.unwrap_err()),
         Some(ErrorCode::WorldNotOpen)
@@ -771,13 +803,18 @@ impl Party {
 
     /// The host lets friends in, and the guest comes as one who was invited.
     async fn meet(&self) {
+        self.meet_for_once(false, false).await;
+    }
+
+    /// With who agrees to direct connections for this world alone.
+    async fn meet_for_once(&self, host_agrees: bool, guest_agrees: bool) {
         let host = &self.host.quadrant;
-        host.host_world(&self.instance, Visibility::Invited)
+        host.host_world(&self.instance, Visibility::Invited, host_agrees)
             .unwrap();
         until("the session", || self.host.open()).await;
         self.invite_guest();
         let by = JoinBy::Session("s".to_string());
-        self.guest.quadrant.join_world(by).unwrap();
+        self.guest.quadrant.join_world(by, guest_agrees).unwrap();
         self.announce(&self.guest).await;
         self.guest.until_ready().await;
     }
@@ -959,13 +996,16 @@ async fn what_goes_wrong_is_told_by_its_code() {
     let code = host.open().unwrap().code;
 
     let unknown = quadrant_core::links::PlayCode::parse("ZZZZZ-ZZZZZ").unwrap();
-    guest.quadrant.join_world(JoinBy::Code(unknown)).unwrap();
+    guest
+        .quadrant
+        .join_world(JoinBy::Code(unknown), false)
+        .unwrap();
     assert_eq!(guest.until_out().await, ErrorCode::PlayCodeUnknown);
 
     // The guest is refused, and then leaves while asking.
     guest
         .quadrant
-        .join_world(JoinBy::Code(code.clone()))
+        .join_world(JoinBy::Code(code.clone()), false)
         .unwrap();
     until("the question", || {
         matches!(guest.joined(), JoinStep::Asking).then_some(())
@@ -982,7 +1022,10 @@ async fn what_goes_wrong_is_told_by_its_code() {
         .await;
     assert_eq!(guest.until_out().await, ErrorCode::PlayRefused);
     party.api.now().guests.clear();
-    guest.quadrant.join_world(JoinBy::Code(code)).unwrap();
+    guest
+        .quadrant
+        .join_world(JoinBy::Code(code), false)
+        .unwrap();
     until("the question", || {
         matches!(guest.joined(), JoinStep::Asking).then_some(())
     })
@@ -1005,7 +1048,7 @@ async fn what_goes_wrong_is_told_by_its_code() {
     // The server ended it. The host has nobody to ask.
     let quadrant = &host.quadrant;
     quadrant
-        .host_world(&party.instance, Visibility::Invited)
+        .host_world(&party.instance, Visibility::Invited, false)
         .unwrap();
     until("the session", || match quadrant.hosting()?.step {
         HostStep::Open(_) => Some(()),
@@ -1021,7 +1064,7 @@ async fn what_goes_wrong_is_told_by_its_code() {
     // Nobody answers where the relay should be.
     party.relay_task.abort();
     host.quadrant
-        .host_world(&party.instance, Visibility::Friends)
+        .host_world(&party.instance, Visibility::Friends, false)
         .unwrap();
     until("the end", ended(ErrorCode::RelayUnreachable)).await;
     party.until_closed().await;
@@ -1087,17 +1130,17 @@ async fn whoever_tries_again_keeps_their_place() {
     fs::create_dir_all(&modpacks).unwrap();
     allow(0o000);
     let by = || JoinBy::Session("s".to_string());
-    guest.join_world(by()).unwrap();
+    guest.join_world(by(), false).unwrap();
     assert_eq!(party.guest.until_out().await, ErrorCode::FileAccess);
     allow(0o755);
-    guest.join_world(by()).unwrap();
+    guest.join_world(by(), false).unwrap();
     party.announce(&party.guest).await;
     party.guest.until_ready().await;
     assert_eq!(party.guests_changes(), [JOIN, JOIN]);
 
     // The code of the same world is another way in.
     let code = party.host.open().unwrap().code;
-    guest.join_world(JoinBy::Code(code)).unwrap();
+    guest.join_world(JoinBy::Code(code), false).unwrap();
     until("the next place", || {
         (party.api.now().guests.get("guest")?.2 == "asking").then_some(())
     })
@@ -1108,7 +1151,7 @@ async fn whoever_tries_again_keeps_their_place() {
     guest.stop_playing_together().await;
     assert_eq!(party.guests_changes(), [LEAVE]);
     party.api.now().is_slow = true;
-    guest.join_world(by()).unwrap();
+    guest.join_world(by(), false).unwrap();
     party.until_asked(JOIN).await;
     guest.leave_world();
     party.api.now().is_slow = false;
@@ -1131,7 +1174,7 @@ async fn a_guest_is_out_once_it_is_hidden() {
     };
     guest.quadrant.get_account_info().await.unwrap();
     let by = JoinBy::Session("s".to_string());
-    guest.quadrant.join_world(by).unwrap();
+    guest.quadrant.join_world(by, false).unwrap();
     party.announce(&guest).await;
     guest.until_ready().await;
     let address = guest.quadrant.joined_address().await.unwrap();
@@ -1186,7 +1229,7 @@ async fn what_the_user_made_of_it_since_is_kept() {
     fs::rename(&jar, &off).unwrap();
     let turn = async || {
         let by = JoinBy::Session("s".to_string());
-        guest.join_world(by).unwrap();
+        guest.join_world(by, false).unwrap();
         party.announce(&party.guest).await;
         party.guest.until_ready().await
     };
@@ -1292,8 +1335,8 @@ async fn without_the_privilege_there_is_nothing_of_it() {
     assert!(hidden.open_worlds().is_empty());
     let code = quadrant_core::links::PlayCode::parse("01ABCDEFGH").unwrap();
     let refused = [
-        hidden.host_world(&party.instance, Visibility::Invited),
-        hidden.join_world(JoinBy::Code(code)),
+        hidden.host_world(&party.instance, Visibility::Invited, false),
+        hidden.join_world(JoinBy::Code(code), false),
         hidden.decline_world("g").await,
     ];
     for refused in refused {

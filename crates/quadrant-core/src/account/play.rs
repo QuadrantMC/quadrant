@@ -5,16 +5,24 @@
 //! Everything here fails with [`ErrorCode::PlayUnavailable`] or
 //! [`ErrorCode::SocialUnavailable`] for an account that can't, and with
 //! [`ErrorCode::PlayOver`] once the session is over.
+//!
+//! The server decides for each host whether the game in their world may go
+//! through its relay. Where it may not, the two connect directly or don't play.
+//! An API from before that says nothing about it, and means that it may.
 
-use reqwest::{Method, RequestBuilder};
+use reqwest::{Method, RequestBuilder, StatusCode};
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
-use super::client::AccountClient;
+use super::{
+    answers::{accepted, bounded},
+    client::{AccountClient, ERROR_CODE_HEADER},
+};
 use crate::{Result, error::ErrorCode, links::PlayCode, models::Person, ports::SecretStore};
 
 const SESSIONS: &str = "play/sessions";
 const JOINS: &str = "play/joins";
+const LOOK: &str = "play/look";
 
 /// The longest name of a world or modpack the API takes, in characters.
 const MAX_NAME: usize = 128;
@@ -63,6 +71,10 @@ pub struct PlaySession {
     /// did too.
     #[serde(default, deserialize_with = "if_readable")]
     pub direct: Option<MeetingPoint>,
+    /// Whether the game may go through the relay. It can change during the
+    /// session.
+    #[serde(default = "yes", deserialize_with = "unless_no")]
+    pub relayed: bool,
 }
 
 /// Where the tunnels of host and guests meet.
@@ -98,6 +110,15 @@ fn if_readable<'de, D: Deserializer<'de>, T: DeserializeOwned>(
     Ok(serde_json::from_value(Value::deserialize(answer)?).ok())
 }
 
+/// Only a clear no is one.
+fn unless_no<'de, D: Deserializer<'de>>(answer: D) -> std::result::Result<bool, D::Error> {
+    Ok(Value::deserialize(answer)? != Value::Bool(false))
+}
+
+fn yes() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Guest {
     pub id: String,
@@ -126,6 +147,15 @@ pub enum JoinBy {
     Session(String),
 }
 
+impl JoinBy {
+    fn write(&self, body: &mut Value) {
+        match self {
+            Self::Code(code) => body["code"] = code.as_str().into(),
+            Self::Session(id) => body["session_id"] = id.as_str().into(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Join {
     pub id: String,
@@ -137,6 +167,9 @@ pub struct Join {
     pub loader: String,
     pub pack_name: Option<String>,
     pub mod_count: u32,
+    /// As [`PlaySession::relayed`].
+    #[serde(default = "yes", deserialize_with = "unless_no")]
+    pub relayed: bool,
     // These three are there once the guest is accepted.
     relay: Option<Relay>,
     relay_port: Option<u16>,
@@ -177,6 +210,30 @@ fn said(text: &str, max: usize, other: &str) -> String {
     }
 }
 
+impl<S: SecretStore> AccountClient<S> {
+    /// Whether the game in the world that is joined `by` this, or in one of the
+    /// account's own, may go through the relay. It tells nobody, and is for
+    /// asking the right question before anything is opened or joined.
+    pub async fn look_at_play(&self, by: Option<&JoinBy>) -> Result<bool> {
+        let mut body = json!({});
+        if let Some(by) = by {
+            by.write(&mut body);
+        }
+        let build = |request: RequestBuilder| request.json(&body);
+        let response = self.send(Method::POST, LOOK, build).await?;
+        let is_missing = matches!(
+            response.status(),
+            StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED
+        );
+        if is_missing && !response.headers().contains_key(ERROR_CODE_HEADER) {
+            return Ok(true);
+        }
+        let response = accepted(LOOK, ErrorCode::PlayUnavailable, response).await?;
+        let answer: Value = serde_json::from_slice(&bounded(response).await?).unwrap_or_default();
+        Ok(answer["relayed"] != Value::Bool(false))
+    }
+}
+
 /// For the host.
 impl<S: SecretStore> AccountClient<S> {
     /// Opens the account's session, which ends any other it has, and returns the
@@ -196,6 +253,7 @@ impl<S: SecretStore> AccountClient<S> {
             "pack_name": new.pack_name.as_ref().map(|name| said(name, MAX_NAME, "Modpack")),
             "mod_count": new.mod_count.min(MAX_MODS),
             "visibility": new.visibility,
+            "without_relay": true,
         });
         if let Some(id) = &new.endpoint_id {
             body["endpoint_id"] = id.as_str().into();
@@ -290,14 +348,11 @@ impl<S: SecretStore> AccountClient<S> {
         endpoint_id: Option<&str>,
         by: &JoinBy,
     ) -> Result<Join> {
-        let mut body = json!({ "guest_key": guest_key });
+        let mut body = json!({ "guest_key": guest_key, "without_relay": true });
         if let Some(id) = endpoint_id {
             body["endpoint_id"] = id.into();
         }
-        match by {
-            JoinBy::Code(code) => body["code"] = code.as_str().into(),
-            JoinBy::Session(id) => body["session_id"] = id.as_str().into(),
-        }
+        by.write(&mut body);
         self.play(Method::POST, JOINS, Some(&body)).await
     }
 
@@ -343,7 +398,7 @@ mod tests {
             when.method(POST).path("/play/sessions").json_body(json!({
                 "host_key": "host", "world_name": "é".repeat(128), "minecraft_version": "1.21.1",
                 "loader": "Fabric", "pack_name": "Modpack", "mod_count": 10000,
-                "visibility": "friends",
+                "visibility": "friends", "without_relay": true,
             }));
             let mut opened = session();
             opened["code"] = "01ABCDEFGH".into();
@@ -362,7 +417,7 @@ mod tests {
         let client = client(&MemorySecrets::signed_in());
         let (opened, code) = client.open_play_session(&new).await.unwrap();
         opens.assert();
-        assert_eq!(opened.direct, None);
+        assert_eq!((opened.direct, opened.relayed), (None, true));
         assert_eq!(code.as_str(), "01ABCDEFGH");
         assert_eq!((opened.relay_port, opened.max_guests), (20001, 8));
         assert_eq!(opened.guests[0].state, GuestState::Asking);
@@ -444,8 +499,8 @@ mod tests {
             join
         };
         for by in [
-            json!({ "guest_key": "me", "code": "01ABCDEFGH" }),
-            json!({ "guest_key": "me", "session_id": "s" }),
+            json!({ "guest_key": "me", "without_relay": true, "code": "01ABCDEFGH" }),
+            json!({ "guest_key": "me", "without_relay": true, "session_id": "s" }),
         ] {
             server.mock(|when, then| {
                 when.method(POST).path("/play/joins").json_body(by);
@@ -493,7 +548,8 @@ mod tests {
         });
         server.mock(|when, then| {
             when.method(POST).path("/play/joins").json_body(json!({
-                "guest_key": "me", "endpoint_id": "mine", "session_id": "s",
+                "guest_key": "me", "without_relay": true, "endpoint_id": "mine",
+                "session_id": "s",
             }));
             let mut direct = at.clone();
             direct["endpoint_id"] = "theirs".into();
@@ -544,5 +600,96 @@ mod tests {
             let read: PlaySession = serde_json::from_value(answer).unwrap();
             assert_eq!(read.direct, None);
         }
+    }
+
+    #[test]
+    fn only_a_clear_no_keeps_the_game_off_the_relay() {
+        let read = |relayed: Option<Value>| {
+            let mut answer = session();
+            answer["relayed"] = relayed.unwrap_or_default();
+            serde_json::from_value::<PlaySession>(answer)
+                .unwrap()
+                .relayed
+        };
+        assert!(!read(Some(false.into())));
+        for other in [None, Some(true.into()), Some("no".into()), Some(0.into())] {
+            assert!(read(other.clone()), "{other:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_look_says_whether_the_relay_may_carry_the_game() {
+        let server = Api::start();
+        for (body, answer) in [
+            (json!({}), json!({ "relayed": false })),
+            (json!({ "code": "01ABCDEFGH" }), json!({ "relayed": true })),
+            (json!({ "session_id": "s" }), json!({ "relayed": false })),
+            (json!({ "session_id": "later" }), json!({ "relay": 1 })),
+        ] {
+            server.mock(|when, then| {
+                when.method(POST).path("/play/look").json_body(body);
+                then.status(200).json_body(answer);
+            });
+        }
+        let client = client(&MemorySecrets::signed_in());
+        let code = JoinBy::Code(PlayCode::parse("01ABC-DEFGH").unwrap());
+        let session = |id: &str| JoinBy::Session(id.into());
+        for (by, relayed) in [
+            (None, false),
+            (Some(code), true),
+            (Some(session("s")), false),
+            (Some(session("later")), true),
+        ] {
+            let looked = client.look_at_play(by.as_ref()).await.unwrap();
+            assert_eq!(looked, relayed, "{by:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_api_without_the_look_has_a_relay_for_everybody() {
+        for (status, named, expected) in [
+            (404, None, Ok(true)),
+            (405, None, Ok(true)),
+            (
+                404,
+                Some("play_code_unknown"),
+                Err(ErrorCode::PlayCodeUnknown),
+            ),
+            (
+                403,
+                Some("p2p_not_available"),
+                Err(ErrorCode::PlayUnavailable),
+            ),
+            (429, None, Err(ErrorCode::RateLimited)),
+        ] {
+            let server = Api::start();
+            server.mock(|when, then| {
+                when.method(POST).path("/play/look");
+                match named {
+                    Some(name) => then.status(status).header("X-Quadrant-Error-Code", name),
+                    None => then.status(status),
+                };
+            });
+            let client = client(&MemorySecrets::signed_in());
+            let looked = client.look_at_play(None).await;
+            let looked = looked.map_err(|error| ErrorCode::classify(&error).unwrap());
+            assert_eq!(looked, expected, "{status} {named:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_world_that_needs_a_direct_way_says_so() {
+        let server = Api::start();
+        server.mock(|when, then| {
+            when.method(POST).path("/play/joins");
+            then.status(409)
+                .header("X-Quadrant-Error-Code", "play_direct_only")
+                .body("This world only works with direct connections");
+        });
+        let client = client(&MemorySecrets::signed_in());
+        let by = JoinBy::Session("s".into());
+        let refused = client.join_play("me", None, &by).await.unwrap_err();
+        let code = ErrorCode::classify(&refused);
+        assert_eq!(code, Some(ErrorCode::PlayDirectOnly));
     }
 }
