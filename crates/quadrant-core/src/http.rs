@@ -188,10 +188,6 @@ pub fn get_user_agent() -> String {
     )
 }
 
-/// Returns the default backend base URL.
-/// The compile-time default can be overridden by setting the `QUADRANT_API_BASE_URL`
-/// environment variable at build time. Runtime overrides (via env var or CLI) take
-/// precedence over this default.
 const DEFAULT_BACKEND_BASE_URL: &str = "https://api.usequadrant.dev/api/v3";
 
 fn qnt_base_url() -> &'static str {

@@ -13,21 +13,15 @@ use crate::{
 /// Telemetry payload submitted to the Quadrant backend.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppInfo {
-    /// Current host application version.
     pub version: String,
-    /// Current operating system label supplied by the host.
     pub os: String,
     /// Number of Modrinth-backed actions performed.
     pub modrinth_usage: i64,
     /// Number of CurseForge-backed actions performed.
     pub curseforge_usage: i64,
-    /// Reference file usage counter.
     pub reference_file_usage: i64,
-    /// Manual input usage counter.
     pub manual_input_usage: i64,
-    /// Stable installation identifier.
     pub hardware_id: String,
-    /// Submission timestamp.
     pub date: DateTime<Utc>,
     /// Always empty: the client no longer looks up its own IP. The API fills it
     /// in from the edge when it can.
@@ -40,9 +34,6 @@ pub async fn get_telemetry_info(
     version: String,
     os: String,
 ) -> Result<AppInfo> {
-    let hardware_id = settings_store.get(&settings::HARDWARE_ID)?;
-    let date_time = Utc::now();
-
     Ok(AppInfo {
         version,
         os,
@@ -50,8 +41,8 @@ pub async fn get_telemetry_info(
         curseforge_usage: settings_store.get(&settings::CURSEFORGE_USAGE)?,
         reference_file_usage: 0,
         manual_input_usage: 0,
-        hardware_id,
-        date: date_time,
+        hardware_id: settings_store.get(&settings::HARDWARE_ID)?,
+        date: Utc::now(),
         country: String::new(),
     })
 }

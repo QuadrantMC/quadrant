@@ -19,10 +19,10 @@ use sha1::{Digest, Sha1};
 use sha2::Sha512;
 
 /// Opens `path`, creating it, and holds an exclusive advisory lock on it until
-/// the returned file is dropped. Quadrant, Quadrant-Native and the CLI share
-/// the data folder, the game folder and the mod cache, and this keeps their
-/// read-modify-write cycles of one file from interleaving. Take it after any
-/// in-process lock for the same file, never while holding it across an await.
+/// the returned file is dropped. The app and the CLI share the data folder, the
+/// game folder and the mod cache, and this keeps their read-modify-write cycles
+/// of one file from interleaving. Take it after any in-process lock for the
+/// same file, never while holding it across an await.
 pub fn lock_file(path: &Path) -> std::io::Result<std::fs::File> {
     let file = std::fs::OpenOptions::new()
         .create(true)
